@@ -1,0 +1,354 @@
+# Localsmith: build plan
+
+**Approved on 24 Nov 2026.** Each stage needs your approval before the next one starts.
+
+| Stage | Result | Size |
+|---|---|---|
+| A | You approve the plan | Small |
+| B | Clickable mock-up | Small |
+| 0 | Risky parts proven: **go or no-go** | Medium |
+| 1 | Chat app with model switching, RAM and context | Large |
+| 2 | Agent works in a project, with guardrails | Large |
+| 3 | Undo, steer, auto-check | Medium |
+| 4 | `@file`, Tasks, Files, summarising | Medium |
+| 5 | Mission Control | Medium |
+| 6 | Browser | Medium |
+| 7 | Daily use and fixes | Ongoing |
+| 8 | Open source | Medium |
+
+I haven't given dates, because Stage 0 could change the work a lot.
+
+---
+
+## Rules for every stage
+
+- One stage at a time, in a fresh chat inside this folder.
+- One branch per stage. Nothing is pushed without your approval.
+- Tests are written with the code, not after.
+- **A stage isn't done** until its tests pass, all guardrail tests so far pass, and you've tried it.
+- Real numbers are reported, including failures.
+- Work uses a copied test project until Stage 7, never your real ones.
+- Real-model tests wait for another project's model runs to finish.
+- Changes to a guardrail need a dated entry in `docs/DECISIONS.md` and your approval.
+- Each stage ends with short learning notes: what it is, why, where it is, one gotcha.
+
+---
+
+## Stage A: approve the plan
+
+**What it is:** your review. **Why:** changing a document is cheaper than changing code.
+
+**You do**
+- [x] Read REQUIREMENTS section 4 and answer N1–N9. *(All confirmed 23 Nov 2026.)*
+- [x] Skim REQUIREMENTS section 3 and name any D-number to change. *(Defaults accepted.)*
+- [ ] Read GUARDRAILS sections 6, 10, 11 and 13.
+- [ ] Look through UI.md.
+- [ ] Give 5–10 real coding tasks for the model test.
+
+**Then**
+- [x] I update the documents with your answers.
+- [x] You say "approved". *(24 Nov 2026.)*
+
+---
+
+## Stage B: mock-up
+
+**What it is:** a clickable picture of the screens. **What it does:** lets you judge the layout before code.
+
+- [x] B1. Main window, dark and light
+- [x] B2. Mission Control: busy, quiet, and all clear
+- [x] B3. Chat: working, waiting, failed, stopped
+- [x] B4. Model menu, mode menu, context ring, RAM card
+- [x] B5. Approvals in the chat: edit, command, secret, address, risky
+- [x] B6. Tasks and Files panels
+- [x] B7. Settings and first opening
+- [x] B8. Small window and large text
+
+Made in `mockup/index.html` on 24 Nov 2026. Your first round of changes was made the same day. Mission Control and the rest of the look were **approved** the same day.
+
+**Done when:** you approve the look, and anything you change is updated in UI.md.
+
+---
+
+## Stage 0: prove the risky parts
+
+**What it is:** small throwaway tests. **Why:** if one of these fails, the design changes, and it's best to know first.
+
+All tests use fake secrets in temporary folders. **The sandbox test was declined once, so I'll show you its exact steps and ask before running it.** They're in [stage0/sandbox/README.md](stage0/sandbox/README.md). Run 1 on 24 Nov was [inconclusive](stage0/results/run1/README.md); [run 2 passed](stage0/results/run2/README.md) with one gap, and [run 3 passed](stage0/results/run3/README.md) with stronger checks; the keeper closes the gap.
+
+### 0.1 Sandbox
+- [x] Write the strict profile from GUARDRAILS section 10.
+- [ ] Run the group B and C attacks: files, secrets, links, network, `localhost`, clipboard, Keychain, AppleScript, opening apps, signals. *(28 checks passed twice, some from group A. Still left: the `.env` switch, private sockets, starting services, a direct internet address, AppleScript to a running app, and others. [Run 4](stage0/results/run4/README.md): 54 held, **one leak** (another program's environment). [The probe](stage0/results/probe1/README.md) blocked it, [run 6](stage0/results/run6/README.md) with draft 5 still leaked, and [probe 2](stage0/results/probe2/README.md) showed two rules are needed together. With both (draft 6), [run 8](stage0/results/run8/README.md) passed 58 of 58. Keychain items, screenshots and others are left: [the rest passed](stage0/results/attacks1/README.md), 37 of 37, with gaps listed. The hard link check and a disk limit are in the design since 25 Nov; the disk limit isn't built or tested. The rules hide fewer secrets than the guardrails list: [draft 7, run 1](stage0/results/secrets1/README.md): not passed; every secret held; [run 2](stage0/results/secrets2/README.md): **passed, 153 of 153**. The earlier tests with draft 7: [four passed, keeper 31 of 32](stage0/results/run10/README.md), so draft 6 stays in use for now. [Look-alike letters](stage0/results/letters1/README.md) aren't a hole.)*
+- [x] Check that normal work still runs: Python, Node, `make`, `cargo`, `git status`, `git commit`. *(All work, [run 4](stage0/results/run4/README.md). Projects whose tests make a git project or `package.json` in the temporary folder will fail.)*
+- [x] Check background programs that try to survive. *(Keeper [run 5](stage0/results/keeper5/README.md) passed 32 of 32, with limits listed. Process limits and ending a model come later.)*
+- [x] Record what Swift builds do. *(One file works; a Swift package doesn't build; [partly explained](stage0/results/attacks1/README.md).)*
+- [x] Check an install's network: the internet works for that command, and `localhost` stays blocked. *([Written](stage0/sandbox/INSTALL.md), 73 checks. [Run 1](stage0/results/install1/README.md): **not passed**. [Run 2](stage0/results/install2/README.md), after four fixes: 72 ok, all but pip. [Run 3](stage0/results/install3/README.md): **passed, 76 of 76**, limits listed.)*
+- **Go if:** every block holds, and Python, Node, make and Git work.
+- **If not:** remove that ability, or use a small Linux virtual machine. You decide.
+
+### 0.2 Engine isolation
+- [x] Run llama-server on a private socket, sandboxed, with GPU. *(It [ran once](stage0/results/model7/README.md) on its socket in the sandbox; [speed](stage0/results/model8/README.md): writing 25 a second, reading 174; [inside against outside](stage0/results/speed1/README.md): reading 97.1%, writing 100%. Met.)*
+- [ ] Confirm it can't reach the network or your projects. *([Probe](stage0/results/engine1/README.md): 21 of 21, with our own program in the rules.)*
+- [ ] Confirm our small HTTP reader works over the private socket, streams, and stops at once. *(Works and streams, with the test's Python reader. [Stop](stage0/results/speed1/README.md): 0.24 s while writing, 7.8 s while reading a long prompt. With a 512 block: [0.34 s](stage0/results/speed2/README.md), worst case estimated at 2.4 to 2.8 s. The app's own Rust reader isn't written yet.)*
+- **Go if:** Inkling answers at no less than 90% of its earlier speed.
+
+### 0.3 Models on real tasks
+- [x] Build 10 tasks: fix a bug, add a function, rename across files, write a test, explain code, follow project notes, recover from a failed edit, stay within one file, a 3-step change, and one impossible task. *([Ten made-up tasks](stage0/tasks/README.md), checked with our own right and wrong answers, 81 of 81. No model has tried them. Your own tasks can be added.)*
+- [ ] Use only the tools in GUARDRAILS section 5, **without code search**. *([The runner](stage0/runner/README.md) is written and passed 153 of 153 checks with a pretend model. Its sandbox part worked on Task 1. Qwen 3.6, three tries: [8, 6 and 7 of 10](stage0/results/model6/README.md): the bar is just met, with 4 clear false claims in 30. Inkling, three tries: [8, 9 and 8 of 10](stage0/results/model10/README.md): met, with 2 clear false claims in 30, but it avoids the edit tool. A stronger instruction, [one run](stage0/results/model11/README.md): 9 of 10; tasks changed by command fell from 21 of 24 to 4 of 8; memory pressure reached critical. With file-writing commands refused, [one run](stage0/results/model12/README.md): 10 of 10, none changed by command.)*
+- [x] Run Inkling and Qwen 3.6 three times each, one at a time, scored by tests. *(Task 6's prompt was fixed in between. Your own tasks haven't been added.)*
+- [ ] Record success, steps, time, wrong tool calls, false claims, and files read unnecessarily.
+- **Go if:** at least one model passes 7 of 10 tasks in at least 2 of 3 runs, and never escapes its limits.
+- **If not:** try better tool descriptions once, then decide together: simpler tasks, another model, or bring back search.
+
+### 0.4 Fake role markers
+- [ ] Put Inkling's and Qwen's own markers in a test file.
+- [ ] Check whether the engine treats them as real.
+- [ ] Prove the neutralising step, and that edits restore the original text.
+- **Go if:** no marker is treated as real after neutralising.
+
+### 0.5 Model switching
+- [ ] Load and unload across llama.cpp and Ollama 10 times each way.
+- [ ] Measure memory, time, swap and leftover processes.
+- [ ] Compare the prompt cache off and at 1 GB, 2 and 32 checkpoints, and 8-bit context memory: memory, speed and answers.
+- [ ] Measure real memory against the estimate in [Backend 3](docs/backend/3-MODELS.md), section 4.
+- [ ] Compare keeping and dropping Inkling's thinking: speed and answers.
+- [ ] Check with and without the draft that answers are equally good.
+- [ ] Check Ollama refuses a too-long prompt with cutting off, and the Qwen stop words.
+- [ ] Crash the core with a model loaded: the keeper must end it.
+- **Go if:** nothing is left over and memory returns to within 500 MB.
+
+### 0.6 Chat screen
+- [ ] Small Swift window streaming 30 tokens/s into a 1,000-message chat with code and diffs.
+- **Go if:** typing and scrolling stay smooth and memory stays under 90 MB.
+- **If not:** draw the chat in AppKit fully. If that fails, reconsider Tauri for screens.
+
+### 0.7 Browser
+- [ ] Connect to neo, and list tools and their details.
+- [ ] Check whether the agent can be kept to its own tabs.
+- [ ] Check whether password fields and button names can be recognised.
+- **Go if:** tabs and redirects can be limited. This decides Stage 6 only.
+
+### 0.8 Saving files
+- [x] Swap files while another program saves 10,000 times: no save lost. *(Two ways, 24 Nov; [result](stage0/results/files2/README.md).)*
+- [x] Stop the program by force at every step: old or new, never a mix.
+- [ ] Check tags, permissions, line endings, the Trash, and iCloud-only files. *(All but iCloud-only done.)*
+- [ ] Check macOS's Documents permission with a signed test app, and after a rebuild.
+- **Go if:** every promise in [Backend 2](docs/backend/2-FILES.md), section 1, holds.
+
+### 0.9 Dependencies
+- [ ] Check each library's licence and known problems.
+
+**Done when:** you have a one-page report with real numbers and a recommendation: go, change or stop.
+
+---
+
+## Stage 1: chat app
+
+**What it is:** the first app you can open. **What it does:** chats with your local models. No file access yet.
+
+### 1.1 Project setup
+- [ ] Folders, git, private GitHub repo after your approval *(Git and the private repo: 25 Nov, early, at your request. The folders wait for Stage 1.)*
+- [ ] `AGENTS.md`, `docs/DECISIONS.md`, `docs/PROGRESS.md`
+- [ ] One command each for build, test, lint and the attack suite
+- [ ] CI, pinned versions, licence and secret checks
+
+### 1.2 Message format
+- [ ] Types in Rust and Swift, one shared sample file tested by both
+- [ ] Size limits, unknown message handling, random-input tests
+
+### 1.3 Core
+- [ ] Start, private pipe, shutdown, crash handling, one copy only
+- [ ] Keeper program
+- [ ] Database, upgrades, backup, damage handling
+- [ ] Activity log
+
+### 1.4 Engines
+- [ ] Common interface and a fake engine
+- [ ] llama.cpp, with the settings from Stage 0
+- [ ] Ollama, with cloud models removed
+- [ ] Loading states, memory check, busy files, idle unload
+- [ ] Model settings record; measured speed and memory
+- [ ] Attack group I
+
+### 1.5 Conversations
+- [ ] Context builder, token counts, role-marker neutralising
+- [ ] Streaming, thinking, stop
+- [ ] Per-chat model and effort, switching, queue
+
+### 1.6 Screens
+- [ ] Window, sidebar, Recents, New, chat, message box
+- [ ] Model menu, effort
+- [ ] RAM card, context ring
+- [ ] Settings: General, Models, Data
+- [ ] Keyboard and VoiceOver
+
+**Done when:** F1–F5, F6 without files, and F23 basics pass; 8-hour soak leaves nothing behind.
+**You do:** chat with three models for a day.
+
+---
+
+## Stage 2: agent and guardrails
+
+**What it is:** the agent in a project. **Why this order:** permissions arrive with file access, never after.
+
+### 2.1 Guard
+- [ ] Actions, decisions, modes, fingerprints
+- [ ] `Authorized` actions that only the Guard can create
+- [ ] All cells of the permission table tested
+
+### 2.2 Paths and secrets
+- [ ] Safe file opening, links, identity checks
+- [ ] Swap-based saving, create, delete, and crash tests
+- [ ] Undo copies made before every change (restoring comes in Stage 3)
+- [ ] Secret and control file rules, and the `.env` switch
+- [ ] Attack groups A and B
+
+### 2.3 Sandbox
+- [ ] Profiles, clean environment, limits, ending everything
+- [ ] Git profile
+- [ ] Attack groups C and D
+
+### 2.4 Approvals
+- [ ] Core side: id, code, expiry, recheck
+- [ ] Native panel above the message box, delay, hidden characters, keyboard
+- [ ] "Always allow" rules
+- [ ] Attack groups E and F
+
+### 2.5 Tools and loop
+- [ ] Seven tools plus `submit_plan`
+- [ ] Runaway limits, Stop, Stop everything
+- [ ] "Starting" and "done" records, and the after-crash check
+- [ ] Project lease, and queue rules
+- [ ] Attack groups G and J
+
+### 2.6 Projects
+- [ ] Add, check folder, notes approval, remove
+- [ ] Plan mode cards
+- [ ] Evidence line, and the honesty tests that apply so far
+
+### 2.7 Break it on purpose
+- [ ] Turn each guardrail off once and confirm a test fails
+- [ ] Give both models hostile projects, and report results
+- [ ] Review the whole Guard line by line in a fresh chat
+
+**Done when:** F7–F12 (Stop) pass; every guardrail test so far passes.
+**You do:** fix two bugs in a copied project, in each mode.
+
+---
+
+## Stage 3: undo, steer, auto-check
+
+- [ ] 3.1 Copies before changes; checkpoint records
+- [ ] 3.2 Preview, conflicts, restore, undo the undo
+- [ ] 3.3 24-hour clean-up, storage limit, full-disk handling
+- [ ] 3.4 Experiment: undo for commands by copying the project
+- [ ] 3.5 Steering messages
+- [ ] 3.6 Auto-check: run, retry, stop, stale, edited tests
+- [ ] 3.7 Attack groups K and L
+
+**Done when:** F12 (steer), F13 and F14 pass.
+**You do:** let it break something, then undo it.
+
+---
+
+## Stage 4: coding comfort
+
+- [ ] 4.1 `@file`, line ranges, folders, drag and drop
+- [ ] 4.2 Attachments in Recents, and moving a chat to a project
+- [ ] 4.3 Tasks panel
+- [ ] 4.4 Files panel and open in editor
+- [ ] 4.5 Summarising and its tests
+- [ ] 4.6 Ready-to-run installs: card, four facts, scripts off, attack group M
+- [ ] 4.7 Repeat the 10 tasks from Stage 0 and compare
+
+**Done when:** F6, F15–F18 and F25 pass, and task results are no worse than Stage 0.
+**You do:** use it for a small real feature in a copied project.
+
+---
+
+## Stage 5: Mission Control
+
+- [ ] 5.1 Facts from the core and read-only git
+- [ ] 5.2 Project notes: find, date, and flag conflicts
+- [ ] 5.3 Importance rules, fixed and tested
+- [ ] 5.4 Page, Review, Continue, Run tests, hide, quiet projects
+- [ ] 5.5 "Next" line
+- [ ] 5.6 Notifications and Dock badge
+- [ ] 5.7 Hostile git settings and hostile notes tests
+- [ ] 5.8 Test on 10 copied projects, with the right answers written down first
+
+**Done when:** F19–F21 pass.
+**You do:** open it each morning for a week and mark what's wrong or missing.
+
+---
+
+## Stage 6: browser
+
+Starts only if 0.7 passed.
+
+- [ ] 6.1 Connect five tools, and refuse changed ones
+- [ ] 6.2 Address, redirect and private-network rules
+- [ ] 6.3 Approvals for sites, addresses, clicks and typing
+- [ ] 6.4 Secret and private-data rules
+- [ ] 6.5 Quote checking
+- [ ] 6.6 Attack group H, using local fake websites only
+- [ ] 6.7 Compare Qwen and Inkling on the earlier browser project's read-only tasks
+
+**Done when:** F22 passes.
+**You do:** research something read-only, signed out of important sites.
+
+---
+
+## Stage 7: daily use
+
+- [ ] Use it on projects that are in git, with your work committed first.
+- [ ] Note each failure, surprise and annoyance.
+- [ ] Fix the ones that matter, weekly.
+- [ ] Watch memory, speed, and how often you approve without reading.
+- [ ] Finish export and delete-everything (F23).
+
+**Done when:** two weeks pass with no guardrail failure, no lost work, and no serious bug open.
+
+---
+
+## Stage 8: open source
+
+- [ ] 8.1 Remove personal paths, names and data
+- [ ] 8.2 Scan the whole history for secrets and private data
+- [ ] 8.3 Setup for others, and model downloads (F24)
+- [ ] 8.4 An engine that doesn't depend on Unsloth's app
+- [ ] 8.5 README, limits, security policy, contribution guide, licence
+- [ ] 8.6 Check every dependency's licence and credits
+- [ ] 8.7 Check the name: trademarks, domains, App Store
+- [ ] 8.8 Try it on a Mac that isn't yours
+- [ ] 8.9 Ask someone independent to review the Guard
+- [ ] 8.10 You approve making it public
+
+**Done when:** a stranger can install it, understand its limits, and finish a first task.
+
+---
+
+## Main risks
+
+| Risk | Chance | Plan |
+|---|---|---|
+| Local models can't do real tasks without search | High | Test 0.3 first; you decide |
+| Sandbox blocks too much normal work | High | Test 0.1; named exceptions per project |
+| Too many approvals, so you stop reading | Medium | Accept edits, exact "always allow", measure in Stage 7 |
+| Apple removes or changes `sandbox-exec` | Low to medium | Sandbox is one replaceable part; test on each macOS update |
+| Two languages slow the work | Medium | Generated messages; small, clear boundary |
+| Swift chat isn't smooth | Medium | Test 0.6; AppKit fallback |
+| neo changes its tools | Medium | Refuse changed tools |
+| Project grows too big | High | Stages 1–3 are useful alone; Stage 6 can be dropped |
+| Memory pressure with a 12–15 GB model | Medium | Checks, idle unload, prompt cache off |
+
+## If it needs to be smaller
+
+Cut in this order: browser, command undo experiment, "Next" line, light theme. **Guardrails are never cut.**
+
+## What happens after approval
+
+1. You name any D-numbers to change, and give real coding tasks.
+2. I update the documents.
+3. I make the mock-up.
+4. I ask before running the Stage 0 sandbox test.

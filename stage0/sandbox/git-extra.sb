@@ -1,0 +1,10 @@
+
+; Added only for a plain git add or git commit, each approved
+(allow file-write* (subpath (string-append (param "PROJECT") "/.git")))
+(deny file-write-unlink (literal (string-append (param "PROJECT") "/.git")))
+(deny file-write*
+  (regex #"/\.[gG][iI][tT]/(.*/)?[hH][oO][oO][kK][sS](/|$)")
+  (regex #"/\.[gG][iI][tT]/(.*/)?[cC][oO][nN][fF][iI][gG](\.|$)")
+  (regex #"/\.[gG][iI][tT]/[iI][nN][fF][oO](/|$)")
+  (regex #"/\.[gG][iI][tT]/[mM][oO][dD][uU][lL][eE][sS](/|$)")
+  (regex #"/[aA][lL][tT][eE][rR][nN][aA][tT][eE][sS]$"))

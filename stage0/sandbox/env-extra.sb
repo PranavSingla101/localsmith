@@ -1,0 +1,3 @@
+
+; Added only when you turn on "Commands may read .env files"
+(allow file-read-data (require-all (subpath (param "PROJECT")) (regex #"/\.[eE][nN][vV]($|\.)")))

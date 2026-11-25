@@ -1,0 +1,26 @@
+# macOS and build leftovers
+.DS_Store
+__pycache__/
+*.pyc
+/target/
+.build/
+
+# Never: real secrets and models
+.env
+.env.*
+!.env.example
+*.gguf
+
+# Claude settings for this Mac only
+.claude/settings.local.json
+.claude/
+
+# This Mac only: the path of another project's "busy" file (see local.example.json)
+stage0/runner/local.json
+
+# Raw test results stay on this Mac: logs, attempts, outputs and copies of code.
+# Only each write-up is kept, and two files our scripts read.
+stage0/results/*/*
+!stage0/results/*/README.md
+!stage0/results/speed1/result.json
+!stage0/results/run8/profile.sb

@@ -1,0 +1,276 @@
+# Backend 3: how models load and run
+
+Start with [0-MAP.md](0-MAP.md).
+
+**Nothing here is built yet.** "Checked" means I read it on this Mac on 24 Nov 2026 without loading any model. Anything marked *(Stage 0)* must be proven first.
+
+---
+
+## 1. What's on this Mac (checked)
+
+| Model | Engine | Size on disk | Built-in context | Effort |
+|---|---|---|---|---|
+| Inkling 2 Mini IQ3 | llama.cpp | 11.66 GB | 1,048,576 | 0.0–0.99; default 0.9 |
+| Inkling's draft (DSpark) | llama.cpp | 0.40 GB | — | — |
+| Qwen 3.6 35B | Ollama | 14.58 GB | 262,144; **its file asks for 65,536** | Off, On |
+| Qwen 3.8 27B | Ollama | 15.18 GB | Read in Stage 1 | Off, On |
+| Gemma 4 12B | Ollama | 7.71 GB | 262,144 | Off, On |
+| Gemma 4 26B | Ollama | 14.79 GB | 262,144 | None |
+| Muse Glimmer q3, q2 | Ollama | 14.76, 12.15 GB | Read in Stage 1 | None |
+| `gpt-oss:20b-cloud` | Remote | 0 | — | **Hidden** |
+
+**Seven findings that shape the design**
+
+1. **Both engines would use far too much memory if left alone.** Inkling's file says a million tokens, and Qwen 3.6's asks for 65k. Localsmith always sets the size itself.
+2. **`llama-server` is a 33 KB starter.** The real code is in libraries beside it, so fingerprinting only that file would miss a change. The whole folder is fingerprinted.
+3. **Inkling keeps detailed memory for only 8 of its 48 layers.** The other 40 remember the last 1,024 tokens. Going back further needs saved checkpoints, or it rereads everything.
+4. **Each checkpoint may be about 170 MB** by my estimate, and the default allows 32. Localsmith sets 2. *(Stage 0)*
+5. **Tools and effort sit near the start of Inkling's prompt.** Changing effort, mode or Browser mid-chat makes it reread everything.
+6. **Ollama can cut a long prompt.** It has `truncate` and `shift` options; both are set to off, so an over-long prompt fails instead of quietly losing its start. *(Stage 0)*
+7. **The two Qwen imports have odd stop words**, including `<think>`, and in 3.6 a piece of template. Localsmith sends its own list. *(Stage 0)*
+
+## 2. Finding models
+
+**Ollama**
+1. Ask `127.0.0.1:11434` for its version, to be sure it's Ollama.
+2. List its models.
+3. Drop any with a remote host or remote model, under 1 MB, or ending in `-cloud`.
+4. Ask for each one's details: abilities, context, template.
+
+**GGUF files**
+1. Look in the Hugging Face cache and folders you add.
+2. Read only the header: a few MB of facts such as layers, context and chat template. The model isn't loaded.
+3. Sort each file: model, draft, vision part, or a piece of a split model.
+4. Attach drafts and vision parts to their model by name and matching facts.
+5. Refuse damaged headers and impossible sizes.
+
+Runs at opening and when you open the model menu. Results are remembered by file size and time, so it's quick.
+
+## 3. A model's settings
+
+Each model has one saved record:
+
+| Setting | Inkling | Ollama models |
+|---|---|---|
+| Context | 32,768 | 32,768 |
+| Reply limit | 4,096 | 4,096 |
+| Temperature and sampling | From its file: 1.0, no cuts | From its file |
+| Effort | Low 0.2, Medium 0.7, High 0.9 | `think` off or on |
+| Thinking limit | 2,048 tokens | Counted by Localsmith |
+| Draft | DSpark, when it fits | — |
+| Stop words | From its template | Localsmith's list |
+| Keeps thinking between steps | Yes | Per model *(Stage 0)* |
+
+Unknown models get safe settings: 8,192 context, no tools until a short test shows they work.
+
+## 4. Will it fit?
+
+```
+need = file size + context memory + checkpoints + helper + 1 GB
+```
+
+**Context memory** comes from the header: layers × tokens × (key + value size) × 2 bytes. For Inkling at 32k:
+
+| Part | Estimate |
+|---|---|
+| Model | 11.66 GB |
+| 8 full layers | 1.07 GB |
+| 40 short layers | 0.25 GB |
+| Checkpoints, up to 2 | 0.34 GB |
+| Prompt cache | Off |
+| Helper (draft), if 3 GB to spare | 0.5 GB |
+| Other | 1 GB |
+| **Most it should need** | **about 15 GB** |
+
+**Prompt cache off**: it would keep other chats ready in memory, up to 1 GB. Without it, coming back to another chat rereads it, about 50 s at 10k tokens for Inkling. The chat you're in stays fast.
+
+**One more saving to try** *(Stage 0)*: storing context memory in 8 bits instead of 16 would save about 0.6 GB, if answers stay as good.
+
+Inkling runs some layers more than once. If those passes keep separate memory, the estimate is too low. My earlier test measured about 12 GB, before its memory filled. After the first real load, the **measured** number replaces the estimate.
+
+**Compared with**
+- What macOS can free now: free, purgeable, and cached file memory.
+- The GPU's own limit, read from Metal.
+
+| Result | What happens |
+|---|---|
+| At least 3 GB to spare | Loads |
+| Fits, under 3 GB to spare | Loads with a "Low memory" note |
+| Doesn't fit | Asks first, with the numbers. Offers a smaller context or model |
+| Memory pressure already red | Doesn't load |
+
+## 5. Loading, step by step
+
+```
+None → Checking → Unloading old → Starting → Loading → Testing → Ready ⇄ Busy → Unloading → None
+                                      └──────────→ Failed
+```
+
+**Every model**
+1. **Checking:** nothing generating, no busy file (such as another project's eval lock), file unchanged, memory fits, and not a cloud model (checked again).
+2. **Unloading old:** only one Localsmith loaded. Wait until its memory is back, up to 10 seconds.
+3. Start it (below).
+4. **Testing:** "Reply with OK", at most 8 tokens. Checks that text comes back and how fast.
+5. **Ready:** saves load time, memory and speed.
+
+**What you see:** "Loading Inkling 2 Mini · 6 s · usually 9 s". The usual time is the middle of the last five. There's no percentage, because neither engine gives an honest one. After 2 minutes it offers Cancel.
+
+### Inkling (llama.cpp)
+
+1. Check the engine folder's fingerprint. If it changed, ask you.
+2. Make a private folder, a random key file, and the socket path.
+3. Start it through the keeper, in its own sandbox:
+
+```
+llama-server
+  --model <file> --alias localsmith
+  --host <temporary folder>/e.sock --api-key-file <key>
+  --ctx-size 32768 --parallel 1
+  --n-gpu-layers all --fit off
+  --cache-ram 0 --ctx-checkpoints 2
+  --jinja --reasoning-format deepseek --reasoning-budget 2048
+  --spec-type draft-dspark --spec-draft-model <draft>
+  --offline --no-ui --no-slots --sse-ping-interval 10
+  --log-verbosity 1
+```
+
+4. Ask `/health` every 0.2 seconds until it's ready.
+5. Remove the key file.
+
+| Setting | Why |
+|---|---|
+| Socket and key file | No network port; the key isn't visible in the process list |
+| `--ctx-size 32768` | Otherwise it may use its million-token default |
+| `--fit off` | It can't shrink the context without telling you |
+| `--cache-ram 0` | Default is 8 GB |
+| `--no-ui --no-slots` | Turns off its web page and monitoring |
+| Never used | `--tools`, `--agent`, `--mcp…`, `--connect`, `--slot-save-path`, `--media-path`, `--log-prompts-dir`, any `--hf…` download |
+
+- Every option above is in this build's own help text. Each is checked again when the engine changes, since names move between versions.
+- `--reasoning-format` and the draft settings need a real run to confirm. *(Stage 0)*
+- The test passes only if `/props` reports the context and model that were asked for.
+
+### Ollama models
+
+1. Check what Ollama already has loaded.
+   - Same model, loaded by something else: ask before using it, because a different context size would reload it.
+   - A different model: show it and its memory.
+2. Send an empty request with `num_ctx: 32768` and `keep_alive: 15m`.
+3. Ask `/api/ps` until it's listed. Check its context and that it's fully on the GPU. A partly loaded model is shown as slow.
+4. Remember "loaded by Localsmith".
+
+- **Every** later request sends the same `num_ctx`. A different one makes Ollama reload.
+- `keep_alive` is a safety net: if Localsmith disappears, Ollama unloads it within 15 minutes.
+- Localsmith never uses Ollama's pull, push, create, copy or delete.
+
+## 6. One reply
+
+1. The context builder makes the prompt (section 8).
+2. It's counted. llama.cpp counts exactly. Ollama's is estimated, with 10% spare.
+3. If prompt + reply doesn't fit, summarising is offered. It's never sent too long.
+4. It's sent, and text streams back.
+5. The stream is split into **thinking**, **text** and **tool calls**.
+6. Tool calls are used only when complete and valid.
+7. At the end: tokens read, reused and written; speed; why it stopped.
+
+| Watch for | Limit | Then |
+|---|---|---|
+| No first word | 3 minutes, or 3× the expected reading time | Offers Stop |
+| Silence mid-reply | 60 seconds | Stops the step |
+| Thinking | 2,048 tokens or 2 minutes | Ends thinking |
+| Reply | 4,096 tokens | Cut; the model is told |
+| The same line over and over | 12 times | Stops the step |
+| Prompt read is smaller than sent | Any | Stops: something was cut |
+
+**Stop** closes the connection, which ends generating. If the engine is still busy after 1 second, it's ended and reloaded next time.
+
+**How each engine is asked**
+
+| | llama.cpp | Ollama |
+|---|---|---|
+| Address | `/v1/chat/completions` on the socket | `/api/chat` |
+| Stream | Server-sent events | One JSON per line |
+| Effort | `chat_template_kwargs.reasoning_effort` | `think` |
+| Tools | Standard tool list | Same |
+| Reused tokens | Reported | Reported by this version |
+
+Both become the same events inside Localsmith, so the rest of the app doesn't know which engine is running.
+
+## 7. Tool calls that come out wrong
+
+1. Bad JSON, unknown tool, missing field: a one-line error goes back with the right shape.
+2. A call written as plain text isn't run. The model is told to use a tool.
+3. Five in a row stops the task.
+
+Localsmith doesn't repair calls by guessing.
+
+## 8. The prompt
+
+```
+tools → app instructions → effort → project notes → summary → messages → newest
+└──────────── stays the same ───────────┘                     └ grows ┘
+```
+
+- Reading costs about **1 second per 200 tokens** for Inkling, so reuse matters more than anything.
+- The first parts don't change within a chat. Tools are always in the same order.
+- **Within a chat, Inkling's thinking is kept**, because removing it changes the text and forces a reread. My earlier test kept it, and later steps read only 4–260 new tokens. It's dropped when summarising or switching model. Stage 0 compares both ways.
+- **These make it reread everything**, so the app says so first with the likely time:
+
+| Change | Why | About, at 10k tokens |
+|---|---|---|
+| Effort (Inkling) | Near the start of its prompt | 50 s |
+| Browser on or off | Tools change | 50 s |
+| Into or out of Plan mode | Tools change | 50 s |
+| Switching model | Nothing to reuse | Depends on the model |
+| Summarising | Text changes | Less, as it's shorter |
+
+- Manual ↔ Accept edits doesn't change tools, so it's instant.
+
+## 9. Switching models
+
+1. You choose in the menu. Nothing happens until you send.
+2. Does the chat fit the new model? If not: summarise first with the current one, or cancel.
+3. Unload, load, read the whole chat with progress, and continue.
+4. Your messages, replies, tool calls and results are sent. Thinking isn't.
+5. A divider is added to the chat.
+6. If loading fails, the chat stays on the old model, and you're told why.
+
+## 10. Unloading
+
+| When | Details |
+|---|---|
+| 10 minutes idle | Adjustable |
+| Switching | Before the next one loads |
+| You press Unload | If busy, it asks |
+| Memory turns red | Offers; never forces during a reply |
+| Quitting | Only Localsmith's |
+| A deleted chat was loaded | At once |
+
+**llama.cpp:** asked to stop, then forced after 5 seconds. Checked: process gone, memory back within 500 MB, socket removed.
+
+**Ollama:** `keep_alive: 0`, then checked in `/api/ps`. If something else used it meanwhile, its expiry will have moved, so Localsmith asks first.
+
+## 11. Memory card
+
+- Every 2 seconds while visible: macOS memory pressure, free memory, swap, and the engine's use.
+- Engine use is its macOS footprint plus the model file it has mapped, or Ollama's own figure. Both are compared with Activity Monitor. *(Stage 0)*
+- "Swap growing" means over 200 MB more in a minute.
+
+## 12. When it goes wrong
+
+| Problem | What you see | What Localsmith does |
+|---|---|---|
+| File missing or changed | "Model file has changed" | Reads it again before using |
+| Unknown model type | "This engine can't run it" | Shows the engine's reason |
+| Out of memory while loading | "Didn't fit" with numbers | Unloads, offers smaller |
+| Engine stops mid-reply | "Interrupted" | Keeps the text so far, offers reload |
+| Ollama not running | Greyed out, "Start Ollama" | Nothing |
+| Ollama updated | — | Reads abilities again |
+| Engine updated | "Engine changed. Trust it?" | Waits for you |
+| Socket already there | — | Uses a new random one |
+| Draft fails | "Running without its helper" | Reloads without it once |
+| Another program loads a big model | Memory warning | Never closes it |
+
+## 13. Adding an engine later
+
+An engine must provide five things: `load`, `chat` (stream), `count`, `stop`, `unload`. Everything else stays the same. MLX would fit here; it's out of the first version.

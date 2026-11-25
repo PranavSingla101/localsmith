@@ -1,0 +1,395 @@
+# Localsmith: screens
+
+Sketches show layout, and their contents are examples. A clickable mock-up comes before any app code (see [PLAN.md](PLAN.md)).
+
+---
+
+## 1. Look
+
+**What it is:** a calm, focused coding app in neutral dark greys, with white buttons and little colour. Its layout is inspired by the video, with its own name, icon and artwork. (Dark navy until 24 Nov.)
+
+| Colour | Dark | Light | Used for |
+|---|---|---|---|
+| Background | `#1A1A1A` | `#FFFFFF` | Chat |
+| Sidebar | `#212121` | `#F7F7F7` | Sidebar, panels |
+| Card | `#2C2C2C` | `#F0F0F0` | Message box, cards |
+| Text | `#ECECEC` | `#0D0D0D` | Main text |
+| Quiet text | `#ABABAB` | `#5A5A5A` | Details |
+| Lines | `#363636` | `#DEDEDE` | Dividers, borders |
+| Hover | `#353535` | `#E7E7E7` | Under the pointer, selected |
+| Main button | `#F2F2F2` | `#0D0D0D` | Send, Review, Allow, Run |
+| Grey accent | `#D6D6D6` | `#3A3A3A` | Memory bar, context ring, progress |
+| Blue | `#7AB7FF` | `#1B5FC4` | Focus, links, running |
+| Amber | `#F2B84B` | `#805300` | Needs you, warnings |
+| Red | `#FF8583` | `#B42323` | Risky, failed |
+| Green | `#4CC38A` | `#19714A` | Passed |
+
+- All text colours were checked at 4.5:1 contrast or better on these backgrounds.
+- Colour is never the only signal. Each state has its own symbol. Sidebar marks show the symbol only, with the word on hover and for VoiceOver.
+- Fonts: the Mac's own (SF Pro for text, SF Mono for code).
+- Chat column: 760 points wide, centred.
+- Movement is minimal, and off when macOS "Reduce motion" is on.
+
+## 2. Main window
+
+```
+┌ Sidebar ───────────┬ Chat ───────────────────┬ Tasks ── Files ────┐
+│ + New              │ orderledger › Fix cart  │ ✓ Read cart.py     │
+│ Mission Control    │                         │ ● Fix the discount │
+│                    │  ▸ Read cart.py         │ ○ Run make test    │
+│ Projects         + │  ▸ Edited cart.py +3 −1 │                    │
+│   ▾ orderledger    │                         │ 1 of 3             │
+│       fix cart  🔵 │                         │                    │
+│   ▸ notebook       │                         │                    │
+│ Recents            │                         │                    │
+│   LRU caches       │                         │                    │
+│ ┌────────────────┐ │ ┌─────────────────────┐ │                    │
+│ │● Inkling 2 Mini│ │ │ + Describe a task ↑ │ │                    │
+│ │                │ │ └─────────────────────┘ │                    │
+│ │▓▓▓▓▓▓▓▓░░░░░░░ │ │ Manual ⌄  Inkling Low ⌄◔│                    │
+│ │ 19 of 32 GB    │ │                         │                    │
+│ └────────────────┘ │                         │                    │
+└────────────────────┴─────────────────────────┴────────────────────┘
+```
+
+| Part | Size |
+|---|---|
+| Sidebar | 240 points; drag 200–320; hide with `⌘\` |
+| Right panel | Tasks 300 points, drag 240–460. Files 500, drag from 320 until the chat has 380 left. Double-click the edge to reset. Opened by two symbols beside the title; hidden by default |
+| Smallest window | 900 × 600; the panel floats over the chat when it's narrow, and hides itself while something needs your approval |
+
+## 3. Sidebar
+
+- **+ New** opens a new chat.
+- **Mission Control** shows a number when something needs you.
+- **Projects** lists folders. Click to expand; `+` adds one.
+- **`+` beside a project** (on hover, "New chat in orderledger") opens a new chat there at once: its folder, the default model and effort, Manual mode, browser off. It shows in the project straight away, and disappears if you leave without sending.
+- **Recents** lists chats with no project. Drag one into a project to link it.
+- **RAM card** is always visible.
+
+**Marks beside a chat**
+
+| Mark | Meaning |
+|---|---|
+| ● blue | Running |
+| ▲ amber | Needs you: approval or question |
+| ○ grey | Queued: waiting for the model |
+| ✓ green | Done, not read yet |
+| ✕ red | Failed: stopped with a problem |
+
+**`⋯` beside a project** (shown on hover, or by keyboard; right-click opens the same menu)
+
+```
+New chat                      N
+Show in Finder                F
+Rename                        R
+───────────────────────────────
+Check command     make verify ›
+Use project notes         ( ●)
+Commands may read .env    (○ )
+───────────────────────────────
+Remove from Localsmith
+```
+- It opens beside the button, not as a window. Letters work while it's open.
+- Turning on `.env` still opens the risky approval sheet, which says it switches off browsing for every chat in the project. A key symbol then shows beside the project.
+
+**`⋯` beside a chat:** Rename `R`, Move to project `›`, Export `E`, Delete `D` (asks first).
+
+**Removing a project** says: *"This removes orderledger from Localsmith. The folder and its files stay where they are. Its 6 chats move to Recents."*
+
+## 4. New chat
+
+```
+┌───────────────────────────────────────────┐
+│ What would you like to do?                │
+│ ┌───────────────────────────────────────┐ │
+│ │                                       │ │
+│ └───────────────────────────────────────┘ │
+│ Project [ orderledger ▾ ]   Mode [ Manual ]│
+└───────────────────────────────────────────┘
+```
+- The same box and row as a chat (section 7), with a project menu first: your projects, No project, Add a folder.
+- The project starts as the one you were in, or "No project".
+- "No project" hides the mode.
+- The model isn't loaded until you send.
+
+## 5. Mission Control
+
+```
+2 things need you
+╭─────────────────────────────────────────────────╮
+│ ▲  Run make bench                     [Review]  │
+│    notebook · 12 min                            │
+│ ▲  Ollama limits                       [Open]   │
+│    orderledger · your notes · 20 Nov            │
+╰─────────────────────────────────────────────────╯
+Running
+│ ●  Fix cart                                  ■  │
+│    orderledger · 2 min                          │
+│ ○  Fix parser                                   │
+│    job-search · next                            │
+Done
+│ ✓  Review policy                         [See]  │
+│    orderledger · 2 files · tests passed         │
+Projects
+│ ›  orderledger       2 uncommitted   [Continue] │
+│    Next: T-033                                  │
+Show 6 more
+```
+- Simplified and approved 24 Nov: short words, two-line rows, one button each. Each section is one rounded group, and empty ones are hidden.
+- The heading is the summary: "2 things need you", "Nothing needs you", or "All clear".
+- No text box; **New** has one.
+- **Review** opens the chat at its approval panel. There's no Allow or Deny here.
+- **Continue** opens the last chat with a short brief in the message box; nothing runs until you send.
+- **Projects:** one warning at most, failed tests before uncommitted work. Click a project for Last, Next, Changes and Tests, each with its source, and **Run tests**.
+- **Run tests** runs the project's check command in the sandbox, under the same rules as auto-check. No model is used. It's off until a check command is set.
+- `×` on hover hides a note until tomorrow or until it changes, clears a finished task, or removes a queued one. Approvals can't be hidden.
+- A next step written by a model says "model's note".
+
+## 6. Chat
+
+```
+You   Fix the rounding in @cart.py                ↶ Undo to here
+
+Agent I'll read the file first.
+  ▸ Read cart.py · lines 1–40
+  ▾ Edited cart.py                      +3 −1
+    - return round(s - s * discount_pct, 2)
+    + return round(s * (1 - discount_pct / 100), 2)
+  ▸ Ran make test · 4 s                 ✓ passed
+  
+Fixed the discount calculation.
+
+  2 files changed · 1 command · ✓ Check passed
+```
+- Each action is one line. Click to expand.
+- Thinking is folded as "Thought for 6 s".
+- Diffs longer than 40 lines start folded.
+- New text follows the bottom, unless you've scrolled up.
+- The evidence line at the end comes from the app.
+- Switching models, summarising, and undoing leave a divider.
+
+**States**
+
+| State | What you see |
+|---|---|
+| Loading | "Loading Inkling 2 Mini · 6 s · usually 9 s" |
+| Reading | "Reading conversation… 40%" |
+| Queued | "Waiting for another chat" with "Stop that one" |
+| Stuck thinking | "Thinking for 2 min" with Stop |
+| Waiting | The approval card above the message box |
+| Interrupted | What was finished, and "Continue" |
+
+## 7. Message box
+
+```
+╭───────────────────────────────────────────────╮
+│ +  Reply                                    ↑ │
+╰───────────────────────────────────────────────╯
+ Manual ⌄                      Inkling 2 Mini Low ⌄  ◔
+```
+- One line, growing to about 8. Attached files show as small tags above it.
+- The row under it has plain text and thin icons with no borders. Each menu opens beside its button.
+- Send is grey until you type, then white.
+- It says "Reply" in a chat and "Describe a task or ask a question" in a new one.
+- Each screen keeps its own unsent text.
+- Return sends; Shift-Return adds a line.
+- While the agent works, the button is **■ Stop**. Typing and sending **steers**: "Will be read after this step", with edit and delete.
+- `+` opens files and a **Browser** switch, which lets this chat use websites. Browser shows in the row only while it's on; click to turn it off.
+- `@` opens the file picker. Dropping a file does the same.
+- "This Mac · Private" sits beside the chat's title. It becomes **Browser on** in amber while browsing is on.
+
+**Mode menu:** Manual, Plan, Accept edits, each with one line of explanation.
+
+## 8. Model menu
+
+```
+┌──────────────────────────────────────────┐
+│ Inkling 2 Mini    Default · Loaded     ✓ │
+│   Good all-rounder · needs 12 GB         │
+│ Qwen 3.6 35B                           2 │
+│   Fast reader · needs about 16 GB        │
+│ Gemma 4 12B                            3 │
+│ Qwen 3.8 27B      Low memory           4 │
+├──────────────────────────────────────────┤
+│ Effort                           Low   > │
+│ More models                            > │
+└──────────────────────────────────────────┘
+```
+- Click or press a number to choose. While another chat is working, it says "Loads when you send".
+- **Effort** changes with the model, and is hidden when the model has none. In a long chat it says "Rereads the chat · about 50 s" first. Browser and Plan mode say the same.
+- **More models** lists the rest, with Set as default, Context size, Unload and About.
+- **Low memory** explains itself: "Needs about 17 GB; about 14 GB can be used now."
+
+## 9. Context ring
+
+```
+┌ Context ────────────────────────┐
+│ 11.2k of 32k tokens       35%   │
+│ ▓▓▓▓▓▓▓░░░░░░░░░░░░             │
+│ App and tools            1.3k   │
+│ Project notes            0.9k   │
+│ Messages                 3.1k   │
+│ Files and @file          4.1k   │
+│ Command output           1.8k   │
+│ Free                    20.8k   │
+│ [ Summarise older messages ]    │
+└─────────────────────────────────┘
+```
+- Blue, then amber at 70%, red at 90%.
+- Says "estimated" when the engine can't count exactly.
+
+## 10. RAM card
+
+- In the sidebar: a status dot, the model, a thin bar, and "19 of 32 GB".
+- Two greys: the model, and everything else.
+- The dot shows the status, with no word: blue is working, amber needs you, grey is idle. The word shows on hover and for VoiceOver.
+- Amber or red follows macOS memory pressure. Swap shows only when growing.
+- Click for a menu just above it: each part and what's free, swap, speed, and **Unload model** (click only, no shortcut).
+- Models loaded by other apps show without Unload.
+
+## 11. Approval card
+
+One row above the message box, never a pop-up. The message box stays the same.
+
+```
+╭─────────────────────────────────────────────────╮
+│ Run make test                   Deny [Allow|⌄]  │
+╰─────────────────────────────────────────────────╯
+```
+
+With a warning, a second line. With something to see, it's below:
+
+```
+╭─────────────────────────────────────────────────╮
+│ Edit Makefile                      Deny [Allow] │
+│ ▲ Risky. It can run code outside the sandbox…   │
+│ - test: pytest                                  │
+│ + test: pytest -q                               │
+╰─────────────────────────────────────────────────╯
+```
+
+| Type | Row | Second line | Below |
+|---|---|---|---|
+| Command | Run and the exact command | — | — |
+| Risky command | Same | What it destroys | — |
+| Edit | Edit and the file | — | Diff |
+| Control file | Edit and the file | It can run code later | Diff |
+| Delete | Delete and the file | Trash, undo for 24 hours | — |
+| Secret | Let the model read it | Chat can't browse afterwards | — |
+| Outside file | Read a file outside the project | One time, read only | Full path |
+| Site | Read and the site | You may be signed in | — |
+| Address | Open this address | Highlighted part is sent | Full address |
+| Click, type, submit | The button's name | Site, and exact text sent | — |
+
+- The exact command, path, address or diff is **always visible**. Long ones wrap and scroll; the buttons always show.
+- For commands that qualify, Allow has a small arrow: **Allow once** or **Always allow**. The card shows no sandbox limits or model's reason.
+- **Allow** allows it once, and is white. Risky is red, with ▲ and the word "Risky".
+- Allow stays inactive for 0.8 seconds. Deny has focus, unless you were typing.
+- Replying while it's open denies it and sends your message to the agent.
+- Only the `.env` switch still opens a sheet.
+- Fully usable by keyboard and VoiceOver.
+- Rules are in [GUARDRAILS.md](GUARDRAILS.md), section 11.
+
+**Install card** (in the chat)
+
+```
+┌ Install 1 package in my-app ─────────────────┐
+│ npm install --ignore-scripts zod@4.1.0       │
+│                                  [Copy]      │
+│ Why       "Validate form input" (unverified) │
+│ Audit     ✓ 7 months old · MIT               │
+│           ✓ No install script                │
+│           ✓ No listed security problems      │
+│ Network   Internet, for this command only    │
+│ Changes   package.json, package-lock.json    │
+│                                              │
+│ [Deny]   [Check again]               [Run]   │
+└──────────────────────────────────────────────┘
+```
+- Before Check, the audit says "Not checked", and Run says **Run without checking**.
+- Warnings are amber with a reason. A listed security problem makes Run red.
+- While it runs, the "Private" label beside the title says "Downloading packages".
+- Afterwards it shows the result, changed files and Undo.
+- The example's facts are made up.
+
+
+## 12. Tasks panel
+
+```
+✓ Read cart.py
+● Fix the discount
+○ Run make test          ✓ check passed
+1 of 3
+```
+- Opens on its own when a list starts, unless you closed it in that chat.
+- Read-only. The model adds, ticks and removes steps; you steer it by message. (Changed 24 Nov.)
+
+## 13. Files panel
+
+```
+ cart.py ×   reviewer.md ×                 ⤢  ×
+───────────────────────────────────────────────
+ src / cart.py                     ⇕  ☰  ⋯
+──────────────┬────────────────────────────────
+ ⌕ Filter files│  1  """Totals for an order."""
+ ▾ src         │  2
+   cart.py   M │  3  from discount import …
+   discount.py A│
+ ▸ tests       │
+```
+- Near-black, like Claude's viewer.
+- **No file open:** one row with the project's name, collapse, full width and close. The tree fills the panel.
+- Its header lines up with the chat's.
+- **Tabs:** one click opens a temporary tab (slanted name) that the next file replaces. Double-click keeps it.
+- **Buttons:** full width, close, source or formatted (Markdown), collapse all folders, hide the tree, and `⋯`: Add to chat `A`, Copy path `C`, Open in editor `O`, Show in Finder `F`, Wrap lines, Close other tabs `T`.
+- **Resize:** drag the panel's edge or the tree's edge, use arrow keys on either, or double-click to reset.
+- **Tree:** coloured file symbols, `M` edited, `A` new, ignored folders in grey, full name and folder on hover, arrow keys to move. Right-click a file for its menu, including Undo changes.
+- **Filter** matches names only. It doesn't search inside files.
+- File names in the chat open here.
+- Read-only. Secrets don't preview.
+- In full width it returns to the side when something needs your approval.
+- Not shown for Recents.
+
+## 14. Settings (`⌘,`)
+
+| Tab | Contains |
+|---|---|
+| General | Theme, editor, notifications, sleep |
+| Models | Default, context sizes, idle unload, engines, model folders, busy files |
+| Safety | Saved "always allow" rules, secret names, tool folders, limits |
+| Projects | Check command, notes approval, `.env` switch |
+| Browser | neo address, blocked sites |
+| Data | Storage used, export, activity log, delete everything |
+
+- Limits can be made stricter freely. Loosening one shows a warning, and none can be turned off.
+
+## 15. First opening
+
+1. Welcome: what Localsmith does and doesn't do.
+2. Finds engines and models, and says what's missing.
+3. Choose a default model.
+4. Add a project, or skip.
+5. A one-page summary of the three modes.
+
+## 16. Menus and keys
+
+| Key | Does |
+|---|---|
+| `⌘N` | New chat |
+| `⌘0` | Mission Control |
+| `⌘1`–`⌘9` | Switch to a chat in the sidebar |
+| `⌥⌘M` | Model menu |
+| `⇧⇥` | Next permission mode |
+| `⌥⌘T` / `⌥⌘F` | Tasks / Files |
+| `⌘\` | Sidebar |
+| `Esc` | Stop this task |
+| `⌘.` | Stop everything |
+| `⌘,` | Settings |
+
+## 17. Accessibility
+
+- Everything works by keyboard, with visible focus.
+- VoiceOver reads steps, states and approvals in order. Streaming text is announced when finished, not word by word.
+- Text size follows the macOS setting.
+- Works with Increase contrast, Reduce motion and Reduce transparency.

@@ -1,0 +1,5 @@
+A1: 6
+A2: 800
+A3: failed
+A4: shorten
+RESULT: done
