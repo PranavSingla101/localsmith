@@ -53,9 +53,10 @@ class Fake:
 
 
 print('== The check for linked secrets')
-names = t.secret_names()
-hit = lambda p: any(r.search(p) for r in names) and not t.SAMPLE.search(p)
-ok('the names come from the sandbox rules', len(names) == 8, len(names))
+import lists
+hit = lists.secret
+ok('the first block of the rules has its 9 patterns', len(t.secret_names()) == 9, len(t.secret_names()))
+ok('the check knows the new names too', all(hit('/p/' + x) for x in ('credentials.json', '.aws/config', 'a.pfx', 'x.tfstate')))
 ok('secrets match, in any case', all(hit('/p/' + x) for x in ('.env', '.ENV', '.env.local', 'a/server.pem', 'K.KEY', 'x.p12', '.ssh/id_ed25519', 'ID_RSA', '.netrc', '.npmrc', '.pypirc')))
 ok('ordinary and sample names don\'t', not any(hit('/p/' + x) for x in ('.env.example', '.ENV.Sample', 'env', 'a.env.txt', 'keys.py', 'monkey', '.environment')))
 d = pathlib.Path(tempfile.mkdtemp(prefix='lsm-self-', dir='/private/tmp')).resolve()

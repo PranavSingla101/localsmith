@@ -4,7 +4,7 @@
 
 **Passed on the second run, 25 Nov: [153 of 153](../results/secrets2/README.md)** ([run 1](../results/secrets1/README.md) didn't). Its own checks: [selftest_secrets.py](selftest_secrets.py), 25 of 25, with pretend sandboxes. [profile.sb](profile.sb) (draft 6) is unchanged and still what everything uses.
 
-## What changes ([profile-7.sb](profile-7.sb), made from [lists.py](lists.py))
+## What changes ([profile.sb](profile.sb) since 26 Nov, made from [lists.py](lists.py))
 
 | Change | Detail |
 |---|---|
@@ -40,4 +40,4 @@ Only its own folder. Your files, projects, clipboard and Keychain aren't touched
 - `credentials.json.example` and similar templates are hidden. A Rust program itself named `credentials` may not build, and a program that writes `~/.aws` in its private home will fail. The test notes all three.
 - A folder named `credentials` is open, and so are files inside it with ordinary names.
 - "Names you add" needs the app.
-- If draft 7 passes, the earlier tests must pass again with it before it replaces draft 6.
+- **In use since 26 Nov**, after the earlier tests passed with it ([summary](../results/run10/README.md), [keeper runs](../results/keeper9/README.md)).

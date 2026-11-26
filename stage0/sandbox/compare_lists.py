@@ -33,7 +33,7 @@ def in_rules(rules):
 
 
 if __name__ == '__main__':
-    rules = (HERE / (sys.argv[1] if len(sys.argv) > 1 else 'profile-7.sb')).read_text()
+    rules = (HERE / (sys.argv[1] if len(sys.argv) > 1 else 'profile.sb')).read_text()
     s, c = listed((HERE.parent.parent / 'GUARDRAILS.md').read_text())
     bad = missing((HERE.parent.parent / 'GUARDRAILS.md').read_text()), in_rules(rules)
     print(f'{len(s)} secret and {len(c)} control names listed; without a rule: {bad[0] or "none"}; patterns not in the rules: {len(bad[1])}'); sys.exit(any(bad))

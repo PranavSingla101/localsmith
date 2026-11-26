@@ -17,7 +17,7 @@ Part of "the core and the keeper are ended together". After both are ended by fo
 
 - **The real check passed:** the clean-up then found and ended **3** programs, and none were left. So three were still there moments later.
 - Two of the three are looked for only once; the third, which keeps replacing itself, for up to a second. A missed look is possible. **I don't know that it's the cause, or whether draft 7 has anything to do with it.** The test doesn't print which one it missed.
-- The same line passed in keeper runs 5, 6 and 7 (drafts 4 to 6), once each.
+- The same line passed in keeper runs 5, 6 and 7 (drafts 3, 5 and 6), once each.
 
 ## Next
 Print which program was missed, keep the pass rule, and run the keeper test three times with each draft.

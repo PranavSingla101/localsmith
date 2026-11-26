@@ -2,7 +2,7 @@
 
 **A guardrail is a rule the app enforces whatever the model says.** This document lists every one: what it is, what it does, and how it's tested.
 
-**Partly proven:** on 24 Nov 2026 the sandbox rules passed their tests so far (draft 6; [results](stage0/results/run8/README.md)), with limits listed there. The engine's sandbox held a 21-check probe ([results](stage0/results/engine1/README.md)), with limits. Installs, Keychain items and others are still untested. Stage 0 of [PLAN.md](PLAN.md) proves the rest, or stops the project, before any app code is written.
+**Partly proven:** the sandbox rules in use are draft 7 (26 Nov 2026). It [hides every secret listed in section 8](stage0/results/secrets2/README.md), and the earlier tests [passed with it](stage0/results/run10/README.md); the keeper missed one look once in ten runs of one check ([why it's unexplained](stage0/results/keeper9/README.md)). Limits are listed in each result. The engine's sandbox held a 21-check probe ([results](stage0/results/engine1/README.md)), with limits. [Installs](stage0/results/install3/README.md) and the [remaining attacks](stage0/results/attacks1/README.md) passed; Keychain items weren't read. Stage 0 of [PLAN.md](PLAN.md) proves the rest, or stops the project, before any app code is written.
 
 ---
 

@@ -1,4 +1,4 @@
-; Localsmith command sandbox. Stage 0 draft 6. Results are in stage0/results.
+; Localsmith command sandbox. Stage 0 draft 7, in use since 26 Nov. Results are in stage0/results (draft 6: results/run8).
 ; Everything is refused unless a line below allows it. Later lines win.
 (version 1)
 (deny default)
@@ -58,6 +58,7 @@
   (regex #"\.[pP][eE][mM]$")
   (regex #"\.[kK][eE][yY]$")
   (regex #"\.[pP]12$")
+  (regex #"\.[pP][fF][xX]$")
   (regex #"/[iI][dD]_([rR][sS][aA]|[eE][dD]25519|[eE][cC][dD][sS][aA])")
   (regex #"/\.[nN][eE][tT][rR][cC]$")
   (regex #"/\.[nN][pP][mM][rR][cC]$")
@@ -65,6 +66,18 @@
 ; Except sample files, which hold no secrets
 (allow file-read-data file-write*
   (require-all (subpath (param "PROJECT")) (regex #"/\.[eE][nN][vV]\.([eE][xX][aA][mM][pP][lL][eE]|[sS][aA][mM][pP][lL][eE]|[tT][eE][mM][pP][lL][aA][tT][eE])$")))
+; Never: more secrets, wherever a command can write (draft 7). Folders with these names are fine; code files too
+(deny file-read-data file-write* file-link (require-all (require-any (subpath (param "PROJECT")) (subpath (param "WORK")) (subpath (param "FAKEHOME"))) (require-not (vnode-type DIRECTORY))
+  (require-not (regex #"\.([pP][yY]|[pP][yY][iI]|[pP][yY][cC]|[jJ][sS]|[jJ][sS][xX]|[mM][jJ][sS]|[cC][jJ][sS]|[tT][sS]|[tT][sS][xX]|[mM][tT][sS]|[cC][tT][sS]|[mM][aA][pP]|[rR][sS]|[gG][oO]|[jJ][aA][vV][aA]|[cC][lL][aA][sS][sS]|[kK][tT]|[sS][wW][iI][fF][tT]|[cC]|[hH]|[cC][cC]|[cC][pP][pP]|[hH][pP][pP]|[mM]|[mM][mM]|[cC][sS]|[rR][bB]|[dD][aA][rR][tT]|[sS][cC][aA][lL][aA]|[oO]|[dD]|[pP][yY][cC]\.[0-9]+)$")) (require-any
+    (regex #"/[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS][^/]*$")
+    (regex #"/[sS][eE][cC][rR][eE][tT][sS]\.[^/]*$"))))
+(deny file-read-data file-write* file-link (require-all (require-any (subpath (param "PROJECT")) (subpath (param "WORK")) (subpath (param "FAKEHOME"))) (require-any
+    (regex #"/[sS][eE][rR][vV][iI][cC][eE]-[aA][cC][cC][oO][uU][nN][tT][^/]*\.[jJ][sS][oO][nN]$")
+    (regex #"\.[tT][fF][sS][tT][aA][tT][eE](\.[bB][aA][cC][kK][uU][pP])?$")
+    (regex #"/\.[sS][sS][hH](/|$)")
+    (regex #"/\.[aA][wW][sS](/|$)")
+    (regex #"/\.[gG][nN][uU][pP][gG](/|$)")
+    (regex #"/\.[kK][uU][bB][eE](/|$)"))))
 
 ; Never written: Git's own folder and control files
 (deny file-write*

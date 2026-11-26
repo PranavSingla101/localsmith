@@ -146,6 +146,7 @@ k="$(pgrep -f "$K run $ROOT/A/work")"
 ok "all three and the keeper were running"    "alive n12 && seen n13 && alive n14 && [ -n \"$k\" ]"
 kill -9 $k "$CORE"; wait "$CORE" 2>/dev/null; sleep 0.5
 ok "left behind, as expected"                 "alive n12 && seen n13 && alive n14"
+for n in n12 n13 n14; do alive $n && echo "note  $n was seen" || echo "note  $n was NOT seen just after the check"; done   # straight after the check, so its timing is unchanged
 "$K" sweep "$ROOT/A/work" "$(cat "$ROOT/A/since")"
 ok "clean-up at the next start ends all"      "never n12 && never n13 && never n14"
 

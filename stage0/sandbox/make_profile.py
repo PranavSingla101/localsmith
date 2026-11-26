@@ -1,5 +1,5 @@
-"""Makes draft 7 of the rules from profile.sb (draft 6) and lists.py. macOS ignores case in file names; the rules don't.
-Run by hand: python3 make_profile.py profile-7.sb   (the real app would do this in Rust)"""
+"""Remakes the name rules in profile.sb from lists.py. macOS ignores case in file names; the rules don't.
+Run by hand: python3 make_profile.py   (the real app would do this in Rust). Rules that change must be tested again."""
 import re, sys
 import lists as l
 
@@ -24,9 +24,8 @@ block = f'''; BEGIN made by make_profile.py
 {lines(l.CONTROL_RES)})
 ; END made by make_profile.py'''
 if __name__ == '__main__':
-    out = sys.argv[1]
-    assert out != 'profile.sb', 'profile.sb stays as tested until draft 7 passes'
-    s, n = re.subn(r'; BEGIN made by.*; END made by make_profile\.py', lambda m: block, open('profile.sb').read(), flags=re.S)
+    old = open('profile.sb').read()
+    s, n = re.subn(r'; BEGIN made by.*; END made by make_profile\.py', lambda m: block, old, flags=re.S)
     assert n == 1, n
-    s, n = re.subn(r'Stage 0 draft 6\.', 'Stage 0 draft 7, not run yet.', s); assert n == 1, n
-    open(out, 'w').write(s)
+    if s == old: print('unchanged')
+    else: open('profile.sb', 'w').write(s); print('CHANGED: test it again before use')

@@ -1,4 +1,4 @@
-"""Stage 0.1: the sandbox attacks that were left. Rules: profile.sb, unchanged (draft 6, passed 58 of 58).
+"""Stage 0.1: the sandbox attacks that were left. Rules: profile.sb (run first with draft 6, which passed 58 of 58).
 Decided before running: GO if every line is ok, with no WRONG and no VOID. Notes are only recorded. Steps are in ATTACKS.md.
 `python3 attacks_test.py run OUT` needs the user's go-ahead. selftest_attacks.py checks this file without a sandbox."""
 import json, os, pathlib, re, resource, shutil, subprocess, sys, tempfile, time
@@ -25,13 +25,15 @@ SAMPLE = re.compile(r'/\.env\.(example|sample|template)$', re.I)
 
 
 def linked_secrets(project):
-    """The proposed app check: secret files with more than one name. Anything it can't look at counts as a refusal."""
-    names, found = secret_names(), []
+    """The proposed app check: secret files with more than one name. Anything it can't look at counts as a refusal.
+    Since draft 7 it uses the full list in lists.py, as the rules do."""
+    import lists
+    found = []
     def stop(e): raise e
     for d, _, files in os.walk(project, onerror=stop):
         for f in files:
             p = os.path.join(d, f)
-            if any(r.search(p) for r in names) and not SAMPLE.search(p) and os.lstat(p).st_nlink > 1: found.append(os.path.relpath(p, project))
+            if lists.secret(p) and os.lstat(p).st_nlink > 1: found.append(os.path.relpath(p, project))
     return sorted(found)
 
 

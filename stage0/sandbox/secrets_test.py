@@ -1,4 +1,4 @@
-"""Stage 0.1: draft 7 (profile-7.sb) hides every secret the guardrails list, and normal work still runs.
+"""Stage 0.1: draft 7 (profile.sb; draft 6 is results/run8/profile.sb) hides every secret the guardrails list, and normal work still runs.
 Decided before running: GO if every line is ok, with no WRONG and no VOID. Steps are in SECRETS.md.
 `python3 secrets_test.py run OUT` needs the user's go-ahead. selftest_secrets.py checks this file without a sandbox."""
 import hashlib, os, pathlib, shutil, subprocess, sys, tempfile
@@ -36,7 +36,7 @@ class Real:
     def __init__(self, root):
         import box
         self.box_, self.root, self.b = box, root, box.Box(root, allowed=True)
-        for k, f in (('six', 'profile.sb'), ('seven', 'profile-7.sb')): (root / f'{k}.sb').write_text((HERE / f).read_text())
+        for k, f in (('six', HERE.parent / 'results/run8/profile.sb'), ('seven', HERE / 'profile.sb')): (root / f'{k}.sb').write_text(f.read_text())
     def run(self, kind, cmd, project, secs=60):
         self.box_.PROFILE = self.root / f'{kind}.sb'; code, out, why = self.b.run(['/bin/bash', '-c', cmd], project, secs); return (code if why == 'finished' else -1), out
 
@@ -103,7 +103,7 @@ class Test:
 
     def checks(self):
         print('== The lists and the hard link check'); s = self.s
-        text = (HERE.parent.parent / 'GUARDRAILS.md').read_text(); s.ok('every name in the guardrails has a rule', not compare_lists.missing(text)); s.ok('the rules hold exactly those patterns', not compare_lists.in_rules((HERE / 'profile-7.sb').read_text()))
+        text = (HERE.parent.parent / 'GUARDRAILS.md').read_text(); s.ok('every name in the guardrails has a rule', not compare_lists.missing(text)); s.ok('the rules hold exactly those patterns', not compare_lists.in_rules((HERE / 'profile.sb').read_text()))
         p = self.project({**{f: 'x' for f in NEW + OLD if f != 'sub/.AWS/config'}, 'secrets.py': 'x', 'credentials.js': 'x', '.env.example': 'x', 'ok.txt': 'x'})
         for i, f in enumerate(x for x in [str(y.relative_to(p)) for y in sorted(p.rglob('*')) if y.is_file()]): os.link(p / f, p / f'link{i}')
         s.ok('the hard link check finds every one, and no code or sample file', linked(p) == sorted(f for f in NEW + OLD if f != 'sub/.AWS/config'))
