@@ -123,7 +123,7 @@ Anything saved as "starting" but not "done":
 3. The keeper runs `sandbox-exec … /bin/bash -c "<exactly what you approved>"`.
 4. No input, no login files, a fixed short list of variables.
 5. The first 40 KB and last 160 KB of output are kept, in a file.
-6. Time, memory, process count and free disk space are checked every second. *(Disk: not built or tested.)*
+6. Time, memory, process count and free disk space are checked every second. *(Disk: [passed 5 of 5](../../stage0/results/disk1/README.md) in the test keeper.)*
 7. At the end, everything it started is stopped. *(Passed: hiding, replacing itself, tampering. Many programs at once isn't tested.)*
 8. Files in the project are compared with a list taken before, up to 20,000, and changes are named.
 

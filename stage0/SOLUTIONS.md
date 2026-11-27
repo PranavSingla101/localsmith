@@ -113,11 +113,11 @@ The engine finishes a block of 2,048 tokens first, about 10 seconds. **Now `--ba
 
 ## 15. A command can fill the disk ([attacks1](results/attacks1/README.md))
 
-Only the largest single file is limited (1 GB). **In the design since 25 Nov (GUARDRAILS section 10), not built or tested:** the keeper also looks at free disk space each time it looks (0.1 s, section 9). It stops the command if space falls below 5 GB, or 10 GB below where it was at the start. Other programs use the disk too, so a wrong stop is possible; the message says why it stopped. Very many tiny files use little space, so this doesn't stop those.
+Only the largest single file is limited (1 GB). **In the design since 25 Nov (GUARDRAILS section 10). Built in the throwaway keeper 27 Nov; [passed 5 of 5](results/disk1/README.md) on 28 Nov:** the keeper also looks at free disk space each time it looks (every 50 ms). It stops the command if space falls below 5 GB, or 10 GB below where it was at the start. Other programs use the disk too, so a wrong stop is possible; the message says why it stopped. Very many tiny files use little space, so this doesn't stop those.
 
 ## 16. Swift packages don't build (attacks1)
 
-`swift build` starts its own sandbox, which can't run inside ours. With `--disable-sandbox`, Swift's build service can't save a file; the rule isn't known. **Proposed:** one try with `--build-system native`. If it fails, Swift packages are listed as a known cost.
+`swift build` starts its own sandbox, which can't run inside ours. With `--disable-sandbox`, Swift's build service can't save a file; the rule isn't known. **Tried 28 Nov with `--build-system native` ([disk1](results/disk1/README.md)): failed both ways.** Without Swift's sandbox it can't read a file in its own scratch folder (why isn't known); with it, its sandbox can't start inside ours. That build system is also being removed. **Swift packages are a known cost.**
 
 ## 17. The sandbox rules block fewer secrets than the guardrails list (found 25 Nov, by comparing the two)
 

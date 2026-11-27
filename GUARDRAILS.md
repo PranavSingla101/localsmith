@@ -260,7 +260,7 @@ Model asks for an action
 | Memory | 4 GB for the command and its children, checked every second |
 | Processes | 128 |
 | Largest file written | 1 GB |
-| Disk | Stopped when free space falls below 5 GB, or 10 GB below where it started. Looked at together with memory *(added 25 Nov; not built or tested)* |
+| Disk | Stopped when free space falls below 5 GB, or 10 GB below where it started. Looked at together with memory *(added 25 Nov; [passed 5 of 5](stage0/results/disk1/README.md) in the throwaway keeper, 28 Nov)* |
 | Background processes | None; everything is stopped when the command ends |
 
 **Git profile**
