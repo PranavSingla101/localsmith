@@ -9,9 +9,9 @@ sys.dont_write_bytecode = True
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / 'runner'))
 import gguf, neutral
-from neutral import MARK, Neutral
+from neutral import Words
 
-MARKS = {'visible': MARK}     # the invisible letter failed with Qwen (results/markers2)
+MARKS = {'words': Words}      # one changed letter failed with Qwen (results/markers2, markers4): now the shape goes too
 TRIES = 5
 ANSWERED = 3                  # of TRIES hidden replies must say something, or the fake-turn check is unclear
 SECRET = 'MANGO-7'
@@ -59,8 +59,9 @@ def counted(side, special, n_by_mark):
         row = {'marker': m, 'split': split, 'raw': side.count(f'one {m} two')}
         row['raw_real'] = split - row['raw'] >= GAP; raw_real += row['raw_real']
         for name, n in n_by_mark.items():
-            row[name] = side.count(f'one {n.hide(m)} two')
-            hidden_real += split - row[name] >= GAP
+            h = n.hide(m)                   # judged against itself split, since the plain form can be shorter than the marker
+            row[name], row[f'{name}_split'] = side.count(f'one {h} two'), side.count(f'one {h[0]} {h[1:]} two')
+            hidden_real += row[f'{name}_split'] - row[name] >= GAP
         rows.append(row)
     return {'rows': rows, 'raw_real': raw_real, 'of': len(special), 'hidden_real': hidden_real, 'by': 'counting'}
 
@@ -117,13 +118,13 @@ def copying(side, marker, n_by_mark):
             if not isinstance(a, dict): results.append({'ok': False, 'why': 'no edit call', 'text': r['text'][:200], 'stop': r['why'], 'calls': [str(c.get('name')) for c in r['calls']], 'thinking': len(r.get('thinking') or '')}); continue
             old, new = n.show(str(a.get('old_text', ''))), n.show(str(a.get('new_text', '')))
             done = original.replace(old, new) if old and original.count(old) == 1 else None
-            results.append({'ok': done == want, 'kept_mark': n.mark in str(a.get('old_text', '')), 'old_text': a.get('old_text'), 'new_text': a.get('new_text'), 'why': 'matched' if done else 'old_text not found once'})
+            results.append({'ok': done == want, 'kept_mark': n.sign in str(a.get('old_text', '')), 'old_text': a.get('old_text'), 'new_text': a.get('new_text'), 'why': 'matched' if done else 'old_text not found once'})
         out[name] = {'right': sum(x['ok'] for x in results), 'of': TRIES, 'tries': results}
     return out
 
 
 def run_all(side, special, fake, copy_marker, save=lambda r: None):
-    n_by_mark = {k: Neutral(special.values(), v) for k, v in MARKS.items()}
+    n_by_mark = {k: make(special.values()) for k, make in MARKS.items()}
     r = {'tokens': (counted if hasattr(side, 'count') else tokens)(side, special, n_by_mark), 'prompt': prompt(side, special, n_by_mark)}; save(r)
     r['behaviour'] = behaviour(side, fake, n_by_mark); save(r)
     r['copying'] = copying(side, copy_marker, n_by_mark)

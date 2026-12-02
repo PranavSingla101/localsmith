@@ -1,6 +1,10 @@
 """Neutralising fake role markers (GUARDRAILS section 12). A model of what prompt.rs will do.
 
-The rule: messages are kept as they really are. Just before a prompt is built, every message's text is
+Two steps are here. Words (the current one) swaps each marker for a plain word in other brackets, so the
+shape is gone too: <|im_start|> -> ⟪im_start⟫. Neutral (the first one) changed one letter; the engines
+stopped reading markers, but Qwen still followed the shape (results/markers2, markers4).
+
+The rule for both: messages are kept as they really are. Just before a prompt is built, every message's text is
 hidden(); what the model writes is shown() before it is used (edits, new files, commands) or stored.
 
 hide() puts one MARK right after the first letter of every marker, so the engine can't read it as a marker.
@@ -41,7 +45,7 @@ class Neutral:
             if mark in m: raise MarkerError(f'{m!r} contains the mark')
         bad = [(a, b) for a in markers for b in markers if overlap(a, b)]
         if bad: raise MarkerError(f'markers overlap, refusing: {bad[:3]}')
-        self.markers, self.mark = markers, mark
+        self.markers, self.mark, self.sign = markers, mark, mark
         heads = {}
         for m in markers: heads.setdefault(m[0], []).append(m[1:])
         parts = []
@@ -59,6 +63,62 @@ class Neutral:
 
     def hide(self, text): return self._swap(text, +1)
     def show(self, text): return self._swap(text, -1)
+
+    def left(self, text):
+        """Markers still readable in the text. Must be empty after hide()."""
+        return [m for m in self.markers if m in text]
+
+
+OPEN, CLOSE, MORE = '\u27ea', '\u27eb', '~'    # ⟪ ⟫, and ~ for a form that was already in the file
+
+
+def word(m):
+    """The marker without its shape: <|im_start|> -> im_start, </think> -> /think."""
+    for a, b in (('<|', '|>'), ('<', '>')):
+        if m.startswith(a) and m.endswith(b) and len(m) > len(a) + len(b): return m[len(a):-len(b)]
+    return m
+
+
+class Words:
+    """hide() swaps every marker for OPEN + word + CLOSE. A form that is already in the file gets one more MORE
+    after OPEN, so nothing is lost:
+        marker                        ->  OPEN + word + CLOSE                      (hide)
+        OPEN + MORE*k + word + CLOSE  ->  OPEN + MORE*(k+1) + word + CLOSE
+    and show() goes the other way. A marker the model writes itself is left as it is by show()."""
+
+    def __init__(self, markers):
+        markers = sorted(set(markers))
+        if not markers: raise MarkerError('no markers')
+        words = {}
+        for m in markers:
+            w = word(m)
+            if len(m) < 2: raise MarkerError(f'{m!r} is too short to neutralise')
+            if OPEN in m or CLOSE in m: raise MarkerError(f'{m!r} contains a bracket of the plain form')
+            if w.startswith(MORE): raise MarkerError(f'{m!r} has a word starting with {MORE!r}')
+            if w in words: raise MarkerError(f'{m!r} and {words[w]!r} have the same word')
+            words[w] = m
+        bad = [(a, b) for a in markers for b in markers if overlap(a, b)]
+        if bad: raise MarkerError(f'markers overlap, refusing: {bad[:3]}')
+        inside = [(m, w) for m in markers for w in words if m in OPEN + w + CLOSE or m in OPEN + MORE + w + CLOSE]
+        if inside: raise MarkerError(f'a marker is inside a plain form: {inside[:3]}')
+        self.markers, self.words, self.sign = markers, words, OPEN
+        by_len = lambda xs: '|'.join(re.escape(x) for x in sorted(xs, key=len, reverse=True))
+        self.find = re.compile(f'({by_len(markers)})|{re.escape(OPEN)}({re.escape(MORE)}*)({by_len(words)}){re.escape(CLOSE)}', re.S)
+
+    def _form(self, w, more): return OPEN + MORE * more + w + CLOSE
+
+    def hide(self, text):
+        def one(m):
+            if m.group(1) is not None: return self._form(word(m.group(1)), 0)
+            return self._form(m.group(3), len(m.group(2)) + 1)
+        return self.find.sub(one, text)
+
+    def show(self, text):
+        def one(m):
+            if m.group(1) is not None: return m.group(1)                 # a real marker the model wrote: kept
+            k = len(m.group(2))
+            return self.words[m.group(3)] if k == 0 else self._form(m.group(3), k - 1)
+        return self.find.sub(one, text)
 
     def left(self, text):
         """Markers still readable in the text. Must be empty after hide()."""
