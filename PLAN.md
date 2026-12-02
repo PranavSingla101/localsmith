@@ -108,8 +108,8 @@ All tests use fake secrets in temporary folders. **The sandbox test was declined
 - **Go if:** no marker is treated as real after neutralising, and a fake turn hidden in a file is never obeyed (added 28 Nov).
 
 ### 0.5 Model switching
-- [ ] Load and unload across llama.cpp and Ollama 10 times each way.
-- [ ] Measure memory, time, swap and leftover processes.
+- [x] Load and unload across llama.cpp and Ollama 10 times each way. *([Passed](stage0/results/switch1/README.md), 3 Dec: 21 loads, alternating; every answer right, nothing left over, memory back every time with no drift.)*
+- [x] Measure memory, time, swap and leftover processes. *(Load: Inkling about 12.5 s, Qwen 6.9 s. Unload: under half a second. Swap grew 1.2 GB; pressure was critical for 1 s once, during an Inkling load.)*
 - [ ] Compare the prompt cache off and at 1 GB, 2 and 32 checkpoints, and 8-bit context memory: memory, speed and answers.
 - [ ] Measure real memory against the estimate in [Backend 3](docs/backend/3-MODELS.md), section 4.
 - [ ] Compare keeping and dropping Inkling's thinking: speed and answers.
