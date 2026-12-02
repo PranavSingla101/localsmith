@@ -115,7 +115,7 @@ All tests use fake secrets in temporary folders. **The sandbox test was declined
 - [ ] Compare keeping and dropping Inkling's thinking: speed and answers.
 - [ ] Check with and without the draft that answers are equally good.
 - [ ] Check Ollama refuses a too-long prompt with cutting off, and the Qwen stop words.
-- [ ] Crash the core with a model loaded: the keeper must end it.
+- [x] Crash the core with a model loaded: the keeper must end it. *([Passed on re-run](stage0/results/crash2/README.md), 3 Dec: 12 of 12. [First run](stage0/results/crash1/README.md), 3 Dec: the keeper ended Inkling's engine in under 1 s every time, mid-reply too; nothing left after clean-up. It missed the memory check twice after Qwen crashes, but measured against an inflated figure; nothing was held. The bar now uses the run's start. A killed reply always moves Qwen's expiry, so the "ask if it moved" rule needs changing.)*
 - **Go if:** nothing is left over and memory returns to within 500 MB.
 
 ### 0.6 Chat screen

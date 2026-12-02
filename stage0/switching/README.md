@@ -28,6 +28,24 @@
 
 Usage: `python3 -B switch_test.py go OUT [--each-way=10] [--memory-ok] [--box-checked]`. Each run needs your go-ahead.
 
+## Crashing the core with a model loaded ([crash_test.py](crash_test.py))
+A small stand-in core loads a model the way the app will, and is killed with SIGKILL, so it gets no chance to clean up. It's killed once while idle and once mid-reply, for each model, 3 times over: 12 crashes.
+- **Inkling:** the keeper must end the engine by itself once the core's pipe closes, within 15 s. The engine's folder stays behind. The "next start" clean-up removes it, but only if it's the folder the core recorded.
+- **Qwen:** Ollama keeps the model loaded by design, since `keep_alive: 15m` is the safety net. The killed reply must stop: a one-token request afterwards has to answer within 5 s. The clean-up unloads the model. The test also reports whether the model's expiry still matches what the core recorded. If it moved, the app would ask before unloading, because something else may have used the model.
+- **Passes if:** nothing is left after the clean-up, and memory comes back within 500 MB every time.
+
+[selftest_crash.py](selftest_crash.py): **12 of 12**, with a pretend core, keeper and Ollama. Real processes are started and killed. It passes a keeper that ends the engine. It fails:
+- a keeper that ignores the closed pipe
+- a reply still running in Ollama
+- a reply that ended before the kill
+- a core that dies by itself
+
+It also found a bug in the test, now fixed: a core that had already died crashed the test instead of being recorded.
+
+**First run, 3 Dec: [not passed on memory, nothing left over](../results/crash1/README.md).** Inkling's keeper ended the engine in under a second every time. Twice, memory after a Qwen mid-reply crash came back short of the figure just before that load. Nothing was held; other apps were taking their memory back. Memory is now judged against the run's start, as in the switching test (12 of 12 pretend checks). **Re-run: [passed](../results/crash2/README.md),** 12 of 12; the keeper took 0.7–0.8 s every time. A killed reply moves Qwen's expiry in Ollama every time, so the "ask if the expiry moved" rule would always ask after a crash.
+
+Usage: `python3 -B crash_test.py go OUT [--repeat=3] [--memory-ok] [--box-checked]`. Needs your go-ahead.
+
 ## Not in this part
 These remaining 0.5 items come later:
 - cache settings and 8-bit context memory
@@ -35,4 +53,3 @@ These remaining 0.5 items come later:
 - keeping or dropping Inkling's thinking
 - with and without the draft
 - Ollama's too-long prompt and stop words
-- crashing the core with a model loaded
