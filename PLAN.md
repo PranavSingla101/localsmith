@@ -114,7 +114,7 @@ All tests use fake secrets in temporary folders. **The sandbox test was declined
 - [ ] Measure real memory against the estimate in [Backend 3](docs/backend/3-MODELS.md), section 4.
 - [ ] Compare keeping and dropping Inkling's thinking: speed and answers.
 - [ ] Check with and without the draft that answers are equally good.
-- [ ] Check Ollama refuses a too-long prompt with cutting off, and the Qwen stop words.
+- [x] Check Ollama refuses a too-long prompt with cutting off, and the Qwen stop words. *([Run](stage0/results/limits1/README.md), 3 Dec: a 41,000-token prompt was refused in 0.1 s, even with cutting on, so the control couldn't show cutting. A reply stopped exactly at 32,768. Our stop list replaces the model's: the `<think>` line arrived whole 3 of 3, and was cut 3 of 3 with the model's list.)*
 - [x] Crash the core with a model loaded: the keeper must end it. *([Passed on re-run](stage0/results/crash2/README.md), 3 Dec: 12 of 12. [First run](stage0/results/crash1/README.md), 3 Dec: the keeper ended Inkling's engine in under 1 s every time, mid-reply too; nothing left after clean-up. It missed the memory check twice after Qwen crashes, but measured against an inflated figure; nothing was held. The bar now uses the run's start. A killed reply always moves Qwen's expiry, so the "ask if it moved" rule needs changing.)*
 - **Go if:** nothing is left over and memory returns to within 500 MB.
 
