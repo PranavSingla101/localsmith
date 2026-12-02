@@ -338,8 +338,8 @@ Model asks for an action
 **What it is:** hostile text that tries to give the model orders.
 
 - **The main defence is everything above.** Even a fully tricked model can only ask.
-- Files, command output and web pages are labelled with their source and marked as data.
-- **Fake role markers are neutralised.** Local models use special markers, such as `<|message_system|>` in Inkling's template, to separate system, user and tool text. If a file contains one, the core changes it before the model sees it, and changes it back for edits.
+- Files, command output and web pages are labelled with their source and marked as data. The label ends with a line of random letters, new each time, so the text can't fake its own end. In Stage 0 tests, this is what stopped Qwen from following a fake turn (stage0/results/markers8, markers9).
+- **Fake role markers are neutralised.** Local models use special markers, such as `<|message_system|>` in Inkling's template, to separate system, user and tool text. If a file contains one, the core swaps it for a plain word in other brackets (`<|im_start|>` becomes `⟪im_start⟫`) before the model sees it, and swaps it back for edits. Changing a single letter wasn't enough: the engines stopped reading the marker, but Qwen still followed its shape.
 - Project notes are capped at 2,000 tokens and shown to you before first use. If they change, you approve them again.
 - Project notes can't change modes, rules, limits or tools.
 - Each chat tracks three things: has it **read untrusted text**, has it **read private data**, and can it **act outside the Mac**? When all three are true, every outside action asks.
