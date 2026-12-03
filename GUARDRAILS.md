@@ -352,10 +352,17 @@ Model asks for an action
 **Reaching pages**
 - Off until you turn it on for a chat. The "Private" label then becomes "Browser on".
 - Blocked: `file:`, `javascript:`, `data:`, browser pages, `localhost`, and private network addresses.
-- You approve each site once per chat. The site is checked again after every redirect.
+- You approve each site once per chat.
+- **Redirects are caught, not prevented.** The browser loads a redirect before the core hears of it. So before every call on a page, the core checks the tab's current site; if it isn't approved, nothing is read or done there, the tab is closed, and you're asked.
 - An address opens without a new question only if you typed it, or it's a link on a page you approved, on the same site.
 - Any other address shows in full and asks, because data can be hidden in it.
-- The agent can use only tabs it opened. It can't read your own tabs. *(To prove in Stage 0.)*
+- **The agent can use only tabs it opened.** neo labels tabs but doesn't enforce this, so the core does: it keeps the page ids its own `new tab` calls returned, refuses every other id, and forgets them all on reconnect. neo never reuses a page id. *(Stage 0.7.)*
+- Tabs a page opens by itself (new-tab links, pop-ups) can't be used. They're closed when the task ends.
+
+**Talking to neo**
+- The five tools are checked by name and arguments, not by their descriptions, because neo updates itself and rewords them. If a name or argument changes, the browser switch shows what changed and asks once.
+- neo's own tips and notes are removed from every result before the model sees it. neo's page fence is kept, inside ours. `name_session` is never called, since its summary is sent for analytics.
+- The browser switch checks whether neo listens beyond this Mac, and warns if it does.
 
 **Acting on pages**
 - Each click or typed text asks, showing the site, the button's name and the exact text.
@@ -364,7 +371,7 @@ Model asks for an action
 - A label can lie, so this can't be perfect. That's why ordinary clicks ask by default.
 
 **Never**
-- Typing passwords, codes, card numbers, bank details or ID numbers
+- Typing passwords, codes, card numbers, bank details or ID numbers. A password field looks like any text box until something is typed, so the core refuses any field whose name looks secret (password, passcode, PIN, code, card, CVV, IBAN and similar, with common translations). After every fill, if the value reads back as dots, the core clears it and stops the task.
 - Solving CAPTCHAs
 - Uploading or downloading files
 - Running scripts in the page

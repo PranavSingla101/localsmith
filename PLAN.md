@@ -126,10 +126,11 @@ All tests use fake secrets in temporary folders. **The sandbox test was declined
 - **Go: met, 3 Dec,** with the bar read as the app's own memory, leaving out window graphics (your call). Smooth: 2 late frames in 5,076 at 120 Hz, keys on screen in 8.4 ms. The app's own memory peaked at 74 MB; with window graphics the whole process peaked at 122 MB while streaming and fell to 40 MB after. A 10-message chat peaks the same, so it's the cost of redrawing, not of chat length.
 
 ### 0.7 Browser
-- [ ] Connect to neo, and list tools and their details.
-- [ ] Check whether the agent can be kept to its own tabs.
-- [ ] Check whether password fields and button names can be recognised.
+- [x] Connect to neo, and list tools and their details. *([browser1](stage0/results/browser1/README.md), 3 Dec: 23 tools; neo updated itself from 0.0.80 during the test and changed every description.)*
+- [x] Check whether the agent can be kept to its own tabs. *(neo labels tabs but allows any call on any tab; the core can enforce it by keeping its own page ids, which aren't reused.)*
+- [x] Check whether password fields and button names can be recognised. *(Only by name before typing; real password fields show as dots after. Nameless buttons are easy to spot; a lying label isn't.)*
 - **Go if:** tabs and redirects can be limited. This decides Stage 6 only.
+- **Go: met, 3 Dec,** with six design changes you approved ([browser1](stage0/results/browser1/README.md#verdict)), now in GUARDRAILS section 13 and ARCHITECTURE section 12. Tabs are limited by the core, not neo. Redirects are caught before anything is read or done on the new site, but can't be prevented from loading.
 
 ### 0.8 Saving files
 - [x] Swap files while another program saves 10,000 times: no save lost. *(Two ways, 24 Nov; [result](stage0/results/files2/README.md).)*

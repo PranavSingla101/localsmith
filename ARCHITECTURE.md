@@ -227,8 +227,8 @@ If loading fails, the app shows the reason in plain words and offers the previou
 ## 12. Browser
 
 - The core connects to neo only when a chat turns browsing on. The address is a setting, because neo's docs say 9200 and your project uses 9010.
-- About 200 lines of our own, no library. It connects five tools, checks their descriptions match what was reviewed, and refuses if they changed.
-- Each call is checked, sent, and its result cleaned and shortened.
+- About 200 lines of our own, no library. It connects five tools and checks their names and arguments against what was reviewed. neo updates itself and rewords descriptions, so those aren't checked. If a name or argument changed, the switch shows the change and asks once.
+- Each call is checked, sent, and its result cleaned and shortened. Checking includes the page id (only tabs the core opened) and the tab's current site (GUARDRAILS section 13). Cleaning removes neo's tips and notes.
 - It ends when the chat turns browsing off, the task stops, or neo closes.
 - It reuses what an earlier browser project learned: search the page first, read one section, quote facts, limit steps.
 - Suggested model: Qwen 3.6, which reads much faster. Inkling is untested for browsing.
@@ -275,6 +275,7 @@ These are targets to test, not measurements.
 | Project folder moved | Project marked missing; you choose it again |
 | Disk full | New changes blocked, since undo can't be saved |
 | neo not running | Browser switch explains it |
+| neo reachable from other devices | Browser switch warns |
 | Core and app versions differ | Clear error; reinstall |
 | Disk can't swap files (some USB and network drives) | Project opens read-only, with the reason |
 | Power loss mid-action | Checked at next opening; shown as happened, didn't, or unknown |
