@@ -148,6 +148,7 @@ All tests use fake secrets in temporary folders. **The sandbox test was declined
 - **Go: met, 3 Dec,** with two changes you approved: `--rpc` is a never-used engine flag, and the Settings models page warns when Ollama can be reached from other devices.
 
 **Done when:** you have a one-page report with real numbers and a recommendation: go, change or stop.
+- **Done, 3 Dec:** [the Stage 0 report](stage0/REPORT.md) recommends **go**, with four points to settle in Stage 1.
 
 ---
 

@@ -127,7 +127,7 @@ None → Checking → Unloading old → Starting → Loading → Testing → Rea
 llama-server
   --model <file> --alias localsmith
   --host <temporary folder>/e.sock --api-key-file <key>
-  --ctx-size 32768 --parallel 1
+  --ctx-size 32768 --parallel 1 --batch-size 512
   --n-gpu-layers all --fit off
   --cache-ram 0 --ctx-checkpoints 2
   --cache-type-k q8_0 --cache-type-v q8_0
@@ -145,6 +145,7 @@ llama-server
 | Socket and key file | No network port; the key isn't visible in the process list |
 | `--ctx-size 32768` | Otherwise it may use its million-token default |
 | `--fit off` | It can't shrink the context without telling you |
+| `--batch-size 512` | Stop is noticed only between blocks: 0.34 s instead of 7.8 s while reading a long prompt, with the same speed ([Stage 0.2](../../stage0/results/speed2/README.md)) |
 | `--cache-ram 0` | Default is 8 GB. At 1 GB it kept another chat but didn't reuse it |
 | `--cache-type-k/-v q8_0` | 8-bit context memory: 0.74 GB less, same answers |
 | `--no-ui --no-slots` | Turns off its web page and monitoring |
