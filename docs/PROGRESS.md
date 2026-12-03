@@ -4,14 +4,14 @@ Where the work stands. The plan and its ticks are in [PLAN.md](../PLAN.md); deci
 
 ## Now
 
-**Stage 1: chat app**, on branch `stage-1`. Item 1.1 (project setup) done, 3 Dec 2026; waiting for your OK before 1.2.
+**Stage 1: chat app**, on branch `stage-1`. 1.1 (project setup) and 1.2 (message format) done, 3 Dec 2026; waiting for your OK before 1.3.
 
 ## Stage 1
 
 | Item | State | Notes |
 |---|---|---|
 | 1.1 Project setup | Done, 3 Dec | Folders, docs, `make` commands, CI. Empty core and app build; 25 tests pass |
-| 1.2 Message format | Not started | |
+| 1.2 Message format | Done, 3 Dec | Rust and Swift types, one sample file tested by both, 1 MB limit, random input |
 | 1.3 Core | Not started | |
 | 1.4 Engines | Not started | |
 | 1.5 Conversations | Not started | |
@@ -30,11 +30,11 @@ From the [Stage 0 report](../stage0/REPORT.md):
 
 | What | 3 Dec |
 |---|---|
-| Tests | Rust 2, Swift 1, scripts 22; all pass |
+| Tests | Rust 14, Swift 12, scripts 23; all pass |
 | Attack suite | 0 of 180 written |
-| Rust libraries | 0 of 9 added |
+| Rust libraries | 2 of 9 added (11 with what they bring) |
 | `make ci` on this Mac | 10.5 s |
-| App size | Swift program 76 KB, core 444 KB |
+| App size | Swift program 92 KB, core 444 KB |
 
 ## Done
 

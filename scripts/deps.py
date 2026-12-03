@@ -28,7 +28,7 @@ def libraries():
         p, lic = line.split('\t', 1)
         name, ver = p.split()[:2]
         if name != 'localsmith-core':
-            used[(name, ver.lstrip('v'))] = lic.strip()
+            used[(name, ver.lstrip('v'))] = lic.removesuffix('(*)').strip()  # (*) marks a repeat
     return [{'name': n, 'version': v, 'license': lic} for (n, v), lic in sorted(used.items())]
 
 

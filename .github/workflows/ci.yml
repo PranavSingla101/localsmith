@@ -1,7 +1,9 @@
 # Runs everything that needs no real model: `make ci` (lint, test, attack suite, licences and
 # known problems, secrets across the whole history, and an unsigned build).
-# Pinned: the runner image (Xcode 27 on macOS, arm64), Xcode 27.2, Rust 1.99.1 through
-# rust-toolchain.toml, and the checkout action by its commit.
+# Pinned: the runner image (macOS 26, arm64), Xcode 26.6, Rust 1.99.1 through
+# rust-toolchain.toml, and the checkout action by its commit. This Mac has Xcode 27.2; the
+# xcode-27 runner wasn't available to this account (3 Dec 2026), so CI uses the newest Xcode
+# on macos-26. A problem only Xcode 27 has shows up on this Mac, not in CI.
 name: ci
 
 on:
@@ -17,15 +19,15 @@ concurrency:
 
 jobs:
   check:
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # the secret check reads every commit
           persist-credentials: false
-      - name: Xcode 27.2
-        run: sudo xcode-select -s /Applications/Xcode_27.2.app && xcodebuild -version && swift --version
+      - name: Xcode 26.6
+        run: sudo xcode-select -s /Applications/Xcode_26.6.app && xcodebuild -version && swift --version
       - name: Rust from rust-toolchain.toml
         run: rustup toolchain install && rustc --version && cargo --version
       - name: make ci

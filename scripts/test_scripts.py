@@ -51,6 +51,10 @@ class Shape(unittest.TestCase):
     def test_file_over_its_limit(self):
         self.assertIn('limit 150', self.problems('main.rs', '\n' * 151)[0])
 
+    def test_tests_dont_count_toward_the_limit(self):
+        self.assertEqual(self.problems('main.rs', '\n' * 150 + '#[cfg(test)]\n' + '\n' * 500), [])
+        self.assertIn('151 lines before its tests', self.problems('main.rs', '\n' * 151 + '#[cfg(test)]\n')[0])
+
     def test_long_function(self):
         body = 'fn big() {\n' + '    let _ = 1;\n' * 60 + '}\n'
         self.assertIn('fn big is 62 lines', self.problems('main.rs', body)[0])

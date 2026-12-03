@@ -1,6 +1,7 @@
 """Checks the code's shape against the design, with no network.
 
 - core/src holds only files named in docs/backend/0-MAP.md section 4, each within its line limit.
+  The limit counts the code above the file's `#[cfg(test)]` module, so tests don't crowd out code.
 - No Rust function over 60 lines (MAP section 2, rule 5). Relies on rustfmt's layout.
 - Only some files may start programs or open connections (ARCHITECTURE section 3).
 - Unsafe code only in mac.rs (GUARDRAILS section 20).
@@ -57,6 +58,11 @@ def long_functions(lines):
     return found
 
 
+def code_lines(lines):
+    """How many lines come before the test module, or all of them if there is none."""
+    return next((i for i, line in enumerate(lines) if line.strip() == '#[cfg(test)]'), len(lines))
+
+
 def code_only(line):
     """The line without a // comment, so comments may name what they forbid."""
     return line.split('//', 1)[0]
@@ -71,8 +77,8 @@ def check_core(root, problems):
         lines = path.read_text().splitlines()
         if path.parent != root / 'core/src' or name not in allowed:
             problems.append(f'{rel}: not one of the files in MAP section 4')
-        elif len(lines) > allowed[name]:
-            problems.append(f'{rel}: {len(lines)} lines, limit {allowed[name]}')
+        elif code_lines(lines) > allowed[name]:
+            problems.append(f'{rel}: {code_lines(lines)} lines before its tests, limit {allowed[name]}')
         for fn, at, n in long_functions(lines):
             problems.append(f'{rel}:{at}: fn {fn} is {n} lines, limit {FN_LIMIT}')
         for at, line in enumerate(lines, 1):

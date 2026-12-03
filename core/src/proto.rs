@@ -1,0 +1,487 @@
+//! The messages between the app and the core: one JSON object per line, at most 1 MB.
+//! Asks come from the app (`{"id":41,"ask":"chat.send",...}`); each gets one answer
+//! (`{"id":41,"ok":{...}}` or `{"id":41,"err":{"code":...,"text":...}}`). Events come from
+//! the core (`{"event":"text",...}`). Asks are read strictly: an unknown ask, an unknown field
+//! or a wrong type is refused, never guessed at. A missing field and `null` both mean none.
+//! Examples: samples/messages.json.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
+
+/// Longest line either side may send, not counting the newline.
+pub const MAX_LINE: usize = 1 << 20;
+
+pub type Id = u64;
+
+/// The 30 asks in docs/backend/0-MAP.md section 7 that later stages type. Until then they
+/// are answered `not_yet`, which is not the same as an ask nobody knows.
+pub const LATER: [&str; 16] = [
+    "mission.get", "chat.summarise", "task.steer", "task.unsteer", "answer", "install.check", "project.add",
+    "project.set", "project.remove", "project.check", "files.list", "files.read", "files.find", "undo.preview",
+    "undo.apply", "mission.hide",
+];
+
+/// An enum written as lowercase words: `Effort::Low` is `"low"`.
+macro_rules! words {
+    ($(#[$doc:meta])* $name:ident: $($v:ident),+) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+        #[serde(rename_all = "lowercase")]
+        pub enum $name { $($v),+ }
+    };
+}
+
+/// A struct read strictly: a field it doesn't have is refused.
+macro_rules! record {
+    ($(#[$doc:meta])* $name:ident { $($field:ident: $t:ty),* $(,)? }) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+        #[serde(deny_unknown_fields)]
+        pub struct $name { $(pub $field: $t),* }
+    };
+}
+
+words!(Effort: Low, Medium, High, Off, On);
+words!(
+    /// A message's state. The message is the task (docs/backend/1-RUNTIME.md section 4).
+    State: Queued, Loading, Working, Waiting, Done, Stopped, Failed, Interrupted
+);
+words!(Role: User, Assistant);
+words!(EngineKind: Llama, Ollama);
+
+// ---- Asks ----
+
+record!(NoFields {});
+record!(ChatCreate { text: String, model: Option<String>, effort: Option<Effort> });
+record!(ChatSend { chat: Id, text: String });
+record!(
+    /// 50 messages at a time, the newest first, older than `before` if given.
+    ChatOpen { chat: Id, before: Option<Id> }
+);
+record!(ChatSet { chat: Id, title: Option<String>, model: Option<String>, effort: Option<Effort> });
+record!(ChatRef { chat: Id });
+record!(
+    /// Markdown, to a file you chose in the Mac's save window.
+    ChatExport { chat: Id, path: String }
+);
+record!(
+    /// One message's task, or `"all": true` for Stop everything. Exactly one of the two.
+    TaskStop { message: Option<Id>, all: Option<bool> }
+);
+record!(
+    /// Settings are text; the core checks each key and value.
+    SettingsSet { key: String, value: String }
+);
+record!(
+    /// Activity log, newest first, older than `before` (seconds since 1970) if given.
+    LogGet { before: Option<u64> }
+);
+
+macro_rules! asks {
+    ($($name:literal => $variant:ident($body:ty)),* $(,)?) => {
+        /// The asks Stage 1 uses.
+        #[derive(Debug, Clone, PartialEq)]
+        pub enum Ask { $($variant($body)),* }
+
+        impl Ask {
+            pub fn name(&self) -> &'static str {
+                match self { $(Ask::$variant(_) => $name),* }
+            }
+
+            fn body(&self) -> Result<Value, serde_json::Error> {
+                match self { $(Ask::$variant(b) => serde_json::to_value(b)),* }
+            }
+
+            /// None if the name isn't one of these asks.
+            fn from_parts(name: &str, body: Value) -> Option<Result<Ask, serde_json::Error>> {
+                match name {
+                    $($name => Some(serde_json::from_value(body).map(Ask::$variant)),)*
+                    _ => None,
+                }
+            }
+        }
+
+        pub const NOW: [&str; [$($name),*].len()] = [$($name),*];
+    };
+}
+
+asks! {
+    "chat.list" => ChatList(NoFields),
+    "chat.create" => ChatCreate(ChatCreate),
+    "chat.send" => ChatSend(ChatSend),
+    "chat.open" => ChatOpen(ChatOpen),
+    "chat.set" => ChatSet(ChatSet),
+    "chat.delete" => ChatDelete(ChatRef),
+    "chat.export" => ChatExport(ChatExport),
+    "task.stop" => TaskStop(TaskStop),
+    "model.list" => ModelList(NoFields),
+    "model.unload" => ModelUnload(NoFields),
+    "settings.get" => SettingsGet(NoFields),
+    "settings.set" => SettingsSet(SettingsSet),
+    "log.get" => LogGet(LogGet),
+    "data.delete" => DataDelete(NoFields),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Request {
+    pub id: Id,
+    pub ask: Ask,
+}
+
+/// Why a line was refused. With an id, it's answered; without, it's an `error` event.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Refusal {
+    pub id: Option<Id>,
+    pub code: &'static str,
+    pub text: String,
+}
+
+fn refuse(id: Option<Id>, code: &'static str, text: impl Into<String>) -> Refusal {
+    Refusal { id, code, text: text.into() }
+}
+
+/// Reads one ask line (without its newline).
+pub fn decode(line: &[u8]) -> Result<Request, Refusal> {
+    if line.len() > MAX_LINE {
+        return Err(refuse(None, "too_big", "line over 1 MB"));
+    }
+    let mut map: Map<String, Value> =
+        serde_json::from_slice(line).map_err(|e| refuse(None, "bad_json", format!("not a JSON object: {e}")))?;
+    let Some(id) = map.remove("id").and_then(|v| v.as_u64()) else {
+        return Err(refuse(None, "no_id", "\"id\" must be a whole number"));
+    };
+    let Some(Value::String(name)) = map.remove("ask") else {
+        return Err(refuse(Some(id), "bad_fields", "\"ask\" must be text"));
+    };
+    let ask = match Ask::from_parts(&name, Value::Object(map)) {
+        Some(Ok(ask)) => ask,
+        Some(Err(e)) => return Err(refuse(Some(id), "bad_fields", e.to_string())),
+        None if LATER.contains(&name.as_str()) => {
+            return Err(refuse(Some(id), "not_yet", format!("{name} comes in a later stage")));
+        }
+        None => {
+            return Err(refuse(Some(id), "unknown_ask", format!("no ask named {name:?}")));
+        }
+    };
+    check(&ask).map_err(|t| refuse(Some(id), "bad_fields", t))?;
+    Ok(Request { id, ask })
+}
+
+/// Rules serde can't state.
+fn check(ask: &Ask) -> Result<(), String> {
+    if let Ask::TaskStop(s) = ask
+        && s.message.is_some() == (s.all == Some(true))
+    {
+        return Err("task.stop needs a message or \"all\": true, not both".into());
+    }
+    Ok(())
+}
+
+/// Writes one ask line; the app does this, and tests check both sides agree.
+pub fn encode_request(r: &Request) -> Result<String, Refusal> {
+    let mut map = match r.ask.body() {
+        Ok(Value::Object(m)) => m,
+        _ => return Err(refuse(Some(r.id), "bad_fields", "ask body isn't an object")),
+    };
+    map.insert("id".into(), r.id.into());
+    map.insert("ask".into(), r.ask.name().into());
+    line(&map)
+}
+
+/// Any message as one line, refused if over 1 MB. Compact JSON never holds a raw newline.
+pub fn line<T: Serialize>(v: &T) -> Result<String, Refusal> {
+    let s = serde_json::to_string(v).map_err(|e| refuse(None, "bad_json", e.to_string()))?;
+    if s.len() > MAX_LINE {
+        return Err(refuse(None, "too_big", "line over 1 MB"));
+    }
+    Ok(s)
+}
+
+/// The answer to a refused line, or the `error` event when there's no id to answer.
+pub fn refusal_line(r: &Refusal) -> String {
+    let problem = Problem { code: r.code.into(), text: r.text.clone() };
+    let v = match r.id {
+        Some(id) => serde_json::json!({ "id": id, "err": problem }),
+        None => serde_json::to_value(Event::Error { code: problem.code, text: problem.text, chat: None })
+            .unwrap_or(Value::Null),
+    };
+    v.to_string()
+}
+
+// ---- Answers ----
+
+record!(Problem { code: String, text: String });
+record!(ChatSummary { chat: Id, title: String, model: String, effort: Option<Effort>, state: State, updated: u64 });
+record!(Message {
+    message: Id,
+    role: Role,
+    text: String,
+    thinking: Option<String>,
+    state: State,
+    model: Option<String>,
+    time: u64,
+});
+record!(ModelInfo {
+    model: String,
+    name: String,
+    engine: EngineKind,
+    size: u64,
+    context: u32,
+    efforts: Vec<Effort>,
+    loaded: bool,
+});
+record!(LogEntry { time: u64, text: String });
+
+/// What `ok` holds, by ask. Asks with nothing to return answer `{}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum Reply {
+    Chats { chats: Vec<ChatSummary> },
+    Created { chat: Id, message: Id },
+    Sent { message: Id },
+    Messages { messages: Vec<Message>, more: bool },
+    Models { models: Vec<ModelInfo> },
+    Settings { settings: BTreeMap<String, String> },
+    Log { entries: Vec<LogEntry>, more: bool },
+    Done {},
+}
+
+/// Exactly one of `ok` and `err`; the other is left out.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Answer {
+    pub id: Id,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ok: Option<Reply>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub err: Option<Problem>,
+}
+
+// ---- Events ----
+
+words!(Part: Text, Thinking);
+words!(ModelState: Loading, Ready, Unloading, Unloaded, Failed);
+words!(Pressure: Normal, Warn, Critical);
+record!(Tokens { read: u32, reused: u32, written: u32 });
+record!(
+    /// The context ring's parts (UI.md section 9), in tokens.
+    ContextParts { app: u32, notes: u32, messages: u32, files: u32, output: u32 }
+);
+
+/// What the core tells the app. `step`, `ask`, `files` and `mission` come in later stages.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "lowercase", deny_unknown_fields)]
+pub enum Event {
+    Text { chat: Id, message: Id, part: Part, text: String },
+    Task { chat: Id, message: Id, state: State, why: Option<String>, tokens: Option<Tokens> },
+    Model { model: String, state: ModelState, percent: Option<u8> },
+    Memory { pressure: Pressure, free: u64, swap: u64, engine: u64, swap_growing: bool },
+    Context { chat: Id, used: u32, limit: u32, estimated: bool, parts: ContextParts },
+    Error { code: String, text: String, chat: Option<Id> },
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    /// A small seeded random source (xorshift64*), so failures can be repeated.
+    pub struct Rng(pub u64);
+
+    impl Rng {
+        pub fn next(&mut self) -> u64 {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
+        }
+
+        pub fn below(&mut self, n: u64) -> u64 {
+            self.next() % n.max(1)
+        }
+    }
+
+    const SAMPLES: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../samples/messages.json"));
+    const MAP: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/backend/0-MAP.md"));
+
+    fn samples(part: &str) -> Vec<Value> {
+        let all: Value = serde_json::from_str(SAMPLES).unwrap();
+        all[part].as_array().unwrap().clone()
+    }
+
+    fn line_of(sample: &Value) -> Vec<u8> {
+        match &sample["raw"] {
+            Value::String(raw) => raw.as_bytes().to_vec(),
+            _ => sample["line"].to_string().into_bytes(),
+        }
+    }
+
+    /// The same value with `null` fields left out, since both mean none.
+    pub fn no_nulls(v: Value) -> Value {
+        match v {
+            Value::Object(m) => {
+                Value::Object(m.into_iter().filter(|(_, x)| !x.is_null()).map(|(k, x)| (k, no_nulls(x))).collect())
+            }
+            Value::Array(a) => Value::Array(a.into_iter().map(no_nulls).collect()),
+            x => x,
+        }
+    }
+
+    fn code(r: &Result<Request, Refusal>) -> &str {
+        match r {
+            Ok(_) => "ok",
+            Err(f) => f.code,
+        }
+    }
+
+    #[test]
+    fn sample_asks_decode_as_expected_and_encode_back_the_same() {
+        let asks = samples("asks");
+        assert!(asks.len() >= 40);
+        for s in &asks {
+            let got = decode(&line_of(s));
+            assert_eq!(code(&got), s["expect"], "{s}");
+            match got {
+                Ok(req) => {
+                    let back: Value = serde_json::from_str(&encode_request(&req).unwrap()).unwrap();
+                    assert_eq!(no_nulls(back), s["line"], "encoded back differently");
+                }
+                Err(f) => {
+                    let answer: Value = serde_json::from_str(&refusal_line(&f)).unwrap();
+                    assert_eq!(answer["id"].as_u64(), f.id, "{s}");
+                    let code = if f.id.is_some() { &answer["err"]["code"] } else { &answer["code"] };
+                    assert_eq!(code, f.code);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_stage_1_ask_has_a_working_sample() {
+        let ok: Vec<String> = samples("asks")
+            .iter()
+            .filter(|s| s["expect"] == "ok")
+            .map(|s| s["line"]["ask"].as_str().unwrap().to_string())
+            .collect();
+        for name in NOW {
+            assert!(ok.iter().any(|n| n == name), "no sample for {name}");
+        }
+    }
+
+    #[test]
+    fn the_30_asks_are_the_maps_30() {
+        let table = MAP.split("**30 messages from the app to the core.**").nth(1).unwrap();
+        let table = table.split("**Buttons that reuse").next().unwrap();
+        let mut in_map: Vec<&str> = table
+            .split('`')
+            .skip(1)
+            .step_by(2)
+            .filter(|w| w.chars().all(|c| c.is_ascii_lowercase() || c == '.') && !w.starts_with('.'))
+            .collect();
+        in_map.sort();
+        in_map.dedup();
+        let mut ours: Vec<&str> = NOW.iter().chain(LATER.iter()).copied().collect();
+        ours.sort();
+        assert_eq!(ours.len(), 30, "an ask is listed twice");
+        assert_eq!(in_map, ours);
+    }
+
+    #[test]
+    fn sample_answers_and_events_read_and_write_back_the_same() {
+        let shape = |r: &Reply| match r {
+            Reply::Chats { .. } => "chat.list",
+            Reply::Created { .. } => "chat.create",
+            Reply::Sent { .. } => "chat.send",
+            Reply::Messages { .. } => "chat.open",
+            Reply::Models { .. } => "model.list",
+            Reply::Settings { .. } => "settings.get",
+            Reply::Log { .. } => "log.get",
+            Reply::Done {} => "chat.delete",
+        };
+        for s in samples("answers") {
+            let a: Answer = serde_json::from_value(s["line"].clone()).unwrap();
+            assert_eq!(no_nulls(serde_json::to_value(&a).unwrap()), s["line"]);
+            assert!(a.ok.is_some() != a.err.is_some());
+            if let Some(r) = &a.ok {
+                assert_eq!(shape(r), s["for"], "{s}");
+            }
+        }
+        let mut kinds = Vec::new();
+        for s in samples("events") {
+            let e: Event = serde_json::from_value(s["line"].clone()).unwrap();
+            assert_eq!(no_nulls(serde_json::to_value(&e).unwrap()), s["line"]);
+            kinds.push(s["line"]["event"].as_str().unwrap().to_string());
+        }
+        for k in ["text", "task", "model", "memory", "context", "error"] {
+            assert!(kinds.iter().any(|x| x == k), "no sample event {k}");
+        }
+    }
+
+    fn send_of_len(len: usize) -> Vec<u8> {
+        let empty = br#"{"id":1,"ask":"chat.send","chat":1,"text":""}"#;
+        let mut line = empty[..empty.len() - 2].to_vec();
+        line.extend(vec![b'a'; len - empty.len()]);
+        line.extend(br#""}"#);
+        assert_eq!(line.len(), len);
+        line
+    }
+
+    #[test]
+    fn size_limit_is_exact_both_ways() {
+        assert_eq!(code(&decode(&send_of_len(MAX_LINE))), "ok");
+        assert_eq!(code(&decode(&send_of_len(MAX_LINE + 1))), "too_big");
+        let ask = |n| Request { id: 1, ask: Ask::ChatSend(ChatSend { chat: 1, text: "a".repeat(n) }) };
+        // The text length that makes the line exactly MAX_LINE.
+        let fits = MAX_LINE - br#"{"id":1,"ask":"chat.send","chat":1,"text":""}"#.len();
+        assert_eq!(encode_request(&ask(fits)).unwrap().len(), MAX_LINE);
+        assert_eq!(encode_request(&ask(fits + 1)).unwrap_err().code, "too_big");
+    }
+
+    #[test]
+    fn lines_never_hold_a_raw_newline() {
+        let e = Event::Text { chat: 1, message: 2, part: Part::Text, text: "a\nb\r\n\u{2028}c".into() };
+        assert!(!line(&e).unwrap().contains('\n'));
+    }
+
+    #[test]
+    fn random_bytes_are_refused_without_a_crash() {
+        let mut rng = Rng(0xdec0_de01);
+        for _ in 0..20_000 {
+            let len = rng.below(64) as usize;
+            let bytes: Vec<u8> = (0..len).map(|_| rng.next() as u8).collect();
+            assert!(decode(&bytes).is_err() || bytes.starts_with(b"{"));
+        }
+    }
+
+    #[test]
+    fn changed_samples_never_crash_and_what_passes_survives_a_round_trip() {
+        let mut rng = Rng(0x0bad_cafe);
+        let lines: Vec<Vec<u8>> = samples("asks").iter().map(line_of).collect();
+        let alphabet = br#"{}[]":,0123456789-.eE truefalsnul\idaskchat"#;
+        let (mut passed, mut refused) = (0, 0);
+        for _ in 0..50_000 {
+            let mut l = lines[rng.below(lines.len() as u64) as usize].clone();
+            for _ in 0..1 + rng.below(4) {
+                let at = rng.below(l.len() as u64 + 1) as usize;
+                let b = alphabet[rng.below(alphabet.len() as u64) as usize];
+                match rng.below(3) {
+                    0 if at < l.len() => l[at] = b,
+                    1 if at < l.len() => drop(l.remove(at)),
+                    _ => l.insert(at, b),
+                }
+            }
+            match decode(&l) {
+                Ok(req) => {
+                    passed += 1;
+                    let again = decode(encode_request(&req).unwrap().as_bytes()).unwrap();
+                    assert_eq!(again, req);
+                }
+                Err(f) => {
+                    refused += 1;
+                    assert!(["too_big", "bad_json", "no_id", "bad_fields", "unknown_ask", "not_yet"].contains(&f.code));
+                }
+            }
+        }
+        assert!(passed > 100 && refused > 10_000, "{passed} passed, {refused} refused");
+    }
+}

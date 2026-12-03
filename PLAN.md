@@ -160,11 +160,11 @@ All tests use fake secrets in temporary folders. **The sandbox test was declined
 - [x] Folders, git, private GitHub repo after your approval *(Git and the private repo: 25 Nov, early, at your request. Folders from ARCHITECTURE section 3 made 3 Dec, plus `scripts/`. Branch `stage-1`.)*
 - [x] `AGENTS.md`, `docs/DECISIONS.md`, `docs/PROGRESS.md` *(3 Dec. `AGENTS.md` lists the commands, rules and folders. DECISIONS has four setup entries; no guardrail changed.)*
 - [x] One command each for build, test, lint and the attack suite *(`make build`, `make test`, `make lint`, `make attack`, plus `deps`, `secrets` and `ci`. The empty core and app build; `build/Localsmith.app` is signed with your Apple Development certificate and opens a window. Tests: Rust 2, Swift 1, scripts 22, all pass. Attack suite: 0 of 180 written.)*
-- [x] CI, pinned versions, licence and secret checks *(GitHub Actions on the `xcode-27` runner, Xcode 27.2, Rust 1.99.1 pinned by `rust-toolchain.toml`; runs `make ci`, no real model. Not yet run on GitHub: it runs on the first push. Licences and osv.dev: 0 libraries so far. Secrets: 318 files across every commit, none found. `scripts/shape.py` checks the map's code rules.)*
+- [x] CI, pinned versions, licence and secret checks *(GitHub Actions on the `macos-26` runner, Xcode 26.6, Rust 1.99.1 pinned by `rust-toolchain.toml`; runs `make ci`, no real model. The first run, on the `xcode-27` runner, was never picked up, so CI moved to `macos-26` at your OK; this Mac uses Xcode 27.2. Licences and osv.dev: 0 libraries so far. Secrets: 318 files across every commit, none found. `scripts/shape.py` checks the map's code rules.)*
 
 ### 1.2 Message format
-- [ ] Types in Rust and Swift, one shared sample file tested by both
-- [ ] Size limits, unknown message handling, random-input tests
+- [x] Types in Rust and Swift, one shared sample file tested by both *(3 Dec. `core/src/proto.rs` and `app/Sources/Localsmith/Proto.swift`; [samples/messages.json](samples/messages.json): 45 asks, 10 answers, 11 events. The 14 asks and 6 events Stage 1 uses are typed; the other 16 asks answer `not_yet`. A test checks the 30 names match the map. Breaking one field name on purpose failed the Swift tests.)*
+- [x] Size limits, unknown message handling, random-input tests *(3 Dec. 1 MB exactly, on both sides, reading and writing; a longer line is thrown away without being held, then the next line reads. Unknown asks, unknown fields and lines with no id are refused with a code; unknown events are kept by name. Random input: Rust 20,000 random lines and 50,000 changed samples, Swift 20,000; none crashed. Line reading checked against random piece sizes: Rust 200 runs, Swift 60.)*
 
 ### 1.3 Core
 - [ ] Start, private pipe, shutdown, crash handling, one copy only
