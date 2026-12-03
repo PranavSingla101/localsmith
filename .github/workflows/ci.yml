@@ -1,0 +1,32 @@
+# Runs everything that needs no real model: `make ci` (lint, test, attack suite, licences and
+# known problems, secrets across the whole history, and an unsigned build).
+# Pinned: the runner image (Xcode 27 on macOS, arm64), Xcode 27.2, Rust 1.99.1 through
+# rust-toolchain.toml, and the checkout action by its commit.
+name: ci
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the secret check reads every commit
+          persist-credentials: false
+      - name: Xcode 27.2
+        run: sudo xcode-select -s /Applications/Xcode_27.2.app && xcodebuild -version && swift --version
+      - name: Rust from rust-toolchain.toml
+        run: rustup toolchain install && rustc --version && cargo --version
+      - name: make ci
+        run: make ci

@@ -1,0 +1,49 @@
+# Working on Localsmith
+
+For any coding agent (or person) working in this folder. Read this first.
+
+## What this is
+
+A Mac app that runs a coding agent on local models. Swift app (`app/`) and one Rust program, `localsmith-core` (`core/`), talking over a private pipe. Design: [REQUIREMENTS](REQUIREMENTS.md), [ARCHITECTURE](ARCHITECTURE.md), [GUARDRAILS](GUARDRAILS.md), [UI](UI.md), [FEATURES](FEATURES.md), and the backend docs, starting with [the map](docs/backend/0-MAP.md). The plan and its ticks: [PLAN.md](PLAN.md). Where things stand: [docs/PROGRESS.md](docs/PROGRESS.md).
+
+## Commands
+
+| Command | Does |
+|---|---|
+| `make build` | Core, app, and `build/Localsmith.app`, signed with your Apple Development certificate |
+| `make test` | Rust, Swift and script tests |
+| `make lint` | rustfmt, Clippy, swift-format, and `scripts/shape.py` |
+| `make attack` | The guardrail attack suite |
+| `make deps` | Licences and known problems of the Rust libraries (asks osv.dev) |
+| `make secrets` | Secret check of tracked files (`make secrets-history` for every commit) |
+| `make ci` | What CI runs. Needs no real model |
+
+## Rules
+
+- **One stage at a time, one branch per stage.** Nothing is committed, pushed or merged without the user's OK.
+- **Tests with the code**, not after. Every rule has a test that fails when the rule is removed.
+- **Report real numbers**, failures included.
+- **Guardrails:** a change to one needs a dated entry in [docs/DECISIONS.md](docs/DECISIONS.md) and the user's approval first.
+- **Simple code** ([map section 2](docs/backend/0-MAP.md)): the 24 core files only; no async; no file over its limit or 500 lines; no function over 60 lines; unsafe Rust only in `mac.rs`; only the listed files start programs or open connections. `make lint` checks these.
+- **Libraries:** the nine in map section 5, pinned with `=`, added only when first used. None in Swift. A new one needs a written reason and the user's OK.
+- **Rust 1.99.1** from Homebrew, no rustup. `rust-toolchain.toml` pins the same for CI; lint fails if they differ.
+- **Builds are signed with the Apple Development certificate, never ad-hoc**, so the Documents permission survives rebuilds. `SIGN=none` is for CI only and builds into `build/unsigned/`.
+- **No real secrets.** Tests make fake ones in temporary folders.
+- **Real-model runs** need the user's go-ahead, one model at a time. Check `ollama ps` and the other project's eval lock first.
+- Work on a copied test project until Stage 7, never the user's real ones.
+- Keep Localsmith files out of other projects.
+- Docs: plain, short words.
+- Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+
+## Folders
+
+| Folder | Holds |
+|---|---|
+| `core/` | `localsmith-core`, Rust |
+| `app/` | The Swift app, a Swift package; `scripts/bundle.sh` makes the `.app` |
+| `samples/` | Example messages, tested by both sides |
+| `attack-suite/` | Guardrail tests, one folder per group |
+| `evals/` | Model tests on real tasks |
+| `scripts/` | Build and check scripts, with their tests |
+| `stage0/` | Stage 0's throwaway tests and write-ups; raw results stay out of git |
+| `docs/` | Decisions, progress, backend design |

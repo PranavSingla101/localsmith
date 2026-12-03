@@ -1,0 +1,154 @@
+"""Tests for the check scripts: each check must notice the problem it exists for.
+Fake secrets are built from pieces at run time, so this file holds none."""
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import deps  # noqa: E402
+import secrets as scan  # noqa: E402  (our scripts/secrets.py, not Python's)
+import shape  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'attack-suite'))
+import run as attacks  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class Shape(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        for f in ('docs/backend/0-MAP.md', 'core/Cargo.toml', 'app/Package.swift', 'rust-toolchain.toml'):
+            (self.tmp / f).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / f, self.tmp / f)
+        (self.tmp / 'core/src').mkdir()
+        self.addCleanup(shutil.rmtree, self.tmp)
+
+    def problems(self, name, code):
+        """Problems found with core/src holding only this one file."""
+        for old in (self.tmp / 'core/src').iterdir():
+            old.unlink()
+        (self.tmp / 'core/src' / name).write_text(code)
+        found = []
+        shape.check_core(self.tmp, found)
+        shape.check_libraries(self.tmp, found)
+        return found
+
+    def test_map_lists_24_files_and_9_libraries(self):
+        self.assertEqual(len(shape.map_files(ROOT)), 24)
+        self.assertEqual(len(shape.map_libraries(ROOT)), 9)
+        self.assertEqual(shape.map_libraries(ROOT)['serde_json'], '1.0.154')
+
+    def test_clean_file_passes(self):
+        self.assertEqual(self.problems('main.rs', 'fn main() {}\n'), [])
+
+    def test_file_not_in_map(self):
+        self.assertIn('not one of the files', self.problems('extra.rs', '')[0])
+
+    def test_file_over_its_limit(self):
+        self.assertIn('limit 150', self.problems('main.rs', '\n' * 151)[0])
+
+    def test_long_function(self):
+        body = 'fn big() {\n' + '    let _ = 1;\n' * 60 + '}\n'
+        self.assertIn('fn big is 62 lines', self.problems('main.rs', body)[0])
+
+    def test_program_start_outside_allowed_files(self):
+        self.assertIn('starts a program', self.problems('db.rs', 'use std::process::Command;\n')[0])
+        self.assertEqual(self.problems('run.rs', 'use std::process::Command;\n'), [])
+
+    def test_connection_outside_allowed_files(self):
+        self.assertIn('opens a connection', self.problems('llama.rs', 'use std::os::unix::net::UnixStream;\n')[0])
+        self.assertEqual(self.problems('http.rs', 'use std::os::unix::net::UnixStream;\n'), [])
+
+    def test_comment_may_name_what_it_forbids(self):
+        self.assertEqual(self.problems('db.rs', '// no process::Command here\n'), [])
+
+    def test_unsafe_outside_mac(self):
+        self.assertIn('unsafe code', self.problems('db.rs', 'fn f() { unsafe { g() } }\n')[0])
+        self.assertIn('unsafe code', self.problems('db.rs', '#![allow(unsafe_code)]\n')[0])
+        self.assertEqual(self.problems('mac.rs', '#![allow(unsafe_code)]\n'), [])
+
+    def test_library_rules(self):
+        cargo = self.tmp / 'core/Cargo.toml'
+        cargo.write_text('[dependencies]\nserde_json = "=1.0.154"\n')
+        self.assertEqual(self.problems('main.rs', ''), [])
+        cargo.write_text('[dependencies]\nserde_json = "1.0.154"\ntokio = "=1.0.0"\n')
+        found = self.problems('main.rs', '')
+        self.assertTrue(any('must be pinned' in p for p in found))
+        self.assertTrue(any('tokio is not in MAP' in p for p in found))
+
+    def test_swift_library_refused(self):
+        (self.tmp / 'app/Package.swift').write_text('dependencies: [.package(url: "x", from: "1.0.0")]')
+        self.assertIn('Swift libraries', self.problems('main.rs', '')[0])
+
+    def test_toolchain_mismatch(self):
+        found = []
+        shape.check_toolchain(self.tmp, found, rustc_version='1.98.0')
+        self.assertIn('pins 1.99.1 but rustc is 1.98.0', found[0])
+
+
+class Secrets(unittest.TestCase):
+    def test_finds_fake_keys(self):
+        fakes = ['AKIA' + 'ABCDEFGHIJKLMNOP', 'ghp_' + 'a1' * 18, 'sk-ant-' + 'api03-' + 'x' * 30,
+                 '-----BEGIN ' + 'OPENSSH PRIVATE KEY-----', 'AIza' + 'B' * 35]
+        for fake in fakes:
+            found, _ = scan.scan_text('f', f'key = "{fake}"\n')
+            self.assertEqual(len(found), 1, fake)
+
+    def test_ordinary_text_passes(self):
+        found, _ = scan.scan_text('f', 'let task = "ask-anything";\nAKIA is a prefix\n')
+        self.assertEqual(found, [])
+
+    def test_marked_fake_is_listed_not_failed(self):
+        found, allowed = scan.scan_text('f', 'k = "AKIA' + 'ABCDEFGHIJKLMNOP"  # secrets-ok\n')
+        self.assertEqual((found, allowed), ([], [('f', 1)]))
+
+    def test_secret_file_names(self):
+        for bad in ('.env', 'a/.env.local', 'id_ed25519', 'model.gguf', 'certs/server.key'):
+            self.assertTrue(scan.scan_name(bad), bad)
+        for fine in ('.env.example', 'environment.md', 'keys.rs'):
+            self.assertFalse(scan.scan_name(fine), fine)
+
+    def test_whole_repo_now_is_clean(self):
+        self.assertEqual(subprocess.run([sys.executable, str(ROOT / 'scripts/secrets.py')],
+                                        capture_output=True).returncode, 0)
+
+
+class AttackSuite(unittest.TestCase):
+    def group(self, script):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        (tmp / 'A').mkdir()
+        (tmp / 'A/run').write_text('#!/bin/sh\n' + script)
+        (tmp / 'A/run').chmod(0o755)
+        return attacks.run_group('A', tmp)
+
+    def test_counts_passes(self):
+        self.assertEqual(self.group('echo pass one; echo pass two\n'), (2, 0, True))
+
+    def test_a_failed_line_fails(self):
+        self.assertEqual(self.group('echo pass one; echo fail two\n'), (1, 1, False))
+
+    def test_a_crashed_runner_fails(self):
+        self.assertEqual(self.group('echo pass one; exit 3\n'), (1, 0, False))
+
+    def test_plan_matches_guardrails(self):
+        self.assertEqual(sum(n for _, n in attacks.PLANNED.values()), 180)
+        self.assertIn('Total: **180 planned tests.**', (ROOT / 'GUARDRAILS.md').read_text())
+
+
+class Licences(unittest.TestCase):
+    def test_licence_expressions(self):
+        self.assertTrue(deps.ok('MIT OR Apache-2.0'))
+        self.assertTrue(deps.ok('MIT/Apache-2.0'))
+        self.assertTrue(deps.ok('(MIT OR Apache-2.0) AND Unicode-3.0'))
+        self.assertFalse(deps.ok('GPL-3.0'))
+        self.assertFalse(deps.ok('MIT AND GPL-3.0'))
+        self.assertTrue(deps.ok('GPL-3.0 OR MIT'))
+
+
+if __name__ == '__main__':
+    unittest.main()

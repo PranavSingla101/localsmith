@@ -24,3 +24,7 @@ stage0/results/*/*
 !stage0/results/*/README.md
 !stage0/results/speed1/result.json
 !stage0/results/run8/profile.sb
+
+# Build output (Stage 1)
+/core/target/
+/build/
