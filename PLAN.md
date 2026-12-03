@@ -110,13 +110,14 @@ All tests use fake secrets in temporary folders. **The sandbox test was declined
 ### 0.5 Model switching
 - [x] Load and unload across llama.cpp and Ollama 10 times each way. *([Passed](stage0/results/switch1/README.md), 3 Dec: 21 loads, alternating; every answer right, nothing left over, memory back every time with no drift.)*
 - [x] Measure memory, time, swap and leftover processes. *(Load: Inkling about 12.5 s, Qwen 6.9 s. Unload: under half a second. Swap grew 1.2 GB; pressure was critical for 1 s once, during an Inkling load.)*
-- [ ] Compare the prompt cache off and at 1 GB, 2 and 32 checkpoints, and 8-bit context memory: memory, speed and answers.
-- [ ] Measure real memory against the estimate in [Backend 3](docs/backend/3-MODELS.md), section 4.
-- [ ] Compare keeping and dropping Inkling's thinking: speed and answers.
-- [ ] Check with and without the draft that answers are equally good.
+- [x] Compare the prompt cache off and at 1 GB, 2 and 32 checkpoints, and 8-bit context memory: memory, speed and answers. *([Run](stage0/results/memory1/README.md), 3 Dec: all 10 of 10 right, the same answers. The 1 GB cache cost 0.9 GB and reused nothing; 32 checkpoints grew 0.34 GB a turn for no gain; 8-bit saved 0.74 GB with no change. Speed the same. **8-bit is now the design** (Backend 3, the runner).)*
+- [x] Measure real memory against the estimate in [Backend 3](docs/backend/3-MODELS.md), section 4. *([Within it](stage0/results/memory1/README.md): the engine peaked at 13.5 GB resident against about 15 GB estimated. A chat coming back rereads 9k tokens in 54 s, as estimated.)*
+- [x] Compare keeping and dropping Inkling's thinking: speed and answers. *([Keep it](stage0/results/variants1/README.md), 3 Dec: kept 9 of 10 in 15.7 min; dropped 6 of 10 in 24.0 min, 44 more steps.)*
+- [x] Check with and without the draft that answers are equally good. *([Equally good](stage0/results/variants1/README.md), 3 Dec: 9 of 10 both ways; with it, writing 9% faster and tasks 12% quicker, for about 0.44 GB.)*
 - [x] Check Ollama refuses a too-long prompt with cutting off, and the Qwen stop words. *([Run](stage0/results/limits1/README.md), 3 Dec: a 41,000-token prompt was refused in 0.1 s, even with cutting on, so the control couldn't show cutting. A reply stopped exactly at 32,768. Our stop list replaces the model's: the `<think>` line arrived whole 3 of 3, and was cut 3 of 3 with the model's list.)*
 - [x] Crash the core with a model loaded: the keeper must end it. *([Passed on re-run](stage0/results/crash2/README.md), 3 Dec: 12 of 12. [First run](stage0/results/crash1/README.md), 3 Dec: the keeper ended Inkling's engine in under 1 s every time, mid-reply too; nothing left after clean-up. It missed the memory check twice after Qwen crashes, but measured against an inflated figure; nothing was held. The bar now uses the run's start. A killed reply always moves Qwen's expiry, so the "ask if it moved" rule needs changing.)*
 - **Go if:** nothing is left over and memory returns to within 500 MB.
+- **Go: met, 3 Dec.** Nothing was left after 21 switches ([switch1](stage0/results/switch1/README.md)) or 12 crashes ([crash2](stage0/results/crash2/README.md)), and memory came back every time with no drift.
 
 ### 0.6 Chat screen
 - [ ] Small Swift window streaming 30 tokens/s into a 1,000-message chat with code and diffs.

@@ -59,7 +59,7 @@ Each model has one saved record:
 | Thinking limit | 2,048 tokens | Counted by Localsmith |
 | Draft | DSpark, when it fits | — |
 | Stop words | From its template | Localsmith's list |
-| Keeps thinking between steps | Yes | Per model *(Stage 0)* |
+| Keeps thinking between steps | Yes (Stage 0: 9 of 10 tasks kept, 6 of 10 dropped) | Per model |
 
 Unknown models get safe settings: 8,192 context, no tools until a short test shows they work.
 
@@ -69,22 +69,24 @@ Unknown models get safe settings: 8,192 context, no tools until a short test sho
 need = file size + context memory + checkpoints + helper + 1 GB
 ```
 
-**Context memory** comes from the header: layers × tokens × (key + value size) × 2 bytes. For Inkling at 32k:
+**Context memory** comes from the header: layers × tokens × (key + value size) × 1 byte, since it's stored in 8 bits. For Inkling at 32k:
 
 | Part | Estimate |
 |---|---|
 | Model | 11.66 GB |
-| 8 full layers | 1.07 GB |
-| 40 short layers | 0.25 GB |
+| 8 full layers, 8-bit | 0.54 GB |
+| 40 short layers, 8-bit | 0.13 GB |
 | Checkpoints, up to 2 | 0.34 GB |
 | Prompt cache | Off |
 | Helper (draft), if 3 GB to spare | 0.5 GB |
 | Other | 1 GB |
-| **Most it should need** | **about 15 GB** |
+| **Most it should need** | **about 14.2 GB** |
+
+*Measured (Stage 0, [memory1](../../stage0/results/memory1/README.md)), with 16-bit context: 13.5 GB resident at most, 2.4 GB of it the engine's own. 8-bit used 0.74 GB less.*
 
 **Prompt cache off**: it would keep other chats ready in memory, up to 1 GB. Without it, coming back to another chat rereads it, about 50 s at 10k tokens for Inkling. The chat you're in stays fast.
 
-**One more saving to try** *(Stage 0)*: storing context memory in 8 bits instead of 16 would save about 0.6 GB, if answers stay as good.
+**Context memory is stored in 8 bits.** In Stage 0 it saved 0.74 GB, with every answer the same word for word and no change in speed ([memory1](../../stage0/results/memory1/README.md)). Long coding tasks haven't been tried with it yet. A 1 GB prompt cache and 32 checkpoints were also tried: both cost memory for no gain.
 
 Inkling runs some layers more than once. If those passes keep separate memory, the estimate is too low. My earlier test measured about 12 GB, before its memory filled. After the first real load, the **measured** number replaces the estimate.
 
@@ -128,6 +130,7 @@ llama-server
   --ctx-size 32768 --parallel 1
   --n-gpu-layers all --fit off
   --cache-ram 0 --ctx-checkpoints 2
+  --cache-type-k q8_0 --cache-type-v q8_0
   --jinja --reasoning-format deepseek --reasoning-budget 2048
   --spec-type draft-dspark --spec-draft-model <draft>
   --offline --no-ui --no-slots --sse-ping-interval 10
@@ -142,12 +145,13 @@ llama-server
 | Socket and key file | No network port; the key isn't visible in the process list |
 | `--ctx-size 32768` | Otherwise it may use its million-token default |
 | `--fit off` | It can't shrink the context without telling you |
-| `--cache-ram 0` | Default is 8 GB |
+| `--cache-ram 0` | Default is 8 GB. At 1 GB it kept another chat but didn't reuse it |
+| `--cache-type-k/-v q8_0` | 8-bit context memory: 0.74 GB less, same answers |
 | `--no-ui --no-slots` | Turns off its web page and monitoring |
 | Never used | `--tools`, `--agent`, `--mcp…`, `--connect`, `--slot-save-path`, `--media-path`, `--log-prompts-dir`, any `--hf…` download |
 
 - Every option above is in this build's own help text. Each is checked again when the engine changes, since names move between versions.
-- `--reasoning-format` and the draft settings need a real run to confirm. *(Stage 0)*
+- `--reasoning-format` and the draft settings were confirmed in Stage 0. Keeping thinking between steps matters: without it, Inkling passed 6 of 10 tasks instead of 9 and took half again as long. The draft makes writing 9% faster, with answers as good ([variants1](../../stage0/results/variants1/README.md)).
 - The test passes only if `/props` reports the context and model that were asked for.
 
 ### Ollama models

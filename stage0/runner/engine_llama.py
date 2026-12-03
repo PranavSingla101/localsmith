@@ -24,13 +24,20 @@ def find(pattern):
     return got[0].resolve()
 
 
-def arguments(program, model, draft, sock, key):
+def arguments(program, model, draft, sock, key, override=None):
     a = [str(program), '--model', str(model), '--alias', 'localsmith', '--host', str(sock), '--api-key-file', str(key),
          '--ctx-size', str(CTX), '--parallel', '1', '--n-gpu-layers', 'all', '--fit', 'off', '--cache-ram', '0', '--ctx-checkpoints', '2',
+         '--cache-type-k', 'q8_0', '--cache-type-v', 'q8_0',            # 8-bit context: 0.74 GB less, same answers (results/memory1)
+        
          '--batch-size', '512',                                        # it only notices Stop between blocks; 2,048 took 10 s
          '--jinja', '--reasoning-format', 'deepseek', '--reasoning-budget', str(THINK_TOKENS)]
     if draft: a += ['--spec-type', 'draft-dspark', '--spec-draft-model', str(draft)]
-    return a + ['--offline', '--no-ui', '--no-slots', '--sse-ping-interval', '10', '--log-verbosity', LOG]
+    a += ['--offline', '--no-ui', '--no-slots', '--sse-ping-interval', '10', '--log-verbosity', LOG]
+    for flag, value in (override or {}).items():                    # only for Stage 0 comparisons (cache, 8-bit context)
+        if any(flag.startswith(n.strip()) for n in NEVER): raise EngineError(f'{flag} is never used')
+        if flag in a: a[a.index(flag) + 1] = value
+        else: a += [flag, value]
+    return a
 
 
 class Unix(http.client.HTTPConnection):
@@ -66,8 +73,8 @@ def wire(messages):
 
 
 class Llama:
-    def __init__(self, effort='low', draft=True, allowed=False, launch=None, boxed=True):
-        self.boxed = boxed          # False only for the speed comparison in speed.py
+    def __init__(self, effort='low', draft=True, allowed=False, launch=None, boxed=True, override=None):
+        self.boxed, self.override = boxed, override          # False only for the speed comparison in speed.py
         self.model, self.effort, self.use_draft, self.allowed = 'inkling-2-mini', EFFORT[effort], draft, allowed
         self.launch, self.proc, self.root, self.log, self.head, self.timings, self.report = launch or self.real, None, None, bytearray(), bytearray(), [], None
 
@@ -80,7 +87,7 @@ class Llama:
         r, w = self.root, self.root / 'work'
         box = [] if not self.boxed else ['sandbox-exec', '-D', f'PROGRAM={ENGINE / "llama-server"}', '-D', f'ENGINE={ENGINE}',
                 '-D', f'MODEL={self.file}', '-D', f'DRAFT={self.draft or self.file}', '-D', f'WORK={w}', '-D', f'FAKEHOME={r / "home"}', '-D', f'SOCK={self.sock}', '-f', str(profile)]
-        return [str(r / 'keeper'), 'run', str(w), '21600', '4', '26000', '64', '50', *box, *arguments(ENGINE / 'llama-server', self.file, self.draft, self.sock, self.key)]
+        return [str(r / 'keeper'), 'run', str(w), '21600', '4', '26000', '64', '50', *box, *arguments(ENGINE / 'llama-server', self.file, self.draft, self.sock, self.key, self.override)]
 
     def real(self):
         if not self.allowed: raise PermissionError('loading a model needs the user\'s go-ahead')

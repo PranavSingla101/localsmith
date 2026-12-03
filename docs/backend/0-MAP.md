@@ -224,7 +224,7 @@ Versions and licences were checked on crates.io on 24 Nov 2026. All are MIT, Apa
 - No background watching or timers while hidden, except the running task.
 - Replies go to the screen as they come, not collected twice.
 
-**With Inkling: about 15 GB at most**, down from about 16 GB, and 14.3 GB without its helper. Details are in [3-MODELS.md](3-MODELS.md), section 4.
+**With Inkling: about 14.2 GB at most**, down from about 15 GB by storing context memory in 8 bits, and 13.7 GB without its helper. Stage 0 measured 13.5 GB at most with 16-bit context. Details are in [3-MODELS.md](3-MODELS.md), section 4.
 - One model at a time, unloaded after 10 idle minutes.
 - The helper loads only with 3 GB to spare.
 
