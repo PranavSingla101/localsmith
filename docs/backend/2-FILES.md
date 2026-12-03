@@ -21,7 +21,7 @@ Two kinds of file: **yours** (in your projects) and **Localsmith's own** (chats,
 1. The project folder is opened once and kept open. Its identity must match the one saved when you added it.
 2. From there, the core opens one folder at a time, refusing links.
 3. The file is opened and checked **after** opening: an ordinary file, under the size limit, owned by you, and not a secret.
-4. A file kept only in iCloud isn't downloaded without asking.
+4. A file kept only in iCloud isn't downloaded without asking. The core turns off iCloud downloading for its whole process when it starts (`setiopolicy_np`); otherwise any read downloads silently. A read refused with error 11 means "in iCloud only", and you're asked. *(Stage 0.8)*
 5. The text is read once. Its fingerprint (SHA-256) is saved as "what the model saw".
 6. The kind of text is noted:
 
@@ -117,7 +117,7 @@ Not while a task is running in that project: stop it first.
 
 ## 9. Adding, moving and removing a project
 
-- **Adding** saves the folder's path, disk and identity. macOS may ask once for access to Documents. Every build must be signed the same way, or it asks again after each update. *(Stage 0)*
+- **Adding** saves the folder's path, disk and identity. macOS may ask once for access to Documents. Every build is signed with your Apple Development certificate, never ad-hoc, so rebuilds don't ask again; the core shares the app's permission. *(Stage 0.8)*
 - **Moved or renamed:** the path no longer matches the identity. The project shows "Missing" until you choose it again. Localsmith doesn't search for it.
 - **Replaced by another folder at the same path:** the identity differs, so it's refused.
 - **Removing** deletes Localsmith's row only. No file in the folder is opened, changed or removed. Chats move to Recents.

@@ -135,9 +135,10 @@ All tests use fake secrets in temporary folders. **The sandbox test was declined
 ### 0.8 Saving files
 - [x] Swap files while another program saves 10,000 times: no save lost. *(Two ways, 24 Nov; [result](stage0/results/files2/README.md).)*
 - [x] Stop the program by force at every step: old or new, never a mix.
-- [ ] Check tags, permissions, line endings, the Trash, and iCloud-only files. *(All but iCloud-only done.)*
-- [ ] Check macOS's Documents permission with a signed test app, and after a rebuild.
+- [x] Check tags, permissions, line endings, the Trash, and iCloud-only files. *(iCloud-only on 3 Dec, [files3](stage0/results/files3/README.md): spotted without opening, refused with downloading off, and saved by swap once allowed. Without the setting, a read downloads silently.)*
+- [x] Check macOS's Documents permission with a signed test app, and after a rebuild. *([files3](stage0/results/files3/README.md), 3 Dec: asked once; a rebuild with the same certificate didn't ask again; an ad-hoc build did. The helper shares the app's permission.)*
 - **Go if:** every promise in [Backend 2](docs/backend/2-FILES.md), section 1, holds.
+- **Go: met, 3 Dec** ([files2](stage0/results/files2/README.md), [files3](stage0/results/files3/README.md)).
 
 ### 0.9 Dependencies
 - [ ] Check each library's licence and known problems.

@@ -28,3 +28,9 @@ Three problems in the design, fixed in the document:
 3. Swapping back needed a loop, in case you save yet again meanwhile.
 
 **Still a limit:** an editor that opened the file before the swap and writes after the task has ended. That save stays in the undo copy for 24 hours.
+
+## The last two checks (3 Dec)
+- `icloud.c`: a cloud-only file in iCloud Drive: spotted, refused with downloading off, then read and saved by swap once allowed.
+- `tcc/`: a tiny signed app and helper that read one file in `~/Documents`, to see when macOS asks. `tcc/build.sh STAMP IDENTITY` builds it (`-` for ad-hoc).
+
+Both [passed](../results/files3/README.md).
