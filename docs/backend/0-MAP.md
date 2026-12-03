@@ -208,7 +208,7 @@ Versions and licences were checked on crates.io on 24 Nov 2026. All are MIT, Apa
 
 ## 9. Memory
 
-**Without a model: 120 MB at most** for everything.
+**Without a model: 120 MB at most** for everything. Window graphics (the buffers macOS keeps for drawing) are counted apart: up to about 57 MB while a reply streams, about 4 MB when still ([Stage 0.6](../../stage0/results/chat1/README.md)).
 
 | Part | Target | How |
 |---|---|---|

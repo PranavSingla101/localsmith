@@ -120,9 +120,10 @@ All tests use fake secrets in temporary folders. **The sandbox test was declined
 - **Go: met, 3 Dec.** Nothing was left after 21 switches ([switch1](stage0/results/switch1/README.md)) or 12 crashes ([crash2](stage0/results/crash2/README.md)), and memory came back every time with no drift.
 
 ### 0.6 Chat screen
-- [ ] Small Swift window streaming 30 tokens/s into a 1,000-message chat with code and diffs.
+- [x] Small Swift window streaming 30 tokens/s into a 1,000-message chat with code and diffs. *([chat1](stage0/results/chat1/README.md), 3 Dec.)*
 - **Go if:** typing and scrolling stay smooth and memory stays under 90 MB.
 - **If not:** draw the chat in AppKit fully. If that fails, reconsider Tauri for screens.
+- **Go: met, 3 Dec,** with the bar read as the app's own memory, leaving out window graphics (your call). Smooth: 2 late frames in 5,076 at 120 Hz, keys on screen in 8.4 ms. The app's own memory peaked at 74 MB; with window graphics the whole process peaked at 122 MB while streaming and fell to 40 MB after. A 10-message chat peaks the same, so it's the cost of redrawing, not of chat length.
 
 ### 0.7 Browser
 - [ ] Connect to neo, and list tools and their details.
