@@ -167,10 +167,10 @@ All tests use fake secrets in temporary folders. **The sandbox test was declined
 - [x] Size limits, unknown message handling, random-input tests *(3 Dec. 1 MB exactly, on both sides, reading and writing; a longer line is thrown away without being held, then the next line reads. Unknown asks, unknown fields and lines with no id are refused with a code; unknown events are kept by name. Random input: Rust 20,000 random lines and 50,000 changed samples, Swift 20,000; none crashed. Line reading checked against random piece sizes: Rust 200 runs, Swift 60.)*
 
 ### 1.3 Core
-- [ ] Start, private pipe, shutdown, crash handling, one copy only
-- [ ] Keeper program
-- [ ] Database, upgrades, backup, damage handling
-- [ ] Activity log
+- [x] Start, private pipe, shutdown, crash handling, one copy only *(3 Dec. The app starts the core from its bundle after checking both versions match, and restarts it once if it stops. A second copy is refused. Closing the pipe ends the core in 2 ms; killing the app ended the core within 0.2 s, nothing left. After a forced stop, unfinished tasks show as interrupted. The release core answers its first ask 3.2 ms after starting (median of 10; target 1 s). The worker thread comes with engines, 1.4.)*
+- [x] Keeper program *(3 Dec. `localsmith-core keeper PROGRAM`: ends the program and anything it started 28 ms after the core lets go; one that ignores the request is forced at 5.0 s. Command markers come in Stage 2; leftover engines are checked at start with engines, 1.4.)*
+- [x] Database, upgrades, backup, damage handling *(3 Dec. Eight tables, WAL, full sync, foreign keys, secure delete, 2 MB cache. An upgrade is backed up first; a failing one is put back, tested. A damaged file is kept and a new one starts; 40 rounds of random damage, no crash. Deleting a chat leaves none of its text in the data folder, tested.)*
+- [x] Activity log *(3 Dec. Kept 30 days, newest first, 100 at a time; records chats made, deleted and exported, settings changed, upgrades, damage and crashes, never chat text. `core.log` isn't written yet.)*
 
 ### 1.4 Engines
 - [ ] Common interface and a fake engine

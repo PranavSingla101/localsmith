@@ -1,7 +1,99 @@
-//! Messages with the app. Stage 1.2 has the line reader; the threads come in Stage 1.3.
+//! Messages with the app: read an ask, answer it, one line each way. In Stage 1 the pipe
+//! answers everything itself; the worker and side threads come with engines (Stage 1.4).
 
-use crate::proto::MAX_LINE;
-use std::io::{self, BufRead};
+use crate::db::Db;
+use crate::proto::{self, Answer, Ask, MAX_LINE, Problem, Refusal, Reply, Request};
+use std::io::{self, BufRead, Write};
+use std::path::Path;
+
+/// Reads asks until the app closes the pipe, or asks to delete everything.
+pub fn serve<R: BufRead, W: Write>(db: &Db, dir: &Path, input: &mut R, out: &mut W) -> io::Result<()> {
+    loop {
+        let reply = match read_line(input)? {
+            Line::End => return Ok(()),
+            Line::TooBig => refused(None, "too_big", "line over 1 MB"),
+            Line::Whole(l) => match proto::decode(&l) {
+                Err(f) => proto::refusal_line(&f),
+                Ok(Request { id, ask: Ask::DataDelete(_) }) => {
+                    let line = answer(id, delete_everything(dir).map(|_| Reply::Done {}));
+                    writeln!(out, "{line}")?;
+                    out.flush()?;
+                    return Ok(());
+                }
+                Ok(req) => answer(req.id, handle(db, req.ask)),
+            },
+        };
+        writeln!(out, "{reply}")?;
+        out.flush()?;
+    }
+}
+
+fn refused(id: Option<u64>, code: &'static str, text: &str) -> String {
+    proto::refusal_line(&Refusal { id, code, text: text.into() })
+}
+
+/// The answer line; one too big to send becomes a `too_big` refusal instead.
+fn answer(id: u64, result: Result<Reply, String>) -> String {
+    let a = match result {
+        Ok(r) => Answer { id, ok: Some(r), err: None },
+        Err(text) => Answer { id, ok: None, err: Some(Problem { code: "failed".into(), text }) },
+    };
+    proto::line(&a).unwrap_or_else(|f| refused(Some(id), f.code, &f.text))
+}
+
+fn handle(db: &Db, ask: Ask) -> Result<Reply, String> {
+    Ok(match ask {
+        Ask::ChatList(_) => Reply::Chats { chats: db.chats()? },
+        Ask::ChatCreate(a) => {
+            let (chat, message) = db.create_chat(&a.text, a.model.as_deref(), a.effort)?;
+            Reply::Created { chat, message }
+        }
+        Ask::ChatSend(a) => Reply::Sent { message: db.send(a.chat, &a.text)? },
+        Ask::ChatOpen(a) => {
+            let (messages, more) = db.messages(a.chat, a.before)?;
+            Reply::Messages { messages, more }
+        }
+        Ask::ChatSet(a) => done(db.set_chat(a.chat, a.title.as_deref(), a.model.as_deref(), a.effort))?,
+        Ask::ChatDelete(a) => done(db.delete_chat(a.chat))?,
+        Ask::ChatExport(a) => {
+            if !Path::new(&a.path).is_absolute() {
+                return Err("export needs a full path".into());
+            }
+            std::fs::write(&a.path, db.export(a.chat)?).map_err(|e| e.to_string())?;
+            done(db.log("export", &format!("chat {} exported", a.chat)))?
+        }
+        Ask::TaskStop(a) => done(db.stop(a.message).map(drop))?,
+        Ask::ModelList(_) => Reply::Models { models: vec![] }, // models are found in Stage 1.4
+        Ask::ModelUnload(_) => Reply::Done {},
+        Ask::SettingsGet(_) => Reply::Settings { settings: db.settings()?.into_iter().collect() },
+        Ask::SettingsSet(a) => done(db.set_setting(&a.key, &a.value))?,
+        Ask::LogGet(a) => {
+            let (entries, more) = db.log_page(a.before)?;
+            Reply::Log { entries, more }
+        }
+        Ask::DataDelete(_) => return Err("handled by serve".into()),
+    })
+}
+
+fn done(r: Result<(), String>) -> Result<Reply, String> {
+    r.map(|_| Reply::Done {})
+}
+
+/// What may be in the data folder. Anything else means it isn't ours, so nothing is deleted.
+const OURS: &[&str] = &[
+    "localsmith.db", "localsmith.db-wal", "localsmith.db-shm", "backup.db", "core.lock", "core.log", "outputs", "undo",
+    "homes", "packages",
+];
+
+fn delete_everything(dir: &Path) -> Result<(), String> {
+    for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
+        let name = entry.map_err(|e| e.to_string())?.file_name().to_string_lossy().into_owned();
+        if !OURS.contains(&name.as_str()) && !name.starts_with("localsmith-damaged-") {
+            return Err(format!("{} holds {name:?}, which isn't Localsmith's; nothing deleted", dir.display()));
+        }
+    }
+    std::fs::remove_dir_all(dir).map_err(|e| e.to_string())
+}
 
 #[derive(Debug, PartialEq)]
 pub enum Line {

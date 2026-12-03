@@ -85,10 +85,12 @@ macro_rules! asks {
         pub enum Ask { $($variant($body)),* }
 
         impl Ask {
+            #[cfg_attr(not(test), allow(dead_code))] // the app writes asks; tests check both agree
             pub fn name(&self) -> &'static str {
                 match self { $(Ask::$variant(_) => $name),* }
             }
 
+            #[cfg_attr(not(test), allow(dead_code))]
             fn body(&self) -> Result<Value, serde_json::Error> {
                 match self { $(Ask::$variant(b) => serde_json::to_value(b)),* }
             }
@@ -102,6 +104,7 @@ macro_rules! asks {
             }
         }
 
+        #[cfg_attr(not(test), allow(dead_code))]
         pub const NOW: [&str; [$($name),*].len()] = [$($name),*];
     };
 }
@@ -179,6 +182,7 @@ fn check(ask: &Ask) -> Result<(), String> {
 }
 
 /// Writes one ask line; the app does this, and tests check both sides agree.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn encode_request(r: &Request) -> Result<String, Refusal> {
     let mut map = match r.ask.body() {
         Ok(Value::Object(m)) => m,
