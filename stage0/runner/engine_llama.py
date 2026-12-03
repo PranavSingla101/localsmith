@@ -8,7 +8,7 @@ HUB = pathlib.Path.home() / '.cache/huggingface/hub/models--unsloth--Inkling-2-M
 TRUSTED = '7b6f9412964a749c9a70bddb7af503cddaf4f2b1b1a7925f4d27ff827dde9c77'     # this build's whole folder, 24 Nov 2026
 LOG = '3'       # 1 in the app; 3 here, so its own words about the GPU and the helper can be read
 EFFORT = {'low': 0.2, 'medium': 0.7, 'high': 0.9}
-NEVER = ('--tools', '--agent', '--mcp', '--connect', '--slot-save-path', '--media-path', '--log-prompts-dir', '--hf', '-hf', '--port', '--api-key ')
+NEVER = ('--tools', '--agent', '--mcp', '--connect', '--slot-save-path', '--media-path', '--log-prompts-dir', '--hf', '-hf', '--port', '--api-key ', '--rpc')
 
 
 def fingerprint(folder):

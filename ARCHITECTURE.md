@@ -270,6 +270,7 @@ These are targets to test, not measurements.
 | Engine not found | Setup screen says what's missing |
 | Engine crashes | Task interrupted; offers to reload |
 | Ollama not running | Its models are greyed out with "Start Ollama" |
+| Ollama reachable from other devices | Settings models page warns |
 | Out of memory | Task stops; offers a smaller model or context |
 | Bad tool call | Short error to the model; stops after 5 |
 | Project folder moved | Project marked missing; you choose it again |

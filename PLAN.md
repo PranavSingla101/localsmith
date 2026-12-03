@@ -141,7 +141,8 @@ All tests use fake secrets in temporary folders. **The sandbox test was declined
 - **Go: met, 3 Dec** ([files2](stage0/results/files2/README.md), [files3](stage0/results/files3/README.md)).
 
 ### 0.9 Dependencies
-- [ ] Check each library's licence and known problems.
+- [x] Check each library's licence and known problems. *([deps1](stage0/results/deps1/README.md), 3 Dec: 51 Rust libraries, all permissive, none with a known problem; SQLite's two NVD entries don't apply. llama.cpp, Ollama and both models are MIT or Apache-2.0; neo is AGPL but only talked to. One unfixed llama.cpp problem is in its RPC server, which isn't used. Ollama listens on every network address here.)*
+- **Go: met, 3 Dec,** with two changes you approved: `--rpc` is a never-used engine flag, and the Settings models page warns when Ollama can be reached from other devices.
 
 **Done when:** you have a one-page report with real numbers and a recommendation: go, change or stop.
 

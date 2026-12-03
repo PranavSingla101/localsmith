@@ -104,7 +104,7 @@ The Swift app should be about 5,000 lines.
 | similar | 3.2.1 | Diffs |
 | getrandom | 0.4.3 | Random ids |
 
-Versions and licences were checked on crates.io on 24 Nov 2026. All are MIT, Apache-2.0 or Unlicense.
+Versions and licences were checked on crates.io on 24 Nov 2026, and again with everything they bring in on 3 Dec ([Stage 0.9](../../stage0/results/deps1/README.md)): 51 libraries, all permissive (MIT, Apache-2.0, Unlicense, plus Zlib for `foldhash` and Unicode-3.0 for `unicode-ident`), no known problems. `similar` is Apache-2.0 only, so its licence text ships with the app.
 
 **Swift:** none. Markdown and code colours are small files of our own. The earlier choice for code colours runs a JavaScript engine, which costs memory.
 

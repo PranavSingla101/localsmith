@@ -148,7 +148,7 @@ llama-server
 | `--cache-ram 0` | Default is 8 GB. At 1 GB it kept another chat but didn't reuse it |
 | `--cache-type-k/-v q8_0` | 8-bit context memory: 0.74 GB less, same answers |
 | `--no-ui --no-slots` | Turns off its web page and monitoring |
-| Never used | `--tools`, `--agent`, `--mcp…`, `--connect`, `--slot-save-path`, `--media-path`, `--log-prompts-dir`, any `--hf…` download |
+| Never used | `--tools`, `--agent`, `--mcp…`, `--connect`, `--slot-save-path`, `--media-path`, `--log-prompts-dir`, any `--hf…` download, `--rpc` (llama.cpp's RPC has an unfixed critical problem; [Stage 0.9](../../stage0/results/deps1/README.md)) |
 
 - Every option above is in this build's own help text. Each is checked again when the engine changes, since names move between versions.
 - `--reasoning-format` and the draft settings were confirmed in Stage 0. Keeping thinking between steps matters: without it, Inkling passed 6 of 10 tasks instead of 9 and took half again as long. The draft makes writing 9% faster, with answers as good ([variants1](../../stage0/results/variants1/README.md)).
@@ -166,6 +166,7 @@ llama-server
 - **Every** later request sends the same `num_ctx`. A different one makes Ollama reload.
 - `keep_alive` is a safety net: if Localsmith disappears, Ollama unloads it within 15 minutes.
 - Localsmith never uses Ollama's pull, push, create, copy or delete.
+- Ollama has no login. If it listens beyond this Mac (its "Expose Ollama to the network" setting), the Settings models page warns, since any device on the network could then use or delete your models. *(Stage 0.9)*
 
 ## 6. One reply
 
