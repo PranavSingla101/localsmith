@@ -32,6 +32,7 @@ impl Core {
     fn start(home: &Path) -> Core {
         let mut child = Command::new(env!("CARGO_BIN_EXE_localsmith-core"))
             .env("LOCALSMITH_HOME", home)
+            .env("HF_HUB_CACHE", home.join("hf")) // no real models in these tests
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -198,4 +199,116 @@ fn the_data_folder_is_private() {
     core.ask(json!({"id": 1, "ask": "chat.list"}));
     assert_eq!(std::fs::metadata(&home.0).unwrap().permissions().mode() & 0o777, 0o700);
     core.close();
+}
+
+/// A small GGUF header for a model of this architecture.
+fn gguf(name: &str, arch: &str) -> Vec<u8> {
+    let s = |v: &str| [&(v.len() as u64).to_le_bytes()[..], v.as_bytes()].concat();
+    let kvs: Vec<(String, u32, Vec<u8>)> = vec![
+        ("general.architecture".into(), 8, s(arch)),
+        ("general.basename".into(), 8, s(name)),
+        (format!("{arch}.block_count"), 4, 4u32.to_le_bytes().to_vec()),
+        (format!("{arch}.attention.head_count_kv"), 4, 2u32.to_le_bytes().to_vec()),
+        (format!("{arch}.attention.key_length"), 4, 64u32.to_le_bytes().to_vec()),
+        (format!("{arch}.attention.value_length"), 4, 64u32.to_le_bytes().to_vec()),
+        ("tokenizer.chat_template".into(), 8, s("{{ reasoning_effort }}")),
+    ];
+    let mut b = [&b"GGUF"[..], &3u32.to_le_bytes(), &0u64.to_le_bytes(), &(kvs.len() as u64).to_le_bytes()].concat();
+    for (k, t, v) in kvs {
+        b.extend([&(k.len() as u64).to_le_bytes()[..], k.as_bytes(), &t.to_le_bytes(), &v].concat());
+    }
+    b
+}
+
+/// An engine folder holding the fake llama-server that `cargo test` builds.
+fn fake_engine(home: &Path) -> PathBuf {
+    let dir = home.join("engine");
+    std::fs::create_dir_all(&dir).unwrap();
+    let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug/examples/fake_llama");
+    std::fs::copy(built, dir.join("llama-server")).unwrap();
+    std::fs::canonicalize(dir.join("llama-server")).unwrap()
+}
+
+#[test]
+fn models_are_listed_with_their_records_and_an_engine_is_trusted_by_choosing_it() {
+    let home = Tmp::new("models");
+    std::fs::create_dir_all(home.0.join("hf/models--x--y/snapshots/1")).unwrap();
+    std::fs::write(home.0.join("hf/models--x--y/snapshots/1/Inkling-Q3.gguf"), gguf("Inkling-2-Mini", "inkling2"))
+        .unwrap();
+    std::fs::write(home.0.join("hf/models--x--y/snapshots/1/Odd.gguf"), gguf("Odd-Model", "oddarch")).unwrap();
+    let mut core = Core::start(&home.0);
+    let list = core.ask(json!({"id": 1, "ask": "model.list"}));
+    let llama: Vec<&Value> =
+        list["ok"]["models"].as_array().unwrap().iter().filter(|m| m["engine"] == "llama").collect();
+    let want = json!([
+        {"model": "inkling-2-mini", "name": "Inkling 2 Mini", "engine": "llama", "size": gguf("Inkling-2-Mini", "inkling2").len(), "context": 32768, "efforts": ["low", "medium", "high"], "loaded": false},
+        {"model": "odd-model", "name": "Odd Model", "engine": "llama", "size": gguf("Odd-Model", "oddarch").len(), "context": 8192, "efforts": ["low", "medium", "high"], "loaded": false},
+    ]);
+    assert_eq!(json!(llama), want, "an unknown model gets the safe 8k record");
+    let bad = core.ask(json!({"id": 2, "ask": "settings.set", "key": "engine_trusted", "value": "abc"}));
+    assert_eq!(bad["err"]["text"], "the engine is trusted by choosing it");
+    let wrong = core.ask(json!({"id": 3, "ask": "settings.set", "key": "engine_program", "value": "/bin/sh"}));
+    assert_eq!(wrong["err"]["text"], "choose llama.cpp's llama-server program");
+    let program = fake_engine(&home.0);
+    let chose = core.ask(json!({"id": 4, "ask": "settings.set", "key": "engine_program", "value": program}));
+    assert_eq!(chose, json!({"id": 4, "ok": {}}));
+    let settings = core.ask(json!({"id": 5, "ask": "settings.get"}));
+    assert_eq!(settings["ok"]["settings"]["engine_trusted"].as_str().unwrap().len(), 64);
+    assert_eq!(core.ask(json!({"id": 6, "ask": "model.unload"})), json!({"id": 6, "ok": {}}), "nothing loaded is fine");
+    assert_eq!(core.close().0, 0);
+}
+
+#[test]
+fn the_load_command_loads_tests_measures_and_unloads_a_model() {
+    let home = Tmp::new("load");
+    std::fs::create_dir_all(home.0.join("hf/m")).unwrap();
+    std::fs::write(home.0.join("hf/m/Inkling-Q3.gguf"), gguf("Inkling-2-Mini", "inkling2")).unwrap();
+    let program = fake_engine(&home.0);
+    let mut core = Core::start(&home.0);
+    core.ask(json!({"id": 1, "ask": "settings.set", "key": "engine_program", "value": program}));
+    core.close();
+    let t = Instant::now();
+    let out = Command::new(env!("CARGO_BIN_EXE_localsmith-core"))
+        .args(["load", "inkling-2-mini"])
+        .env("LOCALSMITH_HOME", &home.0)
+        .env("HF_HUB_CACHE", home.0.join("hf"))
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    println!("load command took {:?}:\n{text}", t.elapsed());
+    assert!(out.status.success(), "{text}");
+    let states: Vec<String> = text
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .map(|e| e["state"].as_str().unwrap_or("").to_string())
+        .collect();
+    assert_eq!(states, ["loading", "ready", "unloading", "unloaded"]);
+    assert!(text.contains("Measured { load_ms: "), "{text}");
+    let mut core = Core::start(&home.0);
+    let log = core.ask(json!({"id": 1, "ask": "log.get"}));
+    assert!(log["ok"]["entries"][0]["text"].as_str().unwrap().starts_with("inkling-2-mini loaded in "), "{log}");
+    core.close();
+}
+
+#[test]
+fn a_busy_file_stops_the_load_command() {
+    let home = Tmp::new("busy");
+    std::fs::create_dir_all(home.0.join("hf/m")).unwrap();
+    std::fs::write(home.0.join("hf/m/Inkling-Q3.gguf"), gguf("Inkling-2-Mini", "inkling2")).unwrap();
+    let program = fake_engine(&home.0);
+    std::fs::write(home.0.join("eval.lock"), "").unwrap();
+    let mut core = Core::start(&home.0);
+    core.ask(json!({"id": 1, "ask": "settings.set", "key": "engine_program", "value": program}));
+    let busy = home.0.join("eval.lock").display().to_string();
+    core.ask(json!({"id": 2, "ask": "settings.set", "key": "busy_files", "value": busy}));
+    core.close();
+    let out = Command::new(env!("CARGO_BIN_EXE_localsmith-core"))
+        .args(["load", "inkling-2-mini"])
+        .env("LOCALSMITH_HOME", &home.0)
+        .env("HF_HUB_CACHE", home.0.join("hf"))
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text.contains("eval.lock exists, so no model is loaded"), "{text}");
 }

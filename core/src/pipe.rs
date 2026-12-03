@@ -1,13 +1,59 @@
-//! Messages with the app: read an ask, answer it, one line each way. In Stage 1 the pipe
-//! answers everything itself; the worker and side threads come with engines (Stage 1.4).
+//! Messages with the app: read an ask, answer it, one line each way. The side thread unloads
+//! an idle model and tells the app; the worker thread comes with conversations (Stage 1.5).
 
 use crate::db::Db;
-use crate::proto::{self, Answer, Ask, MAX_LINE, Problem, Refusal, Reply, Request};
+use crate::engine::{Engine, Measured};
+use crate::http::Addr;
+use crate::llama::{self, Llama};
+use crate::models::Facts;
+use crate::models::{self, Slot};
+use crate::ollama::{self, Ollama};
+use crate::proto::{
+    self, Answer, Ask, Effort, EngineKind, Event, MAX_LINE, ModelInfo, Problem, Refusal, Reply, Request,
+};
+use serde_json::{Value, json};
 use std::io::{self, BufRead, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, mpsc};
+use std::time::{Duration, Instant};
 
-/// Reads asks until the app closes the pipe, or asks to delete everything.
-pub fn serve<R: BufRead, W: Write>(db: &Db, dir: &Path, input: &mut R, out: &mut W) -> io::Result<()> {
+/// The way to the app, shared by the threads. Each line is written whole.
+pub type Out = Arc<Mutex<dyn Write + Send>>;
+
+fn send(out: &Out, line: &str) -> io::Result<()> {
+    let mut o = out.lock().unwrap_or_else(|e| e.into_inner());
+    writeln!(o, "{line}")?;
+    o.flush()
+}
+
+pub fn say(out: &Out, e: Event) {
+    let _ = proto::line(&e).map(|l| send(out, &l));
+}
+
+fn lock(slot: &Mutex<Slot>) -> MutexGuard<'_, Slot> {
+    slot.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Reads asks until the app closes the pipe, or asks to delete everything. Then unloads the
+/// model Localsmith loaded, and only that one.
+pub fn serve<R: BufRead>(db: &Db, dir: &Path, input: &mut R, out: &Out) -> io::Result<()> {
+    let slot = Arc::new(Mutex::new(Slot::default()));
+    let (quit, side) = (mpsc::channel::<()>(), (slot.clone(), out.clone()));
+    let side = std::thread::spawn(move || {
+        while quit.1.recv_timeout(Duration::from_secs(30)) == Err(mpsc::RecvTimeoutError::Timeout) {
+            if let Ok(mut s) = side.0.try_lock() {
+                s.unload_if_idle(Instant::now(), &mut |e| say(&side.1, e)); // busy means in use: skipped
+            }
+        }
+    });
+    let result = read_asks(db, dir, input, out, &slot);
+    drop(quit.0);
+    let _ = side.join();
+    let _ = lock(&slot).unload(&mut |e| say(out, e));
+    result
+}
+
+fn read_asks<R: BufRead>(db: &Db, dir: &Path, input: &mut R, out: &Out, slot: &Mutex<Slot>) -> io::Result<()> {
     loop {
         let reply = match read_line(input)? {
             Line::End => return Ok(()),
@@ -15,16 +61,20 @@ pub fn serve<R: BufRead, W: Write>(db: &Db, dir: &Path, input: &mut R, out: &mut
             Line::Whole(l) => match proto::decode(&l) {
                 Err(f) => proto::refusal_line(&f),
                 Ok(Request { id, ask: Ask::DataDelete(_) }) => {
-                    let line = answer(id, delete_everything(dir).map(|_| Reply::Done {}));
-                    writeln!(out, "{line}")?;
-                    out.flush()?;
-                    return Ok(());
+                    lock(slot).unload(&mut |e| say(out, e)).map_err(io::Error::other)?;
+                    return send(out, &answer(id, crate::delete_everything(dir).map(|_| Reply::Done {})));
+                }
+                Ok(Request { id, ask: Ask::ModelUnload(_) }) => {
+                    answer(id, lock(slot).unload(&mut |e| say(out, e)).map(|_| Reply::Done {}))
+                }
+                Ok(Request { id, ask: Ask::ModelList(_) }) => {
+                    let loaded = lock(slot).loaded().map(String::from);
+                    answer(id, model_list(db, loaded.as_deref()).map(|models| Reply::Models { models }))
                 }
                 Ok(req) => answer(req.id, handle(db, req.ask)),
             },
         };
-        writeln!(out, "{reply}")?;
-        out.flush()?;
+        send(out, &reply)?;
     }
 }
 
@@ -63,36 +113,90 @@ fn handle(db: &Db, ask: Ask) -> Result<Reply, String> {
             done(db.log("export", &format!("chat {} exported", a.chat)))?
         }
         Ask::TaskStop(a) => done(db.stop(a.message).map(drop))?,
-        Ask::ModelList(_) => Reply::Models { models: vec![] }, // models are found in Stage 1.4
-        Ask::ModelUnload(_) => Reply::Done {},
         Ask::SettingsGet(_) => Reply::Settings { settings: db.settings()?.into_iter().collect() },
+        Ask::SettingsSet(a) if a.key == "engine_program" => {
+            let p = Path::new(&a.value);
+            if p.file_name().is_none_or(|n| n != "llama-server") {
+                return Err("choose llama.cpp's llama-server program".into());
+            }
+            let fingerprint = llama::fingerprint(p.parent().ok_or("no folder")?)?;
+            db.set_setting(&a.key, &a.value)?;
+            done(db.trust_engine(&fingerprint))?
+        }
         Ask::SettingsSet(a) => done(db.set_setting(&a.key, &a.value))?,
         Ask::LogGet(a) => {
             let (entries, more) = db.log_page(a.before)?;
             Reply::Log { entries, more }
         }
-        Ask::DataDelete(_) => return Err("handled by serve".into()),
+        Ask::DataDelete(_) | Ask::ModelList(_) | Ask::ModelUnload(_) => return Err("handled by serve".into()),
     })
+}
+
+/// Loads a model by its key, as found by `model.list`: the right engine, the memory check, the
+/// test, and the measured numbers saved. The worker calls this before a reply (Stage 1.5).
+pub fn load(db: &Db, slot: &mut Slot, key: &str, anyway: bool, say: models::Say) -> Result<Measured, String> {
+    let (engine, file, size, header, record) = db.model(key)?.ok_or(format!("{key} wasn't found on this Mac"))?;
+    let facts: Facts = serde_json::from_str(&header).map_err(|e| e.to_string())?;
+    let context =
+        serde_json::from_str::<Value>(&record).map_err(|e| e.to_string())?["context"].as_u64().unwrap_or(8192);
+    let (e, need): (Box<dyn Engine>, u64) = if engine == "llama" {
+        let at: Value = serde_json::from_str(&file).map_err(|e| e.to_string())?;
+        let (program, trusted) = (db.setting("engine_program")?, db.setting("engine_trusted")?);
+        if program.is_empty() {
+            return Err("choose llama.cpp's llama-server first".into());
+        }
+        let path = |k: &str| at[k].as_str().map(PathBuf::from);
+        let (model, draft) = (path("file").ok_or("no file")?, path("draft"));
+        let need = models::need(size, &facts, 0, 1.0625); // the size counts the draft
+        (Box::new(Llama::new(Path::new(&program), &trusted, &model, draft.as_deref(), context as u32)), need)
+    } else {
+        let need = models::need(size, &facts, 0, 2.0); // Ollama keeps context memory in 16 bits
+        (Box::new(Ollama::new(Addr::Local(ollama::PORT), &file, context as u32)), need)
+    };
+    let m = slot.load(key, e, need, &db.setting("busy_files")?, anyway, say)?;
+    db.measured(key, m.load_ms, m.memory, m.speed)?;
+    db.log("model", &format!("{key} loaded in {:.1} s", m.load_ms as f64 / 1000.0))?;
+    Ok(m)
+}
+
+/// A new model's settings record (Backend 3 section 3). Models tried in Stage 0 get 32k context
+/// and tools; others are safe until tested: 8k and no tools.
+fn record(arch: &str) -> Value {
+    let known = ["inkling2", "qwen35moe", "qwen35", "gemma4", "gemma4_unified"].contains(&arch);
+    json!({"context": if known { 32768 } else { 8192 }, "reply": 4096, "thinking": 2048, "tools": known})
+}
+
+/// Models on this Mac: GGUF files in the Hugging Face cache, and Ollama's local models when it
+/// runs. Each is saved with its record; the record's context is what's shown.
+pub fn model_list(db: &Db, loaded: Option<&str>) -> Result<Vec<ModelInfo>, String> {
+    let known =
+        |f: &Path, size, modified| db.header(f, size, modified).ok()?.and_then(|h| serde_json::from_str(&h).ok());
+    let mut found = vec![];
+    for m in models::find(&[models::hf_cache()], &known) {
+        let size = m.size + m.draft.as_ref().map_or(0, |d| d.1);
+        let efforts = if m.facts.efforts { vec![Effort::Low, Effort::Medium, Effort::High] } else { vec![] };
+        let file = json!({"file": m.file, "draft": m.draft.map(|d| d.0)}).to_string();
+        found.push((m.key, m.facts.name.replace('-', " "), EngineKind::Llama, file, size, efforts, m.facts));
+    }
+    for l in ollama::list(&Addr::Local(ollama::PORT)).unwrap_or_default() {
+        let efforts = if l.thinking { vec![Effort::Off, Effort::On] } else { vec![] };
+        found.push((l.name.clone(), l.title, EngineKind::Ollama, l.name, l.size, efforts, l.facts));
+    }
+    let mut list = vec![];
+    for (model, name, engine, file, size, efforts, facts) in found {
+        let header = serde_json::to_string(&facts).map_err(|e| e.to_string())?;
+        let kind = if engine == EngineKind::Llama { "llama" } else { "ollama" };
+        db.found(&model, kind, &file, size, &header, &record(&facts.arch).to_string())?;
+        let saved = db.model(&model)?.and_then(|r| serde_json::from_str::<Value>(&r.4).ok()).unwrap_or_default();
+        let context = saved["context"].as_u64().unwrap_or(8192) as u32;
+        let loaded = loaded == Some(model.as_str());
+        list.push(ModelInfo { model, name, engine, size, context, efforts, loaded });
+    }
+    Ok(list)
 }
 
 fn done(r: Result<(), String>) -> Result<Reply, String> {
     r.map(|_| Reply::Done {})
-}
-
-/// What may be in the data folder. Anything else means it isn't ours, so nothing is deleted.
-const OURS: &[&str] = &[
-    "localsmith.db", "localsmith.db-wal", "localsmith.db-shm", "backup.db", "core.lock", "core.log", "outputs", "undo",
-    "homes", "packages",
-];
-
-fn delete_everything(dir: &Path) -> Result<(), String> {
-    for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
-        let name = entry.map_err(|e| e.to_string())?.file_name().to_string_lossy().into_owned();
-        if !OURS.contains(&name.as_str()) && !name.starts_with("localsmith-damaged-") {
-            return Err(format!("{} holds {name:?}, which isn't Localsmith's; nothing deleted", dir.display()));
-        }
-    }
-    std::fs::remove_dir_all(dir).map_err(|e| e.to_string())
 }
 
 #[derive(Debug, PartialEq)]

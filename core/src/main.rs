@@ -3,14 +3,20 @@
 //! `localsmith-core keeper ...` is the same program as a keeper, `--version` names it.
 
 mod db;
+mod engine;
+mod http;
 mod keeper;
+mod llama;
+mod mac;
+mod models;
+mod ollama;
 mod pipe;
 mod proto;
 
 use rustix::fs::{FlockOperation, flock};
 use std::fs::{DirBuilder, File, Permissions};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const NAME: &str = env!("CARGO_PKG_NAME");
@@ -28,11 +34,13 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("keeper") => keeper::main(&args[1..]),
+        Some("load") if args.len() == 2 => run(Some((&args[1], false))),
+        Some("load") if args.len() == 3 && args[2] == "--anyway" => run(Some((&args[1], true))),
         Some(other) => {
             eprintln!("{NAME}: unknown argument {other:?}");
             ExitCode::from(2)
         }
-        None => run(),
+        None => run(None),
     }
 }
 
@@ -57,7 +65,7 @@ fn stop(code: &str, text: &str, exit: u8) -> ExitCode {
     ExitCode::from(exit)
 }
 
-fn run() -> ExitCode {
+fn run(load: Option<(&str, bool)>) -> ExitCode {
     let dir = match data_dir() {
         Ok(d) => d,
         Err(e) => return stop("no_data_folder", &e, 4),
@@ -81,12 +89,50 @@ fn run() -> ExitCode {
         };
         println!("{}", proto::line(&event).unwrap_or_default());
     }
-    let result = pipe::serve(&db, &dir, &mut std::io::stdin().lock(), &mut std::io::stdout().lock());
+    let tidied = llama::tidy();
+    if tidied > 0 {
+        let _ = db.log("engine", &format!("{tidied} engine folders left by a stopped core removed"));
+    }
+    let out: pipe::Out = std::sync::Arc::new(std::sync::Mutex::new(std::io::stdout()));
+    if let Some((key, anyway)) = load {
+        return check(&db, key, anyway, &out);
+    }
+    let result = pipe::serve(&db, &dir, &mut std::io::stdin().lock(), &out);
     drop(db);
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(_) => ExitCode::from(1), // the app went away mid-answer; nothing more to tell it
     }
+}
+
+/// `localsmith-core load MODEL [--anyway]`: loads one model as the app will, prints what was
+/// measured, and unloads it. `--anyway` is your yes when it doesn't fit. For checking a real engine by hand; the app never runs it.
+fn check(db: &db::Db, key: &str, anyway: bool, out: &pipe::Out) -> ExitCode {
+    let mut slot = models::Slot::default();
+    let mut say = |e| pipe::say(out, e);
+    let loaded = pipe::model_list(db, None).and_then(|_| pipe::load(db, &mut slot, key, anyway, &mut say));
+    let unloaded = slot.unload(&mut say);
+    match (loaded, unloaded) {
+        (Ok(m), Ok(())) => println!("{m:?}"),
+        (Err(e), _) | (_, Err(e)) => return stop("load", &e, 1),
+    }
+    ExitCode::SUCCESS
+}
+
+/// What may be in the data folder. Anything else means it isn't ours, so nothing is deleted.
+const OURS: &[&str] = &[
+    "localsmith.db", "localsmith.db-wal", "localsmith.db-shm", "backup.db", "core.lock", "core.log", "outputs", "undo",
+    "homes", "packages",
+];
+
+fn delete_everything(dir: &Path) -> Result<(), String> {
+    for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
+        let name = entry.map_err(|e| e.to_string())?.file_name().to_string_lossy().into_owned();
+        if !OURS.contains(&name.as_str()) && !name.starts_with("localsmith-damaged-") {
+            return Err(format!("{} holds {name:?}, which isn't Localsmith's; nothing deleted", dir.display()));
+        }
+    }
+    std::fs::remove_dir_all(dir).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

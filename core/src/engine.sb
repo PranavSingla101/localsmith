@@ -1,0 +1,47 @@
+; The engine's sandbox, from Stage 0 (stage0/runner/engine.sb), which held a 21-check probe and ran Inkling.
+; One program, its model files, the GPU, one private socket. Nothing else. Later lines win.
+(version 1)
+(deny default)
+(import "bsd.sb")
+
+(allow process-exec (literal (param "PROGRAM")))
+(deny process-fork)
+(allow sysctl-read)
+; Other programs' arguments and environment. BOTH lines are needed (probe 2)
+(deny sysctl-read (sysctl-name-prefix "kern.procargs"))
+(deny process-info*)
+(allow process-info* (target self))
+
+; Reading: macOS, the engine's own folder, and exactly two model files
+(allow file-read-metadata)
+(allow file-read*
+  (literal "/") (subpath "/usr/lib") (subpath "/usr/share") (subpath "/System") (subpath "/Library/GPUBundles")
+  (subpath (param "ENGINE")) (literal (param "MODEL")) (literal (param "DRAFT"))
+  (subpath (param "WORK")) (subpath (param "FAKEHOME")))
+
+; Writing: its private folder only
+(allow file-write* (subpath (param "WORK")) (subpath (param "FAKEHOME")) (literal "/dev/null"))
+(deny file-write-unlink (literal (param "WORK")) (literal (param "FAKEHOME")))
+
+; The GPU
+(allow iokit-open-service (iokit-registry-entry-class "IOAccelerator" "IOSurfaceRoot"))
+(allow iokit-open-user-client
+  (iokit-connection "IOAccelerator")
+  (iokit-user-client-class "AGXDeviceUserClient" "IOAccelerationUserClient" "IOSurfaceRootUserClient" "IOSurfaceSendRight"))
+(allow mach-lookup (global-name "com.apple.MTLCompilerService") (xpc-service-name "com.apple.MTLCompilerService"))
+(allow user-preference-read (preference-domain "com.apple.gpu"))
+
+; Network: none, except listening on its own private socket
+(deny network*)
+(allow network-bind (literal (param "SOCK")))
+(allow network-inbound (literal (param "SOCK")))
+
+; Never: other apps, clipboard, keychain, starting services
+(deny appleevent-send)
+(deny mach-lookup
+  (global-name "com.apple.coreservices.appleevents")
+  (global-name-regex #"^com\.apple\.pasteboard")
+  (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc")
+  (global-name "com.apple.coreservices.launchservicesd")
+  (global-name-regex #"^com\.apple\.lsd\."))
+(deny job-creation)

@@ -173,12 +173,12 @@ All tests use fake secrets in temporary folders. **The sandbox test was declined
 - [x] Activity log *(3 Dec. Kept 30 days, newest first, 100 at a time; records chats made, deleted and exported, settings changed, upgrades, damage and crashes, never chat text. `core.log` isn't written yet.)*
 
 ### 1.4 Engines
-- [ ] Common interface and a fake engine
-- [ ] llama.cpp, with the settings from Stage 0
-- [ ] Ollama, with cloud models removed
-- [ ] Loading states, memory check, busy files, idle unload
-- [ ] Model settings record; measured speed and memory
-- [ ] Attack group I
+- [x] Common interface and a fake engine *(3 Dec. `Engine`: load, chat, count, memory, unload; Stop closes the reply's connection from another thread, 0.2 s in tests. The fake plays back a script.)*
+- [x] llama.cpp, with the settings from Stage 0 *(3–4 Dec. The Stage 0 options, a private socket and key file, the engine sandbox, the keeper; the whole folder fingerprinted, matching Stage 0's. Inkling for real: ready and tested in 10.3 s, 20.8 tokens/s, unloaded with nothing left. The fit check said it didn't fit (14.1 GB needed, 11.6 GB freeable); you chose to load anyway. Pressure reached warning for about 3 s, never critical; swap grew 481 MB.)*
+- [x] Ollama, with cloud models removed *(3–4 Dec. This Mac's list shows 6 local models; `gpt-oss:20b-cloud` is dropped. Gemma 4 12B for real: 32k context, fully on the GPU, 7.65 GB, ready in 5.1 s (2.7 s with its file cached), unloaded; no swap growth.)*
+- [x] Loading states, memory check, busy files, idle unload *(3 Dec. Loading → Ready, or Failed with the engine's reason; red pressure or too little memory refuses; a busy file refuses; unloaded after 10 idle minutes and on quit, only Localsmith's own.)*
+- [x] Model settings record; measured speed and memory *(3–4 Dec. The record is made when a model is found; a load saves its time, memory and speed. Speed is the engine's own figure; from an 8-token test it's rough (Gemma 5.3 tokens/s), so replies will refine it in 1.5. Memory for llama.cpp is its footprint plus the mapped model files: about 13.3 GB for Inkling.)*
+- [x] Attack group I *(3 Dec. 10 of 10: cloud entries listed and at load, redirects from Ollama and from the engine, a changed, added or swapped engine file, unloading what Localsmith didn't load or someone used since, quitting.)*
 
 ### 1.5 Conversations
 - [ ] Context builder, token counts, role-marker neutralising

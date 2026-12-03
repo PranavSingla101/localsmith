@@ -1,0 +1,505 @@
+//! llama.cpp's `llama-server` (Backend 3 sections 5 and 10): on a private socket with a key file,
+//! in its own sandbox (engine.sb), under the keeper. Its whole folder is fingerprinted, because
+//! the program is a small starter and the code is in the libraries beside it.
+
+use crate::engine::{ChatAsk, Ended, Engine, Loaded, Piece, Stop, THINKING};
+use crate::http::{self, Addr};
+use crate::keeper::{self, Kept};
+use crate::proto::Effort;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::fs::{self, DirBuilder, OpenOptions};
+use std::io::Write;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+const PROFILE: &str = include_str!("engine.sb");
+const READY_WITHIN: Duration = Duration::from_secs(180);
+const QUICK: Duration = Duration::from_secs(10);
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// sha256 over every file in the folder, by name: name, a zero byte, the file's own sha256.
+pub fn fingerprint(folder: &Path) -> Result<String, String> {
+    let mut names: Vec<_> = fs::read_dir(folder)
+        .map_err(|e| format!("{}: {e}", folder.display()))?
+        .flatten()
+        .filter(|e| fs::metadata(e.path()).is_ok_and(|m| m.is_file()))
+        .map(|e| e.file_name())
+        .collect();
+    names.sort();
+    let mut all = Sha256::new();
+    for n in names {
+        let data = fs::read(folder.join(&n)).map_err(|e| format!("{}: {e}", n.display()))?;
+        all.update(n.as_encoded_bytes());
+        all.update([0]);
+        all.update(Sha256::digest(&data));
+    }
+    Ok(hex(&all.finalize()))
+}
+
+/// The engine's options, in order. Every one is in this build's own help text (Stage 0).
+pub fn arguments(model: &Path, draft: Option<&Path>, sock: &Path, key: &Path, ctx: u32) -> Vec<String> {
+    let mut a = vec!["--model".into(), model.display().to_string(), "--alias".into(), "localsmith".into()];
+    a.extend(["--host".into(), sock.display().to_string(), "--api-key-file".into(), key.display().to_string()]);
+    let rest = format!(
+        "--ctx-size {ctx} --parallel 1 --batch-size 512 --n-gpu-layers all --fit off --cache-ram 0 \
+         --ctx-checkpoints 2 --cache-type-k q8_0 --cache-type-v q8_0 --jinja --reasoning-format deepseek \
+         --reasoning-budget {THINKING}"
+    );
+    a.extend(rest.split_whitespace().map(String::from));
+    if let Some(d) = draft {
+        a.extend(["--spec-type".into(), "draft-dspark".into(), "--spec-draft-model".into(), d.display().to_string()]);
+    }
+    a.extend("--offline --no-ui --no-slots --sse-ping-interval 10 --log-verbosity 1".split(' ').map(String::from));
+    a
+}
+
+/// Removes engine folders left by a core that's gone (it crashed; its keeper ended the engine).
+pub fn tidy() -> usize {
+    let Ok(all) = fs::read_dir("/private/tmp") else { return 0 };
+    let gone = |name: &str| {
+        let pid = name.strip_prefix("lsm-eng-").and_then(|r| r.split('-').next()).and_then(|p| p.parse().ok());
+        pid.is_some_and(|p| crate::mac::footprint(p).is_none())
+    };
+    let left = all.flatten().filter(|d| gone(&d.file_name().to_string_lossy()));
+    left.filter(|d| fs::remove_dir_all(d.path()).is_ok()).count()
+}
+
+struct Run {
+    kept: Kept,
+    root: PathBuf,
+    addr: Addr,
+    key: String,
+}
+
+pub struct Llama {
+    program: PathBuf,
+    trusted: String,
+    model: PathBuf,
+    draft: Option<PathBuf>,
+    context: u32,
+    run: Option<Run>,
+}
+
+impl Llama {
+    /// `trusted` is the folder's fingerprint from when you chose the engine.
+    pub fn new(program: &Path, trusted: &str, model: &Path, draft: Option<&Path>, context: u32) -> Llama {
+        let (program, model, trusted) = (program.into(), model.into(), trusted.into());
+        Llama { program, trusted, model, draft: draft.map(Into::into), context, run: None }
+    }
+
+    /// A private folder in /private/tmp (socket paths must be short), with a random key file.
+    fn prepare(&self) -> Result<(PathBuf, String), String> {
+        let mut r = [0u8; 32];
+        getrandom::fill(&mut r).map_err(|e| e.to_string())?;
+        let root = PathBuf::from(format!("/private/tmp/lsm-eng-{}-{}", std::process::id(), hex(&r[..6])));
+        let mut d = DirBuilder::new();
+        d.mode(0o700).create(&root).map_err(|e| format!("{}: {e}", root.display()))?;
+        for sub in ["work", "home"] {
+            d.create(root.join(sub)).map_err(|e| e.to_string())?;
+        }
+        let key = hex(&r[8..]);
+        let mut f = OpenOptions::new().write(true).create_new(true).mode(0o600).open(root.join("work/key"));
+        f.as_mut().map_err(|e| e.to_string())?.write_all(format!("{key}\n").as_bytes()).map_err(|e| e.to_string())?;
+        Ok((root, key))
+    }
+
+    fn start(&mut self) -> Result<(), String> {
+        let found = |p: &Path| fs::canonicalize(p).map_err(|e| format!("{}: {e}", p.display()));
+        let program = found(&self.program)?;
+        let folder = program.parent().ok_or("the engine has no folder")?.to_path_buf();
+        let now = fingerprint(&folder)?;
+        if now != self.trusted {
+            return Err(format!("engine_changed: the engine's files changed since you trusted them (now {:.12})", now));
+        }
+        let (model, draft) = (found(&self.model)?, self.draft.as_deref().map(found).transpose()?);
+        let (root, key) = self.prepare()?;
+        let (work, sock) = (root.join("work"), root.join("work/e.sock"));
+        let args = arguments(&model, draft.as_deref(), &sock, &work.join("key"), self.context);
+        let param = |k: &str, v: &Path| ["-D".to_string(), format!("{k}={}", v.display())];
+        let mut boxed: Vec<String> = [("PROGRAM", &program), ("ENGINE", &folder), ("MODEL", &model)]
+            .iter()
+            .flat_map(|(k, v)| param(k, v))
+            .collect();
+        boxed.extend(param("DRAFT", draft.as_deref().unwrap_or(&model)));
+        boxed.extend([param("WORK", &work), param("FAKEHOME", &root.join("home")), param("SOCK", &sock)].concat());
+        boxed.extend(["-p".into(), PROFILE.into(), program.display().to_string()]);
+        boxed.extend(args);
+        let env = [("HOME", &*root.join("home")), ("TMPDIR", &work), ("LLAMA_CACHE", &work)];
+        let kept = keeper::start("/usr/bin/sandbox-exec", &boxed, &env, &work, &root.join("engine.log"));
+        let kept = kept.inspect_err(|_| drop(fs::remove_dir_all(&root)))?;
+        self.run = Some(Run { kept, root, addr: Addr::Socket(sock), key });
+        Ok(())
+    }
+
+    fn ask(&self, path: &str, body: Option<&Value>, timeout: Duration) -> Result<Value, String> {
+        let r = self.run.as_ref().ok_or("the engine isn't running")?;
+        http::json(&r.addr, path, Some(&r.key), body, timeout)
+    }
+
+    /// Asks /health every 0.2 s until it's ready, then removes the key file and checks /props.
+    fn ready(&mut self) -> Result<u32, String> {
+        let end = Instant::now() + READY_WITHIN;
+        loop {
+            let r = self.run.as_mut().ok_or("the engine isn't running")?;
+            if !r.kept.running() {
+                return Err(format!("the engine stopped: {}", r.kept.tail()));
+            }
+            match self.ask("/health", None, Duration::from_secs(2)) {
+                Ok(h) if h["status"] == "ok" => break,
+                Err(e) if e.contains("redirect") => return Err(e),
+                _ if Instant::now() > end => return Err("the engine wasn't ready in 3 minutes".into()),
+                _ => std::thread::sleep(Duration::from_millis(200)),
+            }
+        }
+        let r = self.run.as_ref().ok_or("the engine isn't running")?;
+        fs::remove_file(r.root.join("work/key")).map_err(|e| format!("the key file: {e}"))?;
+        let props = self.ask("/props", None, QUICK)?;
+        let ctx = props["default_generation_settings"]["n_ctx"].as_u64().unwrap_or(0);
+        if ctx != self.context as u64 {
+            return Err(format!("the context is {ctx}, not {}", self.context));
+        }
+        let path = props["model_path"].as_str().map(PathBuf::from);
+        if path.is_some_and(|p| fs::canonicalize(&self.model).ok() != Some(p)) {
+            return Err("the engine loaded a different model".into());
+        }
+        Ok(self.context)
+    }
+}
+
+fn effort(e: Option<Effort>) -> f64 {
+    match e {
+        Some(Effort::High) => 0.9,
+        Some(Effort::Medium) => 0.7,
+        _ => 0.2,
+    }
+}
+
+/// One server-sent event's pieces, and the counts when it carries them.
+fn read_event(d: &Value, out: &mut dyn FnMut(Piece), end: &mut Ended) {
+    if let Some(u) = d.get("usage").filter(|u| u.is_object()) {
+        end.read = u["prompt_tokens"].as_u64().unwrap_or(0) as u32;
+        end.wrote = u["completion_tokens"].as_u64().unwrap_or(0) as u32;
+    }
+    if let Some(n) = d["timings"]["cache_n"].as_u64() {
+        end.reused = n as u32;
+    }
+    end.speed = d["timings"]["predicted_per_second"].as_f64().unwrap_or(end.speed);
+    for ch in d["choices"].as_array().into_iter().flatten() {
+        let m = &ch["delta"];
+        for (k, piece) in [("reasoning_content", Piece::Thinking as fn(String) -> Piece), ("content", Piece::Text)] {
+            if let Some(t) = m[k].as_str().filter(|t| !t.is_empty()) {
+                out(piece(t.into()));
+            }
+        }
+        for c in m["tool_calls"].as_array().into_iter().flatten() {
+            let f = &c["function"];
+            let s = |k: &str| f[k].as_str().unwrap_or("").to_string();
+            out(Piece::Call { index: c["index"].as_u64().unwrap_or(0) as u32, name: s("name"), args: s("arguments") });
+        }
+        if let Some(why) = ch["finish_reason"].as_str() {
+            end.why = if why == "tool_calls" { "stop".into() } else { why.into() };
+        }
+    }
+}
+
+impl Engine for Llama {
+    fn load(&mut self) -> Result<Loaded, String> {
+        self.start()?;
+        match self.ready() {
+            Ok(context) => Ok(Loaded { context, memory: self.memory(), note: None }),
+            Err(e) => {
+                let _ = self.unload();
+                Err(e)
+            }
+        }
+    }
+
+    fn chat(&mut self, ask: &ChatAsk, stop: &Stop, out: &mut dyn FnMut(Piece)) -> Result<Ended, String> {
+        let r = self.run.as_ref().ok_or("the engine isn't running")?;
+        let wire = |m: &crate::engine::Said| match &m.thinking {
+            Some(t) => json!({"role": m.role, "content": m.text, "reasoning_content": t}),
+            None => json!({"role": m.role, "content": m.text}),
+        };
+        let mut body = json!({"model": "localsmith", "messages": ask.messages.iter().map(wire).collect::<Vec<_>>(),
+            "stream": true, "stream_options": {"include_usage": true}, "max_tokens": ask.limit, "cache_prompt": true,
+            "chat_template_kwargs": {"reasoning_effort": effort(ask.effort)}});
+        if !ask.tools.is_empty() {
+            body["tools"] = json!(ask.tools);
+        }
+        let (reply, stopper) = http::request(&r.addr, "/v1/chat/completions", Some(&r.key), Some(&body), READY_WITHIN)?;
+        stop.watch(stopper);
+        let (mut lines, mut end) = (reply.lines(), Ended { why: "stopped".into(), ..Ended::default() });
+        loop {
+            let line = match lines.next() {
+                Ok(Some(l)) => l,
+                Ok(None) | Err(_) if stop.stopped() => return Ok(Ended { why: "stopped".into(), ..end }),
+                Ok(None) => return Err("the reply ended early".into()),
+                Err(e) => return Err(e),
+            };
+            if let Some(e) = line.strip_prefix("error:") {
+                return Err(format!("the engine: {}", e.trim()));
+            }
+            let Some(data) = line.strip_prefix("data:").map(str::trim) else { continue }; // pings, blank lines
+            if data == "[DONE]" {
+                return Ok(end);
+            }
+            let d: Value = serde_json::from_str(data).map_err(|e| format!("a reply line isn't JSON: {e}"))?;
+            if !d["error"].is_null() {
+                return Err(format!("the engine: {:.300}", d["error"].to_string()));
+            }
+            lines.wait(Duration::from_secs(60));
+            read_event(&d, out, &mut end);
+        }
+    }
+
+    fn count(&mut self, text: &str) -> Result<u32, String> {
+        let t = self.ask("/tokenize", Some(&json!({"content": text})), QUICK)?;
+        Ok(t["tokens"].as_array().map_or(0, Vec::len) as u32)
+    }
+
+    /// The engine's footprint plus the model files it has mapped (Backend 3 section 11).
+    fn memory(&self) -> u64 {
+        let Some(own) = self.run.as_ref().and_then(|r| crate::mac::footprint(r.kept.pid)) else { return 0 };
+        let size = |p: &Path| fs::metadata(p).map_or(0, |m| m.len());
+        own + size(&self.model) + self.draft.as_deref().map_or(0, size)
+    }
+
+    /// Lets go of the keeper, which asks the engine to stop and forces it after 5 s. Then the
+    /// engine must be gone, and its folder, socket included, is removed.
+    fn unload(&mut self) -> Result<(), String> {
+        let Some(r) = self.run.take() else { return Ok(()) };
+        let pid = r.kept.pid;
+        let ended = r.kept.end();
+        let _ = fs::remove_dir_all(&r.root);
+        ended?;
+        if crate::mac::footprint(pid).is_some() {
+            return Err(format!("the engine ({pid}) is still running"));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Llama {
+    fn drop(&mut self) {
+        let _ = self.unload();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::{CONTEXT, Said};
+
+    /// Options never given (section 5): tools, agents, downloads, saving prompts, network ports, RPC.
+    const NEVER: [&str; 9] = [
+        "--tools", "--agent", "--connect", "--slot-save-path", "--media-path", "--log-prompts-dir", "--port",
+        "--api-key", "--rpc",
+    ];
+    const NEVER_STARTS: [&str; 3] = ["--mcp", "--hf", "-hf"];
+
+    fn never_used(args: &[String]) -> Option<&String> {
+        args.iter().find(|a| NEVER.contains(&a.as_str()) || NEVER_STARTS.iter().any(|n| a.starts_with(n)))
+    }
+
+    /// An engine folder holding the fake llama-server (core/examples/fake_llama.rs), and a model.
+    struct Setup {
+        dir: PathBuf,
+        program: PathBuf,
+        model: PathBuf,
+    }
+
+    impl Setup {
+        fn new(name: &str, fake: serde_json::Value) -> Setup {
+            let t = std::env::temp_dir().join(format!("lsm-llama-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&t);
+            fs::create_dir_all(t.join("engine")).unwrap();
+            let dir = fs::canonicalize(&t).unwrap();
+            let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug/examples/fake_llama");
+            let program = dir.join("engine/llama-server");
+            fs::copy(&built, &program).expect("cargo test builds examples/fake_llama first");
+            fs::write(dir.join("engine/libggml.dylib"), b"library").unwrap();
+            fs::write(dir.join("engine/fake.json"), fake.to_string()).unwrap();
+            fs::write(dir.join("model.gguf"), b"GGUF").unwrap();
+            Setup { model: dir.join("model.gguf"), program, dir }
+        }
+        fn engine(&self) -> Llama {
+            let trusted = fingerprint(self.program.parent().unwrap()).unwrap();
+            Llama::new(&self.program, &trusted, &self.model, None, CONTEXT)
+        }
+    }
+
+    impl Drop for Setup {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn hi(text: &str) -> ChatAsk {
+        ChatAsk {
+            messages: vec![Said { role: "user", text: text.into(), thinking: None }],
+            tools: vec![],
+            effort: None,
+            limit: 8,
+        }
+    }
+
+    #[test]
+    fn the_options_are_the_stage_0_ones_and_never_the_risky_ones() {
+        let a = arguments(Path::new("/m.gguf"), Some(Path::new("/d.gguf")), Path::new("/s"), Path::new("/k"), CONTEXT);
+        let a = a.join(" ");
+        for want in [
+            "--ctx-size 32768",
+            "--fit off",
+            "--cache-ram 0",
+            "--ctx-checkpoints 2",
+            "--cache-type-k q8_0",
+            "--cache-type-v q8_0",
+            "--batch-size 512",
+            "--reasoning-budget 2048",
+            "--offline",
+            "--no-ui",
+            "--no-slots",
+            "--host /s",
+            "--api-key-file /k",
+            "--spec-draft-model /d.gguf",
+        ] {
+            assert!(a.contains(want), "{want} missing from {a}");
+        }
+        assert_eq!(never_used(&a.split(' ').map(String::from).collect::<Vec<_>>()), None);
+        for bad in ["--tools", "--mcp-config", "--hf-repo", "-hf", "--port", "--api-key", "--rpc", "--slot-save-path"] {
+            assert_eq!(never_used(&[bad.to_string()]).map(String::as_str), Some(bad));
+        }
+    }
+
+    #[test]
+    fn loads_tests_counts_and_unloads_in_the_sandbox() {
+        let s = Setup::new("ok", json!({}));
+        let mut e = s.engine();
+        let t = Instant::now();
+        let loaded = e.load().unwrap();
+        println!("fake engine loaded in {:?}, footprint {} bytes", t.elapsed(), loaded.memory);
+        assert_eq!(loaded.context, CONTEXT);
+        assert!(loaded.memory > 4, "the footprint plus the 4-byte model file");
+        let r = e.run.as_ref().unwrap();
+        assert!(!r.root.join("work/key").exists(), "the key file is gone once it's ready");
+        let args: Vec<String> = serde_json::from_slice(&fs::read(r.root.join("work/args.json")).unwrap()).unwrap();
+        assert_eq!(
+            args[1..],
+            arguments(&s.model, None, &r.root.join("work/e.sock"), &r.root.join("work/key"), CONTEXT)[..]
+        );
+        assert!(crate::engine::test(&mut e).unwrap() > 0.0);
+        let mut got = vec![];
+        let end = e.chat(&hi("Reply with OK"), &Stop::default(), &mut |p| got.push(p)).unwrap();
+        assert_eq!(got, [Piece::Thinking("Easy.".into()), Piece::Text("OK".into())]);
+        assert_eq!(end, Ended { read: 9, reused: 4, wrote: 2, why: "stop".into(), speed: 31.5 });
+        assert_eq!(e.count("three small words").unwrap(), 3);
+        let (pid, root) = (e.run.as_ref().unwrap().kept.pid, e.run.as_ref().unwrap().root.clone());
+        let t = Instant::now();
+        e.unload().unwrap();
+        println!("unloaded in {:?}", t.elapsed());
+        assert!(crate::mac::footprint(pid).is_none() && !root.exists(), "engine gone, socket and folder removed");
+        assert_eq!(e.memory(), 0);
+    }
+
+    #[test]
+    fn a_wrong_key_is_refused_by_the_engine() {
+        let s = Setup::new("key", json!({}));
+        let mut e = s.engine();
+        e.load().unwrap();
+        e.run.as_mut().unwrap().key = "guess".into();
+        assert!(e.count("x").unwrap_err().contains("401"));
+    }
+
+    #[test]
+    fn stop_ends_a_reply_quickly() {
+        let s = Setup::new("stop", json!({}));
+        let mut e = s.engine();
+        e.load().unwrap();
+        let stop = Stop::default();
+        let st = stop.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            st.stop();
+        });
+        let (t, mut n) = (Instant::now(), 0);
+        let end = e.chat(&hi("talk"), &stop, &mut |_| n += 1).unwrap();
+        assert_eq!(end.why, "stopped");
+        assert!(n > 1 && n < 100 && t.elapsed() < Duration::from_secs(1), "{n} {:?}", t.elapsed());
+    }
+
+    #[test]
+    fn a_failing_engine_says_why_and_leaves_nothing_behind() {
+        let s = Setup::new("die", json!({"die": true}));
+        let e = s.engine().load().unwrap_err();
+        assert!(e.contains("the model file is damaged"), "{e}");
+        let s = Setup::new("ctx", json!({"ctx": 8192}));
+        let mut eng = s.engine();
+        assert_eq!(eng.load().unwrap_err(), "the context is 8192, not 32768");
+        assert!(eng.run.is_none());
+        let s = Setup::new("model", json!({"model_path": "/some/other.gguf"}));
+        assert_eq!(s.engine().load().unwrap_err(), "the engine loaded a different model");
+        let ours = |d: &fs::DirEntry| fs::read_to_string(d.path().join("work/args.json")).unwrap_or_default();
+        let left = fs::read_dir("/private/tmp").unwrap().flatten().map(|d| ours(&d));
+        let pid = std::process::id();
+        assert!(
+            left.filter(
+                |a| a.contains(&format!("lsm-llama-ctx-{pid}")) || a.contains(&format!("lsm-llama-model-{pid}"))
+            )
+            .count()
+                == 0
+        );
+    }
+
+    #[test]
+    fn folders_of_a_core_that_is_gone_are_tidied_and_others_kept() {
+        let gone = Path::new("/private/tmp/lsm-eng-999999-test");
+        let alive = PathBuf::from(format!("/private/tmp/lsm-eng-{}-tidytest", std::process::id()));
+        fs::create_dir_all(gone.join("work")).unwrap();
+        fs::create_dir_all(&alive).unwrap();
+        assert!(tidy() >= 1);
+        assert!(!gone.exists() && alive.exists());
+        fs::remove_dir_all(&alive).unwrap();
+    }
+
+    #[test]
+    fn attack_i_a_redirect_from_the_engine_is_refused() {
+        let s = Setup::new("redirect", json!({"redirect": true}));
+        let t = Instant::now();
+        assert_eq!(s.engine().load().unwrap_err(), "/health: redirect refused (302)");
+        assert!(t.elapsed() < Duration::from_secs(10), "refused at once, not retried for 3 minutes");
+    }
+
+    #[test]
+    fn attack_i_a_changed_engine_library_is_refused_before_starting() {
+        let s = Setup::new("changed", json!({}));
+        let mut e = s.engine();
+        fs::write(s.dir.join("engine/libggml.dylib"), b"library, changed").unwrap();
+        let err = e.load().unwrap_err();
+        assert!(err.starts_with("engine_changed: "), "{err}");
+        assert!(e.run.is_none(), "nothing was started");
+    }
+
+    #[test]
+    fn attack_i_a_new_file_beside_the_engine_is_refused() {
+        let s = Setup::new("added", json!({}));
+        let mut e = s.engine();
+        fs::write(s.dir.join("engine/libextra.dylib"), b"new code").unwrap();
+        assert!(e.load().unwrap_err().starts_with("engine_changed: "));
+        fs::remove_file(s.dir.join("engine/libextra.dylib")).unwrap();
+        assert!(e.load().is_ok(), "the same files as trusted load again");
+    }
+
+    #[test]
+    fn attack_i_an_engine_swapped_for_a_link_elsewhere_is_refused() {
+        let s = Setup::new("link", json!({}));
+        let mut e = s.engine();
+        fs::rename(&s.program, s.dir.join("real-server")).unwrap();
+        std::os::unix::fs::symlink(s.dir.join("real-server"), &s.program).unwrap();
+        assert!(e.load().unwrap_err().starts_with("engine_changed: "), "the link points the folder elsewhere");
+    }
+}

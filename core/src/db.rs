@@ -354,6 +354,44 @@ impl Db {
         found.ok_or_else(|| format!("no chat {chat}"))
     }
 
+    // ---- Models ----
+
+    /// The header facts saved for this file, if its size and time haven't changed.
+    pub fn header(&self, file: &Path, size: u64, modified: u64) -> Result<Option<String>> {
+        let sql = "SELECT header FROM models WHERE file = ?1 AND size = ?2 AND json_extract(header, '$.modified') = ?3";
+        let q = self.conn.query_row(sql, params![file.to_string_lossy(), size, modified], |r| r.get(0));
+        q.optional().map_err(err)
+    }
+
+    /// Saves a model as found. Its settings record is made the first time and then kept.
+    pub fn found(&self, key: &str, engine: &str, file: &str, size: u64, header: &str, record: &str) -> Result<()> {
+        let sql = "INSERT INTO models (key, engine, file, size, header, settings) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            ON CONFLICT(key) DO UPDATE SET engine = ?2, file = ?3, size = ?4, header = ?5";
+        self.conn.execute(sql, params![key, engine, file, size, header, record]).map(drop).map_err(err)
+    }
+
+    /// A model's engine, file, size, header facts and settings record, as saved.
+    pub fn model(&self, key: &str) -> Result<Option<ModelRow>> {
+        let sql = "SELECT engine, file, size, header, settings FROM models WHERE key = ?1";
+        let row = |r: &rusqlite::Row| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?));
+        self.conn.query_row(sql, [key], row).optional().map_err(err)
+    }
+
+    /// What a successful load measured. Speed, in tokens per second, goes in the record.
+    pub fn measured(&self, key: &str, load_ms: u64, memory: u64, speed: f64) -> Result<()> {
+        let sql = "UPDATE models SET load_ms = ?2, memory = ?3, tested = ?4,
+            settings = json_set(settings, '$.speed', round(?5, 1)) WHERE key = ?1";
+        self.conn.execute(sql, params![key, load_ms, memory, now(), speed]).map(drop).map_err(err)
+    }
+
+    /// Saves the chosen engine's fingerprint as trusted. Only choosing the engine does this.
+    pub fn trust_engine(&self, fingerprint: &str) -> Result<()> {
+        self.conn
+            .execute("INSERT OR REPLACE INTO settings VALUES ('engine_trusted', ?1)", [fingerprint])
+            .map_err(err)?;
+        self.log("engine", &format!("engine chosen; fingerprint {fingerprint:.12}"))
+    }
+
     // ---- Settings ----
 
     pub fn settings(&self) -> Result<Vec<(String, String)>> {
@@ -375,6 +413,9 @@ impl Db {
         self.setting(key)?;
         let fits = match key {
             "default_effort" => word::<Effort>(value).is_some(),
+            "busy_files" => value.len() <= 4000,
+            "engine_program" => value.starts_with('/') && value.len() <= 1000,
+            "engine_trusted" => return Err("the engine is trusted by choosing it".into()),
             _ => !value.trim().is_empty() && value.len() <= 200,
         };
         if !fits {
@@ -385,8 +426,18 @@ impl Db {
     }
 }
 
-/// Settings and their defaults: Inkling 2 Mini at low effort (REQUIREMENTS D31).
-const SETTINGS: &[(&str, &str)] = &[("default_model", "inkling-2-mini"), ("default_effort", "low")];
+/// A saved model: engine, file, size, header facts and settings record, as JSON where not plain.
+pub type ModelRow = (String, String, u64, String, String);
+
+/// Settings and their defaults: Inkling 2 Mini at low effort (REQUIREMENTS D31). No engine is
+/// chosen at first; `engine_trusted` is its folder's fingerprint, saved only when it's chosen.
+const SETTINGS: &[(&str, &str)] = &[
+    ("default_model", "inkling-2-mini"),
+    ("default_effort", "low"),
+    ("busy_files", ""),
+    ("engine_program", ""),
+    ("engine_trusted", ""),
+];
 
 fn connect(path: &Path) -> rusqlite::Result<Connection> {
     let conn = Connection::open(path)?;
