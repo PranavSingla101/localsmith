@@ -11,6 +11,7 @@ mod mac;
 mod models;
 mod ollama;
 mod pipe;
+mod prompt;
 mod proto;
 
 use rustix::fs::{FlockOperation, flock};

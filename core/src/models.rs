@@ -48,23 +48,23 @@ impl Facts {
     }
 }
 
-struct Header<R> {
-    r: R,
-    read: u64,
+pub struct Header<R> {
+    pub r: R,
+    pub read: u64,
 }
 
 impl<R: Read + Seek> Header<R> {
-    fn bytes<const N: usize>(&mut self) -> Result<[u8; N], String> {
+    pub fn bytes<const N: usize>(&mut self) -> Result<[u8; N], String> {
         let mut b = [0; N];
         self.r.read_exact(&mut b).map_err(|e| format!("the header is cut short: {e}"))?;
         self.read += N as u64;
         if self.read > MAX_HEADER { Err("the header is impossibly big".into()) } else { Ok(b) }
     }
-    fn len(&mut self, most: u64) -> Result<u64, String> {
+    pub fn len(&mut self, most: u64) -> Result<u64, String> {
         let n = u64::from_le_bytes(self.bytes()?);
         if n > most || self.read + n > MAX_HEADER { Err(format!("a length of {n} is impossible")) } else { Ok(n) }
     }
-    fn string(&mut self, keep: bool) -> Result<String, String> {
+    pub fn string(&mut self, keep: bool) -> Result<String, String> {
         let n = self.len(16 << 20)?;
         self.read += n;
         if !keep {
@@ -75,7 +75,7 @@ impl<R: Read + Seek> Header<R> {
         String::from_utf8(s).map_err(|_| "a header string isn't UTF-8".into())
     }
     /// One value as a list of numbers, or a string. Long lists of other things are skipped.
-    fn value(&mut self, kind: u32, keep: bool) -> Result<(Vec<u64>, String), String> {
+    pub fn value(&mut self, kind: u32, keep: bool) -> Result<(Vec<u64>, String), String> {
         let n = match kind {
             0 | 1 | 7 => self.bytes::<1>()?[0] as u64,
             2..=3 => u16::from_le_bytes(self.bytes()?) as u64,
@@ -297,14 +297,14 @@ impl Slot {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::engine::tests::{Fake, says};
     use crate::proto::tests::Rng;
     use std::time::Duration;
 
     /// Writes a small GGUF header: (key, type, value bytes).
-    fn gguf(kvs: &[(&str, u32, Vec<u8>)]) -> Vec<u8> {
+    pub fn gguf(kvs: &[(&str, u32, Vec<u8>)]) -> Vec<u8> {
         let mut b = b"GGUF".to_vec();
         b.extend(3u32.to_le_bytes());
         b.extend(0u64.to_le_bytes());
@@ -317,7 +317,7 @@ mod tests {
         }
         b
     }
-    fn s(v: &str) -> (u32, Vec<u8>) {
+    pub fn s(v: &str) -> (u32, Vec<u8>) {
         let mut b = (v.len() as u64).to_le_bytes().to_vec();
         b.extend(v.as_bytes());
         (8, b)
@@ -325,7 +325,7 @@ mod tests {
     fn n(v: u32) -> (u32, Vec<u8>) {
         (4, v.to_le_bytes().to_vec())
     }
-    fn kv(k: &str, (t, v): (u32, Vec<u8>)) -> (&str, u32, Vec<u8>) {
+    pub fn kv(k: &str, (t, v): (u32, Vec<u8>)) -> (&str, u32, Vec<u8>) {
         (k, t, v)
     }
     fn small(name: &str, arch: &str) -> Vec<u8> {

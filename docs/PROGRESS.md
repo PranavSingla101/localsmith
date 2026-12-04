@@ -4,7 +4,7 @@ Where the work stands. The plan and its ticks are in [PLAN.md](../PLAN.md); deci
 
 ## Now
 
-**Stage 1: chat app**, on branch `stage-1`. 1.1 to 1.3 done, 3 Dec 2026. 1.4 (engines) built, tested with fake engines and checked with real ones (Inkling, Gemma 4 12B), 4 Dec; not committed. The guardrail change (the engine sandbox, narrower) approved 4 Dec.
+**Stage 1: chat app**, on branch `stage-1`. 1.1 to 1.3 done, 3 Dec 2026. 1.4 (engines) done and committed, 4 Dec. 1.5 (conversations) started: its first item, the prompt and fake role markers, built and tested, 4 Dec; not committed.
 
 ## Stage 1
 
@@ -14,7 +14,7 @@ Where the work stands. The plan and its ticks are in [PLAN.md](../PLAN.md); deci
 | 1.2 Message format | Done, 3 Dec | Rust and Swift types, one sample file tested by both, 1 MB limit, random input |
 | 1.3 Core | Done, 3 Dec | Start, pipe, one copy, crash handling, keeper, database, activity log; the app starts the core |
 | 1.4 Engines | Done, 4 Dec (not committed) | Interface, fake engine, llama.cpp, Ollama, finding models, fit check, busy files, idle unload, attack group I (10 of 10). Real check: Inkling and Gemma 4 12B loaded, tested and unloaded |
-| 1.5 Conversations | Not started | |
+| 1.5 Conversations | Started, 4 Dec | First item built: prompt order, counting, fake role markers hidden (every model on this Mac passes), data label, attack group G 4 of 12. Next: streaming and Stop, then per-chat model and queue |
 | 1.6 Screens | Not started | |
 
 ### Open points from Stage 0

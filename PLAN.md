@@ -181,7 +181,7 @@ All tests use fake secrets in temporary folders. **The sandbox test was declined
 - [x] Attack group I *(3 Dec. 10 of 10: cloud entries listed and at load, redirects from Ollama and from the engine, a changed, added or swapped engine file, unloading what Localsmith didn't load or someone used since, quitting.)*
 
 ### 1.5 Conversations
-- [ ] Context builder, token counts, role-marker neutralising
+- [x] Context builder, token counts, role-marker neutralising *(4 Dec. `prompt.rs`: app instructions, the latest summary, then messages; thinking kept within a chat and dropped at a summary or a switch. Counted by the engine, sent only with room for a whole 4,096-token reply. Markers hidden as plain words, as Stage 0.4 chose, with the data label. All 7 models on this Mac pass: Inkling 60 markers, Qwen 33, Gemma 24 and 23, Muse Glimmer 2,048; hiding 106 kB takes about 1 ms. Attack group G: 4 of 12, the rest with Stage 2. 14 of 14 rule removals caught.)*
 - [ ] Streaming, thinking, stop *(the Rust reader stops within 1 s while writing and 5 s while reading, as Stage 0.2 measured)*
 - [ ] Per-chat model and effort, switching, queue
 

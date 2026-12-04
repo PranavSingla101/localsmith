@@ -5,8 +5,10 @@
 use crate::engine::{ChatAsk, Ended, Engine, Loaded, Piece, Stop};
 use crate::http::{self, Addr};
 use crate::models::Facts;
+use crate::prompt;
 use crate::proto::Effort;
 use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 pub const PORT: u16 = 11434;
@@ -66,6 +68,66 @@ pub fn list(addr: &Addr) -> Result<Vec<Listed>, String> {
         out.push(Listed { name: name.into(), title, size: entry["size"].as_u64().unwrap_or(0), thinking, facts });
     }
     Ok(out)
+}
+
+#[cfg_attr(not(test), allow(dead_code))] // used from Stage 1.5's second item
+/// Where Ollama keeps models: `OLLAMA_MODELS`, or `~/.ollama/models`.
+fn models_dir() -> PathBuf {
+    let home = || PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".ollama/models");
+    std::env::var_os("OLLAMA_MODELS").map_or_else(home, PathBuf::from)
+}
+
+#[cfg_attr(not(test), allow(dead_code))] // used from Stage 1.5's second item
+/// `path` with its links followed, if it's inside `dir`; nothing outside is read.
+fn inside(dir: &Path, path: &Path) -> Result<PathBuf, String> {
+    let (d, p) = (dir.canonicalize(), path.canonicalize());
+    match (d, p) {
+        (Ok(d), Ok(p)) if p.starts_with(&d) => Ok(p),
+        _ => Err(format!("{} isn't in Ollama's models folder", path.display())),
+    }
+}
+
+#[cfg_attr(not(test), allow(dead_code))] // used from Stage 1.5's second item
+fn blob(dir: &Path, digest: &str) -> Result<PathBuf, String> {
+    let hex = digest.strip_prefix("sha256:").filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+    inside(dir, &dir.join("blobs").join(format!("sha256-{}", hex.ok_or("a bad digest")?)))
+}
+
+#[cfg_attr(not(test), allow(dead_code))] // used from Stage 1.5's second item
+fn read_json(path: &Path) -> Result<Value, String> {
+    serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+}
+
+/// A model's markers (GUARDRAILS section 12). A GGUF model names its file in its modelfile; a
+/// safetensors one, for Ollama's MLX runner, has a `tokenizer.json` among its manifest's layers.
+/// Only files in Ollama's models folder are read.
+#[cfg_attr(not(test), allow(dead_code))] // used from Stage 1.5's second item
+pub fn markers(addr: &Addr, model: &str) -> Result<Vec<String>, String> {
+    markers_in(addr, model, &models_dir())
+}
+
+#[cfg_attr(not(test), allow(dead_code))] // used from Stage 1.5's second item
+fn markers_in(addr: &Addr, model: &str, dir: &Path) -> Result<Vec<String>, String> {
+    let show = http::json(addr, "/api/show", None, Some(&json!({"model": model})), QUICK)?;
+    let modelfile = show["modelfile"].as_str().unwrap_or("");
+    let from = modelfile.lines().find_map(|l| l.strip_prefix("FROM ")).unwrap_or("").trim();
+    if from.starts_with('/') {
+        return prompt::markers(&inside(dir, Path::new(from))?);
+    }
+    let (name, tag) = model.split_once(':').unwrap_or((model, "latest"));
+    let at = |root: &str| dir.join(root).join(name).join(tag);
+    let found = ["manifests-v2/ollama.com/library", "manifests/registry.ollama.ai/library"].map(at);
+    let file = found.iter().find(|p| p.is_file()).ok_or(format!("{model}'s manifest wasn't found"))?;
+    let mut m = read_json(&inside(dir, file)?)?;
+    if let Some(d) = m["manifests"][0]["digest"].as_str() {
+        m = read_json(&blob(dir, d)?)?; // a list: its first manifest
+    }
+    let layers = m["layers"].as_array().ok_or("the manifest has no layers")?;
+    let tokenizer =
+        layers.iter().find(|l| l["name"] == "tokenizer.json" || l["mediaType"] == "application/vnd.ollama.image.model");
+    let l = tokenizer.ok_or(format!("{model} has no token list Localsmith can read"))?;
+    let path = blob(dir, l["digest"].as_str().unwrap_or(""))?;
+    if l["name"] == "tokenizer.json" { prompt::from_tokenizer(&path) } else { prompt::markers(&path) }
 }
 
 fn number(v: &Value) -> u64 {
@@ -529,5 +591,47 @@ pub mod tests {
             "the context is 2048, not 32768"
         );
         assert!(st.lock().unwrap().ps.is_empty(), "Ollama no longer has it");
+    }
+
+    /// A GGUF file with these special tokens.
+    fn with_markers(file: &Path, specials: &[&str]) {
+        use crate::models::tests::{gguf, kv, s};
+        let strings: Vec<Vec<u8>> = specials.iter().map(|x| s(x).1).collect();
+        let kinds: Vec<Vec<u8>> = specials.iter().map(|_| 3u32.to_le_bytes().to_vec()).collect();
+        let types = crate::prompt::tests::array(5, &kinds);
+        let tokens = crate::prompt::tests::array(8, &strings);
+        std::fs::write(file, gguf(&[kv("tokenizer.ggml.tokens", tokens), kv("tokenizer.ggml.token_type", types)]))
+            .unwrap();
+    }
+
+    #[test]
+    fn markers_come_from_the_gguf_file_or_the_tokenizer_in_ollamas_folder() {
+        let t = crate::db::tests::Tmp::new();
+        let (dir, blobs) = (t.0.join("models"), t.0.join("models/blobs"));
+        std::fs::create_dir_all(&blobs).unwrap();
+        let gguf_blob = blobs.join(format!("sha256-{}", "a".repeat(64)));
+        with_markers(&gguf_blob, &["<|im_start|>", "<|im_end|>"]);
+        let mut st = with_models();
+        st.show.get_mut("qwen3.6:35b").unwrap()["modelfile"] = json!(format!("# made\nFROM {}\n", gguf_blob.display()));
+        // a safetensors model: a manifest list, its manifest, and a tokenizer.json layer
+        let digest = |c: char| format!("sha256:{}", c.to_string().repeat(64));
+        let write = |c: char, v: Value| std::fs::write(blobs.join(digest(c).replace(':', "-")), v.to_string()).unwrap();
+        write('b', json!({"manifests": [{"digest": digest('c')}]}));
+        write(
+            'c',
+            json!({"layers": [{"name": "config.json", "digest": digest('e')}, {"name": "tokenizer.json", "digest": digest('d')}]}),
+        );
+        write('d', json!({"added_tokens": [{"content": "<start_of_turn>", "special": true}]}));
+        let link = dir.join("manifests-v2/ollama.com/library/gemma4");
+        std::fs::create_dir_all(&link).unwrap();
+        std::os::unix::fs::symlink(blobs.join(digest('b').replace(':', "-")), link.join("12b")).unwrap();
+        st.show.insert("gemma4:12b".into(), json!({"modelfile": "FROM gemma4:12b\n"}));
+        st.show.insert("elsewhere:latest".into(), json!({"modelfile": "FROM /etc/hosts\n"}));
+        let (addr, _) = fake(st);
+        assert_eq!(markers_in(&addr, "qwen3.6:35b", &dir).unwrap(), ["<|im_start|>", "<|im_end|>"]);
+        assert_eq!(markers_in(&addr, "gemma4:12b", &dir).unwrap(), ["<start_of_turn>"]);
+        let outside = markers_in(&addr, "elsewhere:latest", &dir).unwrap_err();
+        assert_eq!(outside, "/etc/hosts isn't in Ollama's models folder", "a file outside it is never read");
+        assert!(markers_in(&addr, "tiny:latest", &dir).is_err(), "no file found: refused, not an empty list");
     }
 }
