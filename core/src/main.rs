@@ -13,6 +13,7 @@ mod ollama;
 mod pipe;
 mod prompt;
 mod proto;
+mod task;
 
 use rustix::fs::{FlockOperation, flock};
 use std::fs::{DirBuilder, File, Permissions};
@@ -111,7 +112,7 @@ fn run(load: Option<(&str, bool)>) -> ExitCode {
 fn check(db: &db::Db, key: &str, anyway: bool, out: &pipe::Out) -> ExitCode {
     let mut slot = models::Slot::default();
     let mut say = |e| pipe::say(out, e);
-    let loaded = pipe::model_list(db, None).and_then(|_| pipe::load(db, &mut slot, key, anyway, &mut say));
+    let loaded = task::model_list(db, None).and_then(|_| task::load(db, &mut slot, key, anyway, &mut say));
     let unloaded = slot.unload(&mut say);
     match (loaded, unloaded) {
         (Ok(m), Ok(())) => println!("{m:?}"),

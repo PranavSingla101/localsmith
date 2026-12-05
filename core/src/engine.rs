@@ -10,7 +10,6 @@ use std::time::Instant;
 
 /// Localsmith always sets the context itself: Inkling's file says a million tokens.
 pub const CONTEXT: u32 = 32_768;
-#[cfg_attr(not(test), allow(dead_code))] // for replies, from Stage 1.5
 pub const REPLY: u32 = 4_096;
 pub const THINKING: u32 = 2_048;
 /// Unload after this long unused (Backend 3 section 10).
@@ -81,7 +80,6 @@ pub trait Engine: Send {
     /// Streams one reply to `out`. Ends with why = "stopped" once `stop` is used.
     fn chat(&mut self, ask: &ChatAsk, stop: &Stop, out: &mut dyn FnMut(Piece)) -> Result<Ended, String>;
     /// Tokens in `text`: exact for llama.cpp, an estimate with 10% spare for Ollama.
-    #[cfg_attr(not(test), allow(dead_code))] // for replies, from Stage 1.5
     fn count(&mut self, text: &str) -> Result<u32, String>;
     /// Memory the loaded model holds now, in bytes.
     fn memory(&self) -> u64;
@@ -94,7 +92,6 @@ pub trait Engine: Send {
 pub struct Stop(Arc<(AtomicBool, Mutex<Option<Stopper>>)>);
 
 impl Stop {
-    #[cfg_attr(not(test), allow(dead_code))] // for replies, from Stage 1.5
     pub fn stop(&self) {
         self.0.0.store(true, Ordering::SeqCst);
         if let Some(s) = self.0.1.lock().unwrap_or_else(|e| e.into_inner()).take() {
@@ -117,7 +114,6 @@ impl Stop {
     }
 
     /// Ready for the next reply.
-    #[cfg_attr(not(test), allow(dead_code))] // for replies, from Stage 1.5
     pub fn reset(&self) {
         *self.0.1.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.0.0.store(false, Ordering::SeqCst);
@@ -153,6 +149,8 @@ pub mod tests {
         pub loads: u32,
         pub unloads: u32,
         pub memory: u64,
+        /// Every prompt it was sent.
+        pub seen: Arc<Mutex<Vec<Vec<Said>>>>,
     }
 
     impl Engine for Fake {
@@ -169,6 +167,7 @@ pub mod tests {
             if !self.loaded {
                 return Err("not loaded".into());
             }
+            self.seen.lock().unwrap().push(ask.messages.clone());
             let mut wrote = 0;
             for p in self.script.iter().take(ask.limit as usize) {
                 std::thread::sleep(self.gap);
@@ -178,7 +177,8 @@ pub mod tests {
                 out(p.clone());
                 wrote += 1;
             }
-            Ok(Ended { read: 10, wrote, why: "stop".into(), ..Ended::default() })
+            let why = if self.script.len() > ask.limit as usize { "length" } else { "stop" };
+            Ok(Ended { read: 10, wrote, why: why.into(), ..Ended::default() })
         }
 
         fn count(&mut self, text: &str) -> Result<u32, String> {

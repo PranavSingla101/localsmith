@@ -69,15 +69,11 @@ pub fn list(addr: &Addr) -> Result<Vec<Listed>, String> {
     }
     Ok(out)
 }
-
-#[cfg_attr(not(test), allow(dead_code))] // used from Stage 1.5's second item
 /// Where Ollama keeps models: `OLLAMA_MODELS`, or `~/.ollama/models`.
 fn models_dir() -> PathBuf {
     let home = || PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".ollama/models");
     std::env::var_os("OLLAMA_MODELS").map_or_else(home, PathBuf::from)
 }
-
-#[cfg_attr(not(test), allow(dead_code))] // used from Stage 1.5's second item
 /// `path` with its links followed, if it's inside `dir`; nothing outside is read.
 fn inside(dir: &Path, path: &Path) -> Result<PathBuf, String> {
     let (d, p) = (dir.canonicalize(), path.canonicalize());
@@ -86,14 +82,10 @@ fn inside(dir: &Path, path: &Path) -> Result<PathBuf, String> {
         _ => Err(format!("{} isn't in Ollama's models folder", path.display())),
     }
 }
-
-#[cfg_attr(not(test), allow(dead_code))] // used from Stage 1.5's second item
 fn blob(dir: &Path, digest: &str) -> Result<PathBuf, String> {
     let hex = digest.strip_prefix("sha256:").filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()));
     inside(dir, &dir.join("blobs").join(format!("sha256-{}", hex.ok_or("a bad digest")?)))
 }
-
-#[cfg_attr(not(test), allow(dead_code))] // used from Stage 1.5's second item
 fn read_json(path: &Path) -> Result<Value, String> {
     serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
 }
@@ -101,12 +93,9 @@ fn read_json(path: &Path) -> Result<Value, String> {
 /// A model's markers (GUARDRAILS section 12). A GGUF model names its file in its modelfile; a
 /// safetensors one, for Ollama's MLX runner, has a `tokenizer.json` among its manifest's layers.
 /// Only files in Ollama's models folder are read.
-#[cfg_attr(not(test), allow(dead_code))] // used from Stage 1.5's second item
 pub fn markers(addr: &Addr, model: &str) -> Result<Vec<String>, String> {
     markers_in(addr, model, &models_dir())
 }
-
-#[cfg_attr(not(test), allow(dead_code))] // used from Stage 1.5's second item
 fn markers_in(addr: &Addr, model: &str, dir: &Path) -> Result<Vec<String>, String> {
     let show = http::json(addr, "/api/show", None, Some(&json!({"model": model})), QUICK)?;
     let modelfile = show["modelfile"].as_str().unwrap_or("");

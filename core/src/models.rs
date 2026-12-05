@@ -186,13 +186,6 @@ fn walk(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Where Hugging Face keeps downloads, as its own tools decide.
-pub fn hf_cache() -> PathBuf {
-    let env = |k| std::env::var_os(k).map(PathBuf::from);
-    let home = || env("HOME").unwrap_or_default().join(".cache/huggingface/hub");
-    env("HF_HUB_CACHE").or_else(|| env("HF_HOME").map(|h| h.join("hub"))).unwrap_or_else(home)
-}
-
 /// Context memory in bytes, as (full layers, short layers). Short layers keep their window
 /// plus one batch of 512 tokens.
 pub fn context_bytes(f: &Facts, tokens: u64, bytes_per: f64) -> (u64, u64) {
@@ -237,6 +230,12 @@ pub struct Slot {
 impl Slot {
     pub fn loaded(&self) -> Option<&str> {
         self.engine.as_ref().map(|_| self.key.as_str())
+    }
+
+    /// The loaded engine, for a reply; counts as use, for idle unloading.
+    pub fn engine(&mut self) -> Option<&mut Box<dyn Engine>> {
+        self.used = Some(Instant::now());
+        self.engine.as_mut()
     }
 
     /// Checks (busy file, memory), unloads the old model, loads, tests. `anyway` is your answer
@@ -364,7 +363,9 @@ pub mod tests {
 
     #[test]
     fn reads_the_real_inkling_header_if_this_mac_has_it() {
-        let Some(file) = find(&[hf_cache()], &|_, _, _| None).into_iter().find(|f| f.key == "inkling-2-mini") else {
+        let Some(file) =
+            find(&[crate::task::hf_cache()], &|_, _, _| None).into_iter().find(|f| f.key == "inkling-2-mini")
+        else {
             return println!("Inkling isn't on this Mac; skipped");
         };
         let f = &file.facts;

@@ -1,7 +1,8 @@
 //! All database reads and writes: one SQLite file, eight tables (docs/backend/2-FILES.md section 12).
 //! Opening checks for damage, upgrades with a backup, and tidies up after a crash.
 
-use crate::proto::{ChatSummary, Effort, Id, LogEntry, Message, Role, State};
+use crate::prompt::Row;
+use crate::proto::{ChatSummary, Effort, Id, LogEntry, Message, Role, State, Tokens};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -328,6 +329,50 @@ impl Db {
         self.conn.execute(sql, [message]).map_err(err)
     }
 
+    // ---- Tasks: the message is the task (Backend 1 section 4) ----
+
+    /// The oldest queued task: its chat, message, and the chat's model and effort.
+    pub fn next_task(&self) -> Result<Option<Task>> {
+        let sql = "SELECT m.chat, m.id, c.model, c.effort FROM messages m JOIN chats c ON c.id = m.chat
+                   WHERE m.role = 'you' AND m.state = 'queued' ORDER BY m.id LIMIT 1";
+        let row = |r: &rusqlite::Row| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, Option<String>>(3)?));
+        let task = self.conn.query_row(sql, [], row).optional().map_err(err)?;
+        Ok(task.map(|(chat, message, model, effort)| (chat, message, model, effort.and_then(|e| word(&e)))))
+    }
+
+    /// Moves a task on and saves its counts. A task you stopped stays stopped: its state now is returned.
+    pub fn set_state(&self, message: Id, state: State, tokens: Option<&Tokens>) -> Result<State> {
+        let tokens = tokens.map(|t| serde_json::to_string(t).unwrap_or_default());
+        let sql = "UPDATE messages SET state = CASE state WHEN 'stopped' THEN state ELSE ?2 END,
+                   tokens = IFNULL(?3, tokens) WHERE id = ?1 AND role = 'you' RETURNING state";
+        let now: String = self.conn.query_row(sql, params![message, name(state), tokens], |r| r.get(0)).map_err(err)?;
+        word(&now).ok_or_else(|| format!("a task in state {now:?}"))
+    }
+
+    /// A chat's messages in order, up to and including `upto`, for the prompt.
+    pub fn rows(&self, chat: Id, upto: Id) -> Result<Vec<Row>> {
+        let sql = "SELECT role, text FROM messages WHERE chat = ?1 AND id <= ?2 ORDER BY id";
+        let mut q = self.conn.prepare(sql).map_err(err)?;
+        let rows = q.query_map(params![chat, upto], |r| Ok(Row { role: r.get(0)?, text: r.get(1)? }));
+        rows.map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)
+    }
+
+    /// Saves a reply's text or thinking as it grows: a new row the first time, then the same row.
+    pub fn save_part(&self, chat: Id, row: Option<Id>, role: &str, text: &str, model: &str) -> Result<Id> {
+        if let Some(id) = row {
+            self.conn.execute("UPDATE messages SET text = ?2 WHERE id = ?1", params![id, text]).map_err(err)?;
+            return Ok(id);
+        }
+        let sql = "INSERT INTO messages (chat, role, text, model, created) VALUES (?1, ?2, ?3, ?4, ?5)";
+        self.conn.execute(sql, params![chat, role, text, model, now()]).map_err(err)?;
+        Ok(self.conn.last_insert_rowid() as Id)
+    }
+
+    /// A second connection to the same database, for the worker thread. Opening's checks were done.
+    pub fn another(&self) -> Result<Db> {
+        Ok(Db { conn: connect(&self.dir.join(DB)).map_err(err)?, dir: self.dir.clone() })
+    }
+
     /// The chat as Markdown: title, then each message under who wrote it.
     pub fn export(&self, chat: Id) -> Result<String> {
         let title: String =
@@ -426,6 +471,9 @@ impl Db {
     }
 }
 
+/// A task to run: chat, message, model and effort.
+pub type Task = (Id, Id, String, Option<Effort>);
+
 /// A saved model: engine, file, size, header facts and settings record, as JSON where not plain.
 pub type ModelRow = (String, String, u64, String, String);
 
@@ -484,7 +532,7 @@ fn word<T: serde::de::DeserializeOwned>(w: &str) -> Option<T> {
     serde_json::from_value(serde_json::Value::String(w.to_string())).ok()
 }
 
-fn name(e: Effort) -> String {
+fn name<T: serde::Serialize>(e: T) -> String {
     serde_json::to_value(e).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
 }
 

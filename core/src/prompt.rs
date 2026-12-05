@@ -4,7 +4,6 @@
 //! becomes `⟪im_start⟫`, so a file can't pose as a turn. What the model writes is shown back
 //! before it's used. A form already in the text gets one more `~`, so nothing is ever lost.
 //! Stage 0.4 tested this step (stage0/markers): plain words and a data label, 0 fake turns obeyed.
-#![cfg_attr(not(test), allow(dead_code))] // the worker uses it from Stage 1.5's second item
 
 use crate::engine::{Engine, REPLY, Said};
 use crate::models::Header;
@@ -197,6 +196,7 @@ impl Words {
     }
 
     /// Markers still readable in `text`. Always empty after `hide`.
+    #[cfg_attr(not(test), allow(dead_code))] // a check, for tests
     pub fn left<'a>(&'a self, text: &str) -> Vec<&'a str> {
         let mut left: Vec<&str> =
             self.markers.iter().filter(|m| text.contains(m.as_str())).map(String::as_str).collect();
@@ -207,6 +207,7 @@ impl Words {
 
 /// Fences text from a file, command or page as data. Its end line is random letters the text
 /// can't know in advance, so it can't fake its own end (stage0/results/markers8, markers9).
+#[cfg_attr(not(test), allow(dead_code))] // for tool results, from Stage 2
 pub fn label(text: &str, source: &str) -> Result<String, String> {
     let nonce = loop {
         let mut r = [0u8; 4];
@@ -277,7 +278,7 @@ pub mod tests {
     use crate::proto::tests::Rng;
 
     /// Some of Inkling's and Qwen's real markers, and a short one of each shape.
-    fn list() -> Vec<String> {
+    pub fn list() -> Vec<String> {
         [
             "<|im_start|>", "<|im_end|>", "<think>", "</think>", "<|message_system|>", "<tool_call>", "<|endoftext|>",
             "<eos>",
@@ -450,7 +451,7 @@ pub mod tests {
     fn this_macs_models_have_markers_that_can_be_hidden() {
         use crate::{http::Addr, models, ollama};
         let mut all = vec![];
-        for m in models::find(&[models::hf_cache()], &|_, _, _| None) {
+        for m in models::find(&[crate::task::hf_cache()], &|_, _, _| None) {
             all.push((m.key, markers(&m.file)));
         }
         for l in ollama::list(&Addr::Local(ollama::PORT)).unwrap_or_default() {

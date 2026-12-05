@@ -1,19 +1,14 @@
-//! Messages with the app: read an ask, answer it, one line each way. The side thread unloads
-//! an idle model and tells the app; the worker thread comes with conversations (Stage 1.5).
+//! Messages with the app: read an ask, answer it, one line each way. Sending wakes the worker
+//! (`task.rs`); Stop goes straight to the reply, without waiting for it. The side thread unloads
+//! an idle model and tells the app.
 
 use crate::db::Db;
-use crate::engine::{Engine, Measured};
-use crate::http::Addr;
-use crate::llama::{self, Llama};
-use crate::models::Facts;
-use crate::models::{self, Slot};
-use crate::ollama::{self, Ollama};
-use crate::proto::{
-    self, Answer, Ask, Effort, EngineKind, Event, MAX_LINE, ModelInfo, Problem, Refusal, Reply, Request,
-};
-use serde_json::{Value, json};
+use crate::llama;
+use crate::models::Slot;
+use crate::proto::{self, Answer, Ask, Event, MAX_LINE, Problem, Refusal, Reply, Request};
+use crate::task::{self, Shared};
 use std::io::{self, BufRead, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
 
@@ -34,26 +29,31 @@ fn lock(slot: &Mutex<Slot>) -> MutexGuard<'_, Slot> {
     slot.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Reads asks until the app closes the pipe, or asks to delete everything. Then unloads the
-/// model Localsmith loaded, and only that one.
+/// Reads asks until the app closes the pipe, or asks to delete everything. Then stops the
+/// worker and unloads the model Localsmith loaded, and only that one.
 pub fn serve<R: BufRead>(db: &Db, dir: &Path, input: &mut R, out: &Out) -> io::Result<()> {
-    let slot = Arc::new(Mutex::new(Slot::default()));
-    let (quit, side) = (mpsc::channel::<()>(), (slot.clone(), out.clone()));
+    let shared = Arc::new(Shared::default());
+    let (quit, side) = (mpsc::channel::<()>(), (shared.clone(), out.clone()));
     let side = std::thread::spawn(move || {
         while quit.1.recv_timeout(Duration::from_secs(30)) == Err(mpsc::RecvTimeoutError::Timeout) {
-            if let Ok(mut s) = side.0.try_lock() {
+            if let Ok(mut s) = side.0.slot.try_lock() {
                 s.unload_if_idle(Instant::now(), &mut |e| say(&side.1, e)); // busy means in use: skipped
             }
         }
     });
-    let result = read_asks(db, dir, input, out, &slot);
+    let (work, worker) = (db.another().map_err(io::Error::other)?, (shared.clone(), out.clone()));
+    let worker = std::thread::spawn(move || task::worker(&work, &worker.0, &worker.1));
+    shared.poke(); // nothing is queued after a restart, but look once
+    let result = read_asks(db, dir, input, out, &shared);
+    shared.halt();
+    let _ = worker.join();
     drop(quit.0);
     let _ = side.join();
-    let _ = lock(&slot).unload(&mut |e| say(out, e));
+    let _ = lock(&shared.slot).unload(&mut |e| say(out, e));
     result
 }
 
-fn read_asks<R: BufRead>(db: &Db, dir: &Path, input: &mut R, out: &Out, slot: &Mutex<Slot>) -> io::Result<()> {
+fn read_asks<R: BufRead>(db: &Db, dir: &Path, input: &mut R, out: &Out, sh: &Shared) -> io::Result<()> {
     loop {
         let reply = match read_line(input)? {
             Line::End => return Ok(()),
@@ -61,17 +61,24 @@ fn read_asks<R: BufRead>(db: &Db, dir: &Path, input: &mut R, out: &Out, slot: &M
             Line::Whole(l) => match proto::decode(&l) {
                 Err(f) => proto::refusal_line(&f),
                 Ok(Request { id, ask: Ask::DataDelete(_) }) => {
-                    lock(slot).unload(&mut |e| say(out, e)).map_err(io::Error::other)?;
+                    sh.halt();
+                    lock(&sh.slot).unload(&mut |e| say(out, e)).map_err(io::Error::other)?;
                     return send(out, &answer(id, crate::delete_everything(dir).map(|_| Reply::Done {})));
                 }
+                Ok(Request { id, ask: Ask::ModelUnload(_) }) if sh.running().is_some() => {
+                    answer(id, Err("a reply is running; stop it first".into()))
+                }
                 Ok(Request { id, ask: Ask::ModelUnload(_) }) => {
-                    answer(id, lock(slot).unload(&mut |e| say(out, e)).map(|_| Reply::Done {}))
+                    answer(id, lock(&sh.slot).unload(&mut |e| say(out, e)).map(|_| Reply::Done {}))
                 }
                 Ok(Request { id, ask: Ask::ModelList(_) }) => {
-                    let loaded = lock(slot).loaded().map(String::from);
-                    answer(id, model_list(db, loaded.as_deref()).map(|models| Reply::Models { models }))
+                    let loaded = match sh.slot.try_lock() {
+                        Ok(s) => s.loaded().map(String::from),
+                        Err(_) => sh.running().map(|r| r.1), // busy with a reply: its model
+                    };
+                    answer(id, task::model_list(db, loaded.as_deref()).map(|models| Reply::Models { models }))
                 }
-                Ok(req) => answer(req.id, handle(db, req.ask)),
+                Ok(req) => answer(req.id, handle(db, req.ask, sh)),
             },
         };
         send(out, &reply)?;
@@ -91,14 +98,19 @@ fn answer(id: u64, result: Result<Reply, String>) -> String {
     proto::line(&a).unwrap_or_else(|f| refused(Some(id), f.code, &f.text))
 }
 
-fn handle(db: &Db, ask: Ask) -> Result<Reply, String> {
+fn handle(db: &Db, ask: Ask, sh: &Shared) -> Result<Reply, String> {
     Ok(match ask {
         Ask::ChatList(_) => Reply::Chats { chats: db.chats()? },
         Ask::ChatCreate(a) => {
             let (chat, message) = db.create_chat(&a.text, a.model.as_deref(), a.effort)?;
+            sh.poke();
             Reply::Created { chat, message }
         }
-        Ask::ChatSend(a) => Reply::Sent { message: db.send(a.chat, &a.text)? },
+        Ask::ChatSend(a) => {
+            let message = db.send(a.chat, &a.text)?;
+            sh.poke();
+            Reply::Sent { message }
+        }
         Ask::ChatOpen(a) => {
             let (messages, more) = db.messages(a.chat, a.before)?;
             Reply::Messages { messages, more }
@@ -112,7 +124,11 @@ fn handle(db: &Db, ask: Ask) -> Result<Reply, String> {
             std::fs::write(&a.path, db.export(a.chat)?).map_err(|e| e.to_string())?;
             done(db.log("export", &format!("chat {} exported", a.chat)))?
         }
-        Ask::TaskStop(a) => done(db.stop(a.message).map(drop))?,
+        Ask::TaskStop(a) => {
+            db.stop(a.message)?; // first, so a task about to start sees it
+            sh.stop(a.message);
+            Reply::Done {}
+        }
         Ask::SettingsGet(_) => Reply::Settings { settings: db.settings()?.into_iter().collect() },
         Ask::SettingsSet(a) if a.key == "engine_program" => {
             let p = Path::new(&a.value);
@@ -130,69 +146,6 @@ fn handle(db: &Db, ask: Ask) -> Result<Reply, String> {
         }
         Ask::DataDelete(_) | Ask::ModelList(_) | Ask::ModelUnload(_) => return Err("handled by serve".into()),
     })
-}
-
-/// Loads a model by its key, as found by `model.list`: the right engine, the memory check, the
-/// test, and the measured numbers saved. The worker calls this before a reply (Stage 1.5).
-pub fn load(db: &Db, slot: &mut Slot, key: &str, anyway: bool, say: models::Say) -> Result<Measured, String> {
-    let (engine, file, size, header, record) = db.model(key)?.ok_or(format!("{key} wasn't found on this Mac"))?;
-    let facts: Facts = serde_json::from_str(&header).map_err(|e| e.to_string())?;
-    let context =
-        serde_json::from_str::<Value>(&record).map_err(|e| e.to_string())?["context"].as_u64().unwrap_or(8192);
-    let (e, need): (Box<dyn Engine>, u64) = if engine == "llama" {
-        let at: Value = serde_json::from_str(&file).map_err(|e| e.to_string())?;
-        let (program, trusted) = (db.setting("engine_program")?, db.setting("engine_trusted")?);
-        if program.is_empty() {
-            return Err("choose llama.cpp's llama-server first".into());
-        }
-        let path = |k: &str| at[k].as_str().map(PathBuf::from);
-        let (model, draft) = (path("file").ok_or("no file")?, path("draft"));
-        let need = models::need(size, &facts, 0, 1.0625); // the size counts the draft
-        (Box::new(Llama::new(Path::new(&program), &trusted, &model, draft.as_deref(), context as u32)), need)
-    } else {
-        let need = models::need(size, &facts, 0, 2.0); // Ollama keeps context memory in 16 bits
-        (Box::new(Ollama::new(Addr::Local(ollama::PORT), &file, context as u32)), need)
-    };
-    let m = slot.load(key, e, need, &db.setting("busy_files")?, anyway, say)?;
-    db.measured(key, m.load_ms, m.memory, m.speed)?;
-    db.log("model", &format!("{key} loaded in {:.1} s", m.load_ms as f64 / 1000.0))?;
-    Ok(m)
-}
-
-/// A new model's settings record (Backend 3 section 3). Models tried in Stage 0 get 32k context
-/// and tools; others are safe until tested: 8k and no tools.
-fn record(arch: &str) -> Value {
-    let known = ["inkling2", "qwen35moe", "qwen35", "gemma4", "gemma4_unified"].contains(&arch);
-    json!({"context": if known { 32768 } else { 8192 }, "reply": 4096, "thinking": 2048, "tools": known})
-}
-
-/// Models on this Mac: GGUF files in the Hugging Face cache, and Ollama's local models when it
-/// runs. Each is saved with its record; the record's context is what's shown.
-pub fn model_list(db: &Db, loaded: Option<&str>) -> Result<Vec<ModelInfo>, String> {
-    let known =
-        |f: &Path, size, modified| db.header(f, size, modified).ok()?.and_then(|h| serde_json::from_str(&h).ok());
-    let mut found = vec![];
-    for m in models::find(&[models::hf_cache()], &known) {
-        let size = m.size + m.draft.as_ref().map_or(0, |d| d.1);
-        let efforts = if m.facts.efforts { vec![Effort::Low, Effort::Medium, Effort::High] } else { vec![] };
-        let file = json!({"file": m.file, "draft": m.draft.map(|d| d.0)}).to_string();
-        found.push((m.key, m.facts.name.replace('-', " "), EngineKind::Llama, file, size, efforts, m.facts));
-    }
-    for l in ollama::list(&Addr::Local(ollama::PORT)).unwrap_or_default() {
-        let efforts = if l.thinking { vec![Effort::Off, Effort::On] } else { vec![] };
-        found.push((l.name.clone(), l.title, EngineKind::Ollama, l.name, l.size, efforts, l.facts));
-    }
-    let mut list = vec![];
-    for (model, name, engine, file, size, efforts, facts) in found {
-        let header = serde_json::to_string(&facts).map_err(|e| e.to_string())?;
-        let kind = if engine == EngineKind::Llama { "llama" } else { "ollama" };
-        db.found(&model, kind, &file, size, &header, &record(&facts.arch).to_string())?;
-        let saved = db.model(&model)?.and_then(|r| serde_json::from_str::<Value>(&r.4).ok()).unwrap_or_default();
-        let context = saved["context"].as_u64().unwrap_or(8192) as u32;
-        let loaded = loaded == Some(model.as_str());
-        list.push(ModelInfo { model, name, engine, size, context, efforts, loaded });
-    }
-    Ok(list)
 }
 
 fn done(r: Result<(), String>) -> Result<Reply, String> {

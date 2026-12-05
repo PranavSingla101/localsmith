@@ -26,6 +26,8 @@ struct Core {
     child: Child,
     input: Option<ChildStdin>,
     output: BufReader<ChildStdout>,
+    /// Events read while waiting for an answer, in order.
+    events: Vec<Value>,
 }
 
 impl Core {
@@ -39,7 +41,7 @@ impl Core {
             .unwrap();
         let input = child.stdin.take();
         let output = BufReader::new(child.stdout.take().unwrap());
-        Core { child, input, output }
+        Core { child, input, output, events: vec![] }
     }
 
     fn send_raw(&mut self, line: &[u8]) {
@@ -55,9 +57,16 @@ impl Core {
         serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}: {line:?}"))
     }
 
+    /// Sends an ask and returns its answer; events that come first are kept in `events`.
     fn ask(&mut self, v: Value) -> Value {
         self.send_raw(v.to_string().as_bytes());
-        self.read()
+        loop {
+            let line = self.read();
+            if line.get("event").is_none() {
+                return line;
+            }
+            self.events.push(line);
+        }
     }
 
     /// Closes the pipe, as the app quitting does, and waits for the core to exit.
@@ -311,4 +320,31 @@ fn a_busy_file_stops_the_load_command() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(1));
     assert!(text.contains("eval.lock exists, so no model is loaded"), "{text}");
+}
+
+#[test]
+fn a_sent_message_is_picked_up_and_says_why_it_failed_without_a_model() {
+    let home = Tmp::new("worker");
+    let mut core = Core::start(&home.0);
+    core.ask(json!({"id": 1, "ask": "chat.create", "text": "Hello"}));
+    let pid = core.child.id();
+    let guard = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(10)); // fails rather than hangs if no task event comes
+        let _ = Command::new("/bin/kill").arg(pid.to_string()).status();
+    });
+    let end = loop {
+        let e = match core.events.pop() {
+            Some(e) => e,
+            None => core.read(),
+        };
+        if e["event"] == "task" && e["state"] != "loading" {
+            break e;
+        }
+    };
+    assert_eq!(end["state"], "failed", "{end}");
+    assert_eq!(end["why"], "inkling-2-mini wasn't found on this Mac");
+    let stop = core.ask(json!({"id": 2, "ask": "task.stop", "all": true}));
+    assert_eq!(stop, json!({"id": 2, "ok": {}}));
+    assert_eq!(core.close().0, 0);
+    drop(guard); // left to finish; the core has gone
 }
