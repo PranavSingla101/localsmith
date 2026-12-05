@@ -11,7 +11,7 @@ use crate::llama::Llama;
 use crate::models::{self, Facts, Slot};
 use crate::ollama::{self, Ollama};
 use crate::pipe::{Out, say};
-use crate::prompt::{self, Words};
+use crate::prompt::{self, Row, Words};
 use crate::proto::{Effort, EngineKind, Event, Id, ModelInfo, Part, State, Tokens};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -136,14 +136,16 @@ fn reply(db: &Db, sh: &Shared, words: &mut HashMap<String, Words>, task: &Task, 
         return Ok(None);
     }
     let mut slot = hold(&sh.slot);
-    if slot.loaded() != Some(model) {
-        load(db, &mut slot, model, false, &mut |e| say(out, e))?;
+    let mut rows = db.rows(chat, message)?;
+    if let Some(divider) = switch(db, &mut slot, chat, message, model, out)? {
+        rows.push(divider); // saved after your message, but the thinking before it still goes
     }
     if !words.contains_key(model) {
         words.insert(model.into(), Words::new(&markers(db, model)?)?);
     }
     let w = &words[model];
-    let said = prompt::build(prompt::APP, &db.rows(chat, message)?, w);
+    let said = prompt::build(prompt::APP, &rows, w);
+    let effort = effort.filter(|e| offered(db, model).is_ok_and(|o| o.contains(e))); // others: the model's own
     let (e, context) = (slot.engine().ok_or("the model isn't loaded")?, context(db, model)?);
     let used = prompt::count(&mut **e, &said)?;
     if !prompt::fits(used, context) {
@@ -170,6 +172,40 @@ fn reply(db: &Db, sh: &Shared, words: &mut HashMap<String, Words>, task: &Task, 
 }
 
 type Answer = Result<Option<(Ended, Option<String>)>, String>;
+
+/// Loads the chat's model if another is loaded (Backend 3 section 9). If the chat's last reply
+/// came from another model, it's a switch: once loaded, a divider is saved and returned. If
+/// loading fails, the chat goes back to its old model and says why.
+fn switch(db: &Db, slot: &mut Slot, chat: Id, message: Id, model: &str, out: &Out) -> Result<Option<Row>, String> {
+    let before = db.last_model(chat, message)?.filter(|b| b != model);
+    if slot.loaded() != Some(model)
+        && let Err(e) = load(db, slot, model, false, &mut |e| say(out, e))
+    {
+        let Some(old) = before else { return Err(e) };
+        db.set_chat(chat, None, Some(&old), None)?;
+        return Err(format!("{e}; the chat stays on {old}"));
+    }
+    let Some(_) = before else { return Ok(None) };
+    let text = format!("Switched to {model}");
+    db.save_part(chat, None, "divider", &text, model)?;
+    Ok(Some(Row { role: "divider".into(), text }))
+}
+
+/// The efforts an engine offers for a model: llama.cpp's reasoning effort, or Ollama's thinking.
+pub fn efforts(engine: &str, has: bool) -> Vec<Effort> {
+    match (has, engine) {
+        (false, _) => vec![],
+        (true, "ollama") => vec![Effort::Off, Effort::On],
+        (true, _) => vec![Effort::Low, Effort::Medium, Effort::High],
+    }
+}
+
+/// The efforts a saved model offers.
+fn offered(db: &Db, key: &str) -> Result<Vec<Effort>, String> {
+    let (engine, _, _, header, _) = db.model(key)?.ok_or(format!("{key} wasn't found on this Mac"))?;
+    let facts: Facts = serde_json::from_str(&header).map_err(|e| e.to_string())?;
+    Ok(efforts(&engine, facts.efforts))
+}
 
 /// A model's context, from its settings record.
 fn context(db: &Db, key: &str) -> Result<u32, String> {
@@ -321,12 +357,12 @@ pub fn model_list(db: &Db, loaded: Option<&str>) -> Result<Vec<ModelInfo>, Strin
     let mut found = vec![];
     for m in models::find(&[hf_cache()], &known) {
         let size = m.size + m.draft.as_ref().map_or(0, |d| d.1);
-        let efforts = if m.facts.efforts { vec![Effort::Low, Effort::Medium, Effort::High] } else { vec![] };
+        let efforts = efforts("llama", m.facts.efforts);
         let file = json!({"file": m.file, "draft": m.draft.map(|d| d.0)}).to_string();
         found.push((m.key, m.facts.name.replace('-', " "), EngineKind::Llama, file, size, efforts, m.facts));
     }
     for l in ollama::list(&Addr::Local(ollama::PORT)).unwrap_or_default() {
-        let efforts = if l.thinking { vec![Effort::Off, Effort::On] } else { vec![] };
+        let efforts = efforts("ollama", l.thinking);
         found.push((l.name.clone(), l.title, EngineKind::Ollama, l.name, l.size, efforts, l.facts));
     }
     let mut list = vec![];
@@ -363,6 +399,7 @@ mod tests {
         sh: Arc<Shared>,
         out: Arc<Mutex<Vec<u8>>>,
         seen: Arc<Mutex<Vec<Vec<Said>>>>,
+        efforts: Arc<Mutex<Vec<Option<Effort>>>>,
         words: HashMap<String, Words>,
     }
 
@@ -378,13 +415,15 @@ mod tests {
             [models::tests::kv("tokenizer.ggml.tokens", tokens), models::tests::kv("tokenizer.ggml.token_type", types)];
         std::fs::write(&file, models::tests::gguf(&kvs)).unwrap();
         let at = json!({"file": file}).to_string();
-        db.found("fake", "llama", &at, 1, "{}", &json!({"context": context}).to_string()).unwrap();
+        let header = serde_json::to_string(&Facts { efforts: true, ..Facts::default() }).unwrap();
+        db.found("fake", "llama", &at, 1, &header, &json!({"context": context}).to_string()).unwrap();
         let sh = Arc::new(Shared::default());
         let fake = Fake { script, gap: Duration::from_millis(gap_ms), ..Fake::default() };
-        let seen = fake.seen.clone();
+        let (seen, efforts) = (fake.seen.clone(), fake.efforts.clone());
         hold(&sh.slot).load("fake", Box::new(fake), 0, "", true, &mut |_| {}).unwrap();
         seen.lock().unwrap().clear(); // the load's own test reply
-        Setup { _t: t, db, sh, out: Arc::new(Mutex::new(vec![])), seen, words: HashMap::new() }
+        efforts.lock().unwrap().clear();
+        Setup { _t: t, db, sh, out: Arc::new(Mutex::new(vec![])), seen, efforts, words: HashMap::new() }
     }
 
     impl Setup {
@@ -477,6 +516,78 @@ mod tests {
         assert_eq!(end["state"], "failed");
         assert!(end["why"].as_str().unwrap().contains("gone.gguf"), "{end}");
         assert!(s.seen.lock().unwrap().is_empty(), "the model was never asked");
+    }
+
+    #[test]
+    fn each_chat_sends_its_own_effort_and_only_one_the_model_offers() {
+        let mut s = setup(vec![text("ok")], 0, 8192);
+        for e in [Some(Effort::High), Some(Effort::On), None] {
+            s.db.create_chat("hi", Some("fake"), e).unwrap();
+            s.run_next();
+        }
+        let sent = s.efforts.lock().unwrap().clone();
+        assert_eq!(
+            sent,
+            [Some(Effort::High), None, Some(Effort::Low)],
+            "On is Ollama's, left out; no choice is the default, Low"
+        );
+        assert_eq!(efforts("ollama", true), [Effort::Off, Effort::On]);
+        assert_eq!(efforts("llama", true), [Effort::Low, Effort::Medium, Effort::High]);
+        assert!(efforts("llama", false).is_empty(), "a model with no effort shows none");
+    }
+
+    /// A chat whose first reply, with its thinking, came from `other`; then `second` is sent.
+    fn answered_by(s: &Setup, other: &str, second: &str) -> (Id, Id) {
+        let (chat, first) = s.db.create_chat("first", Some("fake"), None).unwrap();
+        s.db.set_state(first, State::Done, None).unwrap();
+        s.db.save_part(chat, None, "thinking", "old thoughts", other).unwrap();
+        s.db.save_part(chat, None, "agent", "old reply", other).unwrap();
+        (chat, s.db.send(chat, second).unwrap())
+    }
+
+    #[test]
+    fn switching_model_adds_a_divider_once_and_drops_earlier_thinking() {
+        let mut s = setup(vec![text("new reply")], 0, 8192);
+        let (chat, m) = answered_by(&s, "gemma", "second");
+        s.run_next();
+        assert_eq!(s.last_task()["state"], "done");
+        let seen = s.seen.lock().unwrap()[0].clone();
+        let shape: Vec<(&str, &str, Option<&str>)> =
+            seen.iter().skip(1).map(|x| (x.role, x.text.as_str(), x.thinking.as_deref())).collect();
+        assert_eq!(shape, [("user", "first", None), ("assistant", "old reply", None), ("user", "second", None)]);
+        let roles: Vec<String> = s.db.rows(chat, m + 10).unwrap().into_iter().map(|r| r.role + ":" + &r.text).collect();
+        assert_eq!(
+            roles,
+            [
+                "you:first",
+                "thinking:old thoughts",
+                "agent:old reply",
+                "you:second",
+                "divider:Switched to fake",
+                "agent:new reply"
+            ]
+        );
+        s.db.send(chat, "third").unwrap();
+        s.run_next();
+        assert_eq!(
+            s.db.rows(chat, m + 10).unwrap().iter().filter(|r| r.role == "divider").count(),
+            1,
+            "no second divider"
+        );
+    }
+
+    #[test]
+    fn a_switch_that_fails_to_load_leaves_the_chat_on_its_old_model() {
+        let mut s = setup(vec![text("no")], 0, 8192);
+        s.db.found("ghost", "llama", r#"{"file": "/nowhere.gguf"}"#, 1, "{}", r#"{"context": 8192}"#).unwrap();
+        let (chat, _) = answered_by(&s, "fake", "second");
+        s.db.set_chat(chat, None, Some("ghost"), None).unwrap();
+        s.run_next();
+        let end = s.last_task();
+        assert_eq!(end["state"], "failed");
+        assert!(end["why"].as_str().unwrap().ends_with("; the chat stays on fake"), "{end}");
+        assert_eq!(s.db.chats().unwrap()[0].model, "fake");
+        assert!(s.seen.lock().unwrap().is_empty());
     }
 
     #[test]
@@ -602,6 +713,56 @@ mod tests {
         run(&db, &sh, &mut words, db.next_task().unwrap().unwrap(), &o);
         let all = String::from_utf8_lossy(&out.lock().unwrap()).into_owned();
         println!("next reply after stops: {:.1} s; {}", t1.elapsed().as_secs_f64(), all.lines().last().unwrap_or(""));
+        hold(&sh.slot).unload(&mut |_| {}).unwrap();
+    }
+
+    /// A chat switched Gemma 4 12B → Inkling → Gemma keeps its conversation (FEATURES F3). Inkling
+    /// is loaded first with your yes, as `load --anyway` does. Needs your go-ahead; by hand only:
+    /// `cargo build && cargo test --release -- --ignored real_switch --nocapture --test-threads 1`.
+    #[test]
+    #[ignore]
+    fn real_switch_between_two_models_and_back() {
+        let t = Tmp::new();
+        let (db, _) = Db::open(&t.0).unwrap();
+        let program = std::env::var("HOME").unwrap() + "/.unsloth/llama.cpp/build/bin/llama-server";
+        db.set_setting("engine_program", &program).unwrap();
+        db.trust_engine(&crate::llama::fingerprint(Path::new(&program).parent().unwrap()).unwrap()).unwrap();
+        model_list(&db, None).unwrap();
+        let sh = Arc::new(Shared::default());
+        let out = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let mut words = HashMap::new();
+        let (gemma, inkling) = ("gemma4:12b", "inkling-2-mini");
+        let (chat, _) =
+            db.create_chat("Remember the word PELICAN. Reply with just OK.", Some(gemma), Some(Effort::Off)).unwrap();
+        let steps = [
+            (None, gemma, ""),
+            (Some(inkling), inkling, "Which word did I ask you to remember? Reply with just the word."),
+            (Some(gemma), gemma, "Say that word once more, in lowercase."),
+        ];
+        for (switch_to, model, text) in steps {
+            if let Some(m) = switch_to {
+                if m == inkling {
+                    let t0 = Instant::now();
+                    load(&db, &mut hold(&sh.slot), m, true, &mut |_| {}).unwrap();
+                    println!("Inkling loaded with your yes in {:.1} s", t0.elapsed().as_secs_f64());
+                }
+                let effort = if m == inkling { Effort::Low } else { Effort::Off };
+                db.set_chat(chat, None, Some(m), Some(effort)).unwrap();
+                db.send(chat, text).unwrap();
+            }
+            out.lock().unwrap().clear();
+            let t0 = Instant::now();
+            let o: Out = out.clone();
+            run(&db, &sh, &mut words, db.next_task().unwrap().unwrap(), &o);
+            let all = String::from_utf8_lossy(&out.lock().unwrap()).into_owned();
+            let last = all.lines().rev().find(|l| l.contains("\"event\":\"task\"")).unwrap_or("").to_string();
+            let reply =
+                db.rows(chat, i64::MAX as Id).unwrap().into_iter().rev().find(|r| r.role == "agent").map(|r| r.text);
+            println!("{model}: {:.1} s; {last}; reply {reply:?}", t0.elapsed().as_secs_f64());
+        }
+        let rows: Vec<String> =
+            db.rows(chat, i64::MAX as Id).unwrap().into_iter().map(|r| format!("{}: {:.60}", r.role, r.text)).collect();
+        println!("{}", rows.join("\n"));
         hold(&sh.slot).unload(&mut |_| {}).unwrap();
     }
 }

@@ -4,7 +4,7 @@ Where the work stands. The plan and its ticks are in [PLAN.md](../PLAN.md); deci
 
 ## Now
 
-**Stage 1: chat app**, on branch `stage-1`. 1.1 to 1.3 done, 3 Dec 2026. 1.4 (engines) done and committed, 4 Dec. 1.5 (conversations) started: its first item, the prompt and fake role markers, done and committed 4 Dec. Its second, streaming and Stop, done 6 Dec with a real Stop check; not committed.
+**Stage 1: chat app**, on branch `stage-1`. 1.1 to 1.3 done, 3 Dec 2026. 1.4 (engines) done and committed, 4 Dec. 1.5 (conversations) started: its first item, the prompt and fake role markers, done and committed 4 Dec. Its second, streaming and Stop, done and committed 6 Dec. Its third, per-chat model and effort, switching and queue, done 6 Dec with a real switch; not committed.
 
 ## Stage 1
 
@@ -14,7 +14,7 @@ Where the work stands. The plan and its ticks are in [PLAN.md](../PLAN.md); deci
 | 1.2 Message format | Done, 3 Dec | Rust and Swift types, one sample file tested by both, 1 MB limit, random input |
 | 1.3 Core | Done, 3 Dec | Start, pipe, one copy, crash handling, keeper, database, activity log; the app starts the core |
 | 1.4 Engines | Done, 4 Dec (not committed) | Interface, fake engine, llama.cpp, Ollama, finding models, fit check, busy files, idle unload, attack group I (10 of 10). Real check: Inkling and Gemma 4 12B loaded, tested and unloaded |
-| 1.5 Conversations | Started, 4 Dec | Prompt and markers done (attack group G 6 of 12). Streaming, thinking and Stop done: the worker, saving every second, reply limits; real Stop within 10 ms while writing and while reading. Next: per-chat model and queue |
+| 1.5 Conversations | Done, 6 Dec (last item not committed) | Prompt and markers done (attack group G 6 of 12). Streaming, thinking and Stop done: the worker, saving every second, reply limits; real Stop within 10 ms while writing and while reading. Per-chat effort, switching with a divider, queue oldest first; a real chat switched Gemma → Inkling → Gemma and kept its conversation |
 | 1.6 Screens | Not started | |
 
 ### Open points from Stage 0
@@ -42,6 +42,7 @@ From the [Stage 0 report](../stage0/REPORT.md):
 | Inkling's memory estimate | 14.2 GB (13.24 GiB), as Backend 3 section 4 says |
 | Inkling, real | Ready and tested in 10.3 s; 20.8 tokens/s; about 13.3 GB; pressure warning for ~3 s, never critical; swap +481 MB; nothing left after unload |
 | Stop with Inkling, real (6 Dec) | Writing and reading: task ended within 10 ms of Stop; next reply 4.7 s, 62 of 68 tokens reused. Loaded with your yes in 11.5 s; lowest free memory 19%, swap 0 → 1.05 GB |
+| Switch, real (6 Dec) | Gemma 4 12B → Inkling → Gemma in one chat: each kept the word it was given; replies 5.9, 7.5 and 3.8 s; Inkling loaded with your yes in 12.1 s; lowest free memory 26%; swap unchanged; nothing left loaded |
 | Gemma 4 12B on Ollama, real | Ready in 5.1 s (2.7 s cached); 7.65 GB, fully on the GPU, 32k; no swap growth; unloaded |
 
 ## Done

@@ -64,6 +64,7 @@ pub fn list(addr: &Addr) -> Result<Vec<Listed>, String> {
         }
         let caps = details["capabilities"].as_array().or(entry["capabilities"].as_array());
         let thinking = caps.is_some_and(|c| c.iter().any(|x| x == "thinking"));
+        facts.efforts = thinking; // Ollama's effort is thinking on or off
         let title = info["general.basename"].as_str().map_or(name.to_string(), |b| b.replace('-', " "));
         out.push(Listed { name: name.into(), title, size: entry["size"].as_u64().unwrap_or(0), thinking, facts });
     }
@@ -410,6 +411,7 @@ pub mod tests {
         let (addr, _st) = fake(with_models());
         let l = &list(&addr).unwrap()[0];
         assert_eq!((l.title.as_str(), l.thinking, l.facts.layers, l.facts.kv_len), ("Qwen3.6 35B A3B", true, 40, 512));
+        assert!(l.facts.efforts, "saved, so a chat's thinking choice reaches it");
     }
 
     #[test]

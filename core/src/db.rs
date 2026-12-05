@@ -357,6 +357,13 @@ impl Db {
         rows.map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)
     }
 
+    /// The model that last replied in a chat before `message`, or that a divider switched to.
+    pub fn last_model(&self, chat: Id, message: Id) -> Result<Option<String>> {
+        let sql = "SELECT model FROM messages WHERE chat = ?1 AND id < ?2 AND role IN ('agent', 'divider')
+                   AND model IS NOT NULL ORDER BY id DESC LIMIT 1";
+        self.conn.query_row(sql, params![chat, message], |r| r.get(0)).optional().map_err(err)
+    }
+
     /// Saves a reply's text or thinking as it grows: a new row the first time, then the same row.
     pub fn save_part(&self, chat: Id, row: Option<Id>, role: &str, text: &str, model: &str) -> Result<Id> {
         if let Some(id) = row {

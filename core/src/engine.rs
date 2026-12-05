@@ -149,8 +149,9 @@ pub mod tests {
         pub loads: u32,
         pub unloads: u32,
         pub memory: u64,
-        /// Every prompt it was sent.
+        /// Every prompt it was sent, and its effort.
         pub seen: Arc<Mutex<Vec<Vec<Said>>>>,
+        pub efforts: Arc<Mutex<Vec<Option<Effort>>>>,
     }
 
     impl Engine for Fake {
@@ -168,6 +169,7 @@ pub mod tests {
                 return Err("not loaded".into());
             }
             self.seen.lock().unwrap().push(ask.messages.clone());
+            self.efforts.lock().unwrap().push(ask.effort);
             let mut wrote = 0;
             for p in self.script.iter().take(ask.limit as usize) {
                 std::thread::sleep(self.gap);
