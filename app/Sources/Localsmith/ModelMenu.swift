@@ -36,7 +36,8 @@ struct ModelMenu: View {
                 Text(label(current, effort)).foregroundStyle(Color(Look.quiet))
             }
             .menuStyle(.button).buttonStyle(.plain).fixedSize()
-            .help("Model and effort").accessibilityLabel("Model: \(label(current, effort))")
+            .popover(isPresented: $model.pickingModel, arrowEdge: .top) { Picking(model: model) }
+            .help("Model and effort (⌥⌘M)").accessibilityLabel("Model: \(label(current, effort))")
             if case .chat(let id) = model.screen, let c = model.context[id] {
                 ContextRing(facts: RingFacts(c))
             }
@@ -78,5 +79,32 @@ struct ModelMenu: View {
         case .off: "Thinking off"
         case .on: "Thinking on"
         }
+    }
+}
+
+/// `⌥⌘M`: the same choices as a list you can use by keyboard: a number, or arrows and Return.
+private struct Picking: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(Array(model.models.prefix(9).enumerated()), id: \.element.model) { i, m in
+                Button {
+                    model.choose(model: m.model)
+                    model.pickingModel = false
+                } label: {
+                    HStack {
+                        Text((m.model == model.current.model ? "✓ " : "") + m.name)
+                        Spacer()
+                        Text("\(i + 1)").foregroundStyle(Color(Look.quiet))
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain).padding(.vertical, 4)
+                .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: [])
+            }
+            if model.models.isEmpty { Text("No models found on this Mac") }
+        }
+        .padding(12).frame(width: 280)
     }
 }

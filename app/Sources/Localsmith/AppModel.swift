@@ -46,6 +46,11 @@ final class AppModel {
     /// The activity log shown in Settings, newest first, and whether older lines remain.
     var log: [LogEntry] = []
     var logMore = false
+    /// `⌥⌘M` opens the model list; `⌘\` hides the sidebar.
+    var pickingModel = false
+    var sidebarShown = true
+    /// Tells VoiceOver something once, such as a reply that ended (UI.md section 17).
+    var announce: @MainActor (String) -> Void = { _ in }
 
     private weak var link: Asking?
 
@@ -123,6 +128,7 @@ final class AppModel {
             setState(t.message, in: t.chat, t.state)
             if [.done, .stopped, .failed, .interrupted].contains(t.state) {
                 if let why = t.why, t.state == .failed { problem = why }
+                announce(ending(t))
                 refresh()
                 reload(t.chat, clearing: t.message)
             } else {
@@ -138,6 +144,17 @@ final class AppModel {
             context[c.chat] = c
         case .model, .unknown:
             break
+        }
+    }
+
+    /// What VoiceOver says when a reply ends: streaming text isn't read word by word.
+    private func ending(_ t: TaskEvent) -> String {
+        let title = chats.first { $0.chat == t.chat }?.title ?? "a chat"
+        switch t.state {
+        case .done: return "Reply finished in \(title)"
+        case .stopped: return "Stopped in \(title)"
+        case .failed: return "Failed in \(title): \(t.why ?? "no reason given")"
+        default: return "Interrupted in \(title)"
         }
     }
 

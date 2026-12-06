@@ -40,6 +40,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.makeKeyAndOrderFront(nil)
         self.window = window
         NSApp.mainMenu = menu()
+        model.announce = { text in
+            NSAccessibility.post(
+                element: NSApp as Any, notification: .announcementRequested,
+                userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        }
         NSApp.appearance = Theme(rawValue: UserDefaults.standard.string(forKey: "theme") ?? "")?.appearance
         NSApp.activate()
         startCore()
@@ -51,6 +56,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func newChat() {
         model.open(.new)
+    }
+
+    @objc func openNumbered(_ sender: NSMenuItem) {
+        model.openChat(number: sender.tag)
+    }
+
+    @objc func pickModel() {
+        model.pickingModel = true
+    }
+
+    @objc func stopEverything() {
+        model.stopEverything()
+    }
+
+    @objc func toggleSidebar() {
+        model.sidebarShown.toggle()
     }
 
     private var settingsWindow: NSWindow?
@@ -76,6 +97,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             withTitle: "Quit \(AppInfo.name)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let file = NSMenu(title: "File")
         file.addItem(withTitle: "New Chat", action: #selector(newChat), keyEquivalent: "n").target = self
+        let chat = NSMenu(title: "Chat")
+        for n in 1...9 {
+            let item = chat.addItem(
+                withTitle: "Chat \(n) in the Sidebar", action: #selector(openNumbered), keyEquivalent: "\(n)")
+            item.target = self
+            item.tag = n
+        }
+        chat.addItem(.separator())
+        let model = chat.addItem(withTitle: "Choose Model…", action: #selector(pickModel), keyEquivalent: "m")
+        model.keyEquivalentModifierMask = [.command, .option]
+        model.target = self
+        chat.addItem(withTitle: "Stop Everything", action: #selector(stopEverything), keyEquivalent: ".").target = self
+        let view = NSMenu(title: "View")
+        view.addItem(withTitle: "Show or Hide Sidebar", action: #selector(toggleSidebar), keyEquivalent: "\\").target =
+            self
         let edit = NSMenu(title: "Edit")
         for (t, a, k) in [
             ("Undo", "undo:", "z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"),
@@ -83,7 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ] {
             edit.addItem(withTitle: t, action: Selector(a), keyEquivalent: k)
         }
-        for m in [app, file, edit] {
+        for m in [app, file, edit, chat, view] {
             bar.addItem(withTitle: m.title, action: nil, keyEquivalent: "").submenu = m
         }
         return bar

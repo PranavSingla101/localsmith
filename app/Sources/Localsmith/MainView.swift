@@ -6,7 +6,7 @@ struct MainView: View {
     @Bindable var model: AppModel
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: columns) {
             Sidebar(model: model).navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 320)
         } detail: {
             VStack(spacing: 0) {
@@ -19,6 +19,10 @@ struct MainView: View {
             .background(Color(Look.background))
         }
         .frame(minWidth: 900, minHeight: 600)
+    }
+
+    private var columns: Binding<NavigationSplitViewVisibility> {
+        Binding(get: { model.sidebarShown ? .all : .detailOnly }, set: { model.sidebarShown = $0 != .detailOnly })
     }
 
     private func problemBar(_ p: String) -> some View {
