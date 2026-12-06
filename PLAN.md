@@ -186,8 +186,8 @@ All tests use fake secrets in temporary folders. **The sandbox test was declined
 - [x] Per-chat model and effort, switching, queue *(6 Dec. Each chat's effort is sent only if its model offers it. Switching loads the new model first, then saves a divider; earlier thinking isn't sent; a failed load leaves the chat on its old model, with the reason. The queue is oldest first, one at a time; Stop takes a task out. The rest of the turn rules come with approvals and projects in Stage 2. 8 of 8 rule removals caught. Real check: one chat went Gemma 4 12B → Inkling → Gemma. Gemma remembered PELICAN as asked; Inkling, after its divider, answered "PELICAN"; Gemma again answered "pelican". Each reply 3.8 to 7.5 s; two dividers; nothing left loaded; lowest free memory 26%, no swap growth.)*
 
 ### 1.6 Screens
-- [ ] Window, sidebar, Recents, New, chat, message box
-- [ ] Model menu, effort
+- [x] Window, sidebar, Recents, New, chat, message box *(6 Dec. SwiftUI window with the AppKit message list; Recents newest first with state marks; New makes the chat on send; replies stream in, thinking folded, a divider where the model changed; each screen keeps its draft; Return sends, Stop while working. You looked and approved.)*
+- [x] Model menu, effort *(6 Dec. Models numbered 1–9, Default and Loaded shown; Effort only with the efforts the model offers; a chat's choice is saved by the core, New's is sent with the first message; "Loads when you send" while another chat works. Low memory and More models wait for the fit facts. Swift 33 tests; 10 of 10 rule removals caught across both items.)*
 - [ ] RAM card, context ring
 - [ ] Settings: General, Models, Data
 - [ ] Keyboard and VoiceOver

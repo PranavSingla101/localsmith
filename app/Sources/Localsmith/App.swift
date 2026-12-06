@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// Names the app and the core share. The core is found next to the app's own program.
 enum AppInfo {
@@ -17,27 +18,28 @@ enum AppInfo {
     }
 }
 
-/// Stage 1.3: a window that starts the core and says how it is. The chat arrives in Stage 1.6.
+/// Starts the core and shows the main window. Keys: ⌘N for New (UI.md section 16).
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var window: NSWindow?
     private var link: CoreLink?
-    private let note = NSTextField(labelWithString: "Starting…")
+    private let model = AppModel(link: nil)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         window.title = AppInfo.name
-        note.frame = NSRect(x: 24, y: 24, width: 852, height: 24)
-        note.autoresizingMask = [.width, .maxYMargin]
-        window.contentView?.addSubview(note)
+        window.contentMinSize = NSSize(width: 900, height: 600)
+        window.contentViewController = NSHostingController(rootView: MainView(model: model))
+        window.setFrameAutosaveName("Main")
         window.center()
         window.makeKeyAndOrderFront(nil)
         self.window = window
+        NSApp.mainMenu = menu()
         NSApp.activate()
         startCore()
     }
@@ -46,41 +48,61 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         link?.stop()
     }
 
+    @objc func newChat() {
+        model.open(.new)
+    }
+
+    private func menu() -> NSMenu {
+        let bar = NSMenu()
+        let app = NSMenu()
+        app.addItem(
+            withTitle: "Quit \(AppInfo.name)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let file = NSMenu(title: "File")
+        file.addItem(withTitle: "New Chat", action: #selector(newChat), keyEquivalent: "n").target = self
+        let edit = NSMenu(title: "Edit")
+        for (t, a, k) in [
+            ("Undo", "undo:", "z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"),
+            ("Select All", "selectAll:", "a"),
+        ] {
+            edit.addItem(withTitle: t, action: Selector(a), keyEquivalent: k)
+        }
+        for m in [app, file, edit] {
+            bar.addItem(withTitle: m.title, action: nil, keyEquivalent: "").submenu = m
+        }
+        return bar
+    }
+
     private func startCore() {
         guard let exe = Bundle.main.executableURL else { return }
         let core = AppInfo.coreURL(appExecutable: exe)
         let mine = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
-        let theirs = CoreLink.version(of: core)
-        if let problem = AppInfo.mismatch(app: mine, core: theirs) {
-            note.stringValue = problem
+        if let problem = AppInfo.mismatch(app: mine, core: CoreLink.version(of: core)) {
+            model.status = problem
+            model.apply(.error(ErrorEvent(code: "core", text: problem, chat: nil)))
             return
         }
         let link = CoreLink(
             core: core,
             onEvent: { [weak self] event in
-                MainActor.assumeIsolated {
-                    if case .error(let e) = event { self?.note.stringValue = e.text }
-                }
+                MainActor.assumeIsolated { self?.model.apply(event) }
             },
             onStatus: { [weak self] status in
                 MainActor.assumeIsolated { self?.show(status) }
             })
         self.link = link
+        model.attach(link)
         link.start()
     }
 
     private func show(_ status: CoreLink.Status) {
         switch status {
-        case .starting: note.stringValue = "Starting the core…"
-        case .stopped: note.stringValue = "The core stopped."
-        case .failed(let why): note.stringValue = why
+        case .starting: model.status = "Starting the core…"
+        case .stopped: model.status = "The core stopped."
+        case .failed(let why): model.apply(.error(ErrorEvent(code: "core", text: why, chat: nil)))
         case .running:
-            link?.ask(.chatList) { [weak self] result in
-                MainActor.assumeIsolated {
-                    guard case .success(.chats(let chats)) = result else { return }
-                    self?.note.stringValue = "Core running · \(chats.count) chats"
-                }
-            }
+            model.status = "Running"
+            model.refresh()
+            model.loadModels()
         }
     }
 
