@@ -42,6 +42,8 @@ pub struct Shared {
     /// The task running now and its model.
     current: Mutex<Option<(Id, String)>>,
     wake: (Mutex<Wake>, Condvar),
+    /// The app's window is hidden: no memory readings (F4).
+    pub hidden: std::sync::atomic::AtomicBool,
 }
 
 fn hold<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {

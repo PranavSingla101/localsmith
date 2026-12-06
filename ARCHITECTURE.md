@@ -69,7 +69,7 @@ localsmith/
 
 ## 4. Messages
 
-30 asks from the app and 10 kinds of event from the core, one JSON line each, at most 1 MB. All are listed in the [map](docs/backend/0-MAP.md), section 7. Both sides are tested against the same sample file.
+31 asks from the app and 10 kinds of event from the core, one JSON line each, at most 1 MB. All are listed in the [map](docs/backend/0-MAP.md), section 7. Both sides are tested against the same sample file.
 
 ## 5. A task
 

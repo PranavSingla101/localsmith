@@ -42,6 +42,8 @@ final class AppModel {
     var newEffort: Effort?
     /// The latest memory reading, and each chat's latest context use.
     private(set) var memory: MemoryEvent?
+    /// Whether the core was last told to read memory; it starts on.
+    var memoryWatched = true
     private(set) var context: [UInt64: ContextEvent] = [:]
     /// The activity log shown in Settings, newest first, and whether older lines remain.
     var log: [LogEntry] = []

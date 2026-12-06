@@ -39,6 +39,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.center()
         window.makeKeyAndOrderFront(nil)
         self.window = window
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let w = self.window else { return }
+                self.model.windowShown(w.occlusionState.contains(.visible))
+            }
+        }
         NSApp.mainMenu = menu()
         model.announce = { text in
             NSAccessibility.post(

@@ -10,6 +10,7 @@ use crate::proto::{self, Answer, Ask, Event, MAX_LINE, Problem, Refusal, Reply, 
 use crate::task::{self, Shared};
 use std::io::{self, BufRead, Write};
 use std::path::Path;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
 
@@ -36,16 +37,9 @@ pub fn serve<R: BufRead>(db: &Db, dir: &Path, input: &mut R, out: &Out) -> io::R
     let shared = Arc::new(Shared::default());
     let (quit, side) = (mpsc::channel::<()>(), (shared.clone(), out.clone()));
     let side = std::thread::spawn(move || {
-        let (mut engine, mut swap) = (0, None);
+        let mut last = (0, None);
         loop {
-            if let Ok(mut s) = side.0.slot.try_lock() {
-                s.unload_if_idle(Instant::now(), &mut |e| say(&side.1, e)); // busy means in use: skipped
-                engine = s.memory(); // while busy, the last reading stands
-            }
-            if let Some(m) = mac::memory() {
-                say(&side.1, memory_event(&m, engine, swap));
-                swap = Some(m.swap_used);
-            }
+            side_tick(&side.0, &side.1, &mut last);
             if quit.1.recv_timeout(Duration::from_secs(2)) != Err(mpsc::RecvTimeoutError::Timeout) {
                 break;
             }
@@ -61,6 +55,22 @@ pub fn serve<R: BufRead>(db: &Db, dir: &Path, input: &mut R, out: &Out) -> io::R
     let _ = side.join();
     let _ = lock(&shared.slot).unload(&mut |e| say(out, e));
     result
+}
+
+/// Unloads an idle model, then, unless the window is hidden, tells the app about memory.
+/// `last` is the engine's last reading (kept while it is busy) and the swap before.
+fn side_tick(sh: &Shared, out: &Out, last: &mut (u64, Option<u64>)) {
+    let hidden = sh.hidden.load(Ordering::Relaxed);
+    if let Ok(mut s) = sh.slot.try_lock() {
+        s.unload_if_idle(Instant::now(), &mut |e| say(out, e)); // busy means in use: skipped
+        if !hidden {
+            last.0 = s.memory();
+        }
+    }
+    if let Some(m) = mac::memory().filter(|_| !hidden) {
+        say(out, memory_event(&m, last.0, last.1));
+        last.1 = Some(m.swap_used);
+    }
 }
 
 /// The RAM card's numbers. Swap counts as growing when it rose since the last reading.
@@ -156,6 +166,10 @@ fn handle(db: &Db, ask: Ask, sh: &Shared) -> Result<Reply, String> {
             done(db.trust_engine(&fingerprint))?
         }
         Ask::SettingsSet(a) => done(db.set_setting(&a.key, &a.value))?,
+        Ask::MemoryWatch(a) => {
+            sh.hidden.store(!a.on, Ordering::Relaxed);
+            Reply::Done {}
+        }
         Ask::LogGet(a) => {
             let (entries, more) = db.log_page(a.before)?;
             Reply::Log { entries, more }
@@ -256,6 +270,29 @@ mod tests {
             lines.pop();
         }
         lines.into_iter().map(|l| if l.len() > MAX_LINE { Line::TooBig } else { Line::Whole(l.to_vec()) }).collect()
+    }
+
+    #[test]
+    fn f4_no_memory_readings_while_hidden() {
+        let (sh, out) = (Shared::default(), Arc::new(Mutex::new(Vec::<u8>::new())));
+        let o: Out = out.clone();
+        let mut last = (0, None);
+        let watch = |on| {
+            handle(
+                &Db::open(&crate::db::tests::Tmp::new().0).unwrap().0,
+                Ask::MemoryWatch(proto::MemoryWatch { on }),
+                &sh,
+            )
+        };
+        watch(false).unwrap();
+        side_tick(&sh, &o, &mut last);
+        assert!(out.lock().unwrap().is_empty(), "hidden: nothing said");
+        watch(true).unwrap();
+        side_tick(&sh, &o, &mut last);
+        assert!(
+            String::from_utf8_lossy(&out.lock().unwrap()).contains(r#""event":"memory""#),
+            "shown again: a reading"
+        );
     }
 
     #[test]

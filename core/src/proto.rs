@@ -74,6 +74,10 @@ record!(
     SettingsSet { key: String, value: String }
 );
 record!(
+    /// The RAM card is shown (`true`) or hidden; while hidden the core stops reading memory (F4).
+    MemoryWatch { on: bool }
+);
+record!(
     /// Activity log, newest first, older than `before` (seconds since 1970) if given.
     LogGet { before: Option<u64> }
 );
@@ -120,6 +124,7 @@ asks! {
     "task.stop" => TaskStop(TaskStop),
     "model.list" => ModelList(NoFields),
     "model.unload" => ModelUnload(NoFields),
+    "memory.watch" => MemoryWatch(MemoryWatch),
     "settings.get" => SettingsGet(NoFields),
     "settings.set" => SettingsSet(SettingsSet),
     "log.get" => LogGet(LogGet),
@@ -373,8 +378,8 @@ pub mod tests {
     }
 
     #[test]
-    fn the_30_asks_are_the_maps_30() {
-        let table = MAP.split("**30 messages from the app to the core.**").nth(1).unwrap();
+    fn the_31_asks_are_the_maps_31() {
+        let table = MAP.split("**31 messages from the app to the core.**").nth(1).unwrap();
         let table = table.split("**Buttons that reuse").next().unwrap();
         let mut in_map: Vec<&str> = table
             .split('`')
@@ -386,7 +391,7 @@ pub mod tests {
         in_map.dedup();
         let mut ours: Vec<&str> = NOW.iter().chain(LATER.iter()).copied().collect();
         ours.sort();
-        assert_eq!(ours.len(), 30, "an ask is listed twice");
+        assert_eq!(ours.len(), 31, "an ask is listed twice");
         assert_eq!(in_map, ours);
     }
 

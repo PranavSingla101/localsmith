@@ -15,6 +15,7 @@
     { "expect": "ok", "line": { "id": 12, "ask": "task.stop", "all": true } },
     { "expect": "ok", "line": { "id": 13, "ask": "model.list" } },
     { "expect": "ok", "line": { "id": 14, "ask": "model.unload" } },
+    { "expect": "ok", "line": { "id": 14, "ask": "memory.watch", "on": false } },
     { "expect": "ok", "line": { "id": 15, "ask": "settings.get" } },
     { "expect": "ok", "line": { "id": 16, "ask": "settings.set", "key": "default_model", "value": "inkling-2-mini" } },
     { "expect": "ok", "line": { "id": 17, "ask": "log.get" } },

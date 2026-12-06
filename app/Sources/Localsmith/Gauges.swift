@@ -94,3 +94,13 @@ struct RingFacts: Equatable {
         return v.rounded() == v || v >= 100 ? "\(Int(v.rounded()))k" : String(format: "%.1fk", v)
     }
 }
+
+extension AppModel {
+    /// The window was hidden or shown: the core stops or starts its memory readings (F4).
+    /// Says so only when it changes.
+    func windowShown(_ shown: Bool) {
+        guard shown != memoryWatched else { return }
+        memoryWatched = shown
+        ask(.memoryWatch(on: shown)) { _ in }
+    }
+}

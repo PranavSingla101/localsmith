@@ -96,3 +96,14 @@ private func ready() -> (AppModel, Core) {
     #expect(core.asked.first == .settingsSet(key: "default_model", value: "gem"))
     #expect(core.asked.contains(.settingsGet))
 }
+
+@MainActor @Test func f4HidingTheWindowStopsMemoryReadingsAndShowingStartsThem() {
+    let (m, core) = ready()
+    core.asked = []
+    m.windowShown(true)
+    #expect(core.asked.isEmpty, "already on: nothing to say")
+    m.windowShown(false)
+    m.windowShown(false)
+    m.windowShown(true)
+    #expect(core.asked == [.memoryWatch(on: false), .memoryWatch(on: true)])
+}

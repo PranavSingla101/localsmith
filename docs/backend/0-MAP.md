@@ -135,7 +135,7 @@ Versions and licences were checked on crates.io on 24 Nov 2026, and again with e
 
 ## 7. Every button, mapped
 
-**30 messages from the app to the core.**
+**31 messages from the app to the core.**
 
 | You do | Message | Code | Saved in |
 |---|---|---|---|
@@ -153,6 +153,7 @@ Versions and licences were checked on crates.io on 24 Nov 2026, and again with e
 | Check (install) | `install.check` | install | actions |
 | Open model menu | `model.list` | models | models |
 | Unload model | `model.unload` | engine | — |
+| Window hidden or shown | `memory.watch` | pipe | — |
 | Add project | `project.add` | project, paths | projects |
 | Check command, notes, `.env`, rename | `project.set` | project | projects |
 | Remove project | `project.remove` | db | projects |

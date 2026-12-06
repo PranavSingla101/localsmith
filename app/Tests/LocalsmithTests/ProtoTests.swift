@@ -38,6 +38,7 @@ private func ask(_ f: [String: Any]) -> Ask? {
     case "task.stop": return f["all"] as? Bool == true ? .taskStopAll : .taskStop(message: n("message")!)
     case "model.list": return .modelList
     case "model.unload": return .modelUnload
+    case "memory.watch": return .memoryWatch(on: f["on"] as! Bool)
     case "settings.get": return .settingsGet
     case "settings.set": return .settingsSet(key: s("key")!, value: s("value")!)
     case "log.get": return .logGet(before: n("before"))
@@ -51,6 +52,7 @@ private func anyAsk(_ name: String) -> Ask {
     let all: [Ask] = [
         .chatList, .chatCreate(text: ""), .chatSend(chat: 0, text: ""), .chatOpen(chat: 0), .chatSet(chat: 0),
         .chatDelete(chat: 0), .chatExport(chat: 0, path: ""), .taskStopAll, .modelList, .modelUnload,
+        .memoryWatch(on: true),
         .settingsGet, .settingsSet(key: "", value: ""), .logGet(), .dataDelete,
     ]
     return all.first { $0.name == name }!
@@ -96,7 +98,7 @@ private func eventJSON(_ e: Event) -> Any {
         #expect(same(back, line), "\(line)")
         names.insert(request.ask.name)
     }
-    #expect(names.count == 14, "every Stage 1 ask has a sample")
+    #expect(names.count == 15, "every Stage 1 ask has a sample")
 }
 
 @Test func sampleAnswersReadAsTheirAsk() throws {

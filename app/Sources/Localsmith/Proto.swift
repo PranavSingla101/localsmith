@@ -46,6 +46,7 @@ enum Ask: Equatable, Sendable {
     case taskStopAll
     case modelList
     case modelUnload
+    case memoryWatch(on: Bool)
     case settingsGet
     case settingsSet(key: String, value: String)
     case logGet(before: UInt64? = nil)
@@ -63,6 +64,7 @@ enum Ask: Equatable, Sendable {
         case .taskStop, .taskStopAll: "task.stop"
         case .modelList: "model.list"
         case .modelUnload: "model.unload"
+        case .memoryWatch: "memory.watch"
         case .settingsGet: "settings.get"
         case .settingsSet: "settings.set"
         case .logGet: "log.get"
@@ -111,6 +113,8 @@ struct Request: Encodable, Equatable, Sendable {
             try c.encode(value, forKey: "value")
         case .logGet(let before):
             try c.encodeIfPresent(before, forKey: "before")
+        case .memoryWatch(let on):
+            try c.encode(on, forKey: "on")
         }
     }
 
@@ -248,7 +252,8 @@ extension Incoming {
         case .logGet:
             let l = try ok(line, Log.self)
             return .log(l.entries, more: l.more)
-        case .chatSet, .chatDelete, .chatExport, .taskStop, .taskStopAll, .modelUnload, .settingsSet, .dataDelete:
+        case .chatSet, .chatDelete, .chatExport, .taskStop, .taskStopAll, .modelUnload, .memoryWatch, .settingsSet,
+            .dataDelete:
             _ = try ok(line, Nothing.self)
             return .done
         }
