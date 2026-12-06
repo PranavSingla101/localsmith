@@ -1,0 +1,57 @@
+import AppKit
+import SwiftUI
+
+/// The colours of UI.md section 1, dark and light.
+enum Look {
+    static let background = pair(0x1A1A1A, 0xFFFFFF)
+    static let sidebar = pair(0x212121, 0xF7F7F7)
+    static let card = pair(0x2C2C2C, 0xF0F0F0)
+    static let text = pair(0xECECEC, 0x0D0D0D)
+    static let quiet = pair(0xABABAB, 0x5A5A5A)
+    static let lines = pair(0x363636, 0xDEDEDE)
+    static let hover = pair(0x353535, 0xE7E7E7)
+    static let button = pair(0xF2F2F2, 0x0D0D0D)
+    static let onButton = pair(0x0D0D0D, 0xF2F2F2)
+    static let blue = pair(0x7AB7FF, 0x1B5FC4)
+    static let amber = pair(0xF2B84B, 0x805300)
+    static let red = pair(0xFF8583, 0xB42323)
+    static let green = pair(0x4CC38A, 0x19714A)
+
+    /// The chat column's width.
+    static let column: CGFloat = 760
+
+    static func pair(_ dark: UInt32, _ light: UInt32) -> NSColor {
+        NSColor(name: nil) { a in
+            let hex = a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+            return NSColor(
+                srgbRed: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255,
+                blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+        }
+    }
+}
+
+extension Color {
+    init(_ c: NSColor) { self.init(nsColor: c) }
+}
+
+/// The sidebar mark for a chat's state (UI.md section 3): a symbol, with the word for VoiceOver.
+struct Mark: View {
+    let state: TaskState
+
+    var body: some View {
+        if let (symbol, colour, word) = Mark.look(state) {
+            Image(systemName: symbol).font(.system(size: 9, weight: .bold)).foregroundStyle(Color(colour))
+                .help(word).accessibilityLabel(word)
+        }
+    }
+
+    static func look(_ s: TaskState) -> (String, NSColor, String)? {
+        switch s {
+        case .loading, .working: ("circle.fill", Look.blue, "Running")
+        case .waiting: ("triangle.fill", Look.amber, "Needs you")
+        case .queued: ("circle", Look.quiet, "Queued")
+        case .failed, .interrupted: ("xmark", Look.red, "Failed")
+        case .done, .stopped: nil
+        }
+    }
+}

@@ -1,0 +1,374 @@
+import Foundation
+
+// The messages between the app and the core: one JSON object per line, at most 1 MB.
+// The same as core/src/proto.rs; both are tested against samples/messages.json.
+// The app writes asks and reads answers and events. A missing field and `null` both mean none.
+
+enum Proto {
+    /// Longest line either side may send, not counting the newline.
+    static let maxLine = 1 << 20
+
+    static let encoder: JSONEncoder = {
+        let e = JSONEncoder()
+        e.keyEncodingStrategy = .convertToSnakeCase
+        e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return e
+    }()
+
+    static let decoder: JSONDecoder = {
+        let d = JSONDecoder()
+        d.keyDecodingStrategy = .convertFromSnakeCase
+        return d
+    }()
+}
+
+enum Effort: String, Codable, Sendable { case low, medium, high, off, on }
+/// A message's state. The message is the task.
+enum TaskState: String, Codable, Sendable { case queued, loading, working, waiting, done, stopped, failed, interrupted }
+enum Role: String, Codable, Sendable { case user, assistant }
+enum EngineKind: String, Codable, Sendable { case llama, ollama }
+enum Part: String, Codable, Sendable { case text, thinking }
+enum ModelState: String, Codable, Sendable { case loading, ready, unloading, unloaded, failed }
+enum Pressure: String, Codable, Sendable { case normal, warn, critical }
+
+// MARK: Asks
+
+/// The asks Stage 1 uses. The other 16 in the backend map come in later stages.
+enum Ask: Equatable, Sendable {
+    case chatList
+    case chatCreate(text: String, model: String? = nil, effort: Effort? = nil)
+    case chatSend(chat: UInt64, text: String)
+    case chatOpen(chat: UInt64, before: UInt64? = nil)
+    case chatSet(chat: UInt64, title: String? = nil, model: String? = nil, effort: Effort? = nil)
+    case chatDelete(chat: UInt64)
+    case chatExport(chat: UInt64, path: String)
+    case taskStop(message: UInt64)
+    case taskStopAll
+    case modelList
+    case modelUnload
+    case memoryWatch(on: Bool)
+    case settingsGet
+    case settingsSet(key: String, value: String)
+    case logGet(before: UInt64? = nil)
+    case dataDelete
+
+    var name: String {
+        switch self {
+        case .chatList: "chat.list"
+        case .chatCreate: "chat.create"
+        case .chatSend: "chat.send"
+        case .chatOpen: "chat.open"
+        case .chatSet: "chat.set"
+        case .chatDelete: "chat.delete"
+        case .chatExport: "chat.export"
+        case .taskStop, .taskStopAll: "task.stop"
+        case .modelList: "model.list"
+        case .modelUnload: "model.unload"
+        case .memoryWatch: "memory.watch"
+        case .settingsGet: "settings.get"
+        case .settingsSet: "settings.set"
+        case .logGet: "log.get"
+        case .dataDelete: "data.delete"
+        }
+    }
+}
+
+struct Request: Encodable, Equatable, Sendable {
+    let id: UInt64
+    let ask: Ask
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Key.self)
+        try c.encode(id, forKey: "id")
+        try c.encode(ask.name, forKey: "ask")
+        switch ask {
+        case .chatList, .modelList, .modelUnload, .settingsGet, .dataDelete:
+            break
+        case .chatCreate(let text, let model, let effort):
+            try c.encode(text, forKey: "text")
+            try c.encodeIfPresent(model, forKey: "model")
+            try c.encodeIfPresent(effort, forKey: "effort")
+        case .chatSend(let chat, let text):
+            try c.encode(chat, forKey: "chat")
+            try c.encode(text, forKey: "text")
+        case .chatOpen(let chat, let before):
+            try c.encode(chat, forKey: "chat")
+            try c.encodeIfPresent(before, forKey: "before")
+        case .chatSet(let chat, let title, let model, let effort):
+            try c.encode(chat, forKey: "chat")
+            try c.encodeIfPresent(title, forKey: "title")
+            try c.encodeIfPresent(model, forKey: "model")
+            try c.encodeIfPresent(effort, forKey: "effort")
+        case .chatDelete(let chat):
+            try c.encode(chat, forKey: "chat")
+        case .chatExport(let chat, let path):
+            try c.encode(chat, forKey: "chat")
+            try c.encode(path, forKey: "path")
+        case .taskStop(let message):
+            try c.encode(message, forKey: "message")
+        case .taskStopAll:
+            try c.encode(true, forKey: "all")
+        case .settingsSet(let key, let value):
+            try c.encode(key, forKey: "key")
+            try c.encode(value, forKey: "value")
+        case .logGet(let before):
+            try c.encodeIfPresent(before, forKey: "before")
+        case .memoryWatch(let on):
+            try c.encode(on, forKey: "on")
+        }
+    }
+
+    /// One line, without its newline. Nil if it would be over 1 MB.
+    func line() throws -> Data? {
+        let data = try Proto.encoder.encode(self)
+        return data.count <= Proto.maxLine ? data : nil
+    }
+}
+
+/// Any JSON key, for writing asks field by field.
+struct Key: CodingKey, ExpressibleByStringLiteral {
+    let stringValue: String
+    var intValue: Int? { nil }
+    init(stringValue: String) { self.stringValue = stringValue }
+    init?(intValue: Int) { nil }
+    init(stringLiteral value: String) { stringValue = value }
+}
+
+// MARK: Answers
+
+struct Problem: Codable, Equatable, Sendable {
+    let code: String
+    let text: String
+}
+
+struct ChatSummary: Codable, Equatable, Sendable {
+    let chat: UInt64
+    let title: String
+    let model: String
+    let effort: Effort?
+    let state: TaskState
+    let updated: UInt64
+}
+
+struct Message: Codable, Equatable, Sendable {
+    let message: UInt64
+    let role: Role
+    let text: String
+    let thinking: String?
+    let state: TaskState
+    let model: String?
+    let time: UInt64
+}
+
+struct ModelInfo: Codable, Equatable, Sendable {
+    let model: String
+    let name: String
+    let engine: EngineKind
+    let size: UInt64
+    let context: UInt32
+    let efforts: [Effort]
+    let loaded: Bool
+}
+
+struct LogEntry: Codable, Equatable, Sendable {
+    let time: UInt64
+    let text: String
+}
+
+/// What `ok` holds, by the ask it answers.
+enum Reply: Equatable, Sendable {
+    case chats([ChatSummary])
+    case created(chat: UInt64, message: UInt64)
+    case sent(message: UInt64)
+    case messages([Message], more: Bool)
+    case models([ModelInfo])
+    case settings([String: String])
+    case log([LogEntry], more: Bool)
+    case done
+}
+
+/// A line from the core: an answer to an ask, or an event.
+enum Incoming: Equatable, Sendable {
+    case answer(id: UInt64, result: Result<Reply, Problem>)
+    case event(Event)
+}
+
+extension Problem: Error {}
+
+extension Incoming {
+    private struct Head: Decodable {
+        let id: UInt64?
+        let err: Problem?
+    }
+
+    private struct Ok<Body: Decodable>: Decodable { let ok: Body }
+
+    /// Reads one line. `asked` gives the ask each pending id was for.
+    static func read(_ line: Data, asked: (UInt64) -> Ask?) throws -> Incoming {
+        let head = try Proto.decoder.decode(Head.self, from: line)
+        guard let id = head.id else {
+            return .event(try Proto.decoder.decode(Event.self, from: line))
+        }
+        if let err = head.err {
+            return .answer(id: id, result: .failure(err))
+        }
+        guard let ask = asked(id) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "answer to unknown id \(id)"))
+        }
+        return .answer(id: id, result: .success(try reply(line, for: ask)))
+    }
+
+    private static func ok<T: Decodable>(_ line: Data, _ type: T.Type) throws -> T {
+        try Proto.decoder.decode(Ok<T>.self, from: line).ok
+    }
+
+    private struct Chats: Decodable { let chats: [ChatSummary] }
+    private struct Created: Decodable { let chat, message: UInt64 }
+    private struct Sent: Decodable { let message: UInt64 }
+    private struct Messages: Decodable {
+        let messages: [Message]
+        let more: Bool
+    }
+    private struct Models: Decodable { let models: [ModelInfo] }
+    private struct Settings: Decodable { let settings: [String: String] }
+    private struct Log: Decodable {
+        let entries: [LogEntry]
+        let more: Bool
+    }
+    private struct Nothing: Decodable {}
+
+    static func reply(_ line: Data, for ask: Ask) throws -> Reply {
+        switch ask {
+        case .chatList: return .chats(try ok(line, Chats.self).chats)
+        case .chatCreate:
+            let c = try ok(line, Created.self)
+            return .created(chat: c.chat, message: c.message)
+        case .chatSend: return .sent(message: try ok(line, Sent.self).message)
+        case .chatOpen:
+            let m = try ok(line, Messages.self)
+            return .messages(m.messages, more: m.more)
+        case .modelList: return .models(try ok(line, Models.self).models)
+        case .settingsGet: return .settings(try ok(line, Settings.self).settings)
+        case .logGet:
+            let l = try ok(line, Log.self)
+            return .log(l.entries, more: l.more)
+        case .chatSet, .chatDelete, .chatExport, .taskStop, .taskStopAll, .modelUnload, .memoryWatch, .settingsSet,
+            .dataDelete:
+            _ = try ok(line, Nothing.self)
+            return .done
+        }
+    }
+}
+
+// MARK: Events
+
+struct Tokens: Codable, Equatable, Sendable {
+    let read, reused, written: UInt32
+}
+
+/// The context ring's parts (UI.md section 9), in tokens.
+struct ContextParts: Codable, Equatable, Sendable {
+    let app, notes, messages, files, output: UInt32
+}
+
+struct TextEvent: Codable, Equatable, Sendable {
+    let chat, message: UInt64
+    let part: Part
+    let text: String
+}
+
+struct TaskEvent: Codable, Equatable, Sendable {
+    let chat, message: UInt64
+    let state: TaskState
+    let why: String?
+    let tokens: Tokens?
+}
+
+struct ModelEvent: Codable, Equatable, Sendable {
+    let model: String
+    let state: ModelState
+    let percent: UInt8?
+}
+
+struct MemoryEvent: Codable, Equatable, Sendable {
+    let pressure: Pressure
+    let free, swap, engine: UInt64
+    let swapGrowing: Bool
+}
+
+struct ContextEvent: Codable, Equatable, Sendable {
+    let chat: UInt64
+    let used, limit: UInt32
+    let estimated: Bool
+    let parts: ContextParts
+}
+
+struct ErrorEvent: Codable, Equatable, Sendable {
+    let code, text: String
+    let chat: UInt64?
+}
+
+/// What the core tells the app. An event this app doesn't know is kept by name and not shown.
+enum Event: Decodable, Equatable, Sendable {
+    case text(TextEvent)
+    case task(TaskEvent)
+    case model(ModelEvent)
+    case memory(MemoryEvent)
+    case context(ContextEvent)
+    case error(ErrorEvent)
+    case unknown(String)
+
+    init(from decoder: Decoder) throws {
+        let kind = try decoder.container(keyedBy: Key.self).decode(String.self, forKey: "event")
+        switch kind {
+        case "text": self = .text(try TextEvent(from: decoder))
+        case "task": self = .task(try TaskEvent(from: decoder))
+        case "model": self = .model(try ModelEvent(from: decoder))
+        case "memory": self = .memory(try MemoryEvent(from: decoder))
+        case "context": self = .context(try ContextEvent(from: decoder))
+        case "error": self = .error(try ErrorEvent(from: decoder))
+        default: self = .unknown(kind)
+        }
+    }
+}
+
+// MARK: Lines
+
+/// Splits what the core writes into lines, holding at most `Proto.maxLine` bytes of one line.
+struct LineReader {
+    enum Line: Equatable {
+        case whole(Data)
+        /// Over 1 MB: thrown away up to the next newline.
+        case tooBig
+    }
+
+    private var buffer = Data()
+    private var tooBig = false
+
+    mutating func push(_ chunk: Data) -> [Line] {
+        var lines: [Line] = []
+        var rest = chunk[...]
+        while !rest.isEmpty {
+            let newline = rest.firstIndex(of: 10)
+            let part = rest[rest.startIndex..<(newline ?? rest.endIndex)]
+            if !tooBig && buffer.count + part.count > Proto.maxLine {
+                tooBig = true
+                buffer = Data()
+            }
+            if !tooBig { buffer.append(part) }
+            guard let newline else { break }
+            lines.append(tooBig ? .tooBig : .whole(buffer))
+            buffer = Data()
+            tooBig = false
+            rest = rest[(newline + 1)...]
+        }
+        return lines
+    }
+
+    /// The pipe closed: a last line with no newline still counts.
+    mutating func finish() -> [Line] {
+        defer { (buffer, tooBig) = (Data(), false) }
+        if tooBig { return [.tooBig] }
+        return buffer.isEmpty ? [] : [.whole(buffer)]
+    }
+}

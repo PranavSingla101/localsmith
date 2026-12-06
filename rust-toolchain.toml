@@ -1,0 +1,6 @@
+# The Rust version the core is built with. This Mac has Homebrew's 1.99.1 without rustup,
+# so this file only takes effect in CI (rustup reads it); `make lint` checks the two agree.
+[toolchain]
+channel = "1.99.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

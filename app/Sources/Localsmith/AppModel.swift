@@ -1,0 +1,222 @@
+import Foundation
+import Observation
+
+/// Something that can send asks to the core: CoreLink, or a fake in tests.
+protocol Asking: AnyObject {
+    func ask(_ ask: Ask, done: @escaping CoreLink.Done)
+}
+
+extension CoreLink: Asking {}
+
+/// What the screens show, kept up to date from answers and events (ARCHITECTURE section 14).
+/// Answers and events arrive on the main queue.
+@MainActor
+@Observable
+final class AppModel {
+    enum Screen: Hashable {
+        case new
+        case chat(UInt64)
+    }
+
+    /// A reply as it streams in, keyed by the task (your message) it answers.
+    struct Live: Equatable {
+        var text = ""
+        var thinking = ""
+    }
+
+    private(set) var chats: [ChatSummary] = []
+    var screen: Screen = .new
+    /// Each chat's messages, oldest first. Only opened chats are kept.
+    private(set) var messages: [UInt64: [Message]] = [:]
+    private(set) var more: [UInt64: Bool] = [:]
+    private(set) var live: [UInt64: Live] = [:]
+    /// Each screen keeps its own unsent text (UI.md section 7).
+    var drafts: [Screen: String] = [:]
+    private(set) var problem: String?
+    var status = "Starting…"
+    /// The models this Mac has, and the core's settings, for the model menu.
+    var models: [ModelInfo] = []
+    var settings: [String: String] = [:]
+    /// The model and effort chosen on New before sending; nil means the defaults.
+    var newModel: String?
+    var newEffort: Effort?
+    /// The latest memory reading, and each chat's latest context use.
+    private(set) var memory: MemoryEvent?
+    /// Whether the core was last told to read memory; it starts on.
+    var memoryWatched = true
+    private(set) var context: [UInt64: ContextEvent] = [:]
+    /// The activity log shown in Settings, newest first, and whether older lines remain.
+    var log: [LogEntry] = []
+    var logMore = false
+    /// `⌥⌘M` opens the model list; `⌘\` hides the sidebar.
+    var pickingModel = false
+    var sidebarShown = true
+    /// Tells VoiceOver something once, such as a reply that ended (UI.md section 17).
+    var announce: @MainActor (String) -> Void = { _ in }
+
+    private weak var link: Asking?
+
+    init(link: Asking?) {
+        self.link = link
+    }
+
+    func attach(_ link: Asking) {
+        self.link = link
+    }
+
+    // MARK: Asks
+
+    func refresh() {
+        ask(.chatList) { [weak self] r in
+            guard case .chats(let list) = r else { return }
+            self?.chats = list.sorted { $0.updated > $1.updated }
+        }
+    }
+
+    func open(_ screen: Screen) {
+        self.screen = screen
+        guard case .chat(let chat) = screen else { return }
+        ask(.chatOpen(chat: chat)) { [weak self] r in
+            guard case .messages(let list, let more) = r else { return }
+            self?.messages[chat] = list.reversed()
+            self?.more[chat] = more
+        }
+    }
+
+    /// Sends the draft of the current screen: a new chat from New, a message in a chat.
+    func send() {
+        let place = screen
+        let text = (drafts[place] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        drafts[place] = nil
+        switch place {
+        case .new:
+            ask(.chatCreate(text: text, model: newModel, effort: newEffort)) {
+                [weak self] r in
+                guard case .created(let chat, _) = r else { return }
+                self?.newModel = nil
+                self?.newEffort = nil
+                self?.refresh()
+                self?.open(.chat(chat))
+            }
+        case .chat(let chat):
+            ask(.chatSend(chat: chat, text: text)) { [weak self] r in
+                guard case .sent = r else { return }
+                self?.refresh()
+                self?.open(.chat(chat))
+            }
+        }
+    }
+
+    func stop(message: UInt64) {
+        ask(.taskStop(message: message)) { _ in }
+    }
+
+    /// The task running or waiting in a chat: its latest message of yours that hasn't ended.
+    func activeTask(in chat: UInt64) -> UInt64? {
+        guard let last = messages[chat]?.last(where: { $0.role == .user }) else { return nil }
+        return [.queued, .loading, .working, .waiting].contains(last.state) ? last.message : nil
+    }
+
+    // MARK: Events
+
+    func apply(_ event: Event) {
+        switch event {
+        case .text(let t):
+            var l = live[t.message] ?? Live()
+            if t.part == .text { l.text += t.text } else { l.thinking += t.text }
+            live[t.message] = l
+        case .task(let t):
+            setState(t.message, in: t.chat, t.state)
+            if [.done, .stopped, .failed, .interrupted].contains(t.state) {
+                if let why = t.why, t.state == .failed { problem = why }
+                announce(ending(t))
+                refresh()
+                reload(t.chat, clearing: t.message)
+            } else {
+                refresh()
+            }
+        case .error(let e):
+            problem = e.text
+        case .model(let e) where [.ready, .unloaded, .failed].contains(e.state):
+            loadModels()  // so the menu says which is loaded
+        case .memory(let m):
+            memory = m
+        case .context(let c):
+            context[c.chat] = c
+        case .model, .unknown:
+            break
+        }
+    }
+
+    /// What VoiceOver says when a reply ends: streaming text isn't read word by word.
+    private func ending(_ t: TaskEvent) -> String {
+        let title = chats.first { $0.chat == t.chat }?.title ?? "a chat"
+        switch t.state {
+        case .done: return "Reply finished in \(title)"
+        case .stopped: return "Stopped in \(title)"
+        case .failed: return "Failed in \(title): \(t.why ?? "no reason given")"
+        default: return "Interrupted in \(title)"
+        }
+    }
+
+    /// Deletes one chat; the core leaves none of its text behind (F23).
+    func deleteChat(_ chat: UInt64) {
+        ask(.chatDelete(chat: chat)) { [weak self] _ in
+            guard let self else { return }
+            (messages[chat], more[chat], context[chat], drafts[.chat(chat)]) = (nil, nil, nil, nil)
+            if screen == .chat(chat) { screen = .new }
+            refresh()
+        }
+    }
+
+    /// After deleting everything: nothing is kept on screen either.
+    func forgetAll() {
+        (chats, messages, more, live, context, drafts, log) = ([], [:], [:], [:], [:], [:], [])
+        screen = .new
+    }
+
+    func clearProblem() {
+        problem = nil
+    }
+
+    // MARK: Helpers
+
+    private func setState(_ message: UInt64, in chat: UInt64, _ state: TaskState) {
+        guard var list = messages[chat], let i = list.firstIndex(where: { $0.message == message }) else { return }
+        let m = list[i]
+        list[i] = Message(
+            message: m.message, role: m.role, text: m.text, thinking: m.thinking, state: state, model: m.model,
+            time: m.time)
+        messages[chat] = list
+    }
+
+    /// Reads the saved chat again once a reply ends; the streamed copy is dropped after.
+    private func reload(_ chat: UInt64, clearing message: UInt64) {
+        guard messages[chat] != nil else {
+            live[message] = nil
+            return
+        }
+        ask(.chatOpen(chat: chat)) { [weak self] r in
+            guard case .messages(let list, let more) = r else { return }
+            self?.messages[chat] = list.reversed()
+            self?.more[chat] = more
+            self?.live[message] = nil
+        }
+    }
+
+    func ask(_ a: Ask, then: @escaping @MainActor (Reply) -> Void) {
+        guard let link else {
+            problem = "The core isn't running."
+            return
+        }
+        link.ask(a) { result in
+            MainActor.assumeIsolated {
+                switch result {
+                case .success(let reply): then(reply)
+                case .failure(let p): self.problem = p.text
+                }
+            }
+        }
+    }
+}

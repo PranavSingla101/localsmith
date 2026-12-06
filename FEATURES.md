@@ -39,7 +39,7 @@ For each feature: **what it is**, **what it does**, **how it works** and **done 
 - **What it is:** a card showing memory use.
 - **What it does:** tells you what the model uses and whether the Mac is under pressure.
 - **How it works:** updates every 2 seconds while visible, stops when hidden, and follows macOS memory pressure.
-- **Done when:** numbers are within 5% of Activity Monitor's for the engine process.
+- **Done when:** the model's number is within 5% of the engine process's footprint plus its model files in memory, as `vmmap` reports them after the model has answered a real prompt. Mixture-of-experts models may read higher: their whole file is in memory, but `vmmap` counts only the parts used so far. (Activity Monitor leaves out the model files, so a 12 GB model would show as 1 GB. Changed 6 Dec.)
 
 ## F5. Context ring · Stage 1
 - **What it is:** a ring that fills as the chat gets longer.

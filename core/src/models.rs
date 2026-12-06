@@ -1,0 +1,507 @@
+//! Finding models, reading GGUF headers, "will it fit?", and the one loaded model (Backend 3
+//! sections 2, 4, 5 and 10). Only the header is read; a model is loaded only through `Slot`.
+
+use crate::engine::{self, CONTEXT, Engine, IDLE_SECS, Measured};
+use crate::mac::{Fit, fit};
+use crate::proto::{Event, ModelState};
+use serde::{Deserialize, Serialize};
+use std::io::{BufReader, Read, Seek};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+pub const GB: u64 = 1 << 30;
+const MAX_HEADER: u64 = 64 << 20;
+
+/// What a GGUF header says, kept with the file's size and time so it's read once.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Facts {
+    pub arch: String,
+    pub name: String,
+    /// "model", "draft", "vision" or "part" (a later piece of a split model).
+    pub kind: String,
+    pub layers: u32,
+    pub trained: u64,
+    pub kv_heads: Vec<u32>,
+    pub kv_len: u32,
+    pub kv_len_short: u32,
+    pub window: u32,
+    pub short: Vec<bool>,
+    pub efforts: bool,
+    pub tokenizer: String,
+    pub modified: u64,
+}
+
+impl Facts {
+    /// One of the architecture's own facts, such as "block_count", from a header or from Ollama.
+    pub fn set(&mut self, field: &str, nums: &[u64]) {
+        let one = nums.first().copied().unwrap_or(0);
+        match field {
+            "block_count" => self.layers = one as u32,
+            "context_length" => self.trained = one,
+            "attention.head_count_kv" => self.kv_heads = nums.iter().map(|&n| n as u32).collect(),
+            "attention.key_length" | "attention.value_length" => self.kv_len += one as u32,
+            "attention.key_length_swa" | "attention.value_length_swa" => self.kv_len_short += one as u32,
+            "attention.sliding_window" => self.window = one as u32,
+            "attention.sliding_window_pattern" => self.short = nums.iter().map(|&n| n != 0).collect(),
+            _ => {}
+        }
+    }
+}
+
+pub struct Header<R> {
+    pub r: R,
+    pub read: u64,
+}
+
+impl<R: Read + Seek> Header<R> {
+    pub fn bytes<const N: usize>(&mut self) -> Result<[u8; N], String> {
+        let mut b = [0; N];
+        self.r.read_exact(&mut b).map_err(|e| format!("the header is cut short: {e}"))?;
+        self.read += N as u64;
+        if self.read > MAX_HEADER { Err("the header is impossibly big".into()) } else { Ok(b) }
+    }
+    pub fn len(&mut self, most: u64) -> Result<u64, String> {
+        let n = u64::from_le_bytes(self.bytes()?);
+        if n > most || self.read + n > MAX_HEADER { Err(format!("a length of {n} is impossible")) } else { Ok(n) }
+    }
+    pub fn string(&mut self, keep: bool) -> Result<String, String> {
+        let n = self.len(16 << 20)?;
+        self.read += n;
+        if !keep {
+            return self.r.seek_relative(n as i64).map_err(|e| e.to_string()).map(|_| String::new());
+        }
+        let mut s = vec![0; n as usize];
+        self.r.read_exact(&mut s).map_err(|e| format!("the header is cut short: {e}"))?;
+        String::from_utf8(s).map_err(|_| "a header string isn't UTF-8".into())
+    }
+    /// One value as a list of numbers, or a string. Long lists of other things are skipped.
+    pub fn value(&mut self, kind: u32, keep: bool) -> Result<(Vec<u64>, String), String> {
+        let n = match kind {
+            0 | 1 | 7 => self.bytes::<1>()?[0] as u64,
+            2..=3 => u16::from_le_bytes(self.bytes()?) as u64,
+            4..=6 => u32::from_le_bytes(self.bytes()?) as u64,
+            10..=12 => u64::from_le_bytes(self.bytes()?),
+            8 => return Ok((vec![], self.string(keep)?)),
+            9 => {
+                let (inner, count) = (u32::from_le_bytes(self.bytes()?), self.len(MAX_HEADER)?);
+                let mut all = Vec::new();
+                for _ in 0..count {
+                    let v = self.value(inner, false)?.0;
+                    all.extend(v.into_iter().filter(|_| inner != 8 && count <= 4096));
+                }
+                return Ok((all, String::new()));
+            }
+            _ => return Err(format!("unknown value type {kind}")),
+        };
+        Ok((vec![n], String::new()))
+    }
+}
+
+/// Reads a GGUF file's header only. A damaged or impossible header is refused.
+pub fn read_header(path: &Path) -> Result<Facts, String> {
+    let f = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut h = Header { r: BufReader::with_capacity(1 << 20, f), read: 0 };
+    if &h.bytes::<4>()? != b"GGUF" || !(2..=3).contains(&u32::from_le_bytes(h.bytes()?)) {
+        return Err("not a GGUF file".into());
+    }
+    let (_tensors, count) = (h.len(1 << 20)?, h.len(100_000)?);
+    let mut facts = Facts { kind: "model".into(), ..Facts::default() };
+    let (mut ty, mut split, mut template) = (String::new(), 0, String::new());
+    for _ in 0..count {
+        let key = h.string(true)?;
+        let kind = u32::from_le_bytes(h.bytes()?);
+        let keep = !key.starts_with("tokenizer.ggml.") || key == "tokenizer.ggml.pre";
+        let (nums, text) = h.value(kind, keep)?;
+        let field = key.strip_prefix(&format!("{}.", facts.arch)).unwrap_or("-");
+        match (key.as_str(), field) {
+            ("general.architecture", _) => facts.arch = text,
+            ("general.basename", _) => facts.name = text,
+            ("general.name", _) if facts.name.is_empty() => facts.name = text,
+            ("general.type", _) => ty = text,
+            ("split.no", _) => split = nums.first().copied().unwrap_or(0),
+            ("tokenizer.ggml.pre", _) => facts.tokenizer = text,
+            ("tokenizer.chat_template", _) => template = text,
+            (_, field) => facts.set(field, &nums),
+        }
+    }
+    facts.efforts = template.contains("reasoning_effort");
+    facts.kind = match () {
+        _ if ty == "mmproj" || facts.arch == "clip" => "vision",
+        _ if split > 0 => "part",
+        _ if facts.arch == "dflash" || path.to_string_lossy().to_lowercase().contains("draft") => "draft",
+        _ => "model",
+    }
+    .into();
+    if facts.kind == "model" && (facts.layers == 0 || facts.layers > 1024 || facts.kv_len == 0) {
+        return Err("the header's sizes are impossible".into());
+    }
+    Ok(facts)
+}
+
+/// A model file found on this Mac, with its draft if there's one beside it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Found {
+    pub key: String,
+    pub file: PathBuf,
+    pub size: u64,
+    pub draft: Option<(PathBuf, u64)>,
+    pub facts: Facts,
+}
+
+/// Every GGUF file under `folders`, sorted: models, with drafts attached by name and word
+/// list. `known` gives remembered facts for a file of this size and time, to skip rereading.
+pub fn find(folders: &[PathBuf], known: &dyn Fn(&Path, u64, u64) -> Option<Facts>) -> Vec<Found> {
+    let mut files = Vec::new();
+    folders.iter().for_each(|f| walk(f, 0, &mut files));
+    let mut all: Vec<Found> = files
+        .into_iter()
+        .filter_map(|file| {
+            let meta = std::fs::metadata(&file).ok()?; // follows the cache's links to its blobs
+            let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+            let facts = known(&file, meta.len(), modified).or_else(|| read_header(&file).ok())?;
+            let key = facts.name.to_lowercase().replace(' ', "-");
+            Some(Found { key, file, size: meta.len(), draft: None, facts: Facts { modified, ..facts } })
+        })
+        .collect();
+    let drafts: Vec<Found> = all.iter().filter(|f| f.facts.kind == "draft").cloned().collect();
+    all.retain(|f| f.facts.kind == "model");
+    for m in &mut all {
+        let same = |d: &&Found| d.facts.name == m.facts.name && d.facts.tokenizer == m.facts.tokenizer;
+        m.draft = drafts.iter().find(same).map(|d| (d.file.clone(), d.size));
+    }
+    all.sort_by(|a, b| a.key.cmp(&b.key));
+    all.dedup_by(|a, b| a.key == b.key);
+    all
+}
+
+fn walk(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.extension().is_some_and(|x| x == "gguf") {
+            out.push(p);
+        } else if depth < 4 && e.file_type().is_ok_and(|t| t.is_dir()) {
+            walk(&p, depth + 1, out);
+        }
+    }
+}
+
+/// Context memory in bytes, as (full layers, short layers). Short layers keep their window
+/// plus one batch of 512 tokens.
+pub fn context_bytes(f: &Facts, tokens: u64, bytes_per: f64) -> (u64, u64) {
+    let (mut full, mut short) = (0.0, 0.0);
+    for layer in 0..f.layers as usize {
+        let heads = f.kv_heads.get(layer).or(f.kv_heads.first()).copied().unwrap_or(1) as f64;
+        let len = if f.kv_len_short > 0 { f.kv_len_short } else { f.kv_len } as f64;
+        if f.short.get(layer).copied().unwrap_or(false) && f.window > 0 {
+            short += tokens.min(f.window as u64 + 512) as f64 * heads * len * bytes_per;
+        } else {
+            full += tokens as f64 * heads * f.kv_len as f64 * bytes_per;
+        }
+    }
+    (full as u64, short as u64)
+}
+
+/// need = file + context memory + checkpoints + helper + 1 GB, with context memory in 8 bits
+/// (q8_0: 34 bytes per 32). A checkpoint saves the short layers, and 2 are kept.
+pub fn need(file: u64, f: &Facts, helper: u64, bytes_per: f64) -> u64 {
+    let (full, short) = context_bytes(f, CONTEXT as u64, bytes_per);
+    file + full + short * 3 + helper + GB
+}
+
+/// The first busy file that exists, such as another project's eval lock. `~` is your home.
+pub fn busy(list: &str) -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let path = |l: &str| l.strip_prefix("~/").map_or_else(|| PathBuf::from(l), |rest| home.join(rest));
+    list.lines().map(str::trim).filter(|l| !l.is_empty()).map(path).find(|p| p.exists())
+}
+/// Where model events go, such as the pipe.
+pub type Say<'a> = &'a mut dyn FnMut(Event);
+
+/// The one loaded model. Only one runs at a time; only Localsmith's own is unloaded.
+#[derive(Default)]
+pub struct Slot {
+    engine: Option<Box<dyn Engine>>,
+    pub key: String,
+    used: Option<Instant>,
+}
+
+impl Slot {
+    /// The loaded model, and the memory it holds in bytes (0 with none).
+    pub fn loaded(&self) -> Option<&str> {
+        self.engine.as_ref().map(|_| self.key.as_str())
+    }
+    pub fn memory(&self) -> u64 {
+        self.engine.as_ref().map_or(0, |e| e.memory())
+    }
+
+    /// The loaded engine, for a reply; counts as use, for idle unloading.
+    pub fn engine(&mut self) -> Option<&mut Box<dyn Engine>> {
+        self.used = Some(Instant::now());
+        self.engine.as_mut()
+    }
+
+    /// Checks (busy file, memory), unloads the old model, loads, tests. `anyway` is your answer
+    /// when it doesn't fit; red memory pressure still refuses. The engine itself
+    /// checks its file, fingerprint and cloud mark again inside `load`.
+    pub fn load(
+        &mut self,
+        key: &str,
+        mut e: Box<dyn Engine>,
+        need: u64,
+        busy: &str,
+        anyway: bool,
+        say: Say,
+    ) -> Result<Measured, String> {
+        if let Some(f) = self::busy(busy) {
+            return Err(format!("{} exists, so no model is loaded", f.display()));
+        }
+        let ours = self.engine.as_ref().map_or(0, |e| e.memory());
+        let low_memory = match crate::mac::memory().map(|m| fit(need, &m, ours)) {
+            Some(Fit::Red) => return Err("memory pressure is red, so nothing new is loaded".into()),
+            Some(Fit::TooBig(why)) if !anyway => return Err(format!("it doesn't fit: {why}")),
+            Some(Fit::TooBig(_)) => true, // you chose to load it anyway
+            fits => fits == Some(Fit::LowMemory),
+        };
+        self.unload(say)?;
+        let state = |s| Event::Model { model: key.into(), state: s, percent: None };
+        say(state(ModelState::Loading));
+        let started = Instant::now();
+        let tested = e.load().and_then(|l| Ok((l, engine::test(&mut *e)?)));
+        let (loaded, speed) = match tested {
+            Ok(t) => t,
+            Err(why) => {
+                let _ = e.unload();
+                say(state(ModelState::Failed));
+                return Err(why);
+            }
+        };
+        (self.engine, self.key, self.used) = (Some(e), key.into(), Some(Instant::now()));
+        say(state(ModelState::Ready));
+        let load_ms = started.elapsed().as_millis() as u64;
+        Ok(Measured { load_ms, memory: loaded.memory, speed, low_memory, note: loaded.note })
+    }
+
+    pub fn unload(&mut self, say: Say) -> Result<(), String> {
+        let Some(mut e) = self.engine.take() else { return Ok(()) };
+        let state = |s| Event::Model { model: self.key.clone(), state: s, percent: None };
+        say(state(ModelState::Unloading));
+        let r = e.unload();
+        say(state(if r.is_ok() { ModelState::Unloaded } else { ModelState::Failed }));
+        r
+    }
+
+    /// Unloads after `IDLE_SECS` unused. True if it did.
+    pub fn unload_if_idle(&mut self, now: Instant, say: Say) -> bool {
+        let idle = self.used.is_some_and(|u| now.saturating_duration_since(u).as_secs() >= IDLE_SECS);
+        idle && self.engine.is_some() && self.unload(say).is_ok()
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use crate::engine::tests::{Fake, says};
+    use crate::proto::tests::Rng;
+    use std::time::Duration;
+
+    /// Writes a small GGUF header: (key, type, value bytes).
+    pub fn gguf(kvs: &[(&str, u32, Vec<u8>)]) -> Vec<u8> {
+        let mut b = b"GGUF".to_vec();
+        b.extend(3u32.to_le_bytes());
+        b.extend(0u64.to_le_bytes());
+        b.extend((kvs.len() as u64).to_le_bytes());
+        for (k, t, v) in kvs {
+            b.extend((k.len() as u64).to_le_bytes());
+            b.extend(k.as_bytes());
+            b.extend(t.to_le_bytes());
+            b.extend(v);
+        }
+        b
+    }
+    pub fn s(v: &str) -> (u32, Vec<u8>) {
+        let mut b = (v.len() as u64).to_le_bytes().to_vec();
+        b.extend(v.as_bytes());
+        (8, b)
+    }
+    fn n(v: u32) -> (u32, Vec<u8>) {
+        (4, v.to_le_bytes().to_vec())
+    }
+    pub fn kv(k: &str, (t, v): (u32, Vec<u8>)) -> (&str, u32, Vec<u8>) {
+        (k, t, v)
+    }
+    fn small(name: &str, arch: &str) -> Vec<u8> {
+        gguf(&[
+            kv("general.architecture", s(arch)),
+            kv("general.basename", s(name)),
+            kv("tokenizer.ggml.pre", s("words")),
+            kv(&format!("{arch}.block_count"), n(4)),
+            kv(&format!("{arch}.attention.head_count_kv"), n(2)),
+            kv(&format!("{arch}.attention.key_length"), n(64)),
+            kv(&format!("{arch}.attention.value_length"), n(64)),
+            kv("tokenizer.chat_template", s("{{ reasoning_effort }}")),
+        ])
+    }
+
+    struct Tmp(PathBuf);
+    impl Tmp {
+        fn new(name: &str) -> Tmp {
+            let p = std::env::temp_dir().join(format!("lsm-models-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&p);
+            std::fs::create_dir_all(&p).unwrap();
+            Tmp(p)
+        }
+        fn put(&self, name: &str, data: &[u8]) -> PathBuf {
+            let p = self.0.join(name);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, data).unwrap();
+            p
+        }
+    }
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn reads_the_real_inkling_header_if_this_mac_has_it() {
+        let Some(file) =
+            find(&[crate::task::hf_cache()], &|_, _, _| None).into_iter().find(|f| f.key == "inkling-2-mini")
+        else {
+            return println!("Inkling isn't on this Mac; skipped");
+        };
+        let f = &file.facts;
+        assert_eq!((f.layers, f.window, f.kv_len, f.trained), (48, 1024, 256, 1_048_576));
+        assert_eq!(f.short.iter().filter(|s| **s).count(), 40);
+        assert!(f.efforts && file.draft.is_some(), "{file:?}");
+        let (full, short) = context_bytes(f, CONTEXT as u64, 1.0625);
+        let all = need(file.size, f, file.draft.as_ref().unwrap().1 + GB / 10, 1.0625);
+        println!("Inkling: full {full}, short {short}, need {:.2} GB", all as f64 / GB as f64);
+        assert!((500 << 20..600 << 20).contains(&full) && (120 << 20..140 << 20).contains(&short));
+        assert!((13 * GB..15 * GB).contains(&all), "{all}");
+    }
+
+    #[test]
+    fn a_small_header_is_read_and_sorted() {
+        let t = Tmp::new("one");
+        let f = read_header(&t.put("m.gguf", &small("Tiny Model", "llama"))).unwrap();
+        assert_eq!(
+            (f.name.as_str(), f.kind.as_str(), f.layers, f.kv_len, f.efforts),
+            ("Tiny Model", "model", 4, 128, true)
+        );
+        assert_eq!(context_bytes(&f, 1000, 1.0), (4 * 1000 * 2 * 128, 0));
+        assert_eq!(read_header(&t.put("dflash.gguf", &small("Tiny Model", "dflash"))).unwrap().kind, "draft");
+        let vision = gguf(&[kv("general.architecture", s("clip")), kv("general.type", s("mmproj"))]);
+        assert_eq!(read_header(&t.put("v.gguf", &vision)).unwrap().kind, "vision");
+    }
+
+    #[test]
+    fn damaged_headers_are_refused_and_never_crash() {
+        let t = Tmp::new("bad");
+        let good = small("X", "llama");
+        let bad = |b: &[u8]| read_header(&t.put("b.gguf", b)).unwrap_err();
+        assert_eq!(bad(b"GGML0000"), "not a GGUF file");
+        assert!(bad(&good[..good.len() - 3]).contains("cut short"));
+        let mut huge = good.clone();
+        huge[16..24].copy_from_slice(&u64::MAX.to_le_bytes());
+        assert!(bad(&huge).contains("impossible"));
+        assert!(bad(&gguf(&[kv("general.architecture", s("llama"))])).contains("impossible"));
+        assert!(bad(&gguf(&[("x", 99, vec![])])).contains("unknown value type"));
+        let mut rng = Rng(7);
+        for _ in 0..500 {
+            let mut b = good.clone();
+            for _ in 0..1 + rng.next() % 4 {
+                let at = (rng.next() as usize) % b.len();
+                b[at] = rng.next() as u8;
+            }
+            let _ = read_header(&t.put("r.gguf", &b)); // any answer, no crash
+        }
+    }
+
+    #[test]
+    fn find_attaches_drafts_and_skips_parts_vision_and_junk() {
+        let t = Tmp::new("find");
+        t.put("hub/models--a/snapshots/1/Tiny-Q4.gguf", &small("Tiny", "llama"));
+        t.put("hub/models--a/snapshots/1/Tiny-draft.gguf", &small("Tiny", "llama"));
+        t.put("hub/models--a/snapshots/1/mmproj.gguf", &gguf(&[kv("general.type", s("mmproj"))]));
+        t.put(
+            "hub/b/Big-00002-of-00002.gguf",
+            &gguf(&[kv("general.basename", s("Big")), kv("split.no", (2, vec![1, 0]))]),
+        );
+        t.put("hub/b/notes.txt", b"not a model");
+        t.put("hub/b/broken.gguf", b"GGUF");
+        let found = find(&[t.0.join("hub")], &|_, _, _| None);
+        assert_eq!(found.iter().map(|f| f.key.as_str()).collect::<Vec<_>>(), ["tiny"]);
+        assert!(
+            found[0].file.ends_with("Tiny-Q4.gguf") && found[0].draft.as_ref().unwrap().0.ends_with("Tiny-draft.gguf")
+        );
+        let remembered = Facts { name: "Remembered".into(), kind: "model".into(), ..found[0].facts.clone() };
+        let again = find(&[t.0.join("hub")], &|_, _, _| Some(remembered.clone()));
+        assert!(again.iter().all(|f| f.facts.name == "Remembered"), "known facts are used, not reread");
+    }
+
+    #[test]
+    fn a_busy_file_is_found_with_home_expanded() {
+        let t = Tmp::new("busy");
+        assert_eq!(busy(""), None);
+        let lock = t.put("eval.lock", b"");
+        assert_eq!(busy(&format!("\n  /no/such/file\n{}\n", lock.display())), Some(lock));
+        let home = PathBuf::from(std::env::var("HOME").unwrap());
+        assert_eq!(busy("~/"), Some(home));
+    }
+
+    #[test]
+    fn the_slot_loads_one_at_a_time_and_reports_each_step() {
+        let mut slot = Slot::default();
+        let mut seen = vec![];
+        let mut say = |e: Event| {
+            if let Event::Model { model, state, .. } = e {
+                seen.push(format!("{model} {state:?}"))
+            }
+        };
+        let m = slot.load("a", Box::new(says(&["OK"])), 0, "", false, &mut say).unwrap();
+        assert!(m.speed > 0.0 && slot.loaded() == Some("a"));
+        slot.load("b", Box::new(says(&["OK"])), 0, "", false, &mut say).unwrap();
+        let failing = Fake { fail_load: Some("the engine stopped".into()), ..Fake::default() };
+        assert_eq!(slot.load("c", Box::new(failing), 0, "", false, &mut say).unwrap_err(), "the engine stopped");
+        assert_eq!(slot.loaded(), None);
+        assert_eq!(
+            slot.load("d", Box::new(says(&[])), 0, "", false, &mut say).unwrap_err(),
+            "the model loaded but its test reply was empty"
+        );
+        let want = ["a Loading", "a Ready", "a Unloading", "a Unloaded", "b Loading", "b Ready"]
+            .into_iter()
+            .chain(["b Unloading", "b Unloaded", "c Loading", "c Failed", "d Loading", "d Failed"]);
+        let want: Vec<&str> = want.collect();
+        assert_eq!(seen, want);
+    }
+
+    #[test]
+    fn a_busy_file_or_red_memory_stops_a_load() {
+        let t = Tmp::new("slotbusy");
+        let lock = t.put("eval.lock", b"");
+        let mut slot = Slot::default();
+        let e =
+            slot.load("a", Box::new(says(&["OK"])), 0, &lock.display().to_string(), false, &mut |_| {}).unwrap_err();
+        assert!(e.ends_with("eval.lock exists, so no model is loaded"), "{e}");
+        let e = slot.load("a", Box::new(says(&["OK"])), 1 << 50, "", false, &mut |_| {}).unwrap_err();
+        assert!(e.starts_with("it doesn't fit: needs about"), "{e}");
+        assert_eq!(slot.loaded(), None);
+        let m = slot.load("a", Box::new(says(&["OK"])), 1 << 50, "", true, &mut |_| {}).unwrap();
+        assert!(m.low_memory && slot.loaded() == Some("a"), "with your yes it loads, marked low memory");
+    }
+
+    #[test]
+    fn an_idle_model_is_unloaded_after_ten_minutes() {
+        let mut slot = Slot::default();
+        slot.load("a", Box::new(says(&["OK"])), 0, "", false, &mut |_| {}).unwrap();
+        let now = Instant::now();
+        assert!(!slot.unload_if_idle(now + Duration::from_secs(IDLE_SECS - 5), &mut |_| {}));
+        slot.used = Some(Instant::now()); // used again
+        assert!(!slot.unload_if_idle(now + Duration::from_secs(IDLE_SECS - 1), &mut |_| {}));
+        assert!(slot.unload_if_idle(Instant::now() + Duration::from_secs(IDLE_SECS), &mut |_| {}));
+        assert_eq!(slot.loaded(), None);
+        assert!(!slot.unload_if_idle(Instant::now() + Duration::from_secs(IDLE_SECS * 2), &mut |_| {}));
+    }
+}

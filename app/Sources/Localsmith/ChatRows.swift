@@ -1,0 +1,63 @@
+import Foundation
+
+/// One line of the chat list (UI.md section 6), worked out from the saved messages and the reply
+/// streaming in. Kept apart from the views so it can be tested.
+enum ChatRow: Equatable, Identifiable {
+    case you(id: UInt64, text: String)
+    case agent(id: UInt64, text: String, thinking: String?)
+    /// Switching models leaves a divider.
+    case divider(id: UInt64, text: String)
+    /// What a task is doing now: "Waiting for the model", "Loading", "Writing", or why it ended.
+    case state(id: UInt64, text: String, problem: Bool)
+
+    var id: String {
+        switch self {
+        case .you(let id, _): "y\(id)"
+        case .agent(let id, _, _): "a\(id)"
+        case .divider(let id, _): "d\(id)"
+        case .state(let id, _, _): "s\(id)"
+        }
+    }
+
+    static func build(_ messages: [Message], live: [UInt64: AppModel.Live], names: [String: String]) -> [ChatRow] {
+        var rows: [ChatRow] = []
+        var lastModel: String?
+        for (i, m) in messages.enumerated() {
+            switch m.role {
+            case .user:
+                rows.append(.you(id: m.message, text: m.text))
+                let answered = messages.indices.contains(i + 1) && messages[i + 1].role == .assistant
+                if let l = live[m.message], !answered {
+                    rows.append(.agent(id: m.message, text: l.text, thinking: l.thinking.isEmpty ? nil : l.thinking))
+                }
+                if let s = state(m.state, live: live[m.message]) {
+                    rows.append(.state(id: m.message, text: s.0, problem: s.1))
+                }
+            case .assistant:
+                if let model = m.model {
+                    if let last = lastModel, last != model {
+                        rows.append(.divider(id: m.message, text: "Switched to \(names[model] ?? model)"))
+                    }
+                    lastModel = model
+                }
+                rows.append(.agent(id: m.message, text: m.text, thinking: m.thinking))
+            }
+        }
+        return rows
+    }
+
+    /// The state line under your message, or nil once it's done.
+    private static func state(_ s: TaskState, live: AppModel.Live?) -> (String, Bool)? {
+        switch s {
+        case .queued: ("Waiting for the model", false)
+        case .loading: ("Loading the model…", false)
+        case .working:
+            live?.text.isEmpty == false ? nil : (live?.thinking.isEmpty == false ? "Thinking…" : "Reading…", false)
+        case .waiting: ("Needs you", false)
+        case .done: nil
+        case .stopped: ("Stopped", false)
+        case .failed: ("Failed", true)
+        case .interrupted: ("Interrupted", true)
+        }
+    }
+}

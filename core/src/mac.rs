@@ -1,0 +1,233 @@
+//! The only file with unsafe code: memory and process facts from macOS. Each call is small,
+//! checks the size macOS reports back, and gives None when it can't read something. `fit` decides
+//! with those facts whether a model may load (Backend 3 section 4).
+#![allow(unsafe_code)]
+
+use crate::proto::Pressure;
+use std::ffi::CString;
+use std::mem::{MaybeUninit, size_of};
+use std::os::unix::ffi::OsStrExt;
+
+/// One value read with sysctlbyname, if macOS gives exactly the size asked for.
+fn sysctl<T: Copy>(name: &str) -> Option<T> {
+    let name = CString::new(name).ok()?;
+    let mut value = MaybeUninit::<T>::zeroed();
+    let mut len = size_of::<T>();
+    // SAFETY: `value` has room for `len` bytes, and `len` is checked before the value is read.
+    let ok = unsafe { libc::sysctlbyname(name.as_ptr(), value.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0) };
+    // SAFETY: macOS wrote exactly size_of::<T>() bytes, and T is plain data.
+    (ok == 0 && len == size_of::<T>()).then(|| unsafe { value.assume_init() })
+}
+
+/// A sysctl count that macOS may give as 32 or 64 bits.
+fn count(name: &str) -> Option<u64> {
+    sysctl::<u64>(name).or_else(|| sysctl::<u32>(name).map(u64::from))
+}
+
+/// The Mac's memory now, in bytes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Memory {
+    pub total: u64,
+    /// What macOS can give without swapping: free, purgeable and cached file pages.
+    pub can_free: u64,
+    pub swap_used: u64,
+    pub pressure: Pressure,
+    /// The most the GPU may hold: the set limit, or macOS's default share of memory.
+    pub gpu_limit: u64,
+}
+
+pub fn memory() -> Option<Memory> {
+    let page = count("hw.pagesize")?;
+    let pages = [
+        "vm.page_free_count",
+        "vm.page_purgeable_count",
+        "vm.page_pageable_external_count",
+        "vm.page_speculative_count",
+    ];
+    let can_free = pages.iter().map(|n| count(n)).sum::<Option<u64>>()? * page;
+    let total = sysctl::<u64>("hw.memsize")?;
+    let swap = sysctl::<libc::xsw_usage>("vm.swapusage")?;
+    let pressure = match count("kern.memorystatus_vm_pressure_level")? {
+        4 => Pressure::Critical,
+        2 => Pressure::Warn,
+        _ => Pressure::Normal,
+    };
+    // macOS lets the GPU use about two thirds of memory on Macs up to 36 GB, three quarters above.
+    let set = count("iogpu.wired_limit_mb").unwrap_or(0) << 20;
+    let default = if total <= 36 << 30 { total / 3 * 2 } else { total / 4 * 3 };
+    Some(Memory { total, can_free, swap_used: swap.xsu_used, pressure, gpu_limit: if set > 0 { set } else { default } })
+}
+
+/// A program's memory as Activity Monitor counts it (its footprint), or None if it's gone.
+pub fn footprint(pid: u32) -> Option<u64> {
+    let mut info = MaybeUninit::<libc::rusage_info_v4>::zeroed();
+    // SAFETY: the buffer is a whole rusage_info_v4, which is what RUSAGE_INFO_V4 writes.
+    let ok = unsafe { libc::proc_pid_rusage(pid as i32, libc::RUSAGE_INFO_V4, info.as_mut_ptr().cast()) };
+    // SAFETY: macOS filled it in, as it returned 0.
+    (ok == 0).then(|| unsafe { info.assume_init() }.ri_phys_footprint)
+}
+
+/// `proc_regionwithpathinfo` from <sys/proc_info.h>: one region, and its file's path if it maps one.
+#[repr(C)]
+struct RegionPath {
+    head: [u32; 9], // protection, flags, offset, behaviour, wired count, tag
+    pages_resident: u32,
+    rest: [u32; 10],
+    address: u64,
+    size: u64,
+    vnode: [u8; 152],
+    path: [u8; 1024],
+}
+const PROC_PIDREGIONPATHINFO: i32 = 8;
+
+/// Bytes in memory of the files `keep` picks that a program maps; None if it maps none of them.
+pub fn mapped(pid: u32, keep: &dyn Fn(&std::path::Path) -> bool) -> Option<u64> {
+    let page = count("hw.pagesize")?;
+    let (mut at, mut found) = (0u64, None);
+    for _ in 0..1_000_000 {
+        let mut r = MaybeUninit::<RegionPath>::zeroed();
+        let size = size_of::<RegionPath>() as i32;
+        // SAFETY: `r` is a whole proc_regionwithpathinfo, and the size macOS wrote is checked.
+        let n = unsafe { libc::proc_pidinfo(pid as i32, PROC_PIDREGIONPATHINFO, at, r.as_mut_ptr().cast(), size) };
+        if n != size {
+            break;
+        }
+        // SAFETY: macOS filled it in, as the size shows; every field is plain data.
+        let r = unsafe { r.assume_init() };
+        let len = r.path.iter().position(|&b| b == 0).unwrap_or(r.path.len());
+        if len > 0 && keep(std::path::Path::new(std::ffi::OsStr::from_bytes(&r.path[..len]))) {
+            found = Some(found.unwrap_or(0) + (u64::from(r.pages_resident) * page).min(r.size));
+        }
+        at = r.address + r.size.max(1);
+    }
+    found
+}
+
+/// Your programs whose arguments name a file in `dir`, such as Ollama's runner and its model.
+pub fn using(dir: &std::path::Path) -> Vec<u32> {
+    let mut pids = vec![0i32; 8192];
+    // SAFETY: the buffer holds 8,192 ids; macOS says how many it wrote.
+    let n = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), 8192 * 4) };
+    pids.truncate(n.clamp(0, 8192) as usize);
+    let names = |p| args(p).iter().any(|a| std::path::Path::new(a).starts_with(dir));
+    pids.into_iter().filter(|&p| p > 0 && names(p)).map(|p| p as u32).collect()
+}
+
+/// A program's arguments, the first being its own path. Its environment, which follows, is never read.
+fn args(pid: i32) -> Vec<String> {
+    let (mut buf, mut len, mut mib) = (vec![0u8; 1 << 16], 1usize << 16, [libc::CTL_KERN, libc::KERN_PROCARGS2, pid]);
+    // SAFETY: `buf` has `len` bytes; macOS writes at most that and says how many.
+    let ok = unsafe { libc::sysctl(mib.as_mut_ptr(), 3, buf.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0) };
+    let Some(count) = buf.get(..4).filter(|_| ok == 0 && len >= 4) else { return vec![] };
+    let argc = i32::from_ne_bytes([count[0], count[1], count[2], count[3]]).max(0) as usize;
+    let parts = buf[4..len.min(buf.len())].split(|&b| b == 0).filter(|s| !s.is_empty()); // the path, then padding
+    parts.skip(1).take(argc).map(|s| String::from_utf8_lossy(s).into_owned()).collect()
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Fit {
+    Loads,
+    /// Fits, under 3 GB to spare.
+    LowMemory,
+    TooBig(String),
+    Red,
+}
+
+/// Compares the need with what macOS can free now (plus what our own model would give back)
+/// and with the GPU's limit.
+pub fn fit(need: u64, m: &Memory, ours: u64) -> Fit {
+    if m.pressure == Pressure::Critical {
+        return Fit::Red;
+    }
+    let have = (m.can_free + ours).min(m.gpu_limit);
+    let gb = |b: u64| b as f64 / 1e9;
+    match have.checked_sub(need) {
+        Some(spare) if spare >= 3 * crate::models::GB => Fit::Loads,
+        Some(_) => Fit::LowMemory,
+        None => Fit::TooBig(format!("needs about {:.1} GB, {:.1} GB can be freed", gb(need), gb(have))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::GB;
+
+    #[test]
+    fn reads_this_macs_memory() {
+        let m = memory().unwrap();
+        assert!(m.total >= 8 << 30, "{m:?}");
+        assert!(m.can_free > 0 && m.can_free < m.total, "{m:?}");
+        assert!(m.gpu_limit > m.total / 2 && m.gpu_limit <= m.total, "{m:?}");
+        println!("{m:?}");
+    }
+
+    #[test]
+    fn reads_a_programs_footprint_and_none_once_gone() {
+        let me = footprint(std::process::id()).unwrap();
+        assert!(me > 1 << 20 && me < 4 << 30, "{me}");
+        assert_eq!(footprint(999_999), None);
+    }
+
+    #[test]
+    fn the_region_record_matches_macos() {
+        assert_eq!(std::mem::offset_of!(RegionPath, pages_resident), 36);
+        assert_eq!(std::mem::offset_of!(RegionPath, address), 80, "proc_regioninfo is 96 bytes");
+        assert_eq!((size_of::<RegionPath>(), std::mem::offset_of!(RegionPath, path)), (1272, 248));
+    }
+
+    #[test]
+    fn counts_only_the_mapped_pages_of_the_file_asked_for() {
+        let dir = std::env::temp_dir().join(format!("localsmith-mapped-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("weights.bin");
+        std::fs::write(&file, vec![7u8; 8 << 20]).unwrap();
+        let real = file.canonicalize().unwrap();
+        let me = std::process::id();
+        let picks = |p: &std::path::Path| p == real;
+        assert_eq!(mapped(me, &picks), None, "not mapped yet");
+        let f = std::fs::File::open(&file).unwrap();
+        use std::os::fd::AsRawFd;
+        // SAFETY: a read-only private mapping of a file this test owns, unmapped below.
+        let at =
+            unsafe { libc::mmap(std::ptr::null_mut(), 8 << 20, libc::PROT_READ, libc::MAP_PRIVATE, f.as_raw_fd(), 0) };
+        assert_ne!(at, libc::MAP_FAILED);
+        // SAFETY: reads within the 8 MB just mapped.
+        let touched: u64 = (0..4 << 20).step_by(4096).map(|i| u64::from(unsafe { *at.cast::<u8>().add(i) })).sum();
+        assert!(touched > 0);
+        let got = mapped(me, &picks).expect("the file is mapped");
+        assert!((4 << 20..=8 << 20).contains(&got), "{got}: at least the half that was read");
+        assert_eq!(mapped(me, &|p| p.ends_with("nothing.bin")), None);
+        // SAFETY: the same mapping, once.
+        unsafe { libc::munmap(at, 8 << 20) };
+        assert_eq!(mapped(me, &picks), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn finds_programs_by_the_files_their_arguments_name() {
+        let me = std::process::id();
+        let exe = std::env::current_exe().unwrap();
+        assert!(using(exe.parent().unwrap()).contains(&me), "this test's own path is its first argument");
+        assert!(!using(std::path::Path::new("/no/such/folder")).contains(&me));
+        assert!(args(me as i32).iter().all(|a| !a.contains("PATH=")), "the environment is never read");
+    }
+
+    #[test]
+    fn a_wrong_size_or_name_gives_nothing() {
+        assert_eq!(sysctl::<u8>("hw.memsize"), None);
+        assert_eq!(count("no.such.name"), None);
+    }
+
+    #[test]
+    fn fit_needs_3_gb_spare_and_never_loads_at_red() {
+        let m =
+            Memory { total: 32 * GB, can_free: 16 * GB, swap_used: 0, pressure: Pressure::Normal, gpu_limit: 21 * GB };
+        assert_eq!(fit(13 * GB, &m, 0), Fit::Loads);
+        assert_eq!(fit(14 * GB, &m, 0), Fit::LowMemory);
+        assert!(matches!(fit(17 * GB, &m, 0), Fit::TooBig(w) if w == "needs about 18.3 GB, 17.2 GB can be freed"));
+        assert_eq!(fit(17 * GB, &m, 4 * GB), Fit::Loads, "our own model's memory comes back");
+        assert!(matches!(fit(22 * GB, &m, 20 * GB), Fit::TooBig(_)), "the GPU limit caps it");
+        assert_eq!(fit(1, &Memory { pressure: Pressure::Critical, ..m }, 0), Fit::Red);
+    }
+}

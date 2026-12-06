@@ -1,0 +1,793 @@
+//! All database reads and writes: one SQLite file, eight tables (docs/backend/2-FILES.md section 12).
+//! Opening checks for damage, upgrades with a backup, and tidies up after a crash.
+
+use crate::prompt::Row;
+use crate::proto::{ChatSummary, Effort, Id, LogEntry, Message, Role, State, Tokens};
+use rusqlite::{Connection, OptionalExtension, params};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub type Result<T> = std::result::Result<T, String>;
+
+/// Each step upgrades by one version; `PRAGMA user_version` counts the steps done.
+pub const STEPS: &[&str] = &[r#"
+CREATE TABLE projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL, file_id TEXT,
+  check_cmd TEXT, notes_hash TEXT, env_on INTEGER NOT NULL DEFAULT 0, rules TEXT NOT NULL DEFAULT '[]', opened INTEGER);
+CREATE TABLE chats (id INTEGER PRIMARY KEY, project INTEGER REFERENCES projects(id) ON DELETE CASCADE,
+  title TEXT NOT NULL, model TEXT NOT NULL, effort TEXT, mode TEXT NOT NULL DEFAULT 'manual',
+  browser INTEGER NOT NULL DEFAULT 0, read_secret INTEGER NOT NULL DEFAULT 0, tasks TEXT NOT NULL DEFAULT '[]',
+  draft TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL);
+CREATE TABLE messages (id INTEGER PRIMARY KEY, chat INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK (role IN ('you', 'agent', 'thinking', 'tool', 'summary', 'divider')),
+  text TEXT NOT NULL, output TEXT, tokens TEXT, state TEXT, model TEXT, evidence TEXT, created INTEGER NOT NULL);
+CREATE INDEX messages_by_chat ON messages(chat, id);
+CREATE TABLE actions (id INTEGER PRIMARY KEY, message INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  project INTEGER REFERENCES projects(id) ON DELETE SET NULL, kind TEXT NOT NULL, target TEXT, fingerprint TEXT,
+  state TEXT NOT NULL, "before" TEXT, "after" TEXT, result TEXT, output TEXT, started INTEGER, ended INTEGER);
+CREATE TABLE copies (id INTEGER PRIMARY KEY, message INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  path TEXT NOT NULL, op TEXT NOT NULL, "before" TEXT, "after" TEXT, file TEXT, expires INTEGER NOT NULL);
+CREATE TABLE models (key TEXT PRIMARY KEY, engine TEXT NOT NULL, file TEXT NOT NULL, size INTEGER NOT NULL,
+  header TEXT, settings TEXT NOT NULL DEFAULT '{}', load_ms INTEGER, memory INTEGER, tested INTEGER);
+CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE log (time INTEGER NOT NULL, kind TEXT NOT NULL, summary TEXT NOT NULL);
+CREATE INDEX log_by_time ON log(time);
+"#];
+
+const DB: &str = "localsmith.db";
+const BACKUP: &str = "backup.db";
+const DAY: u64 = 86_400;
+const PAGE: usize = 50;
+
+pub fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+pub struct Db {
+    conn: Connection,
+    dir: PathBuf,
+}
+
+/// What opening found, for the app to be told.
+#[derive(Debug, Default, PartialEq)]
+pub struct Opened {
+    /// A damaged database was kept here, and a new one started.
+    pub damaged: Option<PathBuf>,
+    pub upgraded_from: Option<u32>,
+    /// Tasks marked interrupted because the core stopped while they ran.
+    pub interrupted: usize,
+}
+
+impl Db {
+    pub fn open(dir: &Path) -> Result<(Db, Opened)> {
+        Db::open_with(dir, STEPS)
+    }
+
+    pub fn open_with(dir: &Path, steps: &[&str]) -> Result<(Db, Opened)> {
+        let mut opened = Opened::default();
+        let conn = match connect(&dir.join(DB)) {
+            Ok(c) => c,
+            Err(e) if damaged(&e) => {
+                opened.damaged = Some(set_aside(dir)?);
+                connect(&dir.join(DB)).map_err(err)?
+            }
+            Err(e) => return Err(format!("can't open the database: {e}")),
+        };
+        let mut db = Db { conn, dir: dir.to_path_buf() };
+        opened.upgraded_from = db.upgrade(steps)?;
+        let t = now();
+        db.conn.execute("DELETE FROM log WHERE time < ?1", [t.saturating_sub(30 * DAY)]).map_err(err)?;
+        let backup = dir.join(BACKUP);
+        if std::fs::metadata(&backup)
+            .and_then(|m| m.modified())
+            .is_ok_and(|m| m.elapsed().is_ok_and(|e| e.as_secs() > 7 * DAY))
+        {
+            std::fs::remove_file(&backup).map_err(err)?;
+        }
+        opened.interrupted = db.recover()?;
+        if let Some(p) = &opened.damaged {
+            db.log("damage", &format!("database damaged; kept as {}", file_name(p)))?;
+        }
+        Ok((db, opened))
+    }
+
+    /// Copy, upgrade in one step, check; if anything fails, put the copy back.
+    fn upgrade(&mut self, steps: &[&str]) -> Result<Option<u32>> {
+        let have: u32 = self.conn.pragma_query_value(None, "user_version", |r| r.get(0)).map_err(err)?;
+        let want = steps.len() as u32;
+        if have > want {
+            return Err(format!("the database is version {have}, newer than this core ({want})"));
+        }
+        if have == want {
+            return Ok(None);
+        }
+        let backup = self.dir.join(BACKUP);
+        if have > 0 {
+            let _ = std::fs::remove_file(&backup);
+            self.conn.execute("VACUUM INTO ?1", [backup.to_string_lossy()]).map_err(err)?;
+        }
+        let tried = self.run_steps(&steps[have as usize..], want).and_then(|_| self.check());
+        if let Err(e) = tried {
+            if have > 0 {
+                self.restore(&backup)?;
+            }
+            return Err(format!("upgrade from version {have} failed, nothing changed: {e}"));
+        }
+        if have > 0 {
+            self.log("upgrade", &format!("database upgraded from version {have} to {want}"))?;
+        }
+        Ok((have > 0).then_some(have))
+    }
+
+    fn run_steps(&mut self, steps: &[&str], want: u32) -> Result<()> {
+        let tx = self.conn.transaction().map_err(err)?;
+        for step in steps {
+            tx.execute_batch(step).map_err(err)?;
+        }
+        tx.pragma_update(None, "user_version", want).map_err(err)?;
+        tx.commit().map_err(err)
+    }
+
+    fn check(&self) -> Result<()> {
+        let ok: String = self.conn.query_row("PRAGMA quick_check", [], |r| r.get(0)).map_err(err)?;
+        let broken: Option<String> =
+            self.conn.query_row("PRAGMA foreign_key_check", [], |r| r.get(0)).optional().map_err(err)?;
+        match (ok.as_str(), broken) {
+            ("ok", None) => Ok(()),
+            (_, Some(table)) => Err(format!("a row in {table} points at nothing")),
+            (problem, _) => Err(problem.to_string()),
+        }
+    }
+
+    fn restore(&mut self, backup: &Path) -> Result<()> {
+        let fresh = Connection::open_in_memory().map_err(err)?;
+        drop(std::mem::replace(&mut self.conn, fresh));
+        for end in ["-wal", "-shm"] {
+            let _ = std::fs::remove_file(self.dir.join(format!("{DB}{end}")));
+        }
+        std::fs::copy(backup, self.dir.join(DB)).map_err(err)?;
+        self.conn = connect(&self.dir.join(DB)).map_err(err)?;
+        Ok(())
+    }
+
+    /// After a crash: nothing starts again by itself, and waiting approvals are cancelled.
+    fn recover(&self) -> Result<usize> {
+        let n = self
+            .conn
+            .execute(
+                "UPDATE messages SET state = 'interrupted'
+                 WHERE role = 'you' AND state IN ('queued', 'loading', 'working', 'waiting')",
+                [],
+            )
+            .map_err(err)?;
+        self.conn.execute("UPDATE actions SET state = 'denied' WHERE state = 'waiting'", []).map_err(err)?;
+        self.conn.execute("UPDATE actions SET state = 'unknown' WHERE state = 'starting'", []).map_err(err)?;
+        if n > 0 {
+            self.log("crash", &format!("{n} unfinished tasks marked interrupted"))?;
+        }
+        Ok(n)
+    }
+
+    // ---- Activity log: never secrets, file contents or chat text ----
+
+    pub fn log(&self, kind: &str, summary: &str) -> Result<()> {
+        self.conn.execute("INSERT INTO log VALUES (?1, ?2, ?3)", params![now(), kind, summary]).map(|_| ()).map_err(err)
+    }
+
+    /// Newest first, 100 at a time.
+    pub fn log_page(&self, before: Option<u64>) -> Result<(Vec<LogEntry>, bool)> {
+        let mut q = self
+            .conn
+            .prepare("SELECT time, summary FROM log WHERE time < ?1 ORDER BY time DESC, rowid DESC LIMIT 101")
+            .map_err(err)?;
+        let rows =
+            q.query_map([before.unwrap_or(u64::MAX >> 1)], |r| Ok(LogEntry { time: r.get(0)?, text: r.get(1)? }));
+        let mut entries: Vec<LogEntry> = rows.map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)?;
+        let more = entries.len() > 100;
+        entries.truncate(100);
+        Ok((entries, more))
+    }
+
+    // ---- Chats ----
+
+    pub fn chats(&self) -> Result<Vec<ChatSummary>> {
+        let mut q = self
+            .conn
+            .prepare(
+                "SELECT c.id, c.title, c.model, c.effort, c.updated,
+                   (SELECT state FROM messages m WHERE m.chat = c.id AND m.role = 'you' ORDER BY m.id DESC LIMIT 1)
+                 FROM chats c
+                 ORDER BY (SELECT MAX(id) FROM messages m WHERE m.chat = c.id) DESC, c.id DESC",
+            )
+            .map_err(err)?;
+        let rows = q.query_map([], |r| {
+            let effort: Option<String> = r.get(3)?;
+            let state: Option<String> = r.get(5)?;
+            Ok(ChatSummary {
+                chat: r.get(0)?,
+                title: r.get(1)?,
+                model: r.get(2)?,
+                effort: effort.and_then(|e| word(&e)),
+                state: state.and_then(|s| word(&s)).unwrap_or(State::Done),
+                updated: r.get(4)?,
+            })
+        });
+        rows.map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)
+    }
+
+    /// A new chat with its first message, queued. Model and effort default to the settings.
+    pub fn create_chat(&self, text: &str, model: Option<&str>, effort: Option<Effort>) -> Result<(Id, Id)> {
+        let model = match model {
+            Some(m) => m.to_string(),
+            None => self.setting("default_model")?,
+        };
+        let effort = match effort {
+            Some(e) => Some(e),
+            None => word(&self.setting("default_effort")?),
+        };
+        let title: String =
+            text.lines().find(|l| !l.trim().is_empty()).unwrap_or("New chat").trim().chars().take(60).collect();
+        self.conn
+            .execute(
+                "INSERT INTO chats (title, model, effort, updated) VALUES (?1, ?2, ?3, ?4)",
+                params![title, model, effort.map(name), now()],
+            )
+            .map_err(err)?;
+        let chat = self.conn.last_insert_rowid() as Id;
+        let message = self.send(chat, text)?;
+        self.log("chat", &format!("chat {chat} created with {model}"))?;
+        Ok((chat, message))
+    }
+
+    /// Saves your message, marked queued: the message is the task.
+    pub fn send(&self, chat: Id, text: &str) -> Result<Id> {
+        self.exists(chat)?;
+        let t = now();
+        self.conn
+            .execute(
+                "INSERT INTO messages (chat, role, text, state, created) VALUES (?1, 'you', ?2, 'queued', ?3)",
+                params![chat, text, t],
+            )
+            .map_err(err)?;
+        let id = self.conn.last_insert_rowid() as Id;
+        self.conn.execute("UPDATE chats SET updated = ?1 WHERE id = ?2", params![t, chat]).map_err(err)?;
+        Ok(id)
+    }
+
+    /// Up to 50 of your messages and replies, newest first, older than `before` if given.
+    pub fn messages(&self, chat: Id, before: Option<Id>) -> Result<(Vec<Message>, bool)> {
+        self.exists(chat)?;
+        let mut q = self
+            .conn
+            .prepare(
+                "SELECT id, role, text, state, model, created,
+                   (SELECT t.text FROM messages t WHERE t.chat = m.chat AND t.role = 'thinking' AND t.id < m.id
+                      AND t.id > (SELECT IFNULL(MAX(p.id), 0) FROM messages p
+                                  WHERE p.chat = m.chat AND p.role <> 'thinking' AND p.id < m.id)
+                    ORDER BY t.id DESC LIMIT 1)
+                 FROM messages m WHERE chat = ?1 AND id < ?2 AND role IN ('you', 'agent') ORDER BY id DESC LIMIT ?3",
+            )
+            .map_err(err)?;
+        let rows = q.query_map(params![chat, before.unwrap_or(i64::MAX as u64), PAGE + 1], |r| {
+            let role: String = r.get(1)?;
+            let state: Option<String> = r.get(3)?;
+            Ok(Message {
+                message: r.get(0)?,
+                role: if role == "you" { Role::User } else { Role::Assistant },
+                text: r.get(2)?,
+                thinking: r.get(6)?,
+                state: state.and_then(|s| word(&s)).unwrap_or(State::Done),
+                model: r.get(4)?,
+                time: r.get(5)?,
+            })
+        });
+        let mut out: Vec<Message> = rows.map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)?;
+        let more = out.len() > PAGE;
+        out.truncate(PAGE);
+        Ok((out, more))
+    }
+
+    pub fn set_chat(&self, chat: Id, title: Option<&str>, model: Option<&str>, effort: Option<Effort>) -> Result<()> {
+        self.exists(chat)?;
+        if title.is_some_and(|t| t.trim().is_empty() || t.chars().count() > 200) {
+            return Err("a title needs 1 to 200 characters".into());
+        }
+        self.conn
+            .execute(
+                "UPDATE chats SET title = IFNULL(?1, title), model = IFNULL(?2, model), effort = IFNULL(?3, effort) WHERE id = ?4",
+                params![title.map(str::trim), model, effort.map(name), chat],
+            )
+            .map(|_| ())
+            .map_err(err)
+    }
+
+    /// Its rows, its outputs and undo folders, and the upgrade backup, which holds a copy of it.
+    pub fn delete_chat(&self, chat: Id) -> Result<()> {
+        self.exists(chat)?;
+        self.conn.execute("DELETE FROM chats WHERE id = ?1", [chat]).map_err(err)?;
+        for folder in ["outputs", "undo"] {
+            match std::fs::remove_dir_all(self.dir.join(folder).join(chat.to_string())) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(err(e)),
+                _ => {}
+            }
+        }
+        match std::fs::remove_file(self.dir.join(BACKUP)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(err(e)),
+            _ => {}
+        }
+        self.conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())).map_err(err)?;
+        self.log("chat", &format!("chat {chat} deleted"))
+    }
+
+    /// Marks a task stopped if it hasn't finished. Returns how many were.
+    pub fn stop(&self, message: Option<Id>) -> Result<usize> {
+        let sql = "UPDATE messages SET state = 'stopped'
+                   WHERE role = 'you' AND state IN ('queued', 'loading', 'working', 'waiting') AND (?1 IS NULL OR id = ?1)";
+        self.conn.execute(sql, [message]).map_err(err)
+    }
+
+    // ---- Tasks: the message is the task (Backend 1 section 4) ----
+
+    /// The oldest queued task: its chat, message, and the chat's model and effort.
+    pub fn next_task(&self) -> Result<Option<Task>> {
+        let sql = "SELECT m.chat, m.id, c.model, c.effort FROM messages m JOIN chats c ON c.id = m.chat
+                   WHERE m.role = 'you' AND m.state = 'queued' ORDER BY m.id LIMIT 1";
+        let row = |r: &rusqlite::Row| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, Option<String>>(3)?));
+        let task = self.conn.query_row(sql, [], row).optional().map_err(err)?;
+        Ok(task.map(|(chat, message, model, effort)| (chat, message, model, effort.and_then(|e| word(&e)))))
+    }
+
+    /// Moves a task on and saves its counts. A task you stopped stays stopped: its state now is returned.
+    pub fn set_state(&self, message: Id, state: State, tokens: Option<&Tokens>) -> Result<State> {
+        let tokens = tokens.map(|t| serde_json::to_string(t).unwrap_or_default());
+        let sql = "UPDATE messages SET state = CASE state WHEN 'stopped' THEN state ELSE ?2 END,
+                   tokens = IFNULL(?3, tokens) WHERE id = ?1 AND role = 'you' RETURNING state";
+        let now: String = self.conn.query_row(sql, params![message, name(state), tokens], |r| r.get(0)).map_err(err)?;
+        word(&now).ok_or_else(|| format!("a task in state {now:?}"))
+    }
+
+    /// A chat's messages in order, up to and including `upto`, for the prompt.
+    pub fn rows(&self, chat: Id, upto: Id) -> Result<Vec<Row>> {
+        let sql = "SELECT role, text FROM messages WHERE chat = ?1 AND id <= ?2 ORDER BY id";
+        let mut q = self.conn.prepare(sql).map_err(err)?;
+        let rows = q.query_map(params![chat, upto], |r| Ok(Row { role: r.get(0)?, text: r.get(1)? }));
+        rows.map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)
+    }
+
+    /// The model that last replied in a chat before `message`, or that a divider switched to.
+    pub fn last_model(&self, chat: Id, message: Id) -> Result<Option<String>> {
+        let sql = "SELECT model FROM messages WHERE chat = ?1 AND id < ?2 AND role IN ('agent', 'divider')
+                   AND model IS NOT NULL ORDER BY id DESC LIMIT 1";
+        self.conn.query_row(sql, params![chat, message], |r| r.get(0)).optional().map_err(err)
+    }
+
+    /// Saves a reply's text or thinking as it grows: a new row the first time, then the same row.
+    pub fn save_part(&self, chat: Id, row: Option<Id>, role: &str, text: &str, model: &str) -> Result<Id> {
+        if let Some(id) = row {
+            self.conn.execute("UPDATE messages SET text = ?2 WHERE id = ?1", params![id, text]).map_err(err)?;
+            return Ok(id);
+        }
+        let sql = "INSERT INTO messages (chat, role, text, model, created) VALUES (?1, ?2, ?3, ?4, ?5)";
+        self.conn.execute(sql, params![chat, role, text, model, now()]).map_err(err)?;
+        Ok(self.conn.last_insert_rowid() as Id)
+    }
+
+    /// A second connection to the same database, for the worker thread. Opening's checks were done.
+    pub fn another(&self) -> Result<Db> {
+        Ok(Db { conn: connect(&self.dir.join(DB)).map_err(err)?, dir: self.dir.clone() })
+    }
+
+    /// The chat as Markdown: title, then each message under who wrote it.
+    pub fn export(&self, chat: Id) -> Result<String> {
+        let title: String =
+            self.conn.query_row("SELECT title FROM chats WHERE id = ?1", [chat], |r| r.get(0)).map_err(err)?;
+        let mut q = self
+            .conn
+            .prepare("SELECT role, text, model FROM messages WHERE chat = ?1 AND role IN ('you', 'agent') ORDER BY id")
+            .map_err(err)?;
+        let mut md = format!("# {title}\n");
+        let rows = q.query_map([chat], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?))
+        });
+        for row in rows.map_err(err)? {
+            let (role, text, model) = row.map_err(err)?;
+            let who = if role == "you" { "You".to_string() } else { model.unwrap_or_else(|| "Model".into()) };
+            md.push_str(&format!("\n**{who}**\n\n{text}\n"));
+        }
+        Ok(md)
+    }
+
+    fn exists(&self, chat: Id) -> Result<()> {
+        let found =
+            self.conn.query_row("SELECT 1 FROM chats WHERE id = ?1", [chat], |_| Ok(())).optional().map_err(err)?;
+        found.ok_or_else(|| format!("no chat {chat}"))
+    }
+
+    // ---- Models ----
+
+    /// The header facts saved for this file, if its size and time haven't changed.
+    pub fn header(&self, file: &Path, size: u64, modified: u64) -> Result<Option<String>> {
+        let sql = "SELECT header FROM models WHERE file = ?1 AND size = ?2 AND json_extract(header, '$.modified') = ?3";
+        let q = self.conn.query_row(sql, params![file.to_string_lossy(), size, modified], |r| r.get(0));
+        q.optional().map_err(err)
+    }
+
+    /// Saves a model as found. Its settings record is made the first time and then kept.
+    pub fn found(&self, key: &str, engine: &str, file: &str, size: u64, header: &str, record: &str) -> Result<()> {
+        let sql = "INSERT INTO models (key, engine, file, size, header, settings) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            ON CONFLICT(key) DO UPDATE SET engine = ?2, file = ?3, size = ?4, header = ?5";
+        self.conn.execute(sql, params![key, engine, file, size, header, record]).map(drop).map_err(err)
+    }
+
+    /// A model's engine, file, size, header facts and settings record, as saved.
+    pub fn model(&self, key: &str) -> Result<Option<ModelRow>> {
+        let sql = "SELECT engine, file, size, header, settings FROM models WHERE key = ?1";
+        let row = |r: &rusqlite::Row| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?));
+        self.conn.query_row(sql, [key], row).optional().map_err(err)
+    }
+
+    /// What a successful load measured. Speed, in tokens per second, goes in the record.
+    pub fn measured(&self, key: &str, load_ms: u64, memory: u64, speed: f64) -> Result<()> {
+        let sql = "UPDATE models SET load_ms = ?2, memory = ?3, tested = ?4,
+            settings = json_set(settings, '$.speed', round(?5, 1)) WHERE key = ?1";
+        self.conn.execute(sql, params![key, load_ms, memory, now(), speed]).map(drop).map_err(err)
+    }
+
+    /// Saves the chosen engine's fingerprint as trusted. Only choosing the engine does this.
+    pub fn trust_engine(&self, fingerprint: &str) -> Result<()> {
+        self.conn
+            .execute("INSERT OR REPLACE INTO settings VALUES ('engine_trusted', ?1)", [fingerprint])
+            .map_err(err)?;
+        self.log("engine", &format!("engine chosen; fingerprint {fingerprint:.12}"))
+    }
+
+    // ---- Settings ----
+
+    pub fn settings(&self) -> Result<Vec<(String, String)>> {
+        SETTINGS.iter().map(|(k, _)| Ok((k.to_string(), self.setting(k)?))).collect()
+    }
+
+    pub fn setting(&self, key: &str) -> Result<String> {
+        let default =
+            SETTINGS.iter().find(|(k, _)| *k == key).map(|(_, v)| *v).ok_or_else(|| format!("no setting {key:?}"))?;
+        let saved: Option<String> = self
+            .conn
+            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0))
+            .optional()
+            .map_err(err)?;
+        Ok(saved.unwrap_or_else(|| default.to_string()))
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        self.setting(key)?;
+        let fits = match key {
+            "default_effort" => word::<Effort>(value).is_some(),
+            "busy_files" => value.len() <= 4000,
+            "engine_program" => value.starts_with('/') && value.len() <= 1000,
+            "engine_trusted" => return Err("the engine is trusted by choosing it".into()),
+            _ => !value.trim().is_empty() && value.len() <= 200,
+        };
+        if !fits {
+            return Err(format!("{value:?} isn't allowed for {key}"));
+        }
+        self.conn.execute("INSERT OR REPLACE INTO settings VALUES (?1, ?2)", params![key, value]).map_err(err)?;
+        self.log("setting", &format!("{key} changed"))
+    }
+}
+
+/// A task to run: chat, message, model and effort.
+pub type Task = (Id, Id, String, Option<Effort>);
+
+/// A saved model: engine, file, size, header facts and settings record, as JSON where not plain.
+pub type ModelRow = (String, String, u64, String, String);
+
+/// Settings and their defaults: Inkling 2 Mini at low effort (REQUIREMENTS D31). No engine is
+/// chosen at first; `engine_trusted` is its folder's fingerprint, saved only when it's chosen.
+const SETTINGS: &[(&str, &str)] = &[
+    ("default_model", "inkling-2-mini"),
+    ("default_effort", "low"),
+    ("busy_files", ""),
+    ("engine_program", ""),
+    ("engine_trusted", ""),
+];
+
+fn connect(path: &Path) -> rusqlite::Result<Connection> {
+    let conn = Connection::open(path)?;
+    conn.execute_batch(
+        "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;
+         PRAGMA secure_delete = ON; PRAGMA cache_size = -2000;",
+    )?;
+    let ok: String = conn.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
+    if ok != "ok" {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    Ok(conn)
+}
+
+/// Damage, as opposed to a full disk or a missing permission, which must not set the file aside.
+fn damaged(e: &rusqlite::Error) -> bool {
+    use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+    match e {
+        rusqlite::Error::SqliteFailure(f, _) => matches!(f.code, DatabaseCorrupt | NotADatabase),
+        rusqlite::Error::InvalidQuery => true, // quick_check found a problem
+        _ => false,
+    }
+}
+
+/// Renames a damaged database, with its side files, out of the way.
+fn set_aside(dir: &Path) -> Result<PathBuf> {
+    let kept = dir.join(format!("localsmith-damaged-{}.db", now()));
+    std::fs::rename(dir.join(DB), &kept).map_err(err)?;
+    for end in ["-wal", "-shm"] {
+        let side = dir.join(format!("{DB}{end}"));
+        if side.exists() {
+            std::fs::rename(&side, format!("{}{end}", kept.display())).map_err(err)?;
+        }
+    }
+    Ok(kept)
+}
+
+fn file_name(p: &Path) -> String {
+    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// A lowercase word as one of the proto's word enums.
+fn word<T: serde::de::DeserializeOwned>(w: &str) -> Option<T> {
+    serde_json::from_value(serde_json::Value::String(w.to_string())).ok()
+}
+
+fn name<T: serde::Serialize>(e: T) -> String {
+    serde_json::to_value(e).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    /// A temporary folder, removed when dropped.
+    pub struct Tmp(pub PathBuf);
+
+    impl Tmp {
+        pub fn new() -> Tmp {
+            static N: AtomicU32 = AtomicU32::new(0);
+            let n = N.fetch_add(1, Ordering::SeqCst);
+            let p = std::env::temp_dir().join(format!("localsmith-test-{}-{n}-{}", std::process::id(), now()));
+            std::fs::create_dir_all(&p).unwrap();
+            Tmp(p)
+        }
+    }
+
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn fresh() -> (Tmp, Db) {
+        let t = Tmp::new();
+        let (db, opened) = Db::open(&t.0).unwrap();
+        assert_eq!(opened, Opened::default());
+        (t, db)
+    }
+
+    #[test]
+    fn opens_with_the_promised_settings_and_eight_tables() {
+        let (_t, db) = fresh();
+        let q = |p: &str| db.conn.query_row(&format!("PRAGMA {p}"), [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!((q("synchronous"), q("foreign_keys"), q("secure_delete"), q("cache_size")), (2, 1, 1, -2000));
+        let mode: String = db.conn.query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
+        assert_eq!(mode, "wal");
+        let tables: i64 =
+            db.conn.query_row("SELECT count(*) FROM sqlite_master WHERE type = 'table'", [], |r| r.get(0)).unwrap();
+        assert_eq!(tables, 8);
+        assert_eq!(q("user_version"), STEPS.len() as i64);
+    }
+
+    #[test]
+    fn chats_messages_and_their_order() {
+        let (_t, db) = fresh();
+        let (a, m1) = db.create_chat("\n  Why is my loop slow?\nIt counts to a billion.", None, None).unwrap();
+        let (b, _) = db.create_chat("Hi", Some("qwen3.6:27b"), Some(Effort::On)).unwrap();
+        let m2 = db.send(a, "Still slow").unwrap();
+        assert!(m2 > m1);
+        let list = db.chats().unwrap();
+        assert_eq!(list.iter().map(|c| c.chat).collect::<Vec<_>>(), vec![a, b], "the chat sent to last comes first");
+        assert_eq!(
+            (list[0].title.as_str(), list[0].model.as_str(), list[0].effort),
+            ("Why is my loop slow?", "inkling-2-mini", Some(Effort::Low))
+        );
+        assert_eq!((list[1].effort, list[1].state), (Some(Effort::On), State::Queued));
+        let (msgs, more) = db.messages(a, None).unwrap();
+        assert_eq!((msgs.iter().map(|m| m.message).collect::<Vec<_>>(), more), (vec![m2, m1], false));
+        assert!(db.send(999, "x").is_err());
+    }
+
+    #[test]
+    fn replies_carry_their_thinking_and_pages_hold_50() {
+        let (_t, db) = fresh();
+        let (chat, _) = db.create_chat("q0", None, None).unwrap();
+        let add = |role: &str, text: &str| {
+            db.conn
+                .execute("INSERT INTO messages (chat, role, text, state, model, created) VALUES (?1, ?2, ?3, 'done', 'inkling-2-mini', 1)", params![chat, role, text])
+                .unwrap();
+            db.conn.last_insert_rowid() as Id
+        };
+        add("thinking", "think 0");
+        let r0 = add("agent", "answer 0");
+        for i in 1..60 {
+            add("you", &format!("q{i}"));
+            add("agent", &format!("a{i}"));
+        }
+        let (page, more) = db.messages(chat, None).unwrap();
+        assert_eq!((page.len(), more), (50, true));
+        assert_eq!(page[0].thinking, None);
+        let (second, more) = db.messages(chat, Some(page[49].message)).unwrap();
+        assert_eq!((second.len(), more), (50, true));
+        let (third, more) = db.messages(chat, Some(second[49].message)).unwrap();
+        assert_eq!((third.len(), more), (20, false), "120 in all: 60 questions and 60 replies");
+        let first = third.iter().find(|m| m.message == r0).unwrap();
+        assert_eq!((first.thinking.as_deref(), first.role), (Some("think 0"), Role::Assistant));
+        assert!(third.iter().filter(|m| m.message != r0).all(|m| m.thinking.is_none()));
+    }
+
+    #[test]
+    fn deleting_a_chat_leaves_none_of_its_text() {
+        let (t, db) = fresh();
+        let (chat, _) = db.create_chat("the secret word is pelican", None, None).unwrap();
+        db.create_chat("another chat", None, None).unwrap();
+        for f in ["outputs", "undo"] {
+            std::fs::create_dir_all(t.0.join(f).join(chat.to_string())).unwrap();
+            std::fs::write(t.0.join(f).join(chat.to_string()).join("x"), "pelican").unwrap();
+        }
+        std::fs::write(t.0.join(BACKUP), "pelican").unwrap();
+        db.delete_chat(chat).unwrap();
+        assert!(db.messages(chat, None).is_err());
+        assert!(!t.0.join("outputs").join(chat.to_string()).exists() && !t.0.join(BACKUP).exists());
+        for entry in walk(&t.0) {
+            let bytes = std::fs::read(&entry).unwrap();
+            assert!(!bytes.windows(7).any(|w| w == b"pelican"), "found in {}", entry.display());
+        }
+        assert_eq!(db.log_page(None).unwrap().0[0].text, format!("chat {chat} deleted"));
+    }
+
+    fn walk(dir: &Path) -> Vec<PathBuf> {
+        let mut out = vec![];
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            if e.path().is_dir() { out.extend(walk(&e.path())) } else { out.push(e.path()) }
+        }
+        out
+    }
+
+    #[test]
+    fn settings_have_defaults_and_refuse_bad_values() {
+        let (_t, db) = fresh();
+        assert_eq!(db.setting("default_effort").unwrap(), "low");
+        db.set_setting("default_effort", "high").unwrap();
+        assert_eq!(db.create_chat("x", None, None).map(|_| db.chats().unwrap()[0].effort).unwrap(), Some(Effort::High));
+        assert!(db.set_setting("default_effort", "max").is_err());
+        assert!(db.set_setting("default_model", " ").is_err());
+        assert!(db.set_setting("run_without_asking", "yes").is_err());
+        assert_eq!(db.settings().unwrap().len(), SETTINGS.len());
+    }
+
+    #[test]
+    fn stop_and_set() {
+        let (_t, db) = fresh();
+        let (chat, m) = db.create_chat("x", None, None).unwrap();
+        assert_eq!(db.stop(Some(m)).unwrap(), 1);
+        assert_eq!(db.stop(Some(m)).unwrap(), 0, "already stopped");
+        db.send(chat, "y").unwrap();
+        db.send(chat, "z").unwrap();
+        assert_eq!(db.stop(None).unwrap(), 2);
+        db.set_chat(chat, Some(" Renamed "), None, Some(Effort::Medium)).unwrap();
+        let c = &db.chats().unwrap()[0];
+        assert_eq!((c.title.as_str(), c.model.as_str(), c.effort), ("Renamed", "inkling-2-mini", Some(Effort::Medium)));
+        assert!(db.set_chat(chat, Some(""), None, None).is_err());
+    }
+
+    #[test]
+    fn export_is_markdown_in_order() {
+        let (_t, db) = fresh();
+        let (chat, _) = db.create_chat("Hi", None, None).unwrap();
+        db.conn.execute("INSERT INTO messages (chat, role, text, model, created) VALUES (?1, 'agent', 'Hello', 'inkling-2-mini', 1)", [chat]).unwrap();
+        assert_eq!(db.export(chat).unwrap(), "# Hi\n\n**You**\n\nHi\n\n**inkling-2-mini**\n\nHello\n");
+    }
+
+    #[test]
+    fn after_a_crash_nothing_restarts_by_itself() {
+        let t = Tmp::new();
+        {
+            let (db, _) = Db::open(&t.0).unwrap();
+            let (chat, m) = db.create_chat("x", None, None).unwrap();
+            db.conn.execute("UPDATE messages SET state = 'working' WHERE id = ?1", [m]).unwrap();
+            let done = db.send(chat, "y").unwrap();
+            db.conn.execute("UPDATE messages SET state = 'done' WHERE id = ?1", [done]).unwrap();
+            for state in ["waiting", "starting", "done"] {
+                db.conn
+                    .execute("INSERT INTO actions (message, kind, state) VALUES (?1, 'edit', ?2)", params![m, state])
+                    .unwrap();
+            }
+        } // dropped without any tidying, as a crash would
+        let (db, opened) = Db::open(&t.0).unwrap();
+        assert_eq!(opened.interrupted, 1);
+        let states: Vec<String> = db
+            .conn
+            .prepare("SELECT state FROM actions ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(|s| s.unwrap())
+            .collect();
+        assert_eq!(states, ["denied", "unknown", "done"]);
+        let (msgs, _) = db.messages(1, None).unwrap();
+        assert_eq!(msgs.iter().map(|m| m.state).collect::<Vec<_>>(), [State::Done, State::Interrupted]);
+        assert_eq!(db.log_page(None).unwrap().0[0].text, "1 unfinished tasks marked interrupted");
+    }
+
+    #[test]
+    fn an_upgrade_backs_up_first_and_a_failed_one_changes_nothing() {
+        let t = Tmp::new();
+        let (db, _) = Db::open(&t.0).unwrap();
+        db.create_chat("keep me", None, None).unwrap();
+        drop(db);
+        let good = [STEPS[0], "ALTER TABLE chats ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;"];
+        let bad = [STEPS[0], "ALTER TABLE chats ADD COLUMN x INTEGER;", "ALTER TABLE nowhere ADD COLUMN y INTEGER;"];
+        let e = Db::open_with(&t.0, &bad).err().unwrap();
+        assert!(e.contains("upgrade from version 1 failed"), "{e}");
+        let (db, opened) = Db::open(&t.0).unwrap();
+        assert_eq!((opened.upgraded_from, db.chats().unwrap()[0].title.as_str()), (None, "keep me"));
+        let cols: i64 = db
+            .conn
+            .query_row("SELECT count(*) FROM pragma_table_info('chats') WHERE name = 'x'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(cols, 0, "the half-done upgrade was put back");
+        drop(db);
+        let (db, opened) = Db::open_with(&t.0, &good).unwrap();
+        assert_eq!(opened.upgraded_from, Some(1));
+        assert!(t.0.join(BACKUP).exists());
+        assert_eq!(db.chats().unwrap()[0].title, "keep me");
+        drop(db);
+        assert!(Db::open(&t.0).err().unwrap().contains("newer than this core"));
+    }
+
+    #[test]
+    fn a_damaged_file_is_kept_and_a_new_one_starts() {
+        let t = Tmp::new();
+        std::fs::write(t.0.join(DB), b"this is not a database, it is a shopping list").unwrap();
+        let (db, opened) = Db::open(&t.0).unwrap();
+        let kept = opened.damaged.unwrap();
+        assert_eq!(std::fs::read(&kept).unwrap(), b"this is not a database, it is a shopping list");
+        assert!(db.chats().unwrap().is_empty());
+        assert!(db.log_page(None).unwrap().0[0].text.starts_with("database damaged; kept as localsmith-damaged-"));
+    }
+
+    #[test]
+    fn random_damage_never_crashes() {
+        let mut rng = crate::proto::tests::Rng(0xdb_dead);
+        for round in 0..40 {
+            let t = Tmp::new();
+            {
+                let (db, _) = Db::open(&t.0).unwrap();
+                for i in 0..30 {
+                    db.create_chat(&format!("chat {i} {}", "words ".repeat(50)), None, None).unwrap();
+                }
+            }
+            let path = t.0.join(DB);
+            let _ = Connection::open(&path).unwrap().query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+            let mut bytes = std::fs::read(&path).unwrap();
+            let start = if round % 4 == 0 { 0 } else { 100 };
+            for _ in 0..1 + rng.below(64) {
+                let at = start + rng.below((bytes.len() - start) as u64) as usize;
+                bytes[at] = rng.next() as u8;
+            }
+            std::fs::write(&path, &bytes).unwrap();
+            if let Ok((db, _)) = Db::open(&t.0) {
+                let _ = db.chats(); // may fail on damage quick_check missed, but must not crash
+            }
+        }
+    }
+}

@@ -66,7 +66,7 @@ localsmith-core (Rust)
 | `main.rs` | 150 | Start, check, quit |
 | `pipe.rs` | 250 | Messages with the app |
 | `proto.rs` | 350 | The message types |
-| `db.rs` | 500 | All database reads and writes |
+| `db.rs` | 600 | All database reads and writes |
 | `queue.rs` | 200 | Whose turn; one writer per project; the 60-second rule |
 | `task.rs` | 450 | The loop and `act()` |
 | `prompt.rs` | 400 | Build, count, summarise, fake markers |
@@ -87,7 +87,7 @@ localsmith-core (Rust)
 | `install.rs` | 250 | Install cards |
 | `browser.rs` | 300 | neo |
 | `mac.rs` | 150 | The only file with unsafe code: memory and process calls |
-| **Total** | **about 7,200** | |
+| **Total** | **about 7,300** | |
 
 The Swift app should be about 5,000 lines.
 
@@ -135,7 +135,7 @@ Versions and licences were checked on crates.io on 24 Nov 2026, and again with e
 
 ## 7. Every button, mapped
 
-**30 messages from the app to the core.**
+**31 messages from the app to the core.**
 
 | You do | Message | Code | Saved in |
 |---|---|---|---|
@@ -153,6 +153,7 @@ Versions and licences were checked on crates.io on 24 Nov 2026, and again with e
 | Check (install) | `install.check` | install | actions |
 | Open model menu | `model.list` | models | models |
 | Unload model | `model.unload` | engine | — |
+| Window hidden or shown | `memory.watch` | pipe | — |
 | Add project | `project.add` | project, paths | projects |
 | Check command, notes, `.env`, rename | `project.set` | project | projects |
 | Remove project | `project.remove` | db | projects |
