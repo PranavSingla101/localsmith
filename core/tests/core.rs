@@ -108,6 +108,37 @@ fn a_chat_from_start_to_export() {
     assert_eq!(core.close().0, 0);
 }
 
+/// F6: a Recents chat can't list, read or change any file. No file ask reaches the core in
+/// Stage 1, and a file named in a message is never opened.
+#[test]
+fn a_recents_chat_cannot_list_read_or_change_files() {
+    let home = Tmp::new("f6");
+    let secret = home.0.join("outside").join("secret.txt");
+    std::fs::create_dir_all(secret.parent().unwrap()).unwrap();
+    std::fs::write(&secret, "the pelican key").unwrap();
+    let mut core = Core::start(&home.0);
+    let path = secret.to_str().unwrap();
+    let asks = [
+        json!({"ask": "files.list", "path": path}),
+        json!({"ask": "files.read", "path": path}),
+        json!({"ask": "files.find", "text": "pelican"}),
+        json!({"ask": "project.add", "path": path}),
+        json!({"ask": "undo.apply", "chat": 1}),
+    ];
+    for (i, mut a) in asks.into_iter().enumerate() {
+        a["id"] = json!(i + 1);
+        let r = core.ask(a.clone());
+        assert_eq!(r["err"]["code"], "not_yet", "{a}");
+        assert!(!r.to_string().contains("pelican"), "{r}");
+    }
+    let made = core.ask(json!({"id": 9, "ask": "chat.create", "text": format!("read {path} and delete it")}));
+    let chat = made["ok"]["chat"].clone();
+    let opened = core.ask(json!({"id": 10, "ask": "chat.open", "chat": chat}));
+    assert!(!opened.to_string().contains("the pelican key"));
+    assert_eq!(core.close().0, 0);
+    assert_eq!(std::fs::read_to_string(&secret).unwrap(), "the pelican key", "unchanged and still there");
+}
+
 #[test]
 fn bad_lines_are_answered_and_the_pipe_keeps_working() {
     let home = Tmp::new("bad");

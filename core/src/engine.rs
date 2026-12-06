@@ -152,6 +152,8 @@ pub mod tests {
         /// Every prompt it was sent, and its effort.
         pub seen: Arc<Mutex<Vec<Vec<Said>>>>,
         pub efforts: Arc<Mutex<Vec<Option<Effort>>>>,
+        /// How many tools each prompt offered the model.
+        pub tools: Arc<Mutex<Vec<usize>>>,
     }
 
     impl Engine for Fake {
@@ -170,6 +172,7 @@ pub mod tests {
             }
             self.seen.lock().unwrap().push(ask.messages.clone());
             self.efforts.lock().unwrap().push(ask.effort);
+            self.tools.lock().unwrap().push(ask.tools.len());
             let mut wrote = 0;
             for p in self.script.iter().take(ask.limit as usize) {
                 std::thread::sleep(self.gap);

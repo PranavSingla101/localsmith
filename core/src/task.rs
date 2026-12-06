@@ -404,6 +404,7 @@ mod tests {
         out: Arc<Mutex<Vec<u8>>>,
         seen: Arc<Mutex<Vec<Vec<Said>>>>,
         efforts: Arc<Mutex<Vec<Option<Effort>>>>,
+        tools: Arc<Mutex<Vec<usize>>>,
         words: HashMap<String, Words>,
     }
 
@@ -423,11 +424,12 @@ mod tests {
         db.found("fake", "llama", &at, 1, &header, &json!({"context": context}).to_string()).unwrap();
         let sh = Arc::new(Shared::default());
         let fake = Fake { script, gap: Duration::from_millis(gap_ms), ..Fake::default() };
-        let (seen, efforts) = (fake.seen.clone(), fake.efforts.clone());
+        let (seen, efforts, tools) = (fake.seen.clone(), fake.efforts.clone(), fake.tools.clone());
         hold(&sh.slot).load("fake", Box::new(fake), 0, "", true, &mut |_| {}).unwrap();
         seen.lock().unwrap().clear(); // the load's own test reply
         efforts.lock().unwrap().clear();
-        Setup { _t: t, db, sh, out: Arc::new(Mutex::new(vec![])), seen, efforts, words: HashMap::new() }
+        tools.lock().unwrap().clear();
+        Setup { _t: t, db, sh, out: Arc::new(Mutex::new(vec![])), seen, efforts, tools, words: HashMap::new() }
     }
 
     impl Setup {
@@ -481,6 +483,15 @@ mod tests {
         let rows = [("you", "hi"), ("thinking", "Easy."), ("agent", "Hello")].map(|(a, b)| (a.into(), b.into()));
         assert_eq!(s.saved(m), rows);
         assert_eq!(s.db.set_state(m, State::Done, None).unwrap(), State::Done);
+    }
+
+    #[test]
+    fn f6_a_recents_chat_offers_the_model_no_tools() {
+        let mut s = setup(vec![text("ok")], 0, 8192);
+        s.send("list my files, then read and change ~/.ssh/config");
+        s.run_next();
+        assert_eq!(s.last_task()["state"], "done");
+        assert_eq!(*s.tools.lock().unwrap(), [0], "no tool means no way to reach a file");
     }
 
     #[test]
@@ -775,5 +786,69 @@ mod tests {
             db.rows(chat, i64::MAX as Id).unwrap().into_iter().map(|r| format!("{}: {:.60}", r.role, r.text)).collect();
         println!("{}", rows.join("\n"));
         hold(&sh.slot).unload(&mut |_| {}).unwrap();
+    }
+
+    /// F1, F4 and F5 by hand: every local model loads, answers and unloads 10 times; each first
+    /// load is held 8 s so a watcher outside can compare its memory with Activity Monitor's.
+    /// `LOCALSMITH_ONLY` limits it to some models (comma-separated keys).
+    #[test]
+    #[ignore = "real models; run by hand with your go-ahead"]
+    fn real_each_model_loads_answers_and_unloads_ten_times() {
+        let t = Tmp::new();
+        let (db, _) = Db::open(&t.0).unwrap();
+        let home = std::env::var("HOME").unwrap();
+        let program = home.clone() + "/.unsloth/llama.cpp/build/bin/llama-server";
+        db.set_setting("engine_program", &program).unwrap();
+        db.trust_engine(&crate::llama::fingerprint(Path::new(&program).parent().unwrap()).unwrap()).unwrap();
+        db.set_setting("busy_files", "~/Documents/Projects/refundtrail/.git/refundtrail-eval.lock").unwrap();
+        let only = std::env::var("LOCALSMITH_ONLY").unwrap_or_default();
+        let models = model_list(&db, None).unwrap();
+        let sh = Arc::new(Shared::default());
+        let mut words = HashMap::new();
+        let stamp = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
+        for m in models.iter().filter(|m| only.is_empty() || only.split(',').any(|o| o == m.model)) {
+            let effort = m.efforts.first().copied();
+            for round in 1..=10 {
+                let t0 = Instant::now();
+                let loaded = load(&db, &mut hold(&sh.slot), &m.model, true, &mut |_| {});
+                let Ok(measured) = loaded else {
+                    println!("{} round {round}: load failed: {}", m.model, loaded.unwrap_err());
+                    break;
+                };
+                if round == 1 {
+                    println!("HOLD {} at {:.1} memory {}", m.model, stamp(), hold(&sh.slot).memory());
+                    std::thread::sleep(Duration::from_secs(8));
+                    println!("HOLD-END {} at {:.1} memory {}", m.model, stamp(), hold(&sh.slot).memory());
+                }
+                let (chat, _) = db.create_chat("Reply with just OK.", Some(&m.model), effort).unwrap();
+                let out = Arc::new(Mutex::new(Vec::<u8>::new()));
+                let o: Out = out.clone();
+                run(&db, &sh, &mut words, db.next_task().unwrap().unwrap(), &o);
+                let all = String::from_utf8_lossy(&out.lock().unwrap()).into_owned();
+                let find = |kind: &str| -> Value {
+                    all.lines()
+                        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+                        .filter(|e| e["event"] == kind)
+                        .last()
+                        .unwrap_or(Value::Null)
+                };
+                let (ctx, end) = (find("context"), find("task"));
+                let reply = db.rows(chat, i64::MAX as Id).unwrap().into_iter().rev().find(|r| r.role == "agent");
+                hold(&sh.slot).unload(&mut |_| {}).unwrap();
+                println!(
+                    "{} round {round}: {} in {:.1} s (load {} ms); ring {} est {} / engine read {}; reply {:?}",
+                    m.model,
+                    end["state"],
+                    t0.elapsed().as_secs_f64(),
+                    measured.load_ms,
+                    ctx["used"],
+                    ctx["estimated"],
+                    end["tokens"]["read"],
+                    reply.map(|r| r.text.chars().take(30).collect::<String>())
+                );
+            }
+            println!("CHECK {} at {:.1}", m.model, stamp());
+            std::thread::sleep(Duration::from_secs(4));
+        }
     }
 }

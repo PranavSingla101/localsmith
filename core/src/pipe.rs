@@ -1,6 +1,6 @@
 //! Messages with the app: read an ask, answer it, one line each way. Sending wakes the worker
 //! (`task.rs`); Stop goes straight to the reply, without waiting for it. The side thread tells the
-//! app about memory every 5 s, for the RAM card, and unloads an idle model.
+//! app about memory every 2 s, for the RAM card (F4), and unloads an idle model.
 
 use crate::db::Db;
 use crate::llama;
@@ -46,7 +46,7 @@ pub fn serve<R: BufRead>(db: &Db, dir: &Path, input: &mut R, out: &Out) -> io::R
                 say(&side.1, memory_event(&m, engine, swap));
                 swap = Some(m.swap_used);
             }
-            if quit.1.recv_timeout(Duration::from_secs(5)) != Err(mpsc::RecvTimeoutError::Timeout) {
+            if quit.1.recv_timeout(Duration::from_secs(2)) != Err(mpsc::RecvTimeoutError::Timeout) {
                 break;
             }
         }

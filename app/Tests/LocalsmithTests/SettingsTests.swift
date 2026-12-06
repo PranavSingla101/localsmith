@@ -44,3 +44,14 @@ private final class Core: Asking {
     AppModel(link: core).export(4, to: "/tmp/x.md")
     #expect(core.asked == [.chatExport(chat: 4, path: "/tmp/x.md")])
 }
+
+@MainActor @Test func deletingTheOpenChatGoesBackToNew() {
+    let core = Core()
+    let m = AppModel(link: core)
+    m.open(.chat(3))
+    m.drafts[.chat(3)] = "unsent"
+    m.drafts[.new] = "kept"
+    m.deleteChat(3)
+    #expect(core.asked.contains(.chatDelete(chat: 3)))
+    #expect(m.screen == .new && m.messages[3] == nil && m.drafts[.chat(3)] == nil && m.drafts[.new] == "kept")
+}

@@ -38,6 +38,7 @@ struct MainView: View {
 
 struct Sidebar: View {
     @Bindable var model: AppModel
+    @State private var deleting: ChatSummary?
 
     var body: some View {
         List(selection: selected) {
@@ -50,13 +51,24 @@ struct Sidebar: View {
                         Mark(state: c.state)
                     }
                     .tag(AppModel.Screen.chat(c.chat))
-                    .contextMenu { Button("Export…") { export(c) } }
+                    .contextMenu {
+                        Button("Export…") { export(c) }
+                        Button("Delete…", role: .destructive) { deleting = c }
+                    }
                 }
             }
         }
         .scrollContentBackground(.hidden)
         .background(Color(Look.sidebar))
         .safeAreaInset(edge: .bottom) { RamCard(model: model).padding(10) }
+        .confirmationDialog(
+            "Delete \(deleting?.title ?? "")?",
+            isPresented: .init(get: { deleting != nil }, set: { if !$0 { deleting = nil } })
+        ) {
+            Button("Delete", role: .destructive) { if let c = deleting { model.deleteChat(c.chat) } }
+        } message: {
+            Text("The chat and all its messages are deleted, and can't be brought back.")
+        }
     }
 
     /// Saves the chat as Markdown where you choose.

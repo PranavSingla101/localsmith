@@ -158,6 +158,16 @@ final class AppModel {
         }
     }
 
+    /// Deletes one chat; the core leaves none of its text behind (F23).
+    func deleteChat(_ chat: UInt64) {
+        ask(.chatDelete(chat: chat)) { [weak self] _ in
+            guard let self else { return }
+            (messages[chat], more[chat], context[chat], drafts[.chat(chat)]) = (nil, nil, nil, nil)
+            if screen == .chat(chat) { screen = .new }
+            refresh()
+        }
+    }
+
     /// After deleting everything: nothing is kept on screen either.
     func forgetAll() {
         (chats, messages, more, live, context, drafts, log) = ([], [:], [:], [:], [:], [:], [])
