@@ -4,18 +4,36 @@ Where the work stands. The plan and its ticks are in [PLAN.md](../PLAN.md); deci
 
 ## Now
 
-**Stage 1: chat app**, on branch `stage-1`. 1.1 to 1.3 done, 3 Dec 2026. 1.4 (engines) done and committed, 4 Dec. 1.5 (conversations) started: its first item, the prompt and fake role markers, done and committed 4 Dec. Its second, streaming and Stop, done and committed 6 Dec. Its third, per-chat model and effort, switching and queue, done 6 Dec with a real switch; not committed.
+**Stage 1: chat app**, on branch `stage-1`, all committed and pushed; not merged into `main`. Every item, 1.1 to 1.6, is built (3–6 Dec). Before Stage 1 is done:
+
+1. The soak: 2 hours of fast load, chat, switch and idle, leaving nothing behind. Moved to later on 6 Dec; needs your go-ahead (real models).
+2. You chat with three models for a day.
+3. VoiceOver checked by hand with it on.
+4. Merge `stage-1` into `main`, with your OK.
+
+Next: **Stage 2, agent and guardrails**, on a `stage-2` branch, starting with 2.1 Guard.
 
 ## Stage 1
 
 | Item | State | Notes |
 |---|---|---|
-| 1.1 Project setup | Done, 3 Dec | Folders, docs, `make` commands, CI. Empty core and app build; 25 tests pass |
+| 1.1 Project setup | Done, 3 Dec | Folders, docs, `make` commands, CI |
 | 1.2 Message format | Done, 3 Dec | Rust and Swift types, one sample file tested by both, 1 MB limit, random input |
 | 1.3 Core | Done, 3 Dec | Start, pipe, one copy, crash handling, keeper, database, activity log; the app starts the core |
-| 1.4 Engines | Done, 4 Dec (not committed) | Interface, fake engine, llama.cpp, Ollama, finding models, fit check, busy files, idle unload, attack group I (10 of 10). Real check: Inkling and Gemma 4 12B loaded, tested and unloaded |
-| 1.5 Conversations | Done, 6 Dec (last item not committed) | Prompt and markers done (attack group G 6 of 12). Streaming, thinking and Stop done: the worker, saving every second, reply limits; real Stop within 10 ms while writing and while reading. Per-chat effort, switching with a divider, queue oldest first; a real chat switched Gemma → Inkling → Gemma and kept its conversation |
-| 1.6 Screens | Not started | |
+| 1.4 Engines | Done, 4 Dec | Interface, fake engine, llama.cpp, Ollama, finding models, fit check, busy files, idle unload, attack group I (10 of 10) |
+| 1.5 Conversations | Done, 6 Dec | Prompt and markers; streaming, thinking and Stop; per-chat model and effort, switching, queue. Attack group G 6 of 12 |
+| 1.6 Screens | Done, 6 Dec | Window, chat, message box, model menu, effort, RAM card, context ring, Settings, keyboard and VoiceOver names. You looked and approved the window |
+
+### Stage 1 checks (6 Dec)
+
+| Check | Result |
+|---|---|
+| F1 load, answer, unload | Passes: 7 models × 10, 70 of 70, nothing left after any; loads 1.4–11.7 s |
+| F4 memory on the card | Passes for 6 of 7 (within −3.6% to +2.9% of `vmmap`). Muse Glimmer q3 reads about +20%, which F4 now allows for mixture-of-experts models (you chose it). Stops while the window is hidden |
+| F5 context ring | Passes: llama.cpp equals the engine's count; Ollama is an estimate, labelled, 5–20% high |
+| F6 (no files), F23 basics | Pass by test |
+| Soak | Not run yet |
+| VoiceOver by hand | Not done yet |
 
 ### Open points from Stage 0
 
@@ -28,25 +46,24 @@ From the [Stage 0 report](../stage0/REPORT.md):
 
 ## Numbers so far
 
-| What | 3 Dec |
+| What | Figure |
 |---|---|
-| Tests | Rust 84 (67 unit, 17 through the built core), Swift 15, scripts 23; all pass |
-| Attack suite | 10 of 180 written (group I), 10 pass |
-| Rules checked by removing them | 12 of 12 engine rules: a test fails when each is taken out |
-| Rust libraries | 7 of 9 added (38 with what they bring) |
-| `make ci` on this Mac | 23.7 s (the keeper's forced-stop test alone is 5 s) |
-| App size | Swift program 572 KB, core 3.0 MB (SQLite inside) |
+| Tests (`make test`, 6 Dec) | Rust 114 pass, 4 skipped (need a real model); Swift 50; scripts 23; all pass |
+| Attack suite | 16 of 180 written (I 10, G 6), all pass |
+| Rules checked by removing them | 63 recorded in PLAN.md (1.4 12; 1.5 prompt 14, switching 8; 1.6 31), all caught |
+| Rust libraries | 7 of 9 added |
+| App size (3 Dec) | Swift program 572 KB, core 3.0 MB (SQLite inside) |
 | Core start to first answer | 3.2 ms median, release build |
-| Model list, this Mac | 7 models (1 llama.cpp, 6 Ollama), the cloud entry dropped; 469 ms the first time (Inkling's 12 MB header), 53 ms after |
-| Fake engine in the sandbox | ready in 1.2 s (0.3 s of it the fake's own wait), unloaded in 28 ms |
-| Inkling's memory estimate | 14.2 GB (13.24 GiB), as Backend 3 section 4 says |
-| Inkling, real | Ready and tested in 10.3 s; 20.8 tokens/s; about 13.3 GB; pressure warning for ~3 s, never critical; swap +481 MB; nothing left after unload |
-| Stop with Inkling, real (6 Dec) | Writing and reading: task ended within 10 ms of Stop; next reply 4.7 s, 62 of 68 tokens reused. Loaded with your yes in 11.5 s; lowest free memory 19%, swap 0 → 1.05 GB |
-| Switch, real (6 Dec) | Gemma 4 12B → Inkling → Gemma in one chat: each kept the word it was given; replies 5.9, 7.5 and 3.8 s; Inkling loaded with your yes in 12.1 s; lowest free memory 26%; swap unchanged; nothing left loaded |
-| Gemma 4 12B on Ollama, real | Ready in 5.1 s (2.7 s cached); 7.65 GB, fully on the GPU, 32k; no swap growth; unloaded |
+| Model list, this Mac | 7 models (1 llama.cpp, 6 Ollama), the cloud entry dropped |
+| Inkling, real | Ready in 10.3 s; 20.8 tokens/s; about 13.3 GB; nothing left after unload |
+| Gemma 4 12B on Ollama, real | Ready in 5.1 s (2.7 s cached); 7.65 GB, fully on the GPU, 32k |
+| Stop, real (Inkling) | Task ended within 10 ms of Stop, writing and reading; next reply 4.7 s |
+| Switch, real | Gemma 4 12B → Inkling → Gemma in one chat, conversation kept; replies 3.8–7.5 s |
+| Memory during the F1 run | Pressure at warning much of the time, never critical; lowest free 14%; swap 0.9 → 3.5 GB |
 
 ## Done
 
 - Stage A, plan approved: 24 Nov 2026
 - Stage B, mock-up approved: 24 Nov 2026
 - Stage 0, go: 3 Dec 2026 ([report](../stage0/REPORT.md))
+- Stage 1 built: 6 Dec 2026 (soak, your day of use and the merge still to come)
