@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The main window (UI.md section 2): sidebar, then the chat or New. Panels come later.
@@ -45,12 +46,21 @@ struct Sidebar: View {
                         Mark(state: c.state)
                     }
                     .tag(AppModel.Screen.chat(c.chat))
+                    .contextMenu { Button("Export…") { export(c) } }
                 }
             }
         }
         .scrollContentBackground(.hidden)
         .background(Color(Look.sidebar))
         .safeAreaInset(edge: .bottom) { RamCard(model: model).padding(10) }
+    }
+
+    /// Saves the chat as Markdown where you choose.
+    private func export(_ c: ChatSummary) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = c.title.replacingOccurrences(of: "/", with: "-") + ".md"
+        panel.allowedContentTypes = [.init(filenameExtension: "md")!]
+        if panel.runModal() == .OK, let url = panel.url { model.export(c.chat, to: url.path) }
     }
 
     private var selected: Binding<AppModel.Screen?> {

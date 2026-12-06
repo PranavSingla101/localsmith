@@ -75,7 +75,9 @@ private func until(_ seconds: Double = 5, _ check: () -> Bool) async -> Bool {
         Issue.record("no answer after the restart")
         return
     }
-    #expect(chats.first?.state == .interrupted, "the restarted core marked the task")
+    // The worker may fail the task (no model here) before the kill; if not, the restart marks it.
+    // Marking on restart itself is tested in the core (db.rs).
+    #expect([.interrupted, .failed].contains(chats.first?.state), "the restarted core left nothing running")
     kill(try #require(link.pid), SIGKILL)
     #expect(await until { if case .failed = seen.statuses.last { true } else { false } })
     #expect(await ask(link, .chatList) == .failure(Problem(code: "core_stopped", text: "The core isn't running.")))

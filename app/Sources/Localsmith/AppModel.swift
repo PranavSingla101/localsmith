@@ -43,6 +43,9 @@ final class AppModel {
     /// The latest memory reading, and each chat's latest context use.
     private(set) var memory: MemoryEvent?
     private(set) var context: [UInt64: ContextEvent] = [:]
+    /// The activity log shown in Settings, newest first, and whether older lines remain.
+    var log: [LogEntry] = []
+    var logMore = false
 
     private weak var link: Asking?
 
@@ -136,6 +139,12 @@ final class AppModel {
         case .model, .unknown:
             break
         }
+    }
+
+    /// After deleting everything: nothing is kept on screen either.
+    func forgetAll() {
+        (chats, messages, more, live, context, drafts, log) = ([], [:], [:], [:], [:], [:], [])
+        screen = .new
     }
 
     func clearProblem() {

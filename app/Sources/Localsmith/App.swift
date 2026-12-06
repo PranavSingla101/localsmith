@@ -40,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.makeKeyAndOrderFront(nil)
         self.window = window
         NSApp.mainMenu = menu()
+        NSApp.appearance = Theme(rawValue: UserDefaults.standard.string(forKey: "theme") ?? "")?.appearance
         NSApp.activate()
         startCore()
     }
@@ -52,9 +53,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.open(.new)
     }
 
+    private var settingsWindow: NSWindow?
+
+    @objc func openSettings() {
+        if settingsWindow == nil {
+            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(model: model)))
+            w.title = "Settings"
+            w.styleMask = [.titled, .closable]
+            w.isReleasedWhenClosed = false
+            w.center()
+            settingsWindow = w
+        }
+        settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
     private func menu() -> NSMenu {
         let bar = NSMenu()
         let app = NSMenu()
+        app.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
+        app.addItem(.separator())
         app.addItem(
             withTitle: "Quit \(AppInfo.name)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let file = NSMenu(title: "File")

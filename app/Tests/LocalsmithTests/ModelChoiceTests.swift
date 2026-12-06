@@ -88,3 +88,11 @@ private func ready() -> (AppModel, Core) {
     #expect(core.asked.first == .modelUnload)
     #expect(core.asked.contains(.modelList))
 }
+
+@MainActor @Test func aSettingIsSavedThenReadBack() {
+    let (m, core) = ready()
+    core.asked = []
+    m.set("default_model", "gem")
+    #expect(core.asked.first == .settingsSet(key: "default_model", value: "gem"))
+    #expect(core.asked.contains(.settingsGet))
+}
