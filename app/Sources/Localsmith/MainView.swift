@@ -50,6 +50,7 @@ struct Sidebar: View {
         }
         .scrollContentBackground(.hidden)
         .background(Color(Look.sidebar))
+        .safeAreaInset(edge: .bottom) { RamCard(model: model).padding(10) }
     }
 
     private var selected: Binding<AppModel.Screen?> {

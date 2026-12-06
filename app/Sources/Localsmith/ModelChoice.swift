@@ -59,6 +59,11 @@ extension AppModel {
         }
     }
 
+    /// Unloads Localsmith's model; the core refuses while a reply runs.
+    func unload() {
+        ask(.modelUnload) { [weak self] _ in self?.loadModels() }
+    }
+
     func choose(effort: Effort) {
         switch screen {
         case .new: newEffort = effort

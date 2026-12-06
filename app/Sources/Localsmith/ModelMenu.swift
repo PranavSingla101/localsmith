@@ -37,6 +37,9 @@ struct ModelMenu: View {
             }
             .menuStyle(.button).buttonStyle(.plain).fixedSize()
             .help("Model and effort").accessibilityLabel("Model: \(label(current, effort))")
+            if case .chat(let id) = model.screen, let c = model.context[id] {
+                ContextRing(facts: RingFacts(c))
+            }
         }
         .font(.callout)
         .onAppear { if model.models.isEmpty { model.loadModels() } }

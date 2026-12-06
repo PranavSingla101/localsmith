@@ -1,9 +1,10 @@
 //! Messages with the app: read an ask, answer it, one line each way. Sending wakes the worker
-//! (`task.rs`); Stop goes straight to the reply, without waiting for it. The side thread unloads
-//! an idle model and tells the app.
+//! (`task.rs`); Stop goes straight to the reply, without waiting for it. The side thread tells the
+//! app about memory every 5 s, for the RAM card, and unloads an idle model.
 
 use crate::db::Db;
 use crate::llama;
+use crate::mac;
 use crate::models::Slot;
 use crate::proto::{self, Answer, Ask, Event, MAX_LINE, Problem, Refusal, Reply, Request};
 use crate::task::{self, Shared};
@@ -35,9 +36,18 @@ pub fn serve<R: BufRead>(db: &Db, dir: &Path, input: &mut R, out: &Out) -> io::R
     let shared = Arc::new(Shared::default());
     let (quit, side) = (mpsc::channel::<()>(), (shared.clone(), out.clone()));
     let side = std::thread::spawn(move || {
-        while quit.1.recv_timeout(Duration::from_secs(30)) == Err(mpsc::RecvTimeoutError::Timeout) {
+        let (mut engine, mut swap) = (0, None);
+        loop {
             if let Ok(mut s) = side.0.slot.try_lock() {
                 s.unload_if_idle(Instant::now(), &mut |e| say(&side.1, e)); // busy means in use: skipped
+                engine = s.memory(); // while busy, the last reading stands
+            }
+            if let Some(m) = mac::memory() {
+                say(&side.1, memory_event(&m, engine, swap));
+                swap = Some(m.swap_used);
+            }
+            if quit.1.recv_timeout(Duration::from_secs(5)) != Err(mpsc::RecvTimeoutError::Timeout) {
+                break;
             }
         }
     });
@@ -51,6 +61,12 @@ pub fn serve<R: BufRead>(db: &Db, dir: &Path, input: &mut R, out: &Out) -> io::R
     let _ = side.join();
     let _ = lock(&shared.slot).unload(&mut |e| say(out, e));
     result
+}
+
+/// The RAM card's numbers. Swap counts as growing when it rose since the last reading.
+fn memory_event(m: &mac::Memory, engine: u64, last_swap: Option<u64>) -> Event {
+    let swap_growing = last_swap.is_some_and(|s| m.swap_used > s);
+    Event::Memory { pressure: m.pressure, free: m.can_free, swap: m.swap_used, engine, swap_growing }
 }
 
 fn read_asks<R: BufRead>(db: &Db, dir: &Path, input: &mut R, out: &Out, sh: &Shared) -> io::Result<()> {
@@ -240,6 +256,19 @@ mod tests {
             lines.pop();
         }
         lines.into_iter().map(|l| if l.len() > MAX_LINE { Line::TooBig } else { Line::Whole(l.to_vec()) }).collect()
+    }
+
+    #[test]
+    fn the_ram_card_hears_memory_and_whether_swap_is_growing() {
+        let mut m = mac::memory().expect("this Mac's memory");
+        let first = proto::line(&memory_event(&m, 7, None)).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&first).unwrap();
+        assert_eq!((&v["event"], &v["engine"], &v["swap_growing"]), (&"memory".into(), &7.into(), &false.into()));
+        assert_eq!(v["free"], m.can_free);
+        let before = m.swap_used;
+        m.swap_used = before + 1;
+        assert!(matches!(memory_event(&m, 0, Some(before)), Event::Memory { swap_growing: true, .. }));
+        assert!(matches!(memory_event(&m, 0, Some(before + 1)), Event::Memory { swap_growing: false, .. }));
     }
 
     #[test]

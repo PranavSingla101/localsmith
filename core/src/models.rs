@@ -215,7 +215,6 @@ pub fn busy(list: &str) -> Option<PathBuf> {
     let path = |l: &str| l.strip_prefix("~/").map_or_else(|| PathBuf::from(l), |rest| home.join(rest));
     list.lines().map(str::trim).filter(|l| !l.is_empty()).map(path).find(|p| p.exists())
 }
-
 /// Where model events go, such as the pipe.
 pub type Say<'a> = &'a mut dyn FnMut(Event);
 
@@ -228,8 +227,12 @@ pub struct Slot {
 }
 
 impl Slot {
+    /// The loaded model, and the memory it holds in bytes (0 with none).
     pub fn loaded(&self) -> Option<&str> {
         self.engine.as_ref().map(|_| self.key.as_str())
+    }
+    pub fn memory(&self) -> u64 {
+        self.engine.as_ref().map_or(0, |e| e.memory())
     }
 
     /// The loaded engine, for a reply; counts as use, for idle unloading.

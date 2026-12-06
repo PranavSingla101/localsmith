@@ -40,6 +40,9 @@ final class AppModel {
     /// The model and effort chosen on New before sending; nil means the defaults.
     var newModel: String?
     var newEffort: Effort?
+    /// The latest memory reading, and each chat's latest context use.
+    private(set) var memory: MemoryEvent?
+    private(set) var context: [UInt64: ContextEvent] = [:]
 
     private weak var link: Asking?
 
@@ -126,8 +129,12 @@ final class AppModel {
             problem = e.text
         case .model(let e) where [.ready, .unloaded, .failed].contains(e.state):
             loadModels()  // so the menu says which is loaded
-        case .model, .memory, .context, .unknown:
-            break  // the RAM card and context ring come in the next item
+        case .memory(let m):
+            memory = m
+        case .context(let c):
+            context[c.chat] = c
+        case .model, .unknown:
+            break
         }
     }
 

@@ -80,3 +80,11 @@ private func ready() -> (AppModel, Core) {
     #expect(m.name("gem") == "Gemma")
     #expect(m.name("gone") == "gone")
 }
+
+@MainActor @Test func unloadAsksTheCoreThenRereadsTheList() {
+    let (m, core) = ready()
+    core.asked = []
+    m.unload()
+    #expect(core.asked.first == .modelUnload)
+    #expect(core.asked.contains(.modelList))
+}

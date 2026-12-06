@@ -12,7 +12,7 @@ use crate::models::{self, Facts, Slot};
 use crate::ollama::{self, Ollama};
 use crate::pipe::{Out, say};
 use crate::prompt::{self, Row, Words};
-use crate::proto::{Effort, EngineKind, Event, Id, ModelInfo, Part, State, Tokens};
+use crate::proto::{ContextParts, Effort, EngineKind, Event, Id, ModelInfo, Part, State, Tokens};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -148,6 +148,10 @@ fn reply(db: &Db, sh: &Shared, words: &mut HashMap<String, Words>, task: &Task, 
     let effort = effort.filter(|e| offered(db, model).is_ok_and(|o| o.contains(e))); // others: the model's own
     let (e, context) = (slot.engine().ok_or("the model isn't loaded")?, context(db, model)?);
     let used = prompt::count(&mut **e, &said)?;
+    let app = prompt::count(&mut **e, &said[..1])?.min(used);
+    let estimated = db.model(model)?.is_some_and(|m| m.0 == "ollama"); // Ollama's count is an estimate
+    let parts = ContextParts { app, notes: 0, messages: used - app, files: 0, output: 0 };
+    say(out, Event::Context { chat, used, limit: context, estimated, parts });
     if !prompt::fits(used, context) {
         let why = format!(
             "the chat is about {used} tokens, too long for {context} with room for a reply; summarise it first"
@@ -467,6 +471,11 @@ mod tests {
         let states: Vec<Value> =
             s.events().iter().filter(|e| e["event"] == "task").map(|e| e["state"].clone()).collect();
         assert_eq!(states, ["loading", "working", "done"]);
+        let ctx = s.events().into_iter().find(|e| e["event"] == "context").expect("the ring's numbers");
+        let (used, app) = (ctx["used"].as_u64().unwrap(), ctx["parts"]["app"].as_u64().unwrap());
+        assert!(app > 0 && used > app, "{ctx}");
+        assert_eq!((ctx["parts"]["messages"].as_u64().unwrap(), &ctx["limit"]), (used - app, &json!(8192)));
+        assert_eq!(ctx["estimated"], false);
         assert_eq!((s.text("text"), s.text("thinking")), ("Hello".into(), "Easy.".into()));
         assert_eq!(s.last_task()["tokens"], json!({"read": 10, "reused": 0, "written": 3}));
         let rows = [("you", "hi"), ("thinking", "Easy."), ("agent", "Hello")].map(|(a, b)| (a.into(), b.into()));
@@ -612,6 +621,8 @@ mod tests {
         let end = s.last_task();
         assert_eq!(end["state"], "failed");
         assert!(end["why"].as_str().unwrap().contains("summarise it first"), "{end}");
+        let ctx = s.events().into_iter().find(|e| e["event"] == "context").expect("the ring shows it's full");
+        assert!(ctx["used"].as_u64().unwrap() > 8192, "{ctx}");
         assert!(s.seen.lock().unwrap().is_empty());
     }
 

@@ -188,7 +188,7 @@ All tests use fake secrets in temporary folders. **The sandbox test was declined
 ### 1.6 Screens
 - [x] Window, sidebar, Recents, New, chat, message box *(6 Dec. SwiftUI window with the AppKit message list; Recents newest first with state marks; New makes the chat on send; replies stream in, thinking folded, a divider where the model changed; each screen keeps its draft; Return sends, Stop while working. You looked and approved.)*
 - [x] Model menu, effort *(6 Dec. Models numbered 1–9, Default and Loaded shown; Effort only with the efforts the model offers; a chat's choice is saved by the core, New's is sent with the first message; "Loads when you send" while another chat works. Low memory and More models wait for the fit facts. Swift 33 tests; 10 of 10 rule removals caught across both items.)*
-- [ ] RAM card, context ring
+- [x] RAM card, context ring *(6 Dec. The core now sends memory every 5 s (free, swap, the model's share, pressure) and a context reading before each reply, including one too long to send. The card shows used of total, the model and everything else in two greys, a status dot, amber or red with pressure, swap only while growing, and a menu with the parts and Unload. The ring turns amber at 70% and red at 90%, says "estimated" for Ollama, and lists its parts; notes, files and output stay 0 until Stage 2. Swift 41 tests; 11 of 11 rule removals caught.)*
 - [ ] Settings: General, Models, Data
 - [ ] Keyboard and VoiceOver
 

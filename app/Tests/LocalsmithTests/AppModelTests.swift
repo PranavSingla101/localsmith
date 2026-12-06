@@ -127,3 +127,14 @@ private func model(_ core: FakeCore) -> AppModel {
     m.stop(message: 12)
     #expect(core.asked == [.taskStop(message: 12)])
 }
+
+@MainActor @Test func memoryAndContextAreKeptForTheCardAndRing() {
+    let m = model(FakeCore())
+    let mem = MemoryEvent(pressure: .warn, free: 1, swap: 2, engine: 3, swapGrowing: true)
+    m.apply(.memory(mem))
+    let parts = ContextParts(app: 1, notes: 0, messages: 2, files: 0, output: 0)
+    m.apply(.context(ContextEvent(chat: 4, used: 3, limit: 10, estimated: false, parts: parts)))
+    #expect(m.memory == mem)
+    #expect(m.context[4]?.used == 3)
+    #expect(m.context[5] == nil)
+}
