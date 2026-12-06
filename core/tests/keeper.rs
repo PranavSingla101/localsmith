@@ -4,7 +4,17 @@ use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+/// Held while a test starts a program. On macOS a pipe is made first and marked close-on-start
+/// a moment later; a program another test thread starts in between would keep the pipe's end
+/// open, so closing it wouldn't reach the program it was meant for. CI saw this once, 6 Dec.
+static STARTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn starting() -> std::sync::MutexGuard<'static, ()> {
+    STARTING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn keep(program: &[&str]) -> (Child, u32) {
+    let started = starting();
     let mut keeper = Command::new(env!("CARGO_BIN_EXE_localsmith-core"))
         .arg("keeper")
         .args(program)
@@ -12,6 +22,7 @@ fn keep(program: &[&str]) -> (Child, u32) {
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
+    drop(started);
     let mut line = String::new();
     BufReader::new(keeper.stdout.take().unwrap()).read_line(&mut line).unwrap();
     (keeper, line.trim().parse().unwrap())
@@ -71,8 +82,15 @@ fn a_program_that_ends_by_itself_ends_the_keeper() {
 
 #[test]
 fn a_program_that_cant_start_is_reported() {
-    let out =
-        Command::new(env!("CARGO_BIN_EXE_localsmith-core")).args(["keeper", "/no/such/program"]).output().unwrap();
+    let started = starting();
+    let child = Command::new(env!("CARGO_BIN_EXE_localsmith-core"))
+        .args(["keeper", "/no/such/program"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(started);
+    let out = child.wait_with_output().unwrap();
     assert_eq!(out.status.code(), Some(3));
     assert!(String::from_utf8_lossy(&out.stderr).contains("can't start"));
 }

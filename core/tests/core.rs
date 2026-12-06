@@ -6,6 +6,15 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
 
+/// Held while a test starts a program. On macOS a pipe is made first and marked close-on-start
+/// a moment later; a program another test thread starts in between would keep the pipe's end
+/// open, so closing it wouldn't reach the program it was meant for. CI saw this once, 6 Dec.
+static STARTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn starting() -> std::sync::MutexGuard<'static, ()> {
+    STARTING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 struct Tmp(PathBuf);
 
 impl Tmp {
@@ -32,6 +41,7 @@ struct Core {
 
 impl Core {
     fn start(home: &Path) -> Core {
+        let started = starting();
         let mut child = Command::new(env!("CARGO_BIN_EXE_localsmith-core"))
             .env("LOCALSMITH_HOME", home)
             .env("HF_HUB_CACHE", home.join("hf")) // no real models in these tests
@@ -39,6 +49,7 @@ impl Core {
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
+        drop(started);
         let input = child.stdin.take();
         let output = BufReader::new(child.stdout.take().unwrap());
         Core { child, input, output, events: vec![] }
@@ -308,12 +319,14 @@ fn the_load_command_loads_tests_measures_and_unloads_a_model() {
     core.ask(json!({"id": 1, "ask": "settings.set", "key": "engine_program", "value": program}));
     core.close();
     let t = Instant::now();
-    let out = Command::new(env!("CARGO_BIN_EXE_localsmith-core"))
+    let mut load_command = Command::new(env!("CARGO_BIN_EXE_localsmith-core"));
+    load_command
         .args(["load", "inkling-2-mini"])
         .env("LOCALSMITH_HOME", &home.0)
         .env("HF_HUB_CACHE", home.0.join("hf"))
-        .output()
-        .unwrap();
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let out = load(&mut load_command);
     let text = String::from_utf8_lossy(&out.stdout);
     println!("load command took {:?}:\n{text}", t.elapsed());
     assert!(out.status.success(), "{text}");
@@ -342,12 +355,14 @@ fn a_busy_file_stops_the_load_command() {
     let busy = home.0.join("eval.lock").display().to_string();
     core.ask(json!({"id": 2, "ask": "settings.set", "key": "busy_files", "value": busy}));
     core.close();
-    let out = Command::new(env!("CARGO_BIN_EXE_localsmith-core"))
+    let mut load_command = Command::new(env!("CARGO_BIN_EXE_localsmith-core"));
+    load_command
         .args(["load", "inkling-2-mini"])
         .env("LOCALSMITH_HOME", &home.0)
         .env("HF_HUB_CACHE", home.0.join("hf"))
-        .output()
-        .unwrap();
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let out = load(&mut load_command);
     let text = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(1));
     assert!(text.contains("eval.lock exists, so no model is loaded"), "{text}");
@@ -378,4 +393,12 @@ fn a_sent_message_is_picked_up_and_says_why_it_failed_without_a_model() {
     assert_eq!(stop, json!({"id": 2, "ok": {}}));
     assert_eq!(core.close().0, 0);
     drop(guard); // left to finish; the core has gone
+}
+
+/// Runs the `load` command to the end, started under the lock.
+fn load(command: &mut Command) -> std::process::Output {
+    let started = starting();
+    let child = command.spawn().unwrap();
+    drop(started);
+    child.wait_with_output().unwrap()
 }
