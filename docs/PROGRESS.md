@@ -6,10 +6,11 @@ Where the work stands. The plan and its ticks are in [PLAN.md](../PLAN.md); deci
 
 **Stage 1: chat app**, on branch `stage-1`, all committed and pushed; not merged into `main`. Every item, 1.1 to 1.6, is built (3–6 Dec). Before Stage 1 is done:
 
-1. The soak: 2 hours of fast load, chat, switch and idle, leaving nothing behind. Moved to later on 6 Dec; needs your go-ahead (real models).
-2. You chat with three models for a day.
-3. VoiceOver checked by hand with it on.
-4. Merge `stage-1` into `main`, with your OK.
+1. You chat with three models for a day.
+2. VoiceOver checked by hand with it on.
+3. Merge `stage-1` into `main`, with your OK.
+
+The soak passed on 7 Dec.
 
 Next: **Stage 2, agent and guardrails**, on a `stage-2` branch, starting with 2.1 Guard.
 
@@ -24,7 +25,7 @@ Next: **Stage 2, agent and guardrails**, on a `stage-2` branch, starting with 2.
 | 1.5 Conversations | Done, 6 Dec | Prompt and markers; streaming, thinking and Stop; per-chat model and effort, switching, queue. Attack group G 6 of 12 |
 | 1.6 Screens | Done, 6 Dec | Window, chat, message box, model menu, effort, RAM card, context ring, Settings, keyboard and VoiceOver names. You looked and approved the window |
 
-### Stage 1 checks (6 Dec)
+### Stage 1 checks (6–7 Dec)
 
 | Check | Result |
 |---|---|
@@ -32,7 +33,7 @@ Next: **Stage 2, agent and guardrails**, on a `stage-2` branch, starting with 2.
 | F4 memory on the card | Passes for 6 of 7 (within −3.6% to +2.9% of `vmmap`). Muse Glimmer q3 reads about +20%, which F4 now allows for mixture-of-experts models (you chose it). Stops while the window is hidden |
 | F5 context ring | Passes: llama.cpp equals the engine's count; Ollama is an estimate, labelled, 5–20% high |
 | F6 (no files), F23 basics | Pass by test |
-| Soak | Not run yet |
+| Soak (7 Dec) | Passes: 111 min, 36 cycles and 8 idle unloads, nothing left after any of 44 checks; Stop within 0.16 s; the core steady at 5–6.6 MB, 3 threads, 14 files; one switch refused by the fit check, as it should be |
 | VoiceOver by hand | Not done yet |
 
 ### Open points from Stage 0
@@ -66,4 +67,4 @@ From the [Stage 0 report](../stage0/REPORT.md):
 - Stage A, plan approved: 24 Nov 2026
 - Stage B, mock-up approved: 24 Nov 2026
 - Stage 0, go: 3 Dec 2026 ([report](../stage0/REPORT.md))
-- Stage 1 built: 6 Dec 2026 (soak, your day of use and the merge still to come)
+- Stage 1 built: 6 Dec 2026; soak passed 7 Dec (your day of use and the merge still to come)
