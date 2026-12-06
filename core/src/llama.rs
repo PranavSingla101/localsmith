@@ -425,16 +425,24 @@ mod tests {
         let s = Setup::new("stop", json!({}));
         let mut e = s.engine();
         e.load().unwrap();
-        let stop = Stop::default();
-        let st = stop.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(200));
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let (stop, seen) = (Stop::default(), std::sync::Arc::new(AtomicUsize::new(0)));
+        let (st, seen2) = (stop.clone(), seen.clone());
+        // Stop once the reply is flowing, not at a set time: a slow CI runner may not have sent
+        // a second piece by 200 ms (7 Dec).
+        let stopper = std::thread::spawn(move || {
+            let t = Instant::now();
+            while seen2.load(SeqCst) < 3 && t.elapsed() < Duration::from_secs(10) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
             st.stop();
+            (Instant::now(), seen2.load(SeqCst))
         });
-        let (t, mut n) = (Instant::now(), 0);
-        let end = e.chat(&hi("talk"), &stop, &mut |_| n += 1).unwrap();
+        let end = e.chat(&hi("talk"), &stop, &mut |_| _ = seen.fetch_add(1, SeqCst)).unwrap();
+        let (stopped_at, at_stop) = stopper.join().unwrap();
+        let (took, n) = (stopped_at.elapsed(), seen.load(SeqCst));
         assert_eq!(end.why, "stopped");
-        assert!(n > 1 && n < 100 && t.elapsed() < Duration::from_secs(1), "{n} {:?}", t.elapsed());
+        assert!(at_stop >= 3 && n < at_stop + 100 && took < Duration::from_secs(1), "{at_stop} {n} {took:?}");
     }
 
     #[test]
