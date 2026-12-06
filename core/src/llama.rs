@@ -262,11 +262,16 @@ impl Engine for Llama {
         Ok(t["tokens"].as_array().map_or(0, Vec::len) as u32)
     }
 
-    /// The engine's footprint plus the model files it has mapped (Backend 3 section 11).
+    /// The engine's footprint plus the part of its model files in memory (F4, Backend 3 section 11).
     fn memory(&self) -> u64 {
-        let Some(own) = self.run.as_ref().and_then(|r| crate::mac::footprint(r.kept.pid)) else { return 0 };
-        let size = |p: &Path| fs::metadata(p).map_or(0, |m| m.len());
-        own + size(&self.model) + self.draft.as_deref().map_or(0, size)
+        let Some(r) = self.run.as_ref() else { return 0 };
+        let Some(own) = crate::mac::footprint(r.kept.pid) else { return 0 };
+        let files: Vec<PathBuf> = [Some(&self.model), self.draft.as_ref()]
+            .into_iter()
+            .flatten()
+            .filter_map(|p| p.canonicalize().ok())
+            .collect();
+        own + crate::mac::mapped(r.kept.pid, &|p| files.iter().any(|f| f == p)).unwrap_or(0)
     }
 
     /// Lets go of the keeper, which asks the engine to stop and forces it after 5 s. Then the

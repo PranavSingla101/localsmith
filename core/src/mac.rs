@@ -6,6 +6,7 @@
 use crate::proto::Pressure;
 use std::ffi::CString;
 use std::mem::{MaybeUninit, size_of};
+use std::os::unix::ffi::OsStrExt;
 
 /// One value read with sysctlbyname, if macOS gives exactly the size asked for.
 fn sysctl<T: Copy>(name: &str) -> Option<T> {
@@ -66,6 +67,63 @@ pub fn footprint(pid: u32) -> Option<u64> {
     (ok == 0).then(|| unsafe { info.assume_init() }.ri_phys_footprint)
 }
 
+/// `proc_regionwithpathinfo` from <sys/proc_info.h>: one region, and its file's path if it maps one.
+#[repr(C)]
+struct RegionPath {
+    head: [u32; 9], // protection, flags, offset, behaviour, wired count, tag
+    pages_resident: u32,
+    rest: [u32; 10],
+    address: u64,
+    size: u64,
+    vnode: [u8; 152],
+    path: [u8; 1024],
+}
+const PROC_PIDREGIONPATHINFO: i32 = 8;
+
+/// Bytes in memory of the files `keep` picks that a program maps; None if it maps none of them.
+pub fn mapped(pid: u32, keep: &dyn Fn(&std::path::Path) -> bool) -> Option<u64> {
+    let page = count("hw.pagesize")?;
+    let (mut at, mut found) = (0u64, None);
+    for _ in 0..1_000_000 {
+        let mut r = MaybeUninit::<RegionPath>::zeroed();
+        let size = size_of::<RegionPath>() as i32;
+        // SAFETY: `r` is a whole proc_regionwithpathinfo, and the size macOS wrote is checked.
+        let n = unsafe { libc::proc_pidinfo(pid as i32, PROC_PIDREGIONPATHINFO, at, r.as_mut_ptr().cast(), size) };
+        if n != size {
+            break;
+        }
+        // SAFETY: macOS filled it in, as the size shows; every field is plain data.
+        let r = unsafe { r.assume_init() };
+        let len = r.path.iter().position(|&b| b == 0).unwrap_or(r.path.len());
+        if len > 0 && keep(std::path::Path::new(std::ffi::OsStr::from_bytes(&r.path[..len]))) {
+            found = Some(found.unwrap_or(0) + (u64::from(r.pages_resident) * page).min(r.size));
+        }
+        at = r.address + r.size.max(1);
+    }
+    found
+}
+
+/// Your programs whose arguments name a file in `dir`, such as Ollama's runner and its model.
+pub fn using(dir: &std::path::Path) -> Vec<u32> {
+    let mut pids = vec![0i32; 8192];
+    // SAFETY: the buffer holds 8,192 ids; macOS says how many it wrote.
+    let n = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), 8192 * 4) };
+    pids.truncate(n.clamp(0, 8192) as usize);
+    let names = |p| args(p).iter().any(|a| std::path::Path::new(a).starts_with(dir));
+    pids.into_iter().filter(|&p| p > 0 && names(p)).map(|p| p as u32).collect()
+}
+
+/// A program's arguments, the first being its own path. Its environment, which follows, is never read.
+fn args(pid: i32) -> Vec<String> {
+    let (mut buf, mut len, mut mib) = (vec![0u8; 1 << 16], 1usize << 16, [libc::CTL_KERN, libc::KERN_PROCARGS2, pid]);
+    // SAFETY: `buf` has `len` bytes; macOS writes at most that and says how many.
+    let ok = unsafe { libc::sysctl(mib.as_mut_ptr(), 3, buf.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0) };
+    let Some(count) = buf.get(..4).filter(|_| ok == 0 && len >= 4) else { return vec![] };
+    let argc = i32::from_ne_bytes([count[0], count[1], count[2], count[3]]).max(0) as usize;
+    let parts = buf[4..len.min(buf.len())].split(|&b| b == 0).filter(|s| !s.is_empty()); // the path, then padding
+    parts.skip(1).take(argc).map(|s| String::from_utf8_lossy(s).into_owned()).collect()
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Fit {
     Loads,
@@ -109,6 +167,50 @@ mod tests {
         let me = footprint(std::process::id()).unwrap();
         assert!(me > 1 << 20 && me < 4 << 30, "{me}");
         assert_eq!(footprint(999_999), None);
+    }
+
+    #[test]
+    fn the_region_record_matches_macos() {
+        assert_eq!(std::mem::offset_of!(RegionPath, pages_resident), 36);
+        assert_eq!(std::mem::offset_of!(RegionPath, address), 80, "proc_regioninfo is 96 bytes");
+        assert_eq!((size_of::<RegionPath>(), std::mem::offset_of!(RegionPath, path)), (1272, 248));
+    }
+
+    #[test]
+    fn counts_only_the_mapped_pages_of_the_file_asked_for() {
+        let dir = std::env::temp_dir().join(format!("localsmith-mapped-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("weights.bin");
+        std::fs::write(&file, vec![7u8; 8 << 20]).unwrap();
+        let real = file.canonicalize().unwrap();
+        let me = std::process::id();
+        let picks = |p: &std::path::Path| p == real;
+        assert_eq!(mapped(me, &picks), None, "not mapped yet");
+        let f = std::fs::File::open(&file).unwrap();
+        use std::os::fd::AsRawFd;
+        // SAFETY: a read-only private mapping of a file this test owns, unmapped below.
+        let at =
+            unsafe { libc::mmap(std::ptr::null_mut(), 8 << 20, libc::PROT_READ, libc::MAP_PRIVATE, f.as_raw_fd(), 0) };
+        assert_ne!(at, libc::MAP_FAILED);
+        // SAFETY: reads within the 8 MB just mapped.
+        let touched: u64 = (0..4 << 20).step_by(4096).map(|i| u64::from(unsafe { *at.cast::<u8>().add(i) })).sum();
+        assert!(touched > 0);
+        let got = mapped(me, &picks).expect("the file is mapped");
+        assert!((4 << 20..=8 << 20).contains(&got), "{got}: at least the half that was read");
+        assert_eq!(mapped(me, &|p| p.ends_with("nothing.bin")), None);
+        // SAFETY: the same mapping, once.
+        unsafe { libc::munmap(at, 8 << 20) };
+        assert_eq!(mapped(me, &picks), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn finds_programs_by_the_files_their_arguments_name() {
+        let me = std::process::id();
+        let exe = std::env::current_exe().unwrap();
+        assert!(using(exe.parent().unwrap()).contains(&me), "this test's own path is its first argument");
+        assert!(!using(std::path::Path::new("/no/such/folder")).contains(&me));
+        assert!(args(me as i32).iter().all(|a| !a.contains("PATH=")), "the environment is never read");
     }
 
     #[test]

@@ -788,9 +788,21 @@ mod tests {
         hold(&sh.slot).unload(&mut |_| {}).unwrap();
     }
 
+    /// F4 is measured after a real reply, once the model has used its weights.
+    fn warm_and_hold(db: &Db, sh: &Shared, words: &mut HashMap<String, Words>, model: &str, effort: Option<Effort>) {
+        let stamp = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
+        db.create_chat("Explain in about 150 words how a hash map works.", Some(model), effort).unwrap();
+        run(db, sh, words, db.next_task().unwrap().unwrap(), &(Arc::new(Mutex::new(vec![])) as Out));
+        println!("HOLD {model} at {:.1} memory {}", stamp(), hold(&sh.slot).memory());
+        let secs = std::env::var("LOCALSMITH_HOLD").map_or(8, |h| h.parse().unwrap_or(8));
+        std::thread::sleep(Duration::from_secs(secs));
+        println!("HOLD-END {model} at {:.1} memory {}", stamp(), hold(&sh.slot).memory());
+    }
+
     /// F1, F4 and F5 by hand: every local model loads, answers and unloads 10 times; each first
     /// load is held 8 s so a watcher outside can compare its memory with Activity Monitor's.
-    /// `LOCALSMITH_ONLY` limits it to some models (comma-separated keys).
+    /// `LOCALSMITH_ONLY` limits it to some models (comma-separated keys); `LOCALSMITH_ROUNDS`
+    /// sets the rounds.
     #[test]
     #[ignore = "real models; run by hand with your go-ahead"]
     fn real_each_model_loads_answers_and_unloads_ten_times() {
@@ -808,7 +820,8 @@ mod tests {
         let stamp = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
         for m in models.iter().filter(|m| only.is_empty() || only.split(',').any(|o| o == m.model)) {
             let effort = m.efforts.first().copied();
-            for round in 1..=10 {
+            let rounds = std::env::var("LOCALSMITH_ROUNDS").ok().and_then(|r| r.parse().ok()).unwrap_or(10);
+            for round in 1..=rounds {
                 let t0 = Instant::now();
                 let loaded = load(&db, &mut hold(&sh.slot), &m.model, true, &mut |_| {});
                 let Ok(measured) = loaded else {
@@ -816,20 +829,16 @@ mod tests {
                     break;
                 };
                 if round == 1 {
-                    println!("HOLD {} at {:.1} memory {}", m.model, stamp(), hold(&sh.slot).memory());
-                    std::thread::sleep(Duration::from_secs(8));
-                    println!("HOLD-END {} at {:.1} memory {}", m.model, stamp(), hold(&sh.slot).memory());
+                    warm_and_hold(&db, &sh, &mut words, &m.model, effort);
                 }
                 let (chat, _) = db.create_chat("Reply with just OK.", Some(&m.model), effort).unwrap();
                 let out = Arc::new(Mutex::new(Vec::<u8>::new()));
-                let o: Out = out.clone();
-                run(&db, &sh, &mut words, db.next_task().unwrap().unwrap(), &o);
+                run(&db, &sh, &mut words, db.next_task().unwrap().unwrap(), &(out.clone() as Out));
                 let all = String::from_utf8_lossy(&out.lock().unwrap()).into_owned();
                 let find = |kind: &str| -> Value {
                     all.lines()
                         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-                        .filter(|e| e["event"] == kind)
-                        .last()
+                        .rfind(|e| e["event"] == kind)
                         .unwrap_or(Value::Null)
                 };
                 let (ctx, end) = (find("context"), find("task"));

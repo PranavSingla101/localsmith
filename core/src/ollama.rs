@@ -249,8 +249,19 @@ impl Engine for Ollama {
         Ok((text.len() as f64 / 3.5 * 1.1).ceil() as u32) // an estimate, with 10% spare
     }
 
+    /// Measured like llama.cpp's (F4): the runner's footprint plus its model files in memory. The
+    /// runner is the one program whose arguments name an Ollama model file (it may load the file or
+    /// map it); if that's unclear, Ollama's own size.
     fn memory(&self) -> u64 {
-        if self.ours.is_some() { self.memory } else { 0 }
+        let dir = models_dir().join("blobs");
+        let real = dir.canonicalize().unwrap_or_default();
+        let runners = if self.addr == Addr::Local(PORT) { crate::mac::using(&dir) } else { vec![] };
+        let files = |pid| crate::mac::mapped(pid, &|p| real.is_absolute() && p.starts_with(&real)).unwrap_or(0);
+        match (&self.ours, &runners[..]) {
+            (None, _) => 0,
+            (_, [pid]) => crate::mac::footprint(*pid).map_or(self.memory, |own| own + files(*pid)),
+            _ => self.memory,
+        }
     }
 
     /// Only a model Localsmith loaded, and only if nothing else used it since.
