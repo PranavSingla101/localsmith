@@ -97,10 +97,31 @@ struct RingFacts: Equatable {
 
 extension AppModel {
     /// The window was hidden or shown: the core stops or starts its memory readings (F4).
-    /// Says so only when it changes.
+    /// Says so only when it changes, and only once the core is running: the window can be hidden
+    /// before the core starts, and asking then put up "The core isn't running" (7 Dec).
     func windowShown(_ shown: Bool) {
-        guard shown != memoryWatched else { return }
-        memoryWatched = shown
-        ask(.memoryWatch(on: shown)) { _ in }
+        windowVisible = shown
+        tellMemoryWatch()
+    }
+
+    /// The core started: it reads memory until told otherwise, so tell it if the window is hidden.
+    func coreStarted() {
+        coreRunning = true
+        coreRan = true
+        memoryWatched = true
+        let held = starting
+        starting = []
+        for (a, then) in held { ask(a, then: then) }
+        tellMemoryWatch()
+    }
+
+    func coreStopped() {
+        coreRunning = false
+    }
+
+    private func tellMemoryWatch() {
+        guard coreRunning, windowVisible != memoryWatched else { return }
+        memoryWatched = windowVisible
+        ask(.memoryWatch(on: windowVisible)) { _ in }
     }
 }

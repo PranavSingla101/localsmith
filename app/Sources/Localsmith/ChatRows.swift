@@ -2,7 +2,7 @@ import Foundation
 
 /// One line of the chat list (UI.md section 6), worked out from the saved messages and the reply
 /// streaming in. Kept apart from the views so it can be tested.
-enum ChatRow: Equatable, Identifiable {
+enum ChatRow: Hashable, Identifiable {
     case you(id: UInt64, text: String)
     case agent(id: UInt64, text: String, thinking: String?)
     /// Switching models leaves a divider.
