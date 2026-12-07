@@ -80,13 +80,13 @@ localsmith-core (Rust)
 | `paths.rs` | 350 | Safe file opening |
 | `secrets.rs` | 200 | Secret and control files, hiding keys |
 | `files.rs` | 500 | Read, edit, create, delete, undo |
-| `run.rs` | 400 | Sandbox, run, limits, stop |
+| `run.rs` | 520 | Sandbox, run, limits, stop |
 | `keeper.rs` | 120 | Ends things if the core dies |
 | `project.rs` | 250 | Add, remove, git facts, notes |
 | `mission.rs` | 200 | Mission Control |
 | `install.rs` | 250 | Install cards |
 | `browser.rs` | 300 | neo |
-| `mac.rs` | 150 | The only file with unsafe code: memory and process calls |
+| `mac.rs` | 200 | The only file with unsafe code: memory and process calls |
 | **Total** | **about 7,300** | |
 
 The Swift app should be about 5,000 lines.

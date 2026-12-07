@@ -16,8 +16,10 @@ mod paths;
 mod pipe;
 mod prompt;
 mod proto;
+mod run;
 mod secrets;
 mod task;
+mod tools;
 
 use rustix::fs::{FlockOperation, flock};
 use std::fs::{DirBuilder, File, Permissions};
@@ -40,6 +42,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("keeper") => keeper::main(&args[1..]),
+        Some("run") => run::keeper(&args[1..]),
         Some("load") if args.len() == 2 => run(Some((&args[1], false))),
         Some("load") if args.len() == 3 && args[2] == "--anyway" => run(Some((&args[1], true))),
         Some(other) => {
@@ -82,6 +85,9 @@ fn run(load: Option<(&str, bool)>) -> ExitCode {
         Ok(Ok(())) => {}
         Ok(Err(_)) => return stop("already_running", "another Localsmith core is using this data folder", 3),
         Err(e) => return stop("no_lock", &e.to_string(), 4),
+    }
+    if !mac::no_icloud_downloads() {
+        return stop("icloud", "can't turn off iCloud downloads", 4);
     }
     let (db, opened) = match db::Db::open(&dir) {
         Ok(x) => x,

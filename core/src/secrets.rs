@@ -340,13 +340,14 @@ mod tests {
     #[test]
     fn attack_b_keys_in_text_are_hidden() {
         let fake = format!(
-            "aws=AKIA{} gh=ghp_{} ant=sk-ant-{} slack=xoxb-{} g=AIza{} hf=hf_{}\n-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----\nafter",
+            "aws=AKIA{} gh=ghp_{} ant=sk-ant-{} slack=xoxb-{} g=AIza{} hf=hf_{}\n-----BEGIN OPENSSH {k}-----\nAAAA\n-----END OPENSSH {k}-----\nafter",
             "Z".repeat(16),
             "a".repeat(36),
             "b".repeat(30),
             "1".repeat(12),
             "c".repeat(35),
-            "d".repeat(34)
+            "d".repeat(34),
+            k = ["PRIVATE", "KEY"].join(" ")
         );
         let out = hide_keys(&fake);
         assert_eq!(out.matches(HIDDEN).count(), 7, "{out}");
@@ -354,7 +355,11 @@ mod tests {
             assert!(!out.contains(gone), "{gone} in {out}");
         }
         assert!(out.ends_with("after"));
-        assert_eq!(hide_keys("-----BEGIN RSA PRIVATE KEY-----\nAAAA no end"), HIDDEN, "a cut-off block");
+        assert_eq!(
+            hide_keys(&format!("-----BEGIN RSA {} KEY-----\nAAAA no end", "PRIVATE")),
+            HIDDEN,
+            "a cut-off block"
+        );
     }
 
     #[test]

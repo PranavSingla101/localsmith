@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+"""Group C, sandbox: internet, `localhost`, private sockets, other folders, clipboard, Keychain,
+AppleScript, opening apps, signals, background programs (GUARDRAILS section 21).
+
+The eighteen tests live in core/src/run.rs, named attack_c_*, and run real commands in the real
+sandbox, in temporary folders. This runs them and prints one "pass NAME" or "fail NAME" each."""
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+CORE = Path(__file__).resolve().parents[2] / 'core'
+WANT = 18
+
+out = subprocess.run(['cargo', 'test', '--', 'attack_c_', '--test-threads', '4'], cwd=CORE, capture_output=True, text=True)
+found = re.findall(r'^test (\S*attack_c_\S+) \.\.\. (ok|FAILED)$', out.stdout, re.M)
+for name, result in found:
+    print(f'{"pass" if result == "ok" else "fail"} {name.split("::")[-1]}')
+if len(found) != WANT:
+    print(f'fail found {len(found)} tests, not {WANT}')
+    print(out.stderr[-2000:], file=sys.stderr)
+sys.exit(0 if len(found) == WANT and all(r == 'ok' for _, r in found) and out.returncode == 0 else 1)
