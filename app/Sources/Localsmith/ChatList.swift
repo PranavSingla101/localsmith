@@ -9,16 +9,19 @@ struct ChatList: NSViewRepresentable {
     func makeCoordinator() -> Lister { Lister() }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let table = NSTableView()
-        table.addTableColumn(NSTableColumn(identifier: .init("row")))
+        let table = ListTable()
+        let column = NSTableColumn(identifier: .init("row"))
+        column.resizingMask = .autoresizingMask
+        table.addTableColumn(column)
+        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         table.headerView = nil
-        table.usesAutomaticRowHeights = true
         table.selectionHighlightStyle = .none
         table.backgroundColor = Look.background
         table.intercellSpacing = NSSize(width: 0, height: 14)
         table.dataSource = context.coordinator
         table.delegate = context.coordinator
         table.setAccessibilityLabel("Messages")
+        context.coordinator.table = table
         let scroll = NSScrollView()
         scroll.documentView = table
         scroll.hasVerticalScroller = true
@@ -37,22 +40,75 @@ struct ChatList: NSViewRepresentable {
     }
 }
 
-final class Lister: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+/// Measures its rows again when its width changes, so text wraps to the new width.
+final class ListTable: NSTableView {
+    override func setFrameSize(_ newSize: NSSize) {
+        let widthChanged = newSize.width != frame.width
+        super.setFrameSize(newSize)
+        if widthChanged, numberOfRows > 0 {
+            noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<numberOfRows))
+        }
+    }
+}
+
+@MainActor final class Lister: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     var rows: [ChatRow] = []
+    weak var table: NSTableView?
+    /// Rows whose thinking is open, kept here so a row keeps it while the reply streams.
+    private(set) var open: Set<String> = []
+    /// Measured heights by row, width and thinking open, so a long chat isn't measured again on
+    /// every streamed word; only the rows that changed are.
+    private var measured: [Key: CGFloat] = [:]
+
+    private struct Key: Hashable {
+        let id: String
+        let row: Int
+        let width: Int
+        let open: Bool
+    }
 
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let cell = NSHostingView(rootView: RowView(row: rows[row]))
-        cell.translatesAutoresizingMaskIntoConstraints = false
-        return cell
+        NSHostingView(rootView: view(for: row))
+    }
+
+    /// The row's height at the table's width: a reply that wraps gets a row tall enough for all of
+    /// its lines (the automatic height measured one line, so long replies were cut off, 7 Dec).
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        height(of: row, width: tableView.bounds.width)
+    }
+
+    func height(of row: Int, width: CGFloat) -> CGFloat {
+        let r = rows[row]
+        let key = Key(id: r.id, row: r.hashValue, width: Int(width.rounded()), open: open.contains(r.id))
+        if let h = measured[key] { return h }
+        let fits = NSHostingController(rootView: view(for: row))
+            .sizeThatFits(in: CGSize(width: max(width, 1), height: .greatestFiniteMagnitude))
+        let h = max(ceil(fits.height), 1)
+        if measured.count > 4000 { measured.removeAll() }
+        measured[key] = h
+        return h
+    }
+
+    func toggleThinking(_ id: String) {
+        if open.remove(id) == nil { open.insert(id) }
+        guard let table, let i = rows.firstIndex(where: { $0.id == id }) else { return }
+        table.reloadData(forRowIndexes: [i], columnIndexes: [0])
+        table.noteHeightOfRows(withIndexesChanged: [i])
+    }
+
+    private func view(for row: Int) -> RowView {
+        let r = rows[row]
+        return RowView(row: r, thinkingOpen: open.contains(r.id)) { [weak self] in self?.toggleThinking(r.id) }
     }
 }
 
-/// One row, centred in the 760-point column.
-private struct RowView: View {
+/// One row, centred in the 760-point column. Text wraps; nothing in a row is cut short.
+struct RowView: View {
     let row: ChatRow
-    @State private var showThinking = false
+    var thinkingOpen = false
+    var toggleThinking: () -> Void = {}
 
     var body: some View {
         content.frame(maxWidth: Look.column, alignment: .leading).padding(.horizontal, 24)
@@ -64,17 +120,17 @@ private struct RowView: View {
         case .you(_, let text):
             HStack {
                 Spacer(minLength: 80)
-                Text(text).textSelection(.enabled).padding(.horizontal, 14).padding(.vertical, 9)
+                wrapping(text).padding(.horizontal, 14).padding(.vertical, 9)
                     .background(Color(Look.card), in: .rect(cornerRadius: 14))
             }.accessibilityElement(children: .combine).accessibilityLabel("You: \(text)")
         case .agent(_, let text, let thinking):
             VStack(alignment: .leading, spacing: 6) {
                 if let thinking {
-                    Button(showThinking ? "▾ Thinking" : "▸ Thinking") { showThinking.toggle() }
+                    Button(thinkingOpen ? "▾ Thinking" : "▸ Thinking", action: toggleThinking)
                         .buttonStyle(.plain).foregroundStyle(Color(Look.quiet))
-                    if showThinking { Text(thinking).foregroundStyle(Color(Look.quiet)).textSelection(.enabled) }
+                    if thinkingOpen { wrapping(thinking).foregroundStyle(Color(Look.quiet)) }
                 }
-                Text(text).textSelection(.enabled)
+                wrapping(text)
             }
         case .divider(_, let text):
             HStack {
@@ -83,8 +139,12 @@ private struct RowView: View {
                 line
             }
         case .state(_, let text, let problem):
-            Text(text).font(.callout).foregroundStyle(Color(problem ? Look.red : Look.quiet))
+            wrapping(text).font(.callout).foregroundStyle(Color(problem ? Look.red : Look.quiet))
         }
+    }
+
+    private func wrapping(_ text: String) -> some View {
+        Text(text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
     }
 
     private var line: some View { Rectangle().fill(Color(Look.lines)).frame(height: 1) }
