@@ -4,6 +4,7 @@
 
 mod db;
 mod engine;
+mod guard;
 mod http;
 mod keeper;
 mod llama;

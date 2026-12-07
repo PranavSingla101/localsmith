@@ -12,7 +12,14 @@ Where the work stands. The plan and its ticks are in [PLAN.md](../PLAN.md); deci
 
 The soak passed on 7 Dec.
 
-Next: **Stage 2, agent and guardrails**, on a `stage-2` branch, starting with 2.1 Guard.
+**Stage 2, agent and guardrails**, started 7 Dec on `stage-2`, branched from `stage-1` at your choice; `stage-1` merges into `main` once its checks are done.
+
+## Stage 2
+
+| Item | State | Notes |
+|---|---|---|
+| 2.1 Guard | Done, 7 Dec | `guard.rs`: modes, facts, fingerprints, `Authorized`; all 51 cells of the permission table tested against GUARDRAILS itself; 19 of 19 rule removals caught |
+| 2.2 Paths and secrets | Next | |
 
 ## Stage 1
 
@@ -49,9 +56,9 @@ From the [Stage 0 report](../stage0/REPORT.md):
 
 | What | Figure |
 |---|---|
-| Tests (`make test`, 6 Dec) | Rust 114 pass, 4 skipped (need a real model); Swift 50; scripts 23; all pass |
+| Tests (`make test`, 7 Dec) | Rust 126 pass, 4 skipped (need a real model); Swift 57; scripts 25; all pass |
 | Attack suite | 16 of 180 written (I 10, G 6), all pass |
-| Rules checked by removing them | 63 recorded in PLAN.md (1.4 12; 1.5 prompt 14, switching 8; 1.6 31), all caught |
+| Rules checked by removing them | 82 recorded in PLAN.md (1.4 12; 1.5 prompt 14, switching 8; 1.6 31; 2.1 19), all caught |
 | Rust libraries | 7 of 9 added |
 | App size (3 Dec) | Swift program 572 KB, core 3.0 MB (SQLite inside) |
 | Core start to first answer | 3.2 ms median, release build |

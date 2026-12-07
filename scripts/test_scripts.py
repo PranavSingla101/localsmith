@@ -75,6 +75,21 @@ class Shape(unittest.TestCase):
         self.assertIn('unsafe code', self.problems('db.rs', '#![allow(unsafe_code)]\n')[0])
         self.assertEqual(self.problems('mac.rs', '#![allow(unsafe_code)]\n'), [])
 
+    def test_only_the_guard_makes_authorized(self):
+        guard = '#[derive(Debug)]\npub struct Authorized {\n    facts: Facts,\n}\nfn a() { Authorized { facts } }\n'
+        self.assertEqual(self.problems('guard.rs', guard), [])
+        self.assertIn('only guard.rs', self.problems('task.rs', 'fn f() { Authorized { facts: x } }\n')[0])
+        self.assertIn('only guard.rs', self.problems('files.rs', 'let a = Authorized { ..b };\n')[0])
+        self.assertEqual(self.problems('files.rs', 'fn act(a: Authorized) -> Result {\n}\nimpl Authorized {\n}\n'), [])
+
+    def test_authorized_cant_be_copied_or_opened(self):
+        for d in ('Clone', 'Copy', 'Default', 'Deserialize'):
+            code = f'#[derive(Debug, {d})]\npub struct Authorized {{\n    facts: Facts,\n}}\n'
+            self.assertIn(f'must not derive {d}', self.problems('guard.rs', code)[0])
+        code = '#[derive(Debug)]\npub struct Authorized {\n    pub facts: Facts,\n}\n'
+        self.assertIn('fields must stay private', self.problems('guard.rs', code)[0])
+        self.assertIn('no `pub struct Authorized`', self.problems('guard.rs', 'fn f() {}\n')[0])
+
     def test_library_rules(self):
         cargo = self.tmp / 'core/Cargo.toml'
         cargo.write_text('[dependencies]\nserde_json = "=1.0.154"\n')

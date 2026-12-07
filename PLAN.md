@@ -203,9 +203,9 @@ All tests use fake secrets in temporary folders. **The sandbox test was declined
 **What it is:** the agent in a project. **Why this order:** permissions arrive with file access, never after.
 
 ### 2.1 Guard
-- [ ] Actions, decisions, modes, fingerprints
-- [ ] `Authorized` actions that only the Guard can create
-- [ ] All cells of the permission table tested
+- [x] Actions, decisions, modes, fingerprints *(7 Dec. `core/src/guard.rs`, 307 lines before its tests: facts in, allow, ask or block out; it reads, writes and connects to nothing. Three modes; the fingerprint is SHA-256 over kind, target, folder, contents, mode, sandbox and network, each field length-first. `confirm` gathers facts again after you allow: a changed fingerprint asks again, a rule that now blocks still blocks. Also in: Recents chats get no file or command tools, `.git` and Localsmith's data are never written, more than 20 files or a 300-line removal asks in Accept edits, "always allow" only for a plain command, a site shortcut that the three-things rule removes. Left for later: the answer's id, expiry and once-only use (2.4), refused commands and hard-linked secrets (2.2, 2.3).)*
+- [x] `Authorized` actions that only the Guard can create *(7 Dec. Private fields, no Clone, Copy, Default or Deserialize, so it can't be built, copied or read from a message elsewhere. `scripts/shape.py` also fails if another file writes one out or the struct loses any of this; 2 script tests.)*
+- [x] All cells of the permission table tested *(7 Dec. A test reads GUARDRAILS section 6 itself: the header must be exactly three modes, and all 17 rows × 3 = 51 cells must match the code's table and decide as written. Guard: 12 tests. 19 of 19 rule removals caught: 17 by the Rust tests, 2 by the shape check.)*
 
 ### 2.2 Paths and secrets
 - [ ] Safe file opening, links, identity checks
