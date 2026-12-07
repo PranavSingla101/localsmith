@@ -158,10 +158,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func show(_ status: CoreLink.Status) {
         switch status {
         case .starting: model.status = "Starting the core…"
-        case .stopped: model.status = "The core stopped."
-        case .failed(let why): model.apply(.error(ErrorEvent(code: "core", text: why, chat: nil)))
+        case .stopped:
+            model.coreStopped()
+            model.status = "The core stopped."
+        case .failed(let why):
+            model.coreStopped()
+            model.apply(.error(ErrorEvent(code: "core", text: why, chat: nil)))
         case .running:
             model.status = "Running"
+            model.coreStarted()
             model.refresh()
             model.loadModels()
         }

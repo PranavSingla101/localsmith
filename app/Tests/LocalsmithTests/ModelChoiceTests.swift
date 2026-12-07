@@ -33,6 +33,7 @@ private final class Core: Asking {
 private func ready() -> (AppModel, Core) {
     let core = Core()
     let m = AppModel(link: core)
+    m.coreStarted()
     m.loadModels()
     return (m, core)
 }
@@ -106,4 +107,35 @@ private func ready() -> (AppModel, Core) {
     m.windowShown(false)
     m.windowShown(true)
     #expect(core.asked == [.memoryWatch(on: false), .memoryWatch(on: true)])
+}
+
+@MainActor @Test func aWindowHiddenBeforeTheCoreStartsWaitsForIt() {
+    let core = Core()
+    let m = AppModel(link: nil)
+    m.attach(core)
+    m.windowShown(false)
+    #expect(core.asked.isEmpty, "nothing is sent before the core runs")
+    #expect(m.problem == nil, "no \"The core isn't running\"")
+    m.coreStarted()
+    #expect(core.asked == [.memoryWatch(on: false)], "told once it runs")
+    m.coreStopped()
+    m.windowShown(true)
+    #expect(core.asked == [.memoryWatch(on: false)])
+    m.coreStarted()
+    #expect(core.asked == [.memoryWatch(on: false)], "a restarted core reads memory already")
+}
+
+@MainActor @Test func asksMadeWhileTheCoreStartsAreSentOnceItRuns() {
+    let core = Core()
+    let m = AppModel(link: nil)
+    m.loadModels()
+    #expect(m.problem == nil, "no \"The core isn't running\" while it starts")
+    m.attach(core)
+    #expect(core.asked.isEmpty)
+    m.coreStarted()
+    #expect(core.asked == [.modelList, .settingsGet], "sent in order once it runs")
+    #expect(m.current.model == "ink", "and their answers used")
+    m.coreStopped()
+    m.loadModels()
+    #expect(m.problem == "The core isn't running.", "a core that stopped later is said")
 }

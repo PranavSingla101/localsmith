@@ -42,8 +42,14 @@ final class AppModel {
     var newEffort: Effort?
     /// The latest memory reading, and each chat's latest context use.
     private(set) var memory: MemoryEvent?
-    /// Whether the core was last told to read memory; it starts on.
+    /// Whether the core was last told to read memory; it starts on. Whether the window can be
+    /// seen, and whether the core is running to be told.
     var memoryWatched = true
+    var windowVisible = true
+    var coreRunning = false
+    /// Whether the core has run since the app opened, and the asks waiting for its first start.
+    var coreRan = false
+    var starting: [(Ask, @MainActor (Reply) -> Void)] = []
     private(set) var context: [UInt64: ContextEvent] = [:]
     /// The activity log shown in Settings, newest first, and whether older lines remain.
     var log: [LogEntry] = []
@@ -56,8 +62,11 @@ final class AppModel {
 
     private weak var link: Asking?
 
+    /// A model made with its link is ready to ask (tests); the app attaches the link later and
+    /// asks wait in `starting` until the core runs.
     init(link: Asking?) {
         self.link = link
+        coreRunning = link != nil
     }
 
     func attach(_ link: Asking) {
@@ -205,8 +214,14 @@ final class AppModel {
         }
     }
 
+    /// Asks made while the core is first starting, such as the model menu's list, are held and
+    /// sent once it runs; asking then put up "The core isn't running" (7 Dec).
     func ask(_ a: Ask, then: @escaping @MainActor (Reply) -> Void) {
-        guard let link else {
+        if !coreRunning, !coreRan, starting.count < 100 {
+            starting.append((a, then))
+            return
+        }
+        guard let link, coreRunning else {
             problem = "The core isn't running."
             return
         }
