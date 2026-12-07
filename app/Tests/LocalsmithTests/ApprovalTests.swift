@@ -1,0 +1,110 @@
+import Foundation
+import Testing
+
+@testable import Localsmith
+
+/// A core that answers every ask with `done`, and keeps what it was asked.
+private final class Core: Asking {
+    var asked: [Ask] = []
+    func ask(_ ask: Ask, done: @escaping CoreLink.Done) {
+        asked.append(ask)
+        done(.success(.done))
+    }
+}
+
+private let start = Date(timeIntervalSince1970: 1_796_342_400)
+
+private func event(_ what: String, detail: String? = nil, risk: String? = nil, always: Bool = true) -> AskEvent {
+    AskEvent(
+        chat: 12, message: 322, approval: "k7Q2", kind: always ? "command" : "edit", fingerprint: "b41c",
+        shows: Shows(what: what, detail: detail, risk: risk, always: always))
+}
+
+/// A model with one approval waiting in chat 12, shown at `start`, and a clock you move.
+@MainActor private func waiting(_ e: AskEvent) -> (AppModel, Core, (TimeInterval) -> Void) {
+    let core = Core()
+    let model = AppModel(link: core)
+    var at = start
+    model.now = { at }
+    model.apply(.ask(e))
+    return (model, core, { at = start.addingTimeInterval($0) })
+}
+
+private func answers(_ core: Core) -> [Choice] {
+    core.asked.compactMap { if case .answer(_, _, let say) = $0 { say } else { nil } }
+}
+
+@MainActor @Test func attackEFastClicksAndReturnNeverAllow() {
+    let (model, core, wait) = waiting(event("Run make test"))
+    wait(0.5)
+    model.answer(.allow, in: 12)
+    model.answer(.always, in: 12)
+    #expect(answers(core).isEmpty && model.approvals[12] != nil, "Allow sleeps for 0.8 s")
+    wait(1)
+    model.press(.returnKey, in: 12)
+    #expect(answers(core) == [.deny], "Return is Deny, the default button")
+    #expect(model.approvals[12] == nil)
+
+    let (risky, riskyCore, later) = waiting(event("Run rm -rf build", risk: "deletes files"))
+    later(5)
+    risky.press(.commandReturn, in: 12)
+    #expect(answers(riskyCore).isEmpty, "no key allows a risky action")
+    risky.answer(.allow, in: 12)
+    #expect(answers(riskyCore) == [.allow], "a click on Allow still works")
+}
+
+@MainActor @Test func theAnswerNamesTheApprovalAndWhatWasShown() {
+    let (model, core, wait) = waiting(event("Run make test"))
+    wait(1)
+    model.answer(.always, in: 12)
+    #expect(core.asked == [.answer(approval: "k7Q2", fingerprint: "b41c", say: .always)])
+    model.answer(.allow, in: 12)
+    #expect(core.asked.count == 1, "one answer per approval")
+}
+
+@MainActor @Test func alwaysAllowOnlyWhereTheCoreOffersIt() {
+    let (model, core, wait) = waiting(event("Edit src/cart.py", detail: "+ x", always: false))
+    wait(1)
+    model.answer(.always, in: 12)
+    #expect(answers(core).isEmpty)
+    #expect(model.approvals[12]?.offersAlways == false)
+}
+
+@MainActor @Test func longTextMustBeReadToTheEndBeforeAllow() {
+    let diff = (1...40).map { "+ line \($0)" }.joined(separator: "\n")
+    let (model, core, wait) = waiting(event("Edit src/cart.py", detail: diff, always: false))
+    wait(5)
+    model.answer(.allow, in: 12)
+    #expect(answers(core).isEmpty)
+    model.readToEnd(in: 12)
+    model.answer(.allow, in: 12)
+    #expect(answers(core) == [.allow])
+    #expect(Approval(event("x", detail: "a\nb"), shown: start).readToEnd, "short text needs no scrolling")
+}
+
+@Test func hiddenReversedAndLookAlikeLettersShowAsCodes() {
+    let card = Approval(
+        event("m\u{430}ke test\u{202E}", detail: "+ caf\u{E9}\u{200B}\n+ \u{2066}x", risk: "red\u{7}"), shown: start)
+    #expect(card.what == "m<U+0430>ke test<U+202E>")
+    #expect(card.detail == "+ caf\u{E9}<U+200B>\n+ <U+2066>x", "a diff keeps é and its line breaks")
+    #expect(card.risk == "red<U+0007>")
+    #expect(Approval.codes("make test", strict: true) == "make test")
+}
+
+@MainActor @Test func typingWhileAnApprovalWaitsSendsTheMessageAndTheCardGoes() {
+    let (model, core, _) = waiting(event("Run make test"))
+    model.screen = .chat(12)
+    model.drafts[.chat(12)] = "allow"
+    model.send()
+    #expect(model.approvals[12] == nil)
+    #expect(core.asked.contains(.chatSend(chat: 12, text: "allow")), "sent as a message; the core denies")
+    #expect(answers(core).isEmpty, "never as an answer")
+}
+
+@MainActor @Test func anEndedApprovalLeavesOnlyItsOwnCard() {
+    let (model, _, _) = waiting(event("Run make test"))
+    model.apply(.ended(EndedEvent(chat: 12, approval: "older", why: "Stopped")))
+    #expect(model.approvals[12] != nil)
+    model.apply(.ended(EndedEvent(chat: 12, approval: "k7Q2", why: "Stopped")))
+    #expect(model.approvals[12] == nil)
+}

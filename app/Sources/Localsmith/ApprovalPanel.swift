@@ -1,0 +1,88 @@
+import SwiftUI
+
+/// The approval panel (GUARDRAILS section 11, UI.md): docked above the message box, outside the
+/// scrolling chat, so nothing the model writes can imitate, move or cover it. Plain text only.
+///
+///     Run make test               Deny  [Allow|⌄]
+///     deletes files                                  ← the risk, in red
+///
+/// Deny is the default button. Allow wakes after 0.8 s, and only once long text is read to the end.
+struct ApprovalPanel: View {
+    @Bindable var model: AppModel
+    let chat: UInt64
+    let card: Approval
+    @State private var awake = false
+
+    var body: some View {
+        let ready = awake && card.readToEnd
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(card.what).font(.system(.body, design: .monospaced)).lineLimit(4)
+                    .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityLabel("Approval: \(card.what)")
+                Button("Deny") { model.answer(.deny, in: chat) }
+                    .keyboardShortcut(.defaultAction).accessibilityHint("Denies this action")
+                allow.disabled(!ready)
+            }
+            if let risk = card.risk {
+                Text(risk).font(.callout).foregroundStyle(.red).accessibilityLabel("Risk: \(risk)")
+            }
+            if let detail = card.detail {
+                Detail(text: detail) { model.readToEnd(in: chat) }
+            }
+        }
+        .padding(12)
+        .background(Color(Look.card), in: .rect(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.accentColor, lineWidth: 1))
+        .onKeyPress(.escape) {
+            model.press(.escape, in: chat)
+            return .handled
+        }
+        .onKeyPress(.return, phases: .down) { press in
+            model.press(press.modifiers.contains(.command) ? .commandReturn : .returnKey, in: chat)
+            return .handled
+        }
+        .task(id: card.ask.approval) {
+            awake = false
+            try? await Task.sleep(for: .seconds(Approval.delay))
+            awake = true
+        }
+    }
+
+    @ViewBuilder private var allow: some View {
+        if card.offersAlways {
+            Menu {
+                Button("Allow once") { model.answer(.allow, in: chat) }
+                Button("Always allow") { model.answer(.always, in: chat) }
+            } label: {
+                Text("Allow")
+            } primaryAction: {
+                model.answer(.allow, in: chat)
+            }
+            .fixedSize().accessibilityHint("Allow once, or always allow this exact command")
+        } else {
+            Button("Allow") { model.answer(.allow, in: chat) }
+        }
+    }
+}
+
+/// The long part, such as a diff. Built lazily, so the last line appears only when you scroll to it.
+private struct Detail: View {
+    let text: String
+    let reachedEnd: () -> Void
+
+    var body: some View {
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).enumerated().map { ($0, String($1)) }
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(lines, id: \.0) { _, line in
+                    Text(line.isEmpty ? " " : line).font(.system(.caption, design: .monospaced))
+                }
+                Color.clear.frame(height: 1).onAppear(perform: reachedEnd)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+        }
+        .frame(maxHeight: 180)
+        .accessibilityLabel("Details, \(lines.count) lines")
+    }
+}

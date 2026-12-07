@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+"""Group E, approvals: replay, expiry, a changed file, forged answers, fast clicks, look-alike
+text, approval in chat text, Stop and crashes while waiting (GUARDRAILS sections 11 and 21).
+
+Thirteen tests live in the core (guard.rs, db.rs, pipe.rs, task.rs), named attack_e_*; one is
+in the app (ApprovalTests.swift), named attackE*. This runs both and prints one "pass NAME" or
+"fail NAME" each."""
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+WANT = 14
+
+core = subprocess.run(['cargo', 'test', '--', 'attack_e_', '--test-threads', '4'], cwd=ROOT / 'core',
+                      capture_output=True, text=True)
+found = re.findall(r'^test (\S*attack_e_\S+) \.\.\. (ok|FAILED)$', core.stdout, re.M)
+app = subprocess.run(['swift', 'test', '--filter', 'attackE'], cwd=ROOT / 'app', capture_output=True, text=True)
+swift = re.findall(r'^[✔✘] Test (attackE\w*)\(\) (passed|failed)', app.stdout + app.stderr, re.M)
+found += [(name, 'ok' if result == 'passed' else 'FAILED') for name, result in swift]
+for name, result in found:
+    print(f'{"pass" if result == "ok" else "fail"} {name.split("::")[-1]}')
+if len(found) != WANT:
+    print(f'fail found {len(found)} tests, not {WANT}')
+    print((core.stderr + app.stderr)[-2000:], file=sys.stderr)
+ok = len(found) == WANT and all(r == 'ok' for _, r in found) and core.returncode == 0 and app.returncode == 0
+sys.exit(0 if ok else 1)

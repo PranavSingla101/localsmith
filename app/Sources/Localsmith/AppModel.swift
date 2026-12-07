@@ -51,6 +51,9 @@ final class AppModel {
     var coreRan = false
     var starting: [(Ask, @MainActor (Reply) -> Void)] = []
     private(set) var context: [UInt64: ContextEvent] = [:]
+    /// The approval waiting in each chat, at most one; and the clock, which tests set.
+    private(set) var approvals: [UInt64: Approval] = [:]
+    var now: () -> Date = Date.init
     /// The activity log shown in Settings, newest first, and whether older lines remain.
     var log: [LogEntry] = []
     var logMore = false
@@ -109,12 +112,32 @@ final class AppModel {
                 self?.open(.chat(chat))
             }
         case .chat(let chat):
+            approvals[chat] = nil  // the core denies it: a message never counts as approval
             ask(.chatSend(chat: chat, text: text)) { [weak self] r in
                 guard case .sent = r else { return }
                 self?.refresh()
                 self?.open(.chat(chat))
             }
         }
+    }
+
+    /// Your click or key on a chat's approval panel. Nothing is sent until the panel's rules
+    /// allow it; then the card goes and the core gets one answer.
+    func answer(_ choice: Choice, in chat: UInt64) {
+        guard let card = approvals[chat], let said = card.click(choice, at: now()) else { return }
+        approvals[chat] = nil
+        ask(.answer(approval: card.ask.approval, fingerprint: card.ask.fingerprint, say: said)) { _ in }
+    }
+
+    /// A key on the panel: Return and Escape deny (Approval.key).
+    func press(_ key: Approval.Key, in chat: UInt64) {
+        guard let card = approvals[chat], let said = card.key(key, at: now()) else { return }
+        answer(said, in: chat)
+    }
+
+    /// The long text was scrolled to its end.
+    func readToEnd(in chat: UInt64) {
+        approvals[chat]?.readToEnd = true
     }
 
     func stop(message: UInt64) {
@@ -153,7 +176,12 @@ final class AppModel {
             memory = m
         case .context(let c):
             context[c.chat] = c
-        case .model, .unknown:
+        case .ask(let a):
+            approvals[a.chat] = Approval(a, shown: now())
+            announce("Approval needed in \(chats.first { $0.chat == a.chat }?.title ?? "a chat"): \(a.shows.what)")
+        case .ended(let e) where approvals[e.chat]?.ask.approval == e.approval:
+            approvals[e.chat] = nil
+        case .model, .ended, .unknown:
             break
         }
     }

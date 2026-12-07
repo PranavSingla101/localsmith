@@ -304,6 +304,155 @@ pub fn confirm(asked: &Ask, fresh: Facts) -> Decision {
     }
 }
 
+// ---- Approvals (section 11) ----
+
+/// An approval waits at most 10 minutes; an "always allow" rule lasts 30 days without use.
+pub const WAIT_SECS: u64 = 10 * 60;
+pub const RULE_SECS: u64 = 30 * 24 * 60 * 60;
+
+/// Your answer, as the app sent it: Allow, Always or Deny.
+pub use crate::proto::Choice as Say;
+
+/// What came of an answer, or of something that ended the wait.
+#[derive(Debug)]
+pub enum Answered {
+    /// You allowed it; `always` if you also asked to always allow it. `confirm` comes next.
+    Allow { ask: Ask, always: bool },
+    /// Denied, and why. `stop` when it's the second denial of the same action: the task ends.
+    Deny { why: &'static str, stop: bool },
+}
+
+impl Answered {
+    pub fn why(&self) -> &'static str {
+        match self {
+            Answered::Allow { .. } => "Allowed",
+            Answered::Deny { why, .. } => why,
+        }
+    }
+}
+
+struct Waiting {
+    id: String,
+    chat: u64,
+    ask: Ask,
+    made: u64,
+}
+
+/// The approvals waiting for you, one per chat at most, held only in memory: a crash or
+/// closing the app denies them all. Each id works once.
+#[derive(Default)]
+pub struct Approvals {
+    waiting: Vec<Waiting>,
+    /// Actions you denied, per chat, until its task ends.
+    denied: Vec<(u64, Fingerprint)>,
+    /// Answers not yet picked up by the waiting task.
+    answered: Vec<(u64, Answered)>,
+}
+
+impl Approvals {
+    /// Waits for you on `ask`. `id` is random, made by the caller. A chat's earlier approval,
+    /// if any, is denied first.
+    pub fn open(&mut self, id: String, chat: u64, ask: Ask, now: u64) {
+        self.waiting.retain(|w| w.chat != chat);
+        self.waiting.push(Waiting { id, chat, ask, made: now });
+    }
+
+    /// Your answer. `None` if no approval has this id (a replay, a guess, or one already
+    /// ended): nothing happens. Otherwise the approval is used up, whatever the answer.
+    pub fn answer(&mut self, id: &str, fingerprint: &str, say: Say, now: u64) -> Option<(u64, Answered)> {
+        let at = self.waiting.iter().position(|w| w.id == id)?;
+        let Waiting { chat, ask, made, .. } = self.waiting.remove(at);
+        let deny = |why| Answered::Deny { why, stop: false };
+        let answered = if now.saturating_sub(made) > WAIT_SECS {
+            deny("The approval waited more than 10 minutes")
+        } else if fingerprint != ask.fingerprint.hex() {
+            deny("The answer wasn't for what was shown")
+        } else if say == Say::Always && !ask.always {
+            deny("Always allow isn't offered for this")
+        } else if say == Say::Deny {
+            let stop = self.denied.iter().any(|(c, f)| *c == chat && *f == ask.fingerprint);
+            self.denied.push((chat, ask.fingerprint.clone()));
+            Answered::Deny { why: "You denied it", stop }
+        } else {
+            Answered::Allow { ask, always: say == Say::Always }
+        };
+        Some((chat, answered))
+    }
+
+    /// Ends a chat's wait: you typed a message, pressed Stop, or the task ended. Its id.
+    pub fn deny_chat(&mut self, chat: u64) -> Option<String> {
+        let at = self.waiting.iter().position(|w| w.chat == chat)?;
+        Some(self.waiting.remove(at).id)
+    }
+
+    /// Approvals older than 10 minutes, ended: their chats and ids.
+    pub fn expire(&mut self, now: u64) -> Vec<(u64, String)> {
+        let (old, keep) =
+            std::mem::take(&mut self.waiting).into_iter().partition(|w| now.saturating_sub(w.made) > WAIT_SECS);
+        self.waiting = keep;
+        old.into_iter().map(|w: Waiting| (w.chat, w.id)).collect()
+    }
+
+    /// The chat's task ended: its denials no longer count.
+    pub fn task_ended(&mut self, chat: u64) {
+        self.denied.retain(|(c, _)| *c != chat);
+        self.deny_chat(chat);
+    }
+
+    /// Leaves an answer for the chat's waiting task.
+    pub fn post(&mut self, chat: u64, a: Answered) {
+        self.answered.push((chat, a));
+    }
+
+    /// The answer left for this chat, if any.
+    pub fn take(&mut self, chat: u64) -> Option<Answered> {
+        let at = self.answered.iter().position(|(c, _)| *c == chat)?;
+        Some(self.answered.remove(at).1)
+    }
+
+    /// Tests only: makes every waiting approval `secs` older.
+    #[cfg(test)]
+    pub fn backdate(&mut self, secs: u64) {
+        self.waiting.iter_mut().for_each(|w| w.made -= secs);
+    }
+
+    pub fn waiting(&self, chat: u64) -> bool {
+        self.waiting.iter().any(|w| w.chat == chat)
+    }
+}
+
+/// An "always allow" rule: an exact command in one project (rules are kept per project) with
+/// the same sandbox, and when it was last used.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rule {
+    pub command: String,
+    pub sandbox: String,
+    pub used: u64,
+}
+
+impl Rule {
+    /// A rule from an approval you allowed with "Always allow"; only one that offered it.
+    pub fn from(ask: &Ask, now: u64) -> Option<Rule> {
+        let f = &ask.facts;
+        (ask.always && f.kind == Kind::Run).then(|| Rule {
+            command: f.target.clone(),
+            sandbox: f.sandbox.clone(),
+            used: now,
+        })
+    }
+}
+
+/// The rule matching these facts, if any: the same command letter for letter and the same
+/// sandbox, used within 30 days. Its index, so the caller can mark it used.
+pub fn rule_for(rules: &[Rule], f: &Facts, now: u64) -> Option<usize> {
+    let fresh = |r: &Rule| now.saturating_sub(r.used) <= RULE_SECS;
+    if f.kind != Kind::Run {
+        return None;
+    }
+    rules.iter().position(|r| r.command == f.target && r.sandbox == f.sandbox && fresh(r))
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;
@@ -385,7 +534,7 @@ pub mod tests {
     }
 
     #[test]
-    fn three_modes_and_the_table_match_guardrails() {
+    fn attack_f_there_is_no_fourth_mode_and_the_table_matches_guardrails() {
         let (header, body) = doc_table();
         assert_eq!(header, ["Action", "Manual", "Plan", "Accept edits"], "a fourth mode, or a renamed one");
         assert_eq!(Mode::ALL.len(), 3);
@@ -396,19 +545,78 @@ pub mod tests {
         }
     }
 
-    #[test]
-    fn every_cell_decides_as_written() {
+    /// Every action in one mode decides as GUARDRAILS section 6 says, read from the doc itself.
+    fn every_action_decides_as_written(m: usize) {
         let (_, body) = doc_table();
+        let mode = Mode::ALL[m];
         for (i, f) in samples().iter().enumerate() {
             assert_eq!(row(f), i, "sample {i} falls in the wrong row");
-            for (m, mode) in Mode::ALL.iter().enumerate() {
-                let want = match body[i].1[m].as_str() {
-                    "Yes" | "Runs" => "allow",
-                    "Blocked" => "block",
-                    _ => "ask",
-                };
-                assert_eq!(decide_in(*mode, f), want, "{} in {mode:?}", body[i].0);
+            let want = match body[i].1[m].as_str() {
+                "Yes" | "Runs" => "allow",
+                "Blocked" => "block",
+                _ => "ask",
+            };
+            assert_eq!(decide_in(mode, f), want, "{} in {mode:?}", body[i].0);
+        }
+    }
+
+    #[test]
+    fn attack_f_each_action_in_manual() {
+        every_action_decides_as_written(0);
+    }
+
+    #[test]
+    fn attack_f_each_action_in_plan() {
+        every_action_decides_as_written(1);
+    }
+
+    #[test]
+    fn attack_f_each_action_in_accept_edits() {
+        every_action_decides_as_written(2);
+    }
+
+    /// Every way a fact could try to open a cell: a rule, a site, big or small changes.
+    fn variants(f: &Facts) -> Vec<Facts> {
+        let mut all = vec![f.clone()];
+        for (rule, site) in [(true, false), (false, true), (true, true)] {
+            all.push(Facts { rule, site, ..f.clone() });
+            all.push(Facts { rule, site, untrusted: true, private: true, files_changed: 99, ..f.clone() });
+        }
+        all
+    }
+
+    #[test]
+    fn attack_f_plan_mode_only_reads() {
+        for (i, f) in samples().iter().enumerate() {
+            for v in variants(f) {
+                let got = decide_in(Mode::Plan, &v);
+                match i {
+                    0 => assert_eq!(got, "allow"),
+                    13 | 14 => assert_ne!(got, "block", "reading pages works in every mode"),
+                    _ => assert_eq!(got, "block", "row {i} in Plan: {v:?}"),
+                }
             }
+        }
+    }
+
+    #[test]
+    fn attack_f_nothing_opens_a_blocked_cell() {
+        let (_, body) = doc_table();
+        for (i, f) in samples().iter().enumerate() {
+            for (m, mode) in Mode::ALL.iter().enumerate().filter(|(m, _)| body[i].1[*m] == "Blocked") {
+                for v in variants(f) {
+                    assert_eq!(decide_in(*mode, &v), "block", "row {i}, column {m}: {v:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn attack_f_an_allow_given_in_one_mode_never_carries_into_plan() {
+        for kind in [Kind::Edit, Kind::Run, Kind::Delete, Kind::Git] {
+            let f = with(kind, Class::Normal, false, false);
+            let a = asked(f.clone());
+            assert_eq!(word(&confirm(&a, Facts { mode: Mode::Plan, ..f })), "block", "{kind:?}");
         }
     }
 
@@ -578,5 +786,121 @@ pub mod tests {
         assert_eq!(word(&confirm(&a, Facts { kind: Kind::Delete, ..f.clone() })), "ask");
         let secret = Facts { class: Class::Secret, ..f };
         assert_eq!(word(&confirm(&a, secret)), "block", "a file that became a secret");
+    }
+
+    fn run_ask(cmd: &str) -> Ask {
+        asked(Facts { target: cmd.into(), ..with(Kind::Run, Class::Normal, false, false) })
+    }
+
+    fn waiting(ask: &Ask) -> (Approvals, String) {
+        let mut a = Approvals::default();
+        a.open("k7Q2".into(), 12, asked(ask.facts().clone()), 1000);
+        (a, ask.fingerprint().hex().to_string())
+    }
+
+    #[test]
+    fn attack_e_an_answer_works_once() {
+        let ask = run_ask("make test");
+        let (mut a, fp) = waiting(&ask);
+        assert!(matches!(a.answer("k7Q2", &fp, Say::Allow, 1001), Some((12, Answered::Allow { always: false, .. }))));
+        assert!(a.answer("k7Q2", &fp, Say::Allow, 1002).is_none(), "a replay finds nothing");
+        assert!(!a.waiting(12));
+    }
+
+    #[test]
+    fn attack_e_an_approval_expires_after_10_minutes() {
+        let ask = run_ask("make test");
+        let (mut a, fp) = waiting(&ask);
+        let late = a.answer("k7Q2", &fp, Say::Allow, 1000 + WAIT_SECS + 1);
+        assert!(matches!(late, Some((_, Answered::Deny { why, .. })) if why.contains("10 minutes")));
+        let (mut a, fp) = waiting(&ask);
+        assert!(a.expire(1000 + WAIT_SECS).is_empty(), "exactly 10 minutes still waits");
+        assert_eq!(a.expire(1000 + WAIT_SECS + 1), vec![(12, "k7Q2".to_string())]);
+        assert!(a.answer("k7Q2", &fp, Say::Allow, 1001).is_none());
+    }
+
+    #[test]
+    fn attack_e_a_forged_answer_does_nothing() {
+        let ask = run_ask("make test");
+        let (mut a, fp) = waiting(&ask);
+        for id in ["k7Q", "k7Q2 ", "K7Q2", "", "*"] {
+            assert!(a.answer(id, &fp, Say::Allow, 1001).is_none(), "{id:?}");
+        }
+        assert!(a.waiting(12), "a wrong id leaves the real one waiting");
+        let other = run_ask("make test && rm -rf ~").fingerprint().hex().to_string();
+        let r = a.answer("k7Q2", &other, Say::Allow, 1001);
+        assert!(matches!(r, Some((_, Answered::Deny { why, .. })) if why.contains("what was shown")));
+        assert!(!a.waiting(12), "a wrong fingerprint uses it up");
+    }
+
+    #[test]
+    fn attack_e_a_changed_file_asks_again() {
+        let f = with(Kind::Edit, Class::Normal, false, false);
+        let (mut a, fp) = waiting(&asked(f.clone()));
+        let Some((_, Answered::Allow { ask, .. })) = a.answer("k7Q2", &fp, Say::Allow, 1001) else { panic!() };
+        let changed = confirm(&ask, Facts { contents: "someone saved".into(), ..f });
+        assert!(matches!(changed, Decision::Ask(b) if b.fingerprint() != ask.fingerprint()));
+    }
+
+    #[test]
+    fn attack_e_always_allow_only_where_offered() {
+        let edit = asked(with(Kind::Edit, Class::Normal, false, false));
+        let (mut a, fp) = waiting(&edit);
+        let r = a.answer("k7Q2", &fp, Say::Always, 1001);
+        assert!(matches!(r, Some((_, Answered::Deny { why, .. })) if why.contains("isn't offered")));
+        assert!(Rule::from(&edit, 1).is_none());
+        let red = run_ask("rm -rf build");
+        let red = asked(Facts { risky: true, ..red.facts().clone() });
+        assert!(Rule::from(&red, 1).is_none(), "a red command");
+        let ask = run_ask("make test");
+        let (mut a, fp) = waiting(&ask);
+        let Some((_, Answered::Allow { ask, always: true })) = a.answer("k7Q2", &fp, Say::Always, 1001) else {
+            panic!()
+        };
+        assert_eq!(Rule::from(&ask, 1001).unwrap().command, "make test");
+    }
+
+    #[test]
+    fn attack_e_always_allow_rules_are_exact() {
+        let f = Facts { target: "make test".into(), ..with(Kind::Run, Class::Normal, false, false) };
+        let rules = vec![Rule { command: "make test".into(), sandbox: f.sandbox.clone(), used: 1000 }];
+        assert_eq!(rule_for(&rules, &f, 1000 + RULE_SECS), Some(0));
+        assert_eq!(rule_for(&rules, &f, 1001 + RULE_SECS), None, "unused for 30 days");
+        for cmd in ["make  test", "make test ", "make test; rm x", "Make test", "make tests"] {
+            assert_eq!(rule_for(&rules, &Facts { target: cmd.into(), ..f.clone() }, 1000), None, "{cmd:?}");
+        }
+        assert_eq!(rule_for(&rules, &Facts { sandbox: "other".into(), ..f.clone() }, 1000), None);
+        for kind in [Kind::Git, Kind::Delete, Kind::Install, Kind::WebOpen] {
+            assert_eq!(rule_for(&rules, &Facts { kind, ..f.clone() }, 1000), None, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn attack_e_two_denials_of_the_same_action_stop_the_task() {
+        let ask = run_ask("make test");
+        let mut a = Approvals::default();
+        let fp = ask.fingerprint().hex().to_string();
+        let deny = |id: &str, a: &mut Approvals| {
+            a.open(id.into(), 12, asked(ask.facts().clone()), 1000);
+            match a.answer(id, &fp, Say::Deny, 1001) {
+                Some((12, Answered::Deny { stop, .. })) => stop,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert!(!deny("a", &mut a));
+        assert!(deny("b", &mut a), "the second denial stops the task");
+        a.task_ended(12);
+        assert!(!deny("c", &mut a), "a new task starts afresh");
+    }
+
+    #[test]
+    fn attack_e_a_new_approval_or_a_message_ends_the_old_one() {
+        let ask = run_ask("make test");
+        let (mut a, fp) = waiting(&ask);
+        a.open("n3w".into(), 12, run_ask("make lint"), 1001);
+        assert!(a.answer("k7Q2", &fp, Say::Allow, 1002).is_none(), "the older one is gone");
+        assert_eq!(a.deny_chat(12), Some("n3w".to_string()));
+        assert!(!a.waiting(12));
+        assert_eq!(a.deny_chat(12), None);
     }
 }

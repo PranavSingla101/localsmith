@@ -215,7 +215,7 @@ fn environment(home: &str, work: &str, node: &str) -> Vec<(String, String)> {
     fixed.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
 }
 
-fn random() -> Result<String> {
+pub fn random() -> Result<String> {
     let mut r = [0u8; 8];
     getrandom::fill(&mut r).map_err(|e| e.to_string())?;
     Ok(r.iter().map(|b| format!("{b:02x}")).collect())

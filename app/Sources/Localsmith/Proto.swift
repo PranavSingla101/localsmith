@@ -30,6 +30,13 @@ enum EngineKind: String, Codable, Sendable { case llama, ollama }
 enum Part: String, Codable, Sendable { case text, thinking }
 enum ModelState: String, Codable, Sendable { case loading, ready, unloading, unloaded, failed }
 enum Pressure: String, Codable, Sendable { case normal, warn, critical }
+/// The three modes (GUARDRAILS section 6); only your click sends one.
+enum ChatMode: String, Codable, Sendable {
+    case manual, plan
+    case acceptEdits = "accept_edits"
+}
+/// Your answer to an approval.
+enum Choice: String, Codable, Sendable { case allow, always, deny }
 
 // MARK: Asks
 
@@ -39,7 +46,7 @@ enum Ask: Equatable, Sendable {
     case chatCreate(text: String, model: String? = nil, effort: Effort? = nil)
     case chatSend(chat: UInt64, text: String)
     case chatOpen(chat: UInt64, before: UInt64? = nil)
-    case chatSet(chat: UInt64, title: String? = nil, model: String? = nil, effort: Effort? = nil)
+    case chatSet(chat: UInt64, title: String? = nil, model: String? = nil, effort: Effort? = nil, mode: ChatMode? = nil)
     case chatDelete(chat: UInt64)
     case chatExport(chat: UInt64, path: String)
     case taskStop(message: UInt64)
@@ -51,6 +58,7 @@ enum Ask: Equatable, Sendable {
     case settingsSet(key: String, value: String)
     case logGet(before: UInt64? = nil)
     case dataDelete
+    case answer(approval: String, fingerprint: String, say: Choice)
 
     var name: String {
         switch self {
@@ -69,6 +77,7 @@ enum Ask: Equatable, Sendable {
         case .settingsSet: "settings.set"
         case .logGet: "log.get"
         case .dataDelete: "data.delete"
+        case .answer: "answer"
         }
     }
 }
@@ -94,11 +103,12 @@ struct Request: Encodable, Equatable, Sendable {
         case .chatOpen(let chat, let before):
             try c.encode(chat, forKey: "chat")
             try c.encodeIfPresent(before, forKey: "before")
-        case .chatSet(let chat, let title, let model, let effort):
+        case .chatSet(let chat, let title, let model, let effort, let mode):
             try c.encode(chat, forKey: "chat")
             try c.encodeIfPresent(title, forKey: "title")
             try c.encodeIfPresent(model, forKey: "model")
             try c.encodeIfPresent(effort, forKey: "effort")
+            try c.encodeIfPresent(mode, forKey: "mode")
         case .chatDelete(let chat):
             try c.encode(chat, forKey: "chat")
         case .chatExport(let chat, let path):
@@ -115,6 +125,10 @@ struct Request: Encodable, Equatable, Sendable {
             try c.encodeIfPresent(before, forKey: "before")
         case .memoryWatch(let on):
             try c.encode(on, forKey: "on")
+        case .answer(let approval, let fingerprint, let say):
+            try c.encode(approval, forKey: "approval")
+            try c.encode(fingerprint, forKey: "fingerprint")
+            try c.encode(say, forKey: "say")
         }
     }
 
@@ -253,7 +267,7 @@ extension Incoming {
             let l = try ok(line, Log.self)
             return .log(l.entries, more: l.more)
         case .chatSet, .chatDelete, .chatExport, .taskStop, .taskStopAll, .modelUnload, .memoryWatch, .settingsSet,
-            .dataDelete:
+            .dataDelete, .answer:
             _ = try ok(line, Nothing.self)
             return .done
         }
@@ -308,6 +322,24 @@ struct ErrorEvent: Codable, Equatable, Sendable {
     let chat: UInt64?
 }
 
+/// An approval card, written by the core from the action itself.
+struct Shows: Codable, Equatable, Sendable {
+    let what: String
+    let detail, risk: String?
+    let always: Bool
+}
+
+struct AskEvent: Codable, Equatable, Sendable {
+    let chat, message: UInt64
+    let approval, kind, fingerprint: String
+    let shows: Shows
+}
+
+struct EndedEvent: Codable, Equatable, Sendable {
+    let chat: UInt64
+    let approval, why: String
+}
+
 /// What the core tells the app. An event this app doesn't know is kept by name and not shown.
 enum Event: Decodable, Equatable, Sendable {
     case text(TextEvent)
@@ -316,6 +348,8 @@ enum Event: Decodable, Equatable, Sendable {
     case memory(MemoryEvent)
     case context(ContextEvent)
     case error(ErrorEvent)
+    case ask(AskEvent)
+    case ended(EndedEvent)
     case unknown(String)
 
     init(from decoder: Decoder) throws {
@@ -327,6 +361,8 @@ enum Event: Decodable, Equatable, Sendable {
         case "memory": self = .memory(try MemoryEvent(from: decoder))
         case "context": self = .context(try ContextEvent(from: decoder))
         case "error": self = .error(try ErrorEvent(from: decoder))
+        case "ask": self = .ask(try AskEvent(from: decoder))
+        case "ended": self = .ended(try EndedEvent(from: decoder))
         default: self = .unknown(kind)
         }
     }

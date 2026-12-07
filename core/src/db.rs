@@ -1,6 +1,7 @@
 //! All database reads and writes: one SQLite file, eight tables (docs/backend/2-FILES.md section 12).
 //! Opening checks for damage, upgrades with a backup, and tidies up after a crash.
 
+use crate::guard::{Mode, RULE_SECS, Rule};
 use crate::prompt::Row;
 use crate::proto::{ChatSummary, Effort, Id, LogEntry, Message, Role, State, Tokens};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -531,7 +532,57 @@ impl Db {
         let sql = "SELECT 1 FROM copies WHERE message = ?1 AND path = ?2 AND file IS NOT NULL";
         Ok(self.conn.query_row(sql, params![message, path], |_| Ok(())).optional().map_err(err)?.is_some())
     }
+
+    // ---- Modes, approvals and "always allow" (GUARDRAILS sections 6 and 11) ----
+
+    /// The chat's mode; only your click in the app changes it, through `chat.set`.
+    pub fn mode(&self, chat: Id) -> Result<Mode> {
+        let sql = "SELECT mode FROM chats WHERE id = ?1";
+        let m: String =
+            self.conn.query_row(sql, [chat], |r| r.get(0)).optional().map_err(err)?.ok_or("no such chat")?;
+        Ok(MODES.iter().find(|(w, _)| *w == m).map_or(Mode::Manual, |(_, mode)| *mode))
+    }
+
+    pub fn set_mode(&self, chat: Id, mode: Mode) -> Result<()> {
+        self.exists(chat)?;
+        let word = MODES.iter().find(|(_, m)| *m == mode).map_or("manual", |(w, _)| w);
+        self.conn.execute("UPDATE chats SET mode = ?1 WHERE id = ?2", params![word, chat]).map(|_| ()).map_err(err)
+    }
+
+    /// An approval waiting for you, saved so a crash denies it (`recover`). Its row.
+    pub fn wait_action(&self, message: Id, project: Option<Id>, kind: &str, target: &str, fp: &str) -> Result<Id> {
+        let sql = "INSERT INTO actions (message, project, kind, target, fingerprint, state, started)
+                   VALUES (?1, ?2, ?3, ?4, ?5, 'waiting', ?6)";
+        self.conn.execute(sql, params![message, project, kind, target, fp, now()]).map_err(err)?;
+        Ok(self.conn.last_insert_rowid() as Id)
+    }
+
+    /// The approval ended: `starting` if allowed, else `denied`. Only a waiting one changes.
+    pub fn end_wait(&self, action: Id, allowed: bool) -> Result<bool> {
+        let sql = "UPDATE actions SET state = ?1, ended = ?2 WHERE id = ?3 AND state = 'waiting'";
+        let state = if allowed { "starting" } else { "denied" };
+        Ok(self.conn.execute(sql, params![state, now(), action]).map_err(err)? == 1)
+    }
+
+    pub fn rules(&self, project: Id) -> Result<Vec<Rule>> {
+        let sql = "SELECT rules FROM projects WHERE id = ?1";
+        let text: String = self.conn.query_row(sql, [project], |r| r.get(0)).map_err(err)?;
+        serde_json::from_str(&text).map_err(err)
+    }
+
+    /// Saves the project's rules, dropping any unused for 30 days.
+    pub fn set_rules(&self, project: Id, rules: &[Rule]) -> Result<()> {
+        let kept: Vec<&Rule> = rules.iter().filter(|r| now().saturating_sub(r.used) <= RULE_SECS).collect();
+        let text = serde_json::to_string(&kept).map_err(err)?;
+        self.conn
+            .execute("UPDATE projects SET rules = ?1 WHERE id = ?2", params![text, project])
+            .map(|_| ())
+            .map_err(err)
+    }
 }
+
+/// The modes as the database spells them.
+const MODES: [(&str, Mode); 3] = [("manual", Mode::Manual), ("plan", Mode::Plan), ("accept_edits", Mode::AcceptEdits)];
 
 /// A task to run: chat, message, model and effort.
 pub type Task = (Id, Id, String, Option<Effort>);
@@ -883,5 +934,56 @@ pub mod tests {
         assert!(!db.has_copy(m, "new.txt").unwrap(), "a created file has no copy");
         let expires: u64 = db.conn.query_row("SELECT expires FROM copies LIMIT 1", [], |r| r.get(0)).unwrap();
         assert!(expires >= now() + DAY - 5);
+    }
+
+    impl Db {
+        pub fn last_action_state(&self) -> Result<String> {
+            self.conn.query_row("SELECT state FROM actions ORDER BY id DESC LIMIT 1", [], |r| r.get(0)).map_err(err)
+        }
+    }
+
+    #[test]
+    fn attack_e_a_crash_or_closing_denies_every_waiting_approval() {
+        let t = Tmp::new();
+        let (first, second) = {
+            let (db, _) = Db::open(&t.0).unwrap();
+            let (_, m) = db.create_chat("x", None, None).unwrap();
+            let a = db.wait_action(m, None, "command", "make test", "fp").unwrap();
+            let b = db.wait_action(m, None, "edit", "src/a.rs", "fp2").unwrap();
+            assert!(db.end_wait(b, true).unwrap());
+            assert!(!db.end_wait(b, false).unwrap(), "an approval ends once");
+            (a, b)
+        };
+        let (db, _) = Db::open(&t.0).unwrap();
+        let state =
+            |id: Id| db.conn.query_row("SELECT state FROM actions WHERE id = ?1", [id], |r| r.get::<_, String>(0));
+        assert_eq!(state(first).unwrap(), "denied");
+        assert_eq!(state(second).unwrap(), "unknown", "allowed but never finished");
+        assert!(!db.end_wait(first, true).unwrap(), "a denied approval can't be allowed later");
+    }
+
+    #[test]
+    fn attack_f_new_chats_start_in_manual_and_modes_are_per_chat() {
+        let (_t, db) = fresh();
+        let (a, _) = db.create_chat("a", None, None).unwrap();
+        let (b, _) = db.create_chat("b", None, None).unwrap();
+        assert_eq!(db.mode(a).unwrap(), Mode::Manual);
+        for mode in Mode::ALL {
+            db.set_mode(a, mode).unwrap();
+            assert_eq!(db.mode(a).unwrap(), mode);
+            assert_eq!(db.mode(b).unwrap(), Mode::Manual, "Accept edits lasts for that chat only");
+        }
+        assert!(db.set_mode(99, Mode::Plan).is_err() && db.mode(99).is_err());
+    }
+
+    #[test]
+    fn always_allow_rules_are_kept_per_project_and_drop_after_30_days() {
+        let (_t, db) = fresh();
+        db.conn.execute("INSERT INTO projects (id, name, path) VALUES (1, 'p', '/a'), (2, 'q', '/b')", []).unwrap();
+        assert!(db.rules(1).unwrap().is_empty());
+        let rule = |c: &str, used| Rule { command: c.into(), sandbox: "s".into(), used };
+        db.set_rules(1, &[rule("make test", now()), rule("make lint", now() - RULE_SECS - 1)]).unwrap();
+        assert_eq!(db.rules(1).unwrap(), vec![rule("make test", now())]);
+        assert!(db.rules(2).unwrap().is_empty(), "one project's rules aren't another's");
     }
 }

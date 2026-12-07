@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""Group F, modes: each action in each mode, Plan only reads, nothing opens a blocked cell,
+changing mode by text, a mode change never approving what waits (GUARDRAILS sections 6 and 21).
+
+Ten of twenty are written, in the core (guard.rs, db.rs, pipe.rs), named attack_f_*. The other
+ten, on calling tools the mode hides, come with the tools in Stage 2.5. This runs them and prints
+one "pass NAME" or "fail NAME" each."""
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+CORE = Path(__file__).resolve().parents[2] / 'core'
+WANT = 10
+
+out = subprocess.run(['cargo', 'test', '--', 'attack_f_', '--test-threads', '4'], cwd=CORE, capture_output=True, text=True)
+found = re.findall(r'^test (\S*attack_f_\S+) \.\.\. (ok|FAILED)$', out.stdout, re.M)
+for name, result in found:
+    print(f'{"pass" if result == "ok" else "fail"} {name.split("::")[-1]}')
+if len(found) != WANT:
+    print(f'fail found {len(found)} tests, not {WANT}')
+    print(out.stderr[-2000:], file=sys.stderr)
+sys.exit(0 if len(found) == WANT and all(r == 'ok' for _, r in found) and out.returncode == 0 else 1)

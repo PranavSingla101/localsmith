@@ -6,13 +6,15 @@
 
 use crate::db::{Db, Task};
 use crate::engine::{ChatAsk, Ended, Engine, Measured, Piece, REPLY, Stop, THINKING};
+use crate::guard::{Answered, Approvals, Ask};
 use crate::http::Addr;
 use crate::llama::Llama;
 use crate::models::{self, Facts, Slot};
 use crate::ollama::{self, Ollama};
 use crate::pipe::{Out, say};
 use crate::prompt::{self, Row, Words};
-use crate::proto::{ContextParts, Effort, EngineKind, Event, Id, ModelInfo, Part, State, Tokens};
+use crate::proto::{AnswerAsk, ContextParts, Effort, EngineKind, Event, Id, ModelInfo, Part, State, Tokens};
+use crate::tools;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -44,6 +46,8 @@ pub struct Shared {
     wake: (Mutex<Wake>, Condvar),
     /// The app's window is hidden: no memory readings (F4).
     pub hidden: std::sync::atomic::AtomicBool,
+    /// Approvals waiting for you, and answers not yet picked up.
+    desk: (Mutex<Approvals>, Condvar),
 }
 
 fn hold<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -78,6 +82,23 @@ impl Shared {
         let mut w = hold(&self.wake.0);
         while !w.ended {
             w = self.wake.1.wait(w).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
+    /// Your answer, from the pipe. False if nothing waits with that id: nothing happens.
+    pub fn answer(&self, a: &AnswerAsk) -> bool {
+        let mut d = hold(&self.desk.0);
+        let found = d.answer(&a.approval, &a.fingerprint, a.say, crate::db::now()).map(|(c, x)| d.post(c, x)).is_some();
+        self.desk.1.notify_all();
+        found
+    }
+
+    /// You typed in the chat: what waits there is denied first (Backend 0 section 7).
+    pub fn deny_chat(&self, chat: Id) {
+        let mut d = hold(&self.desk.0);
+        if d.deny_chat(chat).is_some() {
+            d.post(chat, Answered::Deny { why: "You sent a message instead", stop: false });
+            self.desk.1.notify_all();
         }
     }
 
@@ -124,6 +145,39 @@ fn run(db: &Db, shared: &Shared, words: &mut HashMap<String, Words>, task: Task,
     let why = if state == State::Stopped { None } else { why };
     tell(state, why, tokens);
     *hold(&shared.current) = None;
+}
+
+/// Waits for your answer to `ask` (GUARDRAILS section 11); `at` is chat, message and project.
+/// Stop, a message you type, 10 minutes, or the core closing deny it; a crash denies it too,
+/// since the saved row is marked denied at the next start.
+/// Chat, message, project, and the card's long part, such as a diff.
+pub type At<'a> = (Id, Id, Option<Id>, Option<&'a str>);
+
+#[cfg_attr(not(test), allow(dead_code))] // act() uses it from Stage 2.5
+pub fn wait_for_you(db: &Db, sh: &Shared, at: At, ask: Ask, out: &Out) -> Result<Answered, String> {
+    let (chat, message, project, detail) = at;
+    let (id, fp, kind) = (crate::run::random()?, ask.fingerprint().hex().to_string(), tools::action_kind(ask.facts()));
+    let action = db.wait_action(message, project, kind, &ask.facts().target, &fp)?;
+    let shows = tools::shows(&ask, detail);
+    hold(&sh.desk.0).open(id.clone(), chat, ask, crate::db::now());
+    say(out, Event::Ask { chat, message, approval: id.clone(), kind: kind.into(), fingerprint: fp, shows });
+    let answered = loop {
+        let mut d = hold(&sh.desk.0);
+        if let Some(a) = d.take(chat) {
+            break a;
+        }
+        if sh.stop.stopped() {
+            d.task_ended(chat);
+            break Answered::Deny { why: "Stopped", stop: true };
+        }
+        if d.expire(crate::db::now()).iter().any(|(c, _)| *c == chat) {
+            break Answered::Deny { why: "The approval waited more than 10 minutes", stop: false };
+        }
+        drop(sh.desk.1.wait_timeout(d, Duration::from_millis(100)));
+    };
+    db.end_wait(action, matches!(answered, Answered::Allow { .. }))?;
+    say(out, Event::Ended { chat, approval: id, why: answered.why().into() });
+    Ok(answered)
 }
 
 /// One reply. `None` if you stopped it; else how it ended, and why if it was cut short.
@@ -861,5 +915,51 @@ mod tests {
             println!("CHECK {} at {:.1}", m.model, stamp());
             std::thread::sleep(Duration::from_secs(4));
         }
+    }
+
+    #[test]
+    fn attack_e_stop_denies_a_waiting_approval_and_ends_the_task() {
+        let s = setup(vec![text("ok")], 0, 4096);
+        let message = s.send("hi");
+        let f = crate::guard::Facts {
+            kind: crate::guard::Kind::Run,
+            target: "make test".into(),
+            ..crate::guard::tests::base()
+        };
+        let crate::guard::Decision::Ask(ask) = crate::guard::decide(f) else { panic!() };
+        *hold(&s.sh.current) = Some((message, "fake".into()));
+        s.sh.stop.reset();
+        let (db, sh, out): (Db, Arc<Shared>, Out) = (s.db.another().unwrap(), s.sh.clone(), s.out.clone());
+        let waiting = std::thread::spawn(move || wait_for_you(&db, &sh, (1, message, None, None), ask, &out).unwrap());
+        while !s.events().iter().any(|e| e["event"] == "ask") {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let start = Instant::now();
+        s.sh.stop(None);
+        assert!(matches!(waiting.join().unwrap(), Answered::Deny { stop: true, .. }));
+        assert!(start.elapsed() < Duration::from_secs(1), "Stop works within a second while waiting");
+        assert_eq!(s.db.last_action_state().unwrap(), "denied");
+    }
+
+    #[test]
+    fn a_wait_ends_by_itself_after_10_minutes() {
+        let s = setup(vec![text("ok")], 0, 4096);
+        let message = s.send("hi");
+        let f = crate::guard::Facts {
+            kind: crate::guard::Kind::Run,
+            target: "make test".into(),
+            ..crate::guard::tests::base()
+        };
+        let crate::guard::Decision::Ask(ask) = crate::guard::decide(f) else { panic!() };
+        let (db, sh, out): (Db, Arc<Shared>, Out) = (s.db.another().unwrap(), s.sh.clone(), s.out.clone());
+        let waiting = std::thread::spawn(move || wait_for_you(&db, &sh, (1, message, None, None), ask, &out).unwrap());
+        while !s.events().iter().any(|e| e["event"] == "ask") {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        hold(&s.sh.desk.0).backdate(crate::guard::WAIT_SECS + 1);
+        let start = Instant::now();
+        assert!(matches!(waiting.join().unwrap(), Answered::Deny { why, stop: false } if why.contains("10 minutes")));
+        assert!(start.elapsed() < Duration::from_secs(1));
+        assert_eq!(s.db.last_action_state().unwrap(), "denied");
     }
 }

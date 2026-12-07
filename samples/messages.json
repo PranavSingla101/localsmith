@@ -9,6 +9,10 @@
     { "expect": "ok", "line": { "id": 6, "ask": "chat.open", "chat": 12, "before": 300 } },
     { "expect": "ok", "line": { "id": 7, "ask": "chat.set", "chat": 12, "title": "Rounding bug" } },
     { "expect": "ok", "line": { "id": 8, "ask": "chat.set", "chat": 12, "model": "qwen3.6:27b", "effort": "on" } },
+    { "expect": "ok", "line": { "id": 8, "ask": "chat.set", "chat": 12, "mode": "accept_edits" } },
+    { "expect": "ok", "line": { "id": 20, "ask": "answer", "approval": "k7Q2", "fingerprint": "b41c", "say": "allow" } },
+    { "expect": "ok", "line": { "id": 21, "ask": "answer", "approval": "k7Q2", "fingerprint": "b41c", "say": "always" } },
+    { "expect": "ok", "line": { "id": 22, "ask": "answer", "approval": "k7Q2", "fingerprint": "b41c", "say": "deny" } },
     { "expect": "ok", "line": { "id": 9, "ask": "chat.delete", "chat": 12 } },
     { "expect": "ok", "line": { "id": 10, "ask": "chat.export", "chat": 12, "path": "/Users/me/Desktop/Rounding bug.md" } },
     { "expect": "ok", "line": { "id": 11, "ask": "task.stop", "message": 310 } },
@@ -25,7 +29,6 @@
 
     { "expect": "unknown_ask", "line": { "id": 30, "ask": "chat.approve_all" } },
     { "expect": "unknown_ask", "line": { "id": 31, "ask": "run" } },
-    { "expect": "not_yet", "line": { "id": 32, "ask": "answer", "approval": "k7Q2", "fingerprint": "b41c", "say": "allow" } },
     { "expect": "not_yet", "line": { "id": 33, "ask": "files.read", "path": "src/cart.py" } },
     { "expect": "bad_fields", "line": { "id": 34, "ask": "chat.send", "chat": 12, "text": "hi", "files": ["src/cart.py"] } },
     { "expect": "bad_fields", "line": { "id": 35, "ask": "chat.send", "chat": 12 } },
@@ -33,6 +36,10 @@
     { "expect": "bad_fields", "line": { "id": 37, "ask": "chat.send", "chat": -1, "text": "hi" } },
     { "expect": "bad_fields", "line": { "id": 38, "ask": "chat.list", "all": true } },
     { "expect": "bad_fields", "line": { "id": 39, "ask": "chat.set", "chat": 12, "effort": "max" } },
+    { "expect": "bad_fields", "line": { "id": 39, "ask": "chat.set", "chat": 12, "mode": "auto" } },
+    { "expect": "bad_fields", "line": { "id": 44, "ask": "answer", "approval": "k7Q2", "fingerprint": "b41c", "say": "allow_all" } },
+    { "expect": "bad_fields", "line": { "id": 45, "ask": "answer", "approval": "k7Q2", "say": "allow" } },
+    { "expect": "bad_fields", "line": { "id": 46, "ask": "answer", "approval": ["k7Q2", "x9P1"], "fingerprint": "b41c", "say": "allow" } },
     { "expect": "bad_fields", "line": { "id": 40, "ask": "task.stop" } },
     { "expect": "bad_fields", "line": { "id": 41, "ask": "task.stop", "message": 310, "all": true } },
     { "expect": "bad_fields", "line": { "id": 42, "ask": 7 } },
@@ -77,6 +84,9 @@
     { "line": { "event": "memory", "pressure": "warn", "free": 2147483648, "swap": 1288490188, "engine": 13958643712, "swap_growing": false } },
     { "line": { "event": "context", "chat": 12, "used": 11200, "limit": 32768, "estimated": false, "parts": { "app": 1300, "notes": 900, "messages": 3100, "files": 4100, "output": 1800 } } },
     { "line": { "event": "error", "code": "no_id", "text": "\"id\" must be a whole number" } },
-    { "line": { "event": "error", "code": "engine", "text": "llama-server ended", "chat": 12 } }
+    { "line": { "event": "error", "code": "engine", "text": "llama-server ended", "chat": 12 } },
+    { "line": { "event": "ask", "chat": 12, "message": 322, "approval": "k7Q2", "kind": "command", "fingerprint": "b41c", "shows": { "what": "Run make test", "always": true } } },
+    { "line": { "event": "ask", "chat": 12, "message": 322, "approval": "x9P1", "kind": "edit", "fingerprint": "c52d", "shows": { "what": "Edit src/cart.py", "detail": "- total = round(x)\n+ total = round(x, 2)\n", "risk": "a control file: it can make things run", "always": false } } },
+    { "line": { "event": "ended", "chat": 12, "approval": "k7Q2", "why": "Allowed" } }
   ]
 }

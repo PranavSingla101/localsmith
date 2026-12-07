@@ -66,7 +66,7 @@ localsmith-core (Rust)
 | `main.rs` | 150 | Start, check, quit |
 | `pipe.rs` | 250 | Messages with the app |
 | `proto.rs` | 350 | The message types |
-| `db.rs` | 600 | All database reads and writes |
+| `db.rs` | 680 | All database reads and writes |
 | `queue.rs` | 200 | Whose turn; one writer per project; the 60-second rule |
 | `task.rs` | 450 | The loop and `act()` |
 | `prompt.rs` | 400 | Build, count, summarise, fake markers |

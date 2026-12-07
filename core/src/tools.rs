@@ -3,6 +3,9 @@
 //! reliable, so this only improves the warning; the sandbox is the limit.
 #![cfg_attr(not(test), allow(dead_code))] // act() uses it from Stage 2.5
 
+use crate::guard::{Ask, Class, Facts, Kind};
+use crate::proto::Shows;
+
 /// What a command was read as.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Reading {
@@ -114,13 +117,13 @@ fn installs(prog: &str, rest: &[String]) -> bool {
 
 /// Reads a command for the approval card and the Guard.
 pub fn read_command(cmd: &str) -> Reading {
-    let mut r = Reading {
-        shown: cmd.chars().map(|c| if hidden(c) { format!("<U+{:04X}>", c as u32) } else { c.to_string() }).collect(),
-        ..Reading::default()
-    };
+    let mut r = Reading { shown: visible(cmd, true), ..Reading::default() };
     if cmd.chars().any(hidden) {
         r.risky.push("hidden letters");
         r.complex = true;
+    }
+    if cmd.chars().any(|c| !c.is_ascii() && !hidden(c)) {
+        r.risky.push("letters beyond plain ASCII, which may look like others");
     }
     let substitution = ["$(", "`", "<(", ">(", "${"].iter().any(|s| cmd.contains(s));
     let ands = cmd.replace(">&", "").replace("&>", "");
@@ -175,6 +178,58 @@ fn risky_words(prog: &str, rest: &[String], sub: Option<&str>, risky: &mut Vec<&
 }
 
 /// `>` that replaces a file, not `>>` appending, `2>&1`, or `>` inside quotes.
+/// Text for the approval card. Hidden and reversing letters always show as codes, `<U+200B>`;
+/// with `strict` (a command, path or address) so does every letter beyond plain ASCII, so a
+/// look-alike such as Cyrillic "а" in "mаke" can't pass for the real one.
+pub fn visible(text: &str, strict: bool) -> String {
+    let code = |c: char| hidden(c) || (strict && !c.is_ascii());
+    text.chars().map(|c| if code(c) { format!("<U+{:04X}>", c as u32) } else { c.to_string() }).collect()
+}
+
+/// The approval card for an action, written from its facts alone (GUARDRAILS section 11).
+/// `detail` is the long part the caller made, such as a diff.
+pub fn shows(ask: &Ask, detail: Option<&str>) -> Shows {
+    let f = ask.facts();
+    let (target, r) = (visible(&f.target, true), read_command(&f.target));
+    let what = match f.kind {
+        Kind::Run | Kind::AutoCheck | Kind::Git => format!("Run {target}"),
+        Kind::Create => format!("Create {target}"),
+        Kind::Edit => format!("Edit {target}"),
+        Kind::Delete => format!("Delete {target}"),
+        Kind::List | Kind::Read => format!("Read {target}"),
+        Kind::Install => format!("Install with {target}"),
+        Kind::WebRead | Kind::WebOpen => format!("Open {target}"),
+        Kind::WebClick | Kind::WebRisky => format!("On the page: {target}"),
+    };
+    let mut risks: Vec<&str> = match f.kind {
+        Kind::Run | Kind::AutoCheck | Kind::Git => r.risky.clone(),
+        _ => vec![],
+    };
+    risks.extend(match f.class {
+        Class::Secret => Some("a secret file"),
+        Class::Control => Some("a control file: it can make things run"),
+        _ => None,
+    });
+    risks.extend(f.outside.then_some("outside the project"));
+    let risk = (!risks.is_empty()).then(|| risks.join(", "));
+    Shows { what, detail: detail.map(|d| visible(d, false)), risk, always: ask.always }
+}
+
+/// The word the database keeps for an action's kind (Backend 2 section 8).
+pub fn action_kind(f: &Facts) -> &'static str {
+    match f.kind {
+        Kind::Run | Kind::Git => "command",
+        Kind::AutoCheck => "check",
+        Kind::Edit => "edit",
+        Kind::Create => "create",
+        Kind::Delete => "delete",
+        Kind::Install => "install",
+        Kind::List | Kind::Read if f.class == Class::Secret => "secret",
+        Kind::List | Kind::Read => "read",
+        _ => "web",
+    }
+}
+
 fn overwrites(cmd: &str) -> bool {
     let (b, mut quote) = (cmd.as_bytes(), None);
     for i in 0..b.len() {
