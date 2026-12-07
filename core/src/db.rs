@@ -478,6 +478,61 @@ impl Db {
     }
 }
 
+// Used from Stage 2.4 and 2.5.
+#[cfg_attr(not(test), allow(dead_code))]
+impl Db {
+    // ---- Secrets and undo copies (GUARDRAILS sections 8 and 17) ----
+
+    /// The project switch "Commands may read .env files". Turning it on stops browsing in every
+    /// chat of the project for good. Turning it off leaves it at 2 until you confirm the warning,
+    /// so new chats can't browse until then.
+    pub fn set_env(&self, project: Id, on: bool) -> Result<()> {
+        if on {
+            self.conn.execute("UPDATE projects SET env_on = 1 WHERE id = ?1", [project]).map_err(err)?;
+            let sql = "UPDATE chats SET read_secret = 1, browser = 0 WHERE project = ?1";
+            self.conn.execute(sql, [project]).map_err(err)?;
+        } else {
+            let sql = "UPDATE projects SET env_on = 2 WHERE id = ?1 AND env_on = 1";
+            self.conn.execute(sql, [project]).map_err(err)?;
+        }
+        self.log("env", &format!("project {project}: commands may read .env {}", if on { "on" } else { "off" }))
+    }
+
+    /// You confirmed copies may remain in project files: new chats may browse again.
+    pub fn confirm_env_off(&self, project: Id) -> Result<()> {
+        self.conn.execute("UPDATE projects SET env_on = 0 WHERE id = ?1 AND env_on = 2", [project]).map_err(err)?;
+        Ok(())
+    }
+
+    /// The chat read a secret, so it can never browse again.
+    pub fn mark_secret_read(&self, chat: Id) -> Result<()> {
+        self.conn.execute("UPDATE chats SET read_secret = 1, browser = 0 WHERE id = ?1", [chat]).map_err(err)?;
+        Ok(())
+    }
+
+    /// Whether a chat may not browse: it read a secret, or its project's switch is on or not yet
+    /// confirmed off. An unknown chat may not.
+    pub fn no_browsing(&self, chat: Id) -> Result<bool> {
+        let sql = "SELECT c.read_secret != 0 OR IFNULL(p.env_on, 0) != 0
+                   FROM chats c LEFT JOIN projects p ON p.id = c.project WHERE c.id = ?1";
+        let found = self.conn.query_row(sql, [chat], |r| r.get::<_, bool>(0)).optional().map_err(err)?;
+        Ok(found.unwrap_or(true))
+    }
+
+    /// Records an undo copy, kept 24 hours. `before` and `after` are fingerprints.
+    pub fn add_copy(&self, message: Id, path: &str, op: &str, fp: (&str, &str), file: Option<&str>) -> Result<()> {
+        let sql = r#"INSERT INTO copies (message, path, op, "before", "after", file, expires) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"#;
+        let row = params![message, path, op, fp.0, fp.1, file, now() + DAY];
+        self.conn.execute(sql, row).map(|_| ()).map_err(err)
+    }
+
+    /// Whether this message already holds a copy of the file: one copy, how it was before.
+    pub fn has_copy(&self, message: Id, path: &str) -> Result<bool> {
+        let sql = "SELECT 1 FROM copies WHERE message = ?1 AND path = ?2 AND file IS NOT NULL";
+        Ok(self.conn.query_row(sql, params![message, path], |_| Ok(())).optional().map_err(err)?.is_some())
+    }
+}
+
 /// A task to run: chat, message, model and effort.
 pub type Task = (Id, Id, String, Option<Effort>);
 
@@ -789,5 +844,44 @@ pub mod tests {
                 let _ = db.chats(); // may fail on damage quick_check missed, but must not crash
             }
         }
+    }
+
+    #[test]
+    fn attack_b_the_env_switch_and_a_read_secret_stop_browsing_for_good() {
+        let (_t, db) = fresh();
+        db.conn.execute("INSERT INTO projects (id, name, path) VALUES (1, 'p', '/tmp/p')", []).unwrap();
+        let (a, _) = db.create_chat("hi", None, None).unwrap();
+        let (b, _) = db.create_chat("hi", None, None).unwrap();
+        db.conn.execute("UPDATE chats SET project = 1, browser = 1 WHERE id IN (?1, ?2)", [a, b]).unwrap();
+        assert!(!db.no_browsing(a).unwrap());
+        db.set_env(1, true).unwrap();
+        assert!(db.no_browsing(a).unwrap() && db.no_browsing(b).unwrap(), "every chat in the project");
+        let browser: i64 = db.conn.query_row("SELECT browser FROM chats WHERE id = ?1", [a], |r| r.get(0)).unwrap();
+        assert_eq!(browser, 0);
+        db.set_env(1, false).unwrap();
+        let (c, _) = db.create_chat("hi", None, None).unwrap();
+        db.conn.execute("UPDATE chats SET project = 1 WHERE id = ?1", [c]).unwrap();
+        assert!(db.no_browsing(c).unwrap(), "a new chat waits for the warning");
+        db.confirm_env_off(1).unwrap();
+        assert!(!db.no_browsing(c).unwrap(), "after the warning, new chats may browse");
+        assert!(db.no_browsing(a).unwrap(), "turning it off doesn't restore existing chats");
+        let (d, _) = db.create_chat("hi", None, None).unwrap();
+        assert!(!db.no_browsing(d).unwrap());
+        db.mark_secret_read(d).unwrap();
+        assert!(db.no_browsing(d).unwrap(), "a chat that read a secret");
+        assert!(db.no_browsing(9999).unwrap(), "an unknown chat");
+    }
+
+    #[test]
+    fn one_undo_copy_per_file_per_message() {
+        let (_t, db) = fresh();
+        let (_, m) = db.create_chat("hi", None, None).unwrap();
+        assert!(!db.has_copy(m, "a.txt").unwrap());
+        db.add_copy(m, "a.txt", "edited", ("b0", "a0"), Some("x1")).unwrap();
+        db.add_copy(m, "new.txt", "created", ("", "a1"), None).unwrap();
+        assert!(db.has_copy(m, "a.txt").unwrap());
+        assert!(!db.has_copy(m, "new.txt").unwrap(), "a created file has no copy");
+        let expires: u64 = db.conn.query_row("SELECT expires FROM copies LIMIT 1", [], |r| r.get(0)).unwrap();
+        assert!(expires >= now() + DAY - 5);
     }
 }

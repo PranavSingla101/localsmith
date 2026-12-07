@@ -305,7 +305,7 @@ pub fn confirm(asked: &Ask, fresh: Facts) -> Decision {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     const DOC: &str = include_str!("../../GUARDRAILS.md");
@@ -322,7 +322,7 @@ mod tests {
         (header, body)
     }
 
-    fn base() -> Facts {
+    pub fn base() -> Facts {
         Facts {
             mode: Mode::Manual,
             kind: Kind::Read,

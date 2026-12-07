@@ -19,7 +19,8 @@ The soak passed on 7 Dec.
 | Item | State | Notes |
 |---|---|---|
 | 2.1 Guard | Done, 7 Dec | `guard.rs`: modes, facts, fingerprints, `Authorized`; all 51 cells of the permission table tested against GUARDRAILS itself; 19 of 19 rule removals caught |
-| 2.2 Paths and secrets | Next | |
+| 2.2 Paths and secrets | Built, 7 Dec | `paths.rs`, `secrets.rs`, `files.rs`: safe opening, swap saving, create, delete, undo copies, the `.env` switch in the database. Attack A 14 of 14; B 9 of 18 (the other 9 need commands); 36 of 36 rule removals caught |
+| 2.3 Sandbox | Next | |
 
 ## Stage 1
 
@@ -56,9 +57,9 @@ From the [Stage 0 report](../stage0/REPORT.md):
 
 | What | Figure |
 |---|---|
-| Tests (`make test`, 7 Dec) | Rust 126 pass, 4 skipped (need a real model); Swift 57; scripts 25; all pass |
-| Attack suite | 16 of 180 written (I 10, G 6), all pass |
-| Rules checked by removing them | 82 recorded in PLAN.md (1.4 12; 1.5 prompt 14, switching 8; 1.6 31; 2.1 19), all caught |
+| Tests (`make test`, 7 Dec) | Rust 169 pass, 4 skipped (need a real model); Swift 57; scripts 25; all pass |
+| Attack suite | 39 of 180 written (A 14, B 9, G 6, I 10), all pass |
+| Rules checked by removing them | 118 recorded in PLAN.md (1.4 12; 1.5 prompt 14, switching 8; 1.6 31; 2.1 19; 2.2 36), all caught |
 | Rust libraries | 7 of 9 added |
 | App size (3 Dec) | Swift program 572 KB, core 3.0 MB (SQLite inside) |
 | Core start to first answer | 3.2 ms median, release build |

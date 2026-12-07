@@ -4,6 +4,7 @@
 
 mod db;
 mod engine;
+mod files;
 mod guard;
 mod http;
 mod keeper;
@@ -11,9 +12,11 @@ mod llama;
 mod mac;
 mod models;
 mod ollama;
+mod paths;
 mod pipe;
 mod prompt;
 mod proto;
+mod secrets;
 mod task;
 
 use rustix::fs::{FlockOperation, flock};

@@ -52,8 +52,10 @@ class Shape(unittest.TestCase):
         self.assertIn('limit 150', self.problems('main.rs', '\n' * 151)[0])
 
     def test_tests_dont_count_toward_the_limit(self):
-        self.assertEqual(self.problems('main.rs', '\n' * 150 + '#[cfg(test)]\n' + '\n' * 500), [])
-        self.assertIn('151 lines before its tests', self.problems('main.rs', '\n' * 151 + '#[cfg(test)]\n')[0])
+        self.assertEqual(self.problems('main.rs', '\n' * 150 + '#[cfg(test)]\nmod tests {\n' + '\n' * 500 + '}\n'), [])
+        self.assertIn('151 lines before its tests', self.problems('main.rs', '\n' * 151 + '#[cfg(test)]\nmod tests {}\n')[0])
+        hook = '#[cfg(test)]\nconst HOOK: u32 = 0;\n' + '\n' * 200 + '#[cfg(test)]\nmod tests {}\n'
+        self.assertIn('202 lines before its tests', self.problems('main.rs', hook)[0], 'a test-only item is not the test module')
 
     def test_long_function(self):
         body = 'fn big() {\n' + '    let _ = 1;\n' * 60 + '}\n'

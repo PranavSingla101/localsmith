@@ -63,8 +63,10 @@ def long_functions(lines):
 
 
 def code_lines(lines):
-    """How many lines come before the test module, or all of them if there is none."""
-    return next((i for i, line in enumerate(lines) if line.strip() == '#[cfg(test)]'), len(lines))
+    """How many lines come before the test module, or all of them if there is none. Only a
+    `#[cfg(test)]` right above a `mod` counts, so a test-only hook can't hide the code below it."""
+    return next((i for i, line in enumerate(lines[:-1])
+                 if line.strip() == '#[cfg(test)]' and re.match(r'(pub )?mod \w+', lines[i + 1].strip())), len(lines))
 
 
 def code_only(line):
