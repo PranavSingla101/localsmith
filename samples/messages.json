@@ -87,6 +87,8 @@
     { "line": { "event": "error", "code": "engine", "text": "llama-server ended", "chat": 12 } },
     { "line": { "event": "ask", "chat": 12, "message": 322, "approval": "k7Q2", "kind": "command", "fingerprint": "b41c", "shows": { "what": "Run make test", "always": true } } },
     { "line": { "event": "ask", "chat": 12, "message": 322, "approval": "x9P1", "kind": "edit", "fingerprint": "c52d", "shows": { "what": "Edit src/cart.py", "detail": "- total = round(x)\n+ total = round(x, 2)\n", "risk": "a control file: it can make things run", "always": false } } },
-    { "line": { "event": "ended", "chat": 12, "approval": "k7Q2", "why": "Allowed" } }
+    { "line": { "event": "ended", "chat": 12, "approval": "k7Q2", "why": "Allowed" } },
+    { "line": { "event": "step", "chat": 12, "message": 322, "step": 330, "tool": "read_file", "what": "Read src/cart.py", "state": "done", "result": "48 lines" } },
+    { "line": { "event": "step", "chat": 12, "message": 322, "step": 331, "tool": "run_command", "what": "Run make test", "state": "waiting" } }
   ]
 }

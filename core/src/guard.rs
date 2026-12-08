@@ -7,8 +7,9 @@
 use sha2::{Digest, Sha256};
 
 /// The three modes. There's no fourth (GUARDRAILS section 6); a test checks the table's columns.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Mode {
+    #[default]
     Manual,
     Plan,
     AcceptEdits,
@@ -20,8 +21,9 @@ impl Mode {
 
 /// What is wanted. Files and commands come from the model's tools; `AutoCheck` is the check
 /// command you approved; the web kinds come from the browser.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Kind {
+    #[default]
     List,
     Read,
     Create,
@@ -48,8 +50,9 @@ impl Kind {
 }
 
 /// What kind of file the target is, as `secrets.rs` and `paths.rs` found it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Class {
+    #[default]
     Normal,
     /// Section 9: build files, shell files, automation, editors, AI instructions, git behaviour.
     Control,
@@ -61,7 +64,8 @@ pub enum Class {
 
 /// Everything the Guard decides from. The core gathers these afresh before asking and again
 /// after you answer; the Guard trusts them as given.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The default is a Recents chat listing nothing, which is blocked.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Facts {
     pub mode: Mode,
     pub kind: Kind,

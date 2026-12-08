@@ -7,6 +7,8 @@ enum ChatRow: Hashable, Identifiable {
     case agent(id: UInt64, text: String, thinking: String?)
     /// Switching models leaves a divider.
     case divider(id: UInt64, text: String)
+    /// A tool call: "Read src/a.rs · 48 lines".
+    case step(id: UInt64, text: String, problem: Bool)
     /// What a task is doing now: "Waiting for the model", "Loading", "Writing", or why it ended.
     case state(id: UInt64, text: String, problem: Bool)
 
@@ -16,6 +18,7 @@ enum ChatRow: Hashable, Identifiable {
         case .agent(let id, _, _): "a\(id)"
         case .divider(let id, _): "d\(id)"
         case .state(let id, _, _): "s\(id)"
+        case .step(let id, _, _): "t\(id)"
         }
     }
 
@@ -26,9 +29,10 @@ enum ChatRow: Hashable, Identifiable {
             switch m.role {
             case .user:
                 rows.append(.you(id: m.message, text: m.text))
-                let answered = messages.indices.contains(i + 1) && messages[i + 1].role == .assistant
+                let answered = messages.indices.contains(i + 1) && messages[i + 1].role != .user
                 if let l = live[m.message], !answered {
                     rows.append(.agent(id: m.message, text: l.text, thinking: l.thinking.isEmpty ? nil : l.thinking))
+                    rows += l.steps.map(step)
                 }
                 if let s = state(m.state, live: live[m.message]) {
                     rows.append(.state(id: m.message, text: s.0, problem: s.1))
@@ -41,9 +45,24 @@ enum ChatRow: Hashable, Identifiable {
                     lastModel = model
                 }
                 rows.append(.agent(id: m.message, text: m.text, thinking: m.thinking))
+            case .tool:
+                rows.append(.step(id: m.message, text: m.text, problem: false))
             }
         }
         return rows
+    }
+
+    /// A step as it streams: what, then its state or result.
+    static func step(_ s: StepEvent) -> ChatRow {
+        let after: String? =
+            switch s.state {
+            case .done: s.result
+            case .waiting: "needs you"
+            case .running: "…"
+            default: s.result.map { "\(s.state.rawValue): \($0)" } ?? s.state.rawValue
+            }
+        let problem = [.failed, .blocked, .denied].contains(s.state)
+        return .step(id: s.step, text: [s.what, after].compactMap { $0 }.joined(separator: " · "), problem: problem)
     }
 
     /// The state line under your message, or nil once it's done.

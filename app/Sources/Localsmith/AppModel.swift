@@ -22,6 +22,8 @@ final class AppModel {
     struct Live: Equatable {
         var text = ""
         var thinking = ""
+        /// Tool calls so far, in order; a step's later event replaces its row.
+        var steps: [StepEvent] = []
     }
 
     private(set) var chats: [ChatSummary] = []
@@ -181,6 +183,10 @@ final class AppModel {
             announce("Approval needed in \(chats.first { $0.chat == a.chat }?.title ?? "a chat"): \(a.shows.what)")
         case .ended(let e) where approvals[e.chat]?.ask.approval == e.approval:
             approvals[e.chat] = nil
+        case .step(let s):
+            var l = live[s.message] ?? Live()
+            if let i = l.steps.firstIndex(where: { $0.step == s.step }) { l.steps[i] = s } else { l.steps.append(s) }
+            live[s.message] = l
         case .model, .ended, .unknown:
             break
         }

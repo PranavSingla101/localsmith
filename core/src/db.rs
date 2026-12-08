@@ -269,7 +269,7 @@ impl Db {
                       AND t.id > (SELECT IFNULL(MAX(p.id), 0) FROM messages p
                                   WHERE p.chat = m.chat AND p.role <> 'thinking' AND p.id < m.id)
                     ORDER BY t.id DESC LIMIT 1)
-                 FROM messages m WHERE chat = ?1 AND id < ?2 AND role IN ('you', 'agent') ORDER BY id DESC LIMIT ?3",
+                 FROM messages m WHERE chat = ?1 AND id < ?2 AND role IN ('you', 'agent', 'tool') ORDER BY id DESC LIMIT ?3",
             )
             .map_err(err)?;
         let rows = q.query_map(params![chat, before.unwrap_or(i64::MAX as u64), PAGE + 1], |r| {
@@ -277,7 +277,11 @@ impl Db {
             let state: Option<String> = r.get(3)?;
             Ok(Message {
                 message: r.get(0)?,
-                role: if role == "you" { Role::User } else { Role::Assistant },
+                role: match role.as_str() {
+                    "you" => Role::User,
+                    "tool" => Role::Tool,
+                    _ => Role::Assistant,
+                },
                 text: r.get(2)?,
                 thinking: r.get(6)?,
                 state: state.and_then(|s| word(&s)).unwrap_or(State::Done),
@@ -352,9 +356,10 @@ impl Db {
 
     /// A chat's messages in order, up to and including `upto`, for the prompt.
     pub fn rows(&self, chat: Id, upto: Id) -> Result<Vec<Row>> {
-        let sql = "SELECT role, text FROM messages WHERE chat = ?1 AND id <= ?2 ORDER BY id";
+        let sql = "SELECT role, text, output FROM messages WHERE chat = ?1 AND id <= ?2 ORDER BY id";
         let mut q = self.conn.prepare(sql).map_err(err)?;
-        let rows = q.query_map(params![chat, upto], |r| Ok(Row { role: r.get(0)?, text: r.get(1)? }));
+        let rows =
+            q.query_map(params![chat, upto], |r| Ok(Row { role: r.get(0)?, text: r.get(1)?, output: r.get(2)? }));
         rows.map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)
     }
 
@@ -374,6 +379,37 @@ impl Db {
         let sql = "INSERT INTO messages (chat, role, text, model, created) VALUES (?1, ?2, ?3, ?4, ?5)";
         self.conn.execute(sql, params![chat, role, text, model, now()]).map_err(err)?;
         Ok(self.conn.last_insert_rowid() as Id)
+    }
+
+    /// Saves a tool row: the line you see, and its call and result for the model.
+    pub fn save_tool(&self, chat: Id, row: Option<Id>, text: &str, output: &str) -> Result<Id> {
+        if let Some(id) = row {
+            let sql = "UPDATE messages SET text = ?2, output = ?3 WHERE id = ?1";
+            self.conn.execute(sql, params![id, text, output]).map_err(err)?;
+            return Ok(id);
+        }
+        let sql = "INSERT INTO messages (chat, role, text, output, created) VALUES (?1, 'tool', ?2, ?3, ?4)";
+        self.conn.execute(sql, params![chat, text, output, now()]).map_err(err)?;
+        Ok(self.conn.last_insert_rowid() as Id)
+    }
+
+    /// The chat's project: its id, folder, saved identity, and the `.env` switch.
+    pub fn chat_project(&self, chat: Id) -> Result<Option<(Id, String, String, bool)>> {
+        let sql =
+            "SELECT p.id, p.path, IFNULL(p.file_id, ''), p.env_on = 1 FROM chats c JOIN projects p ON p.id = c.project
+                   WHERE c.id = ?1";
+        let row = |r: &rusqlite::Row| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?));
+        self.conn.query_row(sql, [chat], row).optional().map_err(err)
+    }
+
+    /// The model's task list for the chat (UI.md section 12).
+    pub fn set_tasks(&self, chat: Id, tasks: &str) -> Result<()> {
+        self.conn.execute("UPDATE chats SET tasks = ?2 WHERE id = ?1", params![chat, tasks]).map(|_| ()).map_err(err)
+    }
+
+    /// The data folder.
+    pub fn dir(&self) -> &Path {
+        &self.dir
     }
 
     /// A second connection to the same database, for the worker thread. Opening's checks were done.
@@ -937,6 +973,16 @@ pub mod tests {
     }
 
     impl Db {
+        /// Puts a chat in a project at `path`, as adding it will (Stage 2.6).
+        pub fn link_project(&self, chat: Id, path: &Path) -> Id {
+            let id = crate::paths::identity(path).unwrap().text();
+            let sql = "INSERT INTO projects (name, path, file_id) VALUES ('p', ?1, ?2)";
+            self.conn.execute(sql, params![path.to_str().unwrap(), id]).unwrap();
+            let project = self.conn.last_insert_rowid() as Id;
+            self.conn.execute("UPDATE chats SET project = ?1 WHERE id = ?2", params![project, chat]).unwrap();
+            project
+        }
+
         pub fn last_action_state(&self) -> Result<String> {
             self.conn.query_row("SELECT state FROM actions ORDER BY id DESC LIMIT 1", [], |r| r.get(0)).map_err(err)
         }

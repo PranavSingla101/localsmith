@@ -138,7 +138,7 @@ struct RowView: View {
                 Text(text).font(.caption).foregroundStyle(Color(Look.quiet))
                 line
             }
-        case .state(_, let text, let problem):
+        case .state(_, let text, let problem), .step(_, let text, let problem):
             wrapping(text).font(.callout).foregroundStyle(Color(problem ? Look.red : Look.quiet))
         }
     }

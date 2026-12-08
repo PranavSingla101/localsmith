@@ -1,10 +1,104 @@
-//! The model's tools: checking what it asks for before `act()` (GUARDRAILS section 5). So far,
-//! reading a command before it runs (section 10). Reading a shell command is never fully
-//! reliable, so this only improves the warning; the sandbox is the limit.
-#![cfg_attr(not(test), allow(dead_code))] // act() uses it from Stage 2.5
+//! The model's tools: which it is shown, and checking what it asks for before `act()`
+//! (GUARDRAILS section 5), including reading a command before it runs (section 10). Reading a
+//! shell command is never fully reliable, so that only improves the warning; the sandbox is the limit.
 
-use crate::guard::{Ask, Class, Facts, Kind};
+use crate::guard::{Ask, Class, Facts, Kind, Mode};
 use crate::proto::Shows;
+use serde_json::{Map, Value, json};
+
+/// Each tool: its name, what it does, and its inputs; `?` marks one that may be left out.
+const TOOLS: &[(&str, &str, &[&str])] = &[
+    ("list_files", "Lists the names in a project folder; \".\" is the top", &["path"]),
+    (
+        "read_file",
+        "Reads a project file, or `lines` lines of it from line `from`, counting from 1",
+        &["path", "from?", "lines?"],
+    ),
+    ("create_file", "Makes a new file holding `text`; never overwrites", &["path", "text"]),
+    ("edit_file", "Replaces the exact text `old`, found once in the file, with `new`", &["path", "old", "new"]),
+    ("delete_file", "Moves one file to the Trash", &["path"]),
+    ("run_command", "Runs one command line in the project's sandbox, with no network", &["command"]),
+    ("update_tasks", "Replaces the task list beside the chat: a list of {\"text\", \"done\"}", &["tasks"]),
+    ("submit_plan", "Hands your plan to the person to approve; nothing changes before they do", &["plan"]),
+];
+
+/// What the model may call, as the Guard reads it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Call {
+    List { path: String },
+    Read { path: String, from: usize, lines: Option<usize> },
+    Create { path: String, text: String },
+    Edit { path: String, old: String, new: String },
+    Delete { path: String },
+    Run { command: String },
+    Tasks { tasks: Value },
+    Plan { plan: String },
+}
+
+/// The tools shown: none in a Recents chat, four in Plan mode, seven otherwise. Install cards
+/// come with Stage 5 and the browser's with Stage 4.
+pub fn offered(mode: Mode, project: bool) -> Vec<&'static str> {
+    let hidden: &[&str] = match mode {
+        Mode::Plan => &["create_file", "edit_file", "delete_file", "run_command"],
+        _ => &["submit_plan"],
+    };
+    TOOLS.iter().map(|t| t.0).filter(|n| project && !hidden.contains(n)).collect()
+}
+
+/// The tools as the engines are sent them.
+pub fn schemas(names: &[&str]) -> Vec<Value> {
+    let tool = |(name, about, inputs): &(&str, &str, &[&str])| {
+        let kind = |n: &str| match n {
+            "from" | "lines" => "integer",
+            "tasks" => "array",
+            _ => "string",
+        };
+        let props: Map<String, Value> =
+            inputs.iter().map(|i| i.trim_end_matches('?')).map(|n| (n.into(), json!({"type": kind(n)}))).collect();
+        let need: Vec<&&str> = inputs.iter().filter(|i| !i.ends_with('?')).collect();
+        json!({"type": "function", "function": {"name": name, "description": about,
+            "parameters": {"type": "object", "properties": props, "required": need}}})
+    };
+    TOOLS.iter().filter(|t| names.contains(&t.0)).map(tool).collect()
+}
+
+/// Reads a call. A tool not shown here is refused, whatever the model calls it with.
+pub fn parse(name: &str, args: &str, shown: &[&str]) -> Result<Call, String> {
+    let Some((_, _, inputs)) = TOOLS.iter().find(|t| t.0 == name && shown.contains(&name)) else {
+        return Err(format!("There's no tool {} here", visible(name, true)));
+    };
+    let v: Value = serde_json::from_str(if args.trim().is_empty() { "{}" } else { args })
+        .map_err(|e| format!("The inputs aren't JSON: {e}"))?;
+    let o = v.as_object().ok_or("The inputs must be an object")?;
+    if let Some(k) = o.keys().find(|k| !inputs.iter().any(|i| i.trim_end_matches('?') == k.as_str())) {
+        return Err(format!("{name} has no input {}", visible(k, true)));
+    }
+    let text = |k: &str| o.get(k).and_then(Value::as_str).map(String::from).ok_or(format!("{name} needs {k} as text"));
+    let count = |k: &str| match o.get(k) {
+        None => Ok(None),
+        Some(n) => n.as_u64().filter(|n| *n > 0).map(|n| Some(n as usize)).ok_or(format!("{k} must be above 0")),
+    };
+    Ok(match name {
+        "list_files" => Call::List { path: text("path")? },
+        "read_file" => Call::Read { path: text("path")?, from: count("from")?.unwrap_or(1), lines: count("lines")? },
+        "create_file" => Call::Create { path: text("path")?, text: text("text")? },
+        "edit_file" => Call::Edit { path: text("path")?, old: text("old")?, new: text("new")? },
+        "delete_file" => Call::Delete { path: text("path")? },
+        "run_command" => Call::Run { command: text("command")? },
+        "update_tasks" => Call::Tasks { tasks: tasks(o.get("tasks"))? },
+        _ => Call::Plan { plan: text("plan")? },
+    })
+}
+
+/// At most 30 tasks, each a short text and whether it's done.
+fn tasks(v: Option<&Value>) -> Result<Value, String> {
+    let list = v.and_then(Value::as_array).filter(|l| l.len() <= 30).ok_or("tasks must be a list of at most 30")?;
+    let one = |t: &Value| match (t["text"].as_str(), t["done"].as_bool()) {
+        (Some(s), Some(d)) if s.chars().count() <= 200 => Ok(json!({"text": s, "done": d})),
+        _ => Err("each task needs text (at most 200 letters) and done".to_string()),
+    };
+    Ok(Value::Array(list.iter().map(one).collect::<Result<_, _>>()?))
+}
 
 /// What a command was read as.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -387,6 +481,54 @@ mod tests {
             ["git status", "git add . && rm x", "git -c core.hooksPath=x commit", "git push", "FOO=1 git add x; ls"]
         {
             assert!(!read_command(cmd).git, "{cmd}");
+        }
+    }
+
+    #[test]
+    fn every_tool_is_sent_with_its_inputs_and_only_the_shown_ones() {
+        let all = offered(Mode::Manual, true);
+        let sent = schemas(&all);
+        assert_eq!(sent.len(), 7);
+        let edit = sent.iter().find(|t| t["function"]["name"] == "edit_file").unwrap();
+        assert_eq!(edit["function"]["parameters"]["required"], json!(["path", "old", "new"]));
+        let read = &schemas(&["read_file"])[0]["function"]["parameters"];
+        assert_eq!(
+            (read["required"].clone(), read["properties"]["from"]["type"].clone()),
+            (json!(["path"]), json!("integer"))
+        );
+        assert!(offered(Mode::AcceptEdits, false).is_empty(), "Recents chats get none");
+    }
+
+    #[test]
+    fn a_call_is_read_strictly() {
+        let shown = offered(Mode::Manual, true);
+        let ok = parse("read_file", r#"{"path": "a.rs", "from": 3}"#, &shown).unwrap();
+        assert_eq!(ok, Call::Read { path: "a.rs".into(), from: 3, lines: None });
+        for (args, why) in [
+            ("[1]", "an object"),
+            ("{", "aren't JSON"),
+            (r#"{"path": 3}"#, "needs path as text"),
+            (r#"{"path": "a", "from": 0}"#, "above 0"),
+            (r#"{"path": "a", "from": -2}"#, "above 0"),
+            (r#"{"path": "a", "sudo": true}"#, "no input sudo"),
+        ] {
+            let e = parse("read_file", args, &shown).unwrap_err();
+            assert!(e.contains(why), "{args}: {e}");
+        }
+        assert!(parse("list_files", "", &shown).unwrap_err().contains("needs path"), "no inputs at all");
+        assert!(parse("submit_plan", r#"{"plan": "x"}"#, &shown).unwrap_err().contains("no tool"));
+    }
+
+    #[test]
+    fn the_task_list_is_short_and_plain() {
+        let shown = offered(Mode::Plan, true);
+        let ok = parse("update_tasks", r#"{"tasks": [{"text": "Read", "done": true}]}"#, &shown).unwrap();
+        assert_eq!(ok, Call::Tasks { tasks: json!([{"text": "Read", "done": true}]) });
+        let many = json!({"tasks": vec![json!({"text": "x", "done": false}); 31]}).to_string();
+        let long = json!({"tasks": [{"text": "x".repeat(201), "done": false}]}).to_string();
+        let odd = json!({"tasks": [{"text": "x"}]}).to_string();
+        for args in [many, long, odd] {
+            assert!(parse("update_tasks", &args, &shown).is_err(), "{args}");
         }
     }
 }

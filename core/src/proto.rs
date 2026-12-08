@@ -47,7 +47,7 @@ words!(
     /// A message's state. The message is the task (docs/backend/1-RUNTIME.md section 4).
     State: Queued, Loading, Working, Waiting, Done, Stopped, Failed, Interrupted
 );
-words!(Role: User, Assistant);
+words!(Role: User, Assistant, Tool);
 words!(EngineKind: Llama, Ollama);
 
 // ---- Asks ----
@@ -277,6 +277,7 @@ pub struct Answer {
 // ---- Events ----
 
 words!(Part: Text, Thinking);
+words!(StepState: Waiting, Running, Done, Failed, Blocked, Denied, Cancelled);
 words!(ModelState: Loading, Ready, Unloading, Unloaded, Failed);
 words!(Pressure: Normal, Warn, Critical);
 record!(Tokens { read: u32, reused: u32, written: u32 });
@@ -289,7 +290,7 @@ record!(
 // a diff, the red risk line, and whether "Always allow" is offered.
 record!(Shows { what: String, detail: Option<String>, risk: Option<String>, always: bool });
 
-/// What the core tells the app. `step`, `files` and `mission` come in later stages.
+/// What the core tells the app. `files` and `mission` come in later stages.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Event {
@@ -343,6 +344,16 @@ pub enum Event {
         chat: Id,
         approval: String,
         why: String,
+    },
+    /// A tool call, as its row: "Read src/a.rs", its state, and a short result for you.
+    Step {
+        chat: Id,
+        message: Id,
+        step: Id,
+        tool: String,
+        what: String,
+        state: StepState,
+        result: Option<String>,
     },
 }
 

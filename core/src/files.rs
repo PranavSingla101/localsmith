@@ -2,7 +2,6 @@
 //! A change never leaves half a file, never loses your own save, and never happens without an
 //! undo copy. Every change takes an `Authorized` from the Guard, and checks it names this exact
 //! change.
-#![cfg_attr(not(test), allow(dead_code))] // act() uses it from Stage 2.5
 
 use crate::guard::{Authorized, Class, Kind};
 use crate::paths::{Project, id_of, open_in};
@@ -375,6 +374,41 @@ fn trash(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The names in a project folder, folders ending in `/`, sorted; at most 500.
+pub fn list(p: &Project, rel: &str) -> Result<Vec<String>> {
+    let dir = rustix::fs::Dir::read_from(p.open_dir(rel)?).map_err(|e| format!("{rel}: {e}"))?;
+    let mut names = Vec::new();
+    for entry in dir {
+        let e = entry.map_err(|e| format!("{rel}: {e}"))?;
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name != "." && name != ".." && !name.starts_with(TEMP) {
+            names.push(if e.file_type() == rustix::fs::FileType::Directory { name + "/" } else { name });
+        }
+    }
+    names.sort();
+    names.truncate(500);
+    Ok(names)
+}
+
+/// Lines `from` on, at most `lines` of them and 2,000, within 30,000 letters; and a few words.
+pub fn part(text: &str, from: usize, lines: Option<usize>) -> (String, String) {
+    let all: Vec<&str> = text.lines().collect();
+    let (start, mut shown, mut size) = (from.saturating_sub(1).min(all.len()), String::new(), 0);
+    let mut end = start;
+    for l in all.iter().skip(start).take(lines.unwrap_or(2000).min(2000)) {
+        if size + l.len() > 30_000 {
+            break;
+        }
+        (size, end) = (size + l.len() + 1, end + 1);
+        shown.push_str(l);
+        shown.push('\n');
+    }
+    if start > 0 || end < all.len() {
+        shown += &format!("[lines {}-{end} of {}; read others with from and lines]", start + 1, all.len());
+    }
+    (shown, format!("{} lines", end - start))
+}
+
 /// The undo folder for a chat, made if missing, readable only by you.
 pub fn undo_folder(data: &Path, chat: i64) -> Result<OwnedFd> {
     let path = data.join("undo").join(chat.to_string());
@@ -656,5 +690,31 @@ mod tests {
         let e = edit(a, &s.p, &text.fingerprint, after, Undo { dir: &s.undo, keep: true }).unwrap_err();
         assert!(e.contains("hard link"), "{e}");
         assert_eq!(std::fs::read_to_string(outside).unwrap(), "private\n");
+    }
+
+    #[test]
+    fn a_read_part_is_lines_from_a_start_within_its_limits() {
+        let text: String = (1..=5).map(|i| format!("l{i}\n")).collect();
+        assert_eq!(part(&text, 1, None), (text.clone(), "5 lines".into()));
+        let (two, you) = part(&text, 2, Some(2));
+        assert_eq!(
+            (two.as_str(), you.as_str()),
+            ("l2\nl3\n[lines 2-3 of 5; read others with from and lines]", "2 lines")
+        );
+        let many: String = (0..3000).map(|_| "x\n").collect();
+        assert_eq!(part(&many, 1, None).1, "2000 lines", "at most 2,000 lines");
+        let wide = "y".repeat(20_000) + "\n" + &"z".repeat(20_000);
+        assert_eq!(part(&wide, 1, None).1, "1 lines", "within 30,000 letters");
+        assert_eq!(part(&text, 9, None).1, "0 lines", "past the end is empty");
+    }
+
+    #[test]
+    fn a_listing_names_at_most_500() {
+        let (t, p) = crate::paths::tests::project();
+        for i in 0..510 {
+            std::fs::write(t.0.join("project").join(format!("f{i:03}")), "").unwrap();
+        }
+        let names = list(&p, ".").unwrap();
+        assert_eq!((names.len(), names[0].as_str()), (500, "f000"));
     }
 }

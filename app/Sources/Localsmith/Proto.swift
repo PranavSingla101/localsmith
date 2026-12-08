@@ -25,9 +25,10 @@ enum Proto {
 enum Effort: String, Codable, Sendable { case low, medium, high, off, on }
 /// A message's state. The message is the task.
 enum TaskState: String, Codable, Sendable { case queued, loading, working, waiting, done, stopped, failed, interrupted }
-enum Role: String, Codable, Sendable { case user, assistant }
+enum Role: String, Codable, Sendable { case user, assistant, tool }
 enum EngineKind: String, Codable, Sendable { case llama, ollama }
 enum Part: String, Codable, Sendable { case text, thinking }
+enum StepState: String, Codable, Sendable { case waiting, running, done, failed, blocked, denied, cancelled }
 enum ModelState: String, Codable, Sendable { case loading, ready, unloading, unloaded, failed }
 enum Pressure: String, Codable, Sendable { case normal, warn, critical }
 /// The three modes (GUARDRAILS section 6); only your click sends one.
@@ -340,6 +341,14 @@ struct EndedEvent: Codable, Equatable, Sendable {
     let approval, why: String
 }
 
+/// A tool call, as one row: "Read src/a.rs", its state, and a short result.
+struct StepEvent: Codable, Equatable, Sendable {
+    let chat, message, step: UInt64
+    let tool, what: String
+    let state: StepState
+    let result: String?
+}
+
 /// What the core tells the app. An event this app doesn't know is kept by name and not shown.
 enum Event: Decodable, Equatable, Sendable {
     case text(TextEvent)
@@ -350,6 +359,7 @@ enum Event: Decodable, Equatable, Sendable {
     case error(ErrorEvent)
     case ask(AskEvent)
     case ended(EndedEvent)
+    case step(StepEvent)
     case unknown(String)
 
     init(from decoder: Decoder) throws {
@@ -363,6 +373,7 @@ enum Event: Decodable, Equatable, Sendable {
         case "error": self = .error(try ErrorEvent(from: decoder))
         case "ask": self = .ask(try AskEvent(from: decoder))
         case "ended": self = .ended(try EndedEvent(from: decoder))
+        case "step": self = .step(try StepEvent(from: decoder))
         default: self = .unknown(kind)
         }
     }

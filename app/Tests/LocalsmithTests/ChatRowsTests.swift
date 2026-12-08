@@ -43,3 +43,33 @@ private func msg(_ id: UInt64, _ role: Role, _ text: String, _ state: TaskState 
     let rows = ChatRow.build([msg(1, .user, "hi"), msg(2, .assistant, "Hello", model: "g")], live: live, names: [:])
     #expect(rows.count == 2)
 }
+
+@Test func eachToolCallIsARowAsItRunsAndOnceSaved() {
+    func step(_ id: UInt64, _ what: String, _ state: StepState, _ result: String? = nil) -> StepEvent {
+        StepEvent(chat: 1, message: 1, step: id, tool: "read_file", what: what, state: state, result: result)
+    }
+    var live = AppModel.Live(text: "Looking.", thinking: "")
+    live.steps = [
+        step(5, "Read a.rs", .done, "48 lines"), step(6, "Run make", .waiting), step(7, "Edit b.rs", .denied),
+    ]
+    let rows = ChatRow.build([msg(1, .user, "fix", .waiting)], live: [1: live], names: [:])
+    #expect(
+        Array(rows.dropFirst(2).prefix(3)) == [
+            .step(id: 5, text: "Read a.rs · 48 lines", problem: false),
+            .step(id: 6, text: "Run make · needs you", problem: false),
+            .step(id: 7, text: "Edit b.rs · denied", problem: true),
+        ])
+    let saved = ChatRow.build([msg(1, .user, "fix"), msg(2, .tool, "Read a.rs")], live: [1: live], names: [:])
+    #expect(saved == [.you(id: 1, text: "fix"), .step(id: 2, text: "Read a.rs", problem: false)], "not shown twice")
+}
+
+@Test @MainActor func aStepEventReplacesItsOwnRow() {
+    let m = AppModel(link: nil)
+    let first = StepEvent(
+        chat: 1, message: 1, step: 5, tool: "run_command", what: "Run make", state: .running, result: nil)
+    m.apply(.step(first))
+    let done = StepEvent(
+        chat: 1, message: 1, step: 5, tool: "run_command", what: "Run make", state: .done, result: "exit code 0")
+    m.apply(.step(done))
+    #expect(m.live[1]?.steps == [done])
+}

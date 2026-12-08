@@ -87,6 +87,7 @@ private func eventJSON(_ e: Event) -> Any {
         case .error(let x): ("error", json(x))
         case .ask(let x): ("ask", json(x))
         case .ended(let x): ("ended", json(x))
+        case .step(let x): ("step", json(x))
         case .unknown(let k): (k, [String: Any]())
         }
     var d = body as! [String: Any]
@@ -136,7 +137,7 @@ private func eventJSON(_ e: Event) -> Any {
         #expect(same(eventJSON(e), line), "\(line)")
         kinds.insert(line["event"] as! String)
     }
-    #expect(kinds == ["text", "task", "model", "memory", "context", "error", "ask", "ended"])
+    #expect(kinds == ["text", "task", "model", "memory", "context", "error", "ask", "ended", "step"])
 }
 
 @Test func nullMeansNoneLikeAMissingField() throws {
@@ -147,8 +148,8 @@ private func eventJSON(_ e: Event) -> Any {
 }
 
 @Test func anEventFromALaterStageIsKeptByName() throws {
-    let line = #"{"event":"step","chat":1,"tool":"read_file"}"#
-    #expect(try Incoming.read(Data(line.utf8)) { _ in nil } == .event(.unknown("step")))
+    let line = #"{"event":"files","chat":1,"changed":["a.rs"]}"#
+    #expect(try Incoming.read(Data(line.utf8)) { _ in nil } == .event(.unknown("files")))
 }
 
 @Test func anAnswerToNoPendingAskIsRefused() {

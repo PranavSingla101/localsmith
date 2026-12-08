@@ -122,6 +122,15 @@ impl Project {
         &self.root
     }
 
+    /// A folder in the project to list; "." or "" is the project itself. No links on the way.
+    pub fn open_dir(&self, rel: &str) -> Result<OwnedFd> {
+        let rel = rel.trim_end_matches('/');
+        if rel.is_empty() || rel == "." {
+            return rustix::io::dup(&self.dir).map_err(|e| e.to_string());
+        }
+        Ok(self.folder(&parts(rel)?, false)?.0)
+    }
+
     pub fn class(&self, rel: &str) -> Class {
         secrets::class(rel, &self.extra)
     }
