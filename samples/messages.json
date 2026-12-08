@@ -86,7 +86,7 @@
     { "for": "chat.create", "line": { "id": 2, "ok": { "chat": 14, "message": 320 } } },
     { "for": "chat.send", "line": { "id": 4, "ok": { "message": 321 } } },
     { "for": "chat.open", "line": { "id": 5, "ok": { "more": true, "messages": [
-      { "message": 321, "role": "user", "text": "And in Swift?", "state": "done", "time": 1796342400 },
+      { "message": 321, "role": "user", "text": "And in Swift?", "state": "done", "time": 1796342400, "evidence": { "files": [ { "path": "cart.py", "how": "edited" }, { "path": "build/out.txt", "how": "by a command" } ], "commands": [ { "command": "make test", "end": "exit code 2", "ok": false } ], "line": "2 files changed · 1 command, 1 failed · No check was run" } },
       { "message": 322, "role": "assistant", "text": "Use `rounded(.toNearestOrEven)`.", "thinking": "They want Swift.", "state": "stopped", "model": "inkling-2-mini", "time": 1796342405 } ] } } },
     { "for": "model.list", "line": { "id": 13, "ok": { "models": [
       { "model": "inkling-2-mini", "name": "Inkling 2 Mini", "engine": "llama", "size": 12884901888, "context": 32768, "efforts": ["low", "medium", "high"], "loaded": true },
@@ -101,6 +101,7 @@
     { "line": { "event": "text", "chat": 12, "message": 322, "part": "text", "text": "Use `rounded`" } },
     { "line": { "event": "task", "chat": 12, "message": 322, "state": "working" } },
     { "line": { "event": "task", "chat": 12, "message": 322, "state": "done", "why": "end of reply", "tokens": { "read": 9120, "reused": 8800, "written": 412 } } },
+    { "line": { "event": "task", "chat": 12, "message": 324, "state": "done", "evidence": { "files": [], "commands": [], "line": "No files changed · No commands run · No check was run" } } },
     { "line": { "event": "task", "chat": 12, "message": 323, "state": "stopped", "why": "reply limit: 4,096 tokens" } },
     { "line": { "event": "model", "model": "inkling-2-mini", "state": "loading", "percent": 40 } },
     { "line": { "event": "model", "model": "inkling-2-mini", "state": "ready" } },

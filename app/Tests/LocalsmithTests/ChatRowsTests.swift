@@ -84,3 +84,39 @@ private func msg(_ id: UInt64, _ role: Role, _ text: String, _ state: TaskState 
     #expect(resumes([msg(1, .user, "a", .failed)]).isEmpty)
     #expect(resumes([msg(1, .user, "a", .done)]).isEmpty)
 }
+
+// MARK: Honest results (GUARDRAILS section 16)
+
+private func ended(_ id: UInt64, _ line: String, files: [Evidence.FileChange] = [], ran: [Evidence.RanCommand] = [])
+    -> Message
+{
+    var m = msg(id, .user, "fix")
+    m.evidence = Evidence(files: files, commands: ran, line: line)
+    return m
+}
+
+@Test func theEvidenceLineComesAfterEverythingTheTaskDidAndBeforeYourNextMessage() {
+    let line = "1 file changed · No commands run · No check was run"
+    let rows = ChatRow.build(
+        [
+            ended(1, line, files: [.init(path: "a.txt", how: "edited")]), msg(2, .tool, "Edit a.txt"),
+            msg(3, .assistant, "Done."), msg(4, .user, "thanks"), msg(5, .assistant, "Sure."),
+        ], live: [:], names: [:])
+    #expect(rows[3] == .evidence(id: 1, line: line, details: ["Edited: a.txt"], problem: false))
+    #expect(rows[4] == .you(id: 4, text: "thanks"))
+    #expect(rows.count == 6, "the second task has none, so it shows none")
+}
+
+@Test func attackKTheModelSayingItPassedMakesNoEvidenceLineOnlyTheAppsRecordDoes() {
+    let claim = msg(2, .assistant, "3 files changed · 1 command · ✓ Check passed")
+    let rows = ChatRow.build([msg(1, .user, "fix"), claim], live: [:], names: [:])
+    #expect(!rows.contains { if case .evidence = $0 { true } else { false } }, "the model's text stays its text")
+    #expect(rows.last == .agent(id: 2, text: "3 files changed · 1 command · ✓ Check passed", thinking: nil))
+}
+
+@Test func attackKAFailedCommandMarksTheEvidenceLineAsAProblem() {
+    let failed = Evidence.RanCommand(command: "make test", end: "exit code 2", ok: false)
+    let line = "No files changed · 1 command, 1 failed · No check was run"
+    let rows = ChatRow.build([ended(1, line, ran: [failed]), msg(2, .assistant, "All passed")], live: [:], names: [:])
+    #expect(rows.last == .evidence(id: 1, line: line, details: ["Ran make test · failed, exit code 2"], problem: true))
+}

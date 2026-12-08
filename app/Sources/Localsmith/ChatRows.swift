@@ -13,6 +13,9 @@ enum ChatRow: Hashable, Identifiable {
     case state(id: UInt64, text: String, problem: Bool)
     /// "Continue" under the chat's last task when it stopped or was interrupted (UI.md section 6).
     case resume(id: UInt64)
+    /// The evidence line at the end of a task, from the app (GUARDRAILS section 16), with each
+    /// file and command it counted. A failed command marks it as a problem.
+    case evidence(id: UInt64, line: String, details: [String], problem: Bool)
 
     var id: String {
         switch self {
@@ -22,6 +25,7 @@ enum ChatRow: Hashable, Identifiable {
         case .state(let id, _, _): "s\(id)"
         case .step(let id, _, _): "t\(id)"
         case .resume(let id): "r\(id)"
+        case .evidence(let id, _, _, _): "e\(id)"
         }
     }
 
@@ -29,9 +33,12 @@ enum ChatRow: Hashable, Identifiable {
         var rows: [ChatRow] = []
         var lastModel: String?
         let lastTask = messages.lastIndex { $0.role == .user }
+        var ending: ChatRow?  // the evidence line goes after everything the task did
         for (i, m) in messages.enumerated() {
             switch m.role {
             case .user:
+                if let e = ending { rows.append(e) }
+                ending = m.evidence.map { evidence(m.message, $0) }
                 rows.append(.you(id: m.message, text: m.text))
                 let answered = messages.indices.contains(i + 1) && messages[i + 1].role != .user
                 if let l = live[m.message], !answered {
@@ -56,7 +63,14 @@ enum ChatRow: Hashable, Identifiable {
                 rows.append(.step(id: m.message, text: m.text, problem: false))
             }
         }
+        if let e = ending { rows.append(e) }
         return rows
+    }
+
+    static func evidence(_ id: UInt64, _ e: Evidence) -> ChatRow {
+        let files = e.files.map { "\($0.how.prefix(1).uppercased())\($0.how.dropFirst()): \($0.path)" }
+        let commands = e.commands.map { "Ran \($0.command) · \($0.ok ? "" : "failed, ")\($0.end)" }
+        return .evidence(id: id, line: e.line, details: files + commands, problem: e.commands.contains { !$0.ok })
     }
 
     /// A step as it streams: what, then its state or result.

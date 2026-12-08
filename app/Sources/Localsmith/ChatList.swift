@@ -149,6 +149,8 @@ struct RowView: View {
             wrapping(text).font(.callout).foregroundStyle(Color(problem ? Look.red : Look.quiet))
         case .resume:
             Button("Continue", action: resume).accessibilityHint("Sends “Continue” as your message")
+        case .evidence(_, let line, let details, let problem):
+            EvidenceView(line: line, details: details, problem: problem)
         }
     }
 
@@ -157,4 +159,33 @@ struct RowView: View {
     }
 
     private var line: some View { Rectangle().fill(Color(Look.lines)).frame(height: 1) }
+}
+
+/// The app's evidence line: one line, opened to list each file and command. Marked as the
+/// app's, so it can't be mistaken for the model's words.
+struct EvidenceView: View {
+    let line: String
+    let details: [String]
+    let problem: Bool
+    @State private var open = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                open.toggle()
+            } label: {
+                Text("\(details.isEmpty ? "" : open ? "▾ " : "▸ ")\(line)")
+                    .foregroundStyle(Color(problem ? Look.red : Look.quiet))
+            }
+            .buttonStyle(.plain).disabled(details.isEmpty)
+            .help("From Localsmith, not the model")
+            .accessibilityLabel("Checked by Localsmith: \(line)")
+            if open {
+                ForEach(details, id: \.self) { Text($0).textSelection(.enabled) }
+                    .font(.callout).foregroundStyle(Color(Look.quiet)).padding(.leading, 14)
+            }
+        }
+        .font(.callout)
+        .padding(.top, 4)
+    }
 }

@@ -227,6 +227,23 @@ struct Message: Codable, Equatable, Sendable {
     let state: TaskState
     let model: String?
     let time: UInt64
+    /// On your message once its task has ended in a project: the app's own account of it.
+    var evidence: Evidence? = nil
+}
+
+/// What a finished task changed and ran, from the core's records, never the model's words
+/// (GUARDRAILS section 16). `line` is what you see.
+struct Evidence: Codable, Equatable, Sendable {
+    struct FileChange: Codable, Equatable, Sendable {
+        let path, how: String
+    }
+    struct RanCommand: Codable, Equatable, Sendable {
+        let command, end: String
+        let ok: Bool
+    }
+    let files: [FileChange]
+    let commands: [RanCommand]
+    let line: String
 }
 
 struct ModelInfo: Codable, Equatable, Sendable {
@@ -364,6 +381,7 @@ struct TaskEvent: Codable, Equatable, Sendable {
     let state: TaskState
     let why: String?
     let tokens: Tokens?
+    var evidence: Evidence? = nil
 }
 
 struct ModelEvent: Codable, Equatable, Sendable {

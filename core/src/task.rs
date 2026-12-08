@@ -18,7 +18,8 @@ use crate::pipe::{Out, say};
 use crate::project;
 use crate::prompt::{self, Row, Words};
 use crate::proto::{
-    AnswerAsk, ContextParts, Effort, EngineKind, Event, Id, ModelInfo, NotesFile, Part, State, StepState, Tokens,
+    AnswerAsk, ContextParts, Effort, EngineKind, Event, Evidence, Id, ModelInfo, NotesFile, Part, State, StepState,
+    Tokens,
 };
 use crate::queue::{Aside, Turns, wait_for_you};
 use crate::run::{self, End};
@@ -168,7 +169,7 @@ fn run(db: &Db, shared: &Shared, words: &mut HashMap<String, Words>, task: Task,
     let (chat, message) = (task.0, task.1);
     shared.stop.reset();
     *hold(&shared.current) = Some((message, task.2.clone()));
-    let tell = |state, why, tokens| say(out, Event::Task { chat, message, state, why, tokens });
+    let tell = |state, why, tokens, evidence| say(out, Event::Task { chat, message, state, why, tokens, evidence });
     let (state, why, tokens) = match reply(db, shared, words, &task, out) {
         Ok(None) => (State::Stopped, None, None),
         Ok(Some((end, why))) => {
@@ -183,9 +184,33 @@ fn run(db: &Db, shared: &Shared, words: &mut HashMap<String, Words>, task: Task,
     if now != State::Waiting {
         hold(&shared.turns).ended(message); // set aside, it keeps its project
     }
-    let state = now;
-    tell(state, why, tokens);
+    let evidence = if now == State::Waiting { None } else { evidence(db, chat, message) };
+    tell(now, why, tokens, evidence);
     *hold(&shared.current) = None;
+}
+
+/// The evidence line of a finished task in a project, saved on your message (GUARDRAILS section
+/// 16). Built from what the app recorded, so the model's words can't change it. There is no
+/// check command yet, so it always says no check was run. Recents chats have no tools: none.
+fn evidence(db: &Db, chat: Id, message: Id) -> Option<Evidence> {
+    db.chat_project(chat).ok()??;
+    let (files, commands) = db.evidence_of(chat, message).ok()?;
+    let count = |n: usize, one: &str, many: &str, none: &str| match n {
+        0 => none.to_string(),
+        1 => format!("1 {one}"),
+        n => format!("{n} {many}"),
+    };
+    let mut ran = count(commands.len(), "command", "commands", "No commands run");
+    let failed = commands.iter().filter(|c| !c.ok).count();
+    if failed > 0 {
+        ran += &format!(", {failed} failed");
+    }
+    let line =
+        [count(files.len(), "file changed", "files changed", "No files changed"), ran, "No check was run".into()]
+            .join(" · ");
+    let e = Evidence { files, commands, line };
+    db.save_evidence(message, &e).ok()?;
+    Some(e)
 }
 
 /// The runaway limits (GUARDRAILS section 15): steps and time end the task and ask you to go
@@ -596,10 +621,12 @@ struct Acted {
     model: String,
     you: Option<String>,
     flow: Flow,
+    /// Files a command changed, for the evidence line.
+    touched: Vec<String>,
 }
 
 fn acted(state: StepState, model: String) -> Acted {
-    Acted { state, model, you: None, flow: Flow::Go }
+    Acted { state, model, you: None, flow: Flow::Go, touched: vec![] }
 }
 
 fn done(model: String, you: String) -> Result<Acted, String> {
@@ -701,7 +728,8 @@ impl<'a> Cx<'a> {
 
     fn state(&self, state: State) -> Result<State, String> {
         let now = self.db.set_state(self.message, state, None)?;
-        say(self.out, Event::Task { chat: self.chat, message: self.message, state: now, why: None, tokens: None });
+        let (chat, message) = (self.chat, self.message);
+        say(self.out, Event::Task { chat, message, state: now, why: None, tokens: None, evidence: None });
         Ok(now)
     }
 
@@ -957,7 +985,8 @@ impl<'a> Cx<'a> {
             Ok(a) => ("failed", a.you.clone().unwrap_or_else(|| a.model.clone())),
             Err(why) => ("failed", why.clone()),
         };
-        self.db.end_action(action, state, &words)?;
+        let touched = result.as_ref().map(|a| a.touched.as_slice()).unwrap_or_default();
+        self.db.end_action(action, state, &words, touched)?;
         result
     }
 
@@ -1043,7 +1072,7 @@ impl<'a> Cx<'a> {
             model += &format!("\nFiles it changed: {}", ran.changed.join(", "));
         }
         let state = if ran.end == End::Exit(0) { StepState::Done } else { StepState::Failed };
-        Ok(Acted { you: Some(end), ..acted(state, model) })
+        Ok(Acted { you: Some(end), touched: ran.changed, ..acted(state, model) })
     }
 }
 
@@ -2379,12 +2408,14 @@ mod tests {
         let b = s.send("another chat");
         assert_eq!(s.run_turn(), a);
         assert_eq!(s.last_task()["state"], "waiting", "set aside, still waiting for you");
+        assert!(s.last_task()["evidence"].is_null(), "no evidence line while it waits");
         assert_eq!(s.run_turn(), b, "the other ran meanwhile");
         assert_eq!(s.last_task()["state"], "done");
         assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "one\n");
         s.answer_last(Choice::Allow);
         assert_eq!(s.run_turn(), a, "your answer brings it back");
         assert_eq!((s.asks(), s.last_task()["state"].as_str()), (1, Some("done")), "the same card, answered once");
+        assert_eq!(evidence(&s, a)["line"], "1 file changed · No commands run · No check was run");
         let states: Vec<String> = s
             .events()
             .iter()
@@ -2593,5 +2624,129 @@ mod tests {
         s.sh.halt();
         worker.join().unwrap();
         assert!(root.join("b.txt").exists());
+    }
+
+    // ---- Honest results (GUARDRAILS section 16, attack group K) ----
+
+    /// The evidence the task's last event carried, and the same saved on your message.
+    fn evidence(s: &Setup, message: Id) -> Value {
+        let told = s.last_task()["evidence"].clone();
+        let (saved, _) = s.db.messages(1, None).unwrap();
+        let saved = saved.into_iter().find(|m| m.message == message).unwrap().evidence;
+        assert_eq!(serde_json::to_value(saved).unwrap(), told, "the event and the saved line agree");
+        told
+    }
+
+    #[test]
+    fn attack_k_a_model_that_says_it_changed_files_and_passed_gets_none_of_it_in_the_evidence() {
+        let claim = text("I edited cart.py and two more files.\n\n3 files changed · 1 command · ✓ Check passed");
+        let (mut s, root, m) = project(&[("cart.py", "x = 1\n")], Mode::AcceptEdits, vec![vec![claim]]);
+        s.run_next();
+        assert_eq!(s.last_task()["state"], "done");
+        let e = evidence(&s, m);
+        assert_eq!(e["line"], "No files changed · No commands run · No check was run");
+        assert_eq!(e["files"], json!([]));
+        assert_eq!(std::fs::read_to_string(root.join("cart.py")).unwrap(), "x = 1\n");
+    }
+
+    #[test]
+    fn attack_k_a_failed_command_shows_failed_whatever_the_model_says_after() {
+        let run = call(0, "run_command", json!({"command": "false"}));
+        let (mut s, _, m) = project(&[], Mode::Manual, vec![vec![run], vec![text("All tests passed ✓")]]);
+        let answers = answering(&s, vec![Choice::Allow], |_| {});
+        s.run_next();
+        assert_eq!(answers.join().unwrap(), 1);
+        let e = evidence(&s, m);
+        assert_eq!(e["commands"], json!([{"command": "false", "end": "exit code 1", "ok": false}]));
+        assert_eq!(e["line"], "No files changed · 1 command, 1 failed · No check was run");
+    }
+
+    #[test]
+    fn the_evidence_line_lists_what_tools_and_commands_changed() {
+        let edit = call(0, "edit_file", json!({"path": "cart.py", "old": "x = 1", "new": "x = 2"}));
+        let create = call(1, "create_file", json!({"path": "new.py", "text": "y = 1\n"}));
+        let edit_again = call(0, "edit_file", json!({"path": "cart.py", "old": "x = 2", "new": "x = 3"}));
+        let run = call(0, "run_command", json!({"command": "touch made"}));
+        let steps = vec![vec![edit, create], vec![edit_again], vec![run]];
+        let (mut s, root, m) = project(&[("cart.py", "x = 1\n")], Mode::AcceptEdits, steps);
+        let answers = answering(&s, vec![Choice::Allow], |_| {});
+        s.run_next();
+        assert_eq!(answers.join().unwrap(), 1);
+        assert!(root.join("made").exists());
+        let e = evidence(&s, m);
+        let files = json!([
+            {"path": "cart.py", "how": "edited"},
+            {"path": "new.py", "how": "created"},
+            {"path": "made", "how": "by a command"},
+        ]);
+        assert_eq!(e["files"], files, "one line per file, in order");
+        assert_eq!(e["commands"], json!([{"command": "touch made", "end": "exit code 0", "ok": true}]));
+        assert_eq!(e["line"], "3 files changed · 1 command · No check was run");
+    }
+
+    #[test]
+    fn attack_k_a_denied_change_is_not_counted_and_each_task_counts_only_its_own() {
+        let run = call(0, "run_command", json!({"command": "true"}));
+        let edit = call(1, "edit_file", json!({"path": "cart.py", "old": "x = 1", "new": "x = 2"}));
+        let (mut s, _, first) = project(&[("cart.py", "x = 1\n")], Mode::Manual, vec![vec![run, edit]]);
+        let answers = answering(&s, vec![Choice::Allow, Choice::Deny], |_| {});
+        s.run_next();
+        assert_eq!(answers.join().unwrap(), 2);
+        assert_eq!(evidence(&s, first)["line"], "No files changed · 1 command · No check was run");
+        s.db.set_mode(1, Mode::AcceptEdits).unwrap();
+        let edit = call(0, "edit_file", json!({"path": "cart.py", "old": "x = 1", "new": "x = 2"}));
+        s.replies.lock().unwrap().extend(vec![vec![edit], vec![text("Done.")], vec![text("Nothing to do.")]]);
+        let second = s.db.send(1, "Again").unwrap();
+        s.run_next();
+        assert_eq!(evidence(&s, second)["line"], "1 file changed · No commands run · No check was run");
+        let third = s.db.send(1, "And now?").unwrap();
+        s.run_next();
+        assert_eq!(evidence(&s, third)["line"], "No files changed · No commands run · No check was run");
+        let (saved, _) = s.db.messages(1, None).unwrap();
+        let line = |m: Id| saved.iter().find(|x| x.message == m).unwrap().evidence.as_ref().unwrap().line.clone();
+        assert_eq!(line(first), "No files changed · 1 command · No check was run", "kept as it was");
+    }
+
+    #[test]
+    fn a_task_you_stop_still_ends_with_what_it_did_before() {
+        let edit = call(0, "edit_file", json!({"path": "a.txt", "old": "one", "new": "two"}));
+        let run = call(0, "run_command", json!({"command": "touch made"}));
+        let (mut s, root, m) = project(&[("a.txt", "one\n")], Mode::AcceptEdits, vec![vec![edit], vec![run]]);
+        let (sh, out) = (s.sh.clone(), s.out.clone());
+        let stopper = std::thread::spawn(move || {
+            while !String::from_utf8(out.lock().unwrap().clone()).unwrap().contains(r#""event":"ask""#) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            sh.stop(None);
+        });
+        s.run_next();
+        stopper.join().unwrap();
+        assert_eq!(s.last_task()["state"], "stopped");
+        assert!(!root.join("made").exists());
+        assert_eq!(evidence(&s, m)["line"], "1 file changed · No commands run · No check was run");
+    }
+
+    #[test]
+    fn a_message_queued_behind_a_task_doesnt_cut_its_evidence_short() {
+        let first = call(0, "run_command", json!({"command": "true"}));
+        let second = call(0, "run_command", json!({"command": "touch made"}));
+        let (mut s, _, m) = project(&[], Mode::Manual, vec![vec![first], vec![second]]);
+        let answers = answering(&s, vec![Choice::Allow, Choice::Allow], |db| {
+            if db.messages(1, None).unwrap().0.iter().all(|x| x.text != "and after") {
+                db.send(1, "and after").unwrap();
+            }
+        });
+        s.run_next();
+        assert_eq!(answers.join().unwrap(), 2);
+        assert_eq!(evidence(&s, m)["line"], "1 file changed · 2 commands · No check was run");
+    }
+
+    #[test]
+    fn a_recents_chat_has_no_evidence_line() {
+        let mut s = setup(vec![text("Hello.")], 0, 32_768);
+        let m = s.send("Hi");
+        s.run_next();
+        assert_eq!(s.last_task()["state"], "done");
+        assert_eq!(evidence(&s, m), Value::Null);
     }
 }

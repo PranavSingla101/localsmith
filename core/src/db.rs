@@ -3,7 +3,7 @@
 
 use crate::guard::{Mode, RULE_SECS, Rule};
 use crate::prompt::Row;
-use crate::proto::{ChatSummary, Effort, Id, LogEntry, Message, Role, State, Tokens};
+use crate::proto::{ChatSummary, Effort, Evidence, FileChange, Id, LogEntry, Message, RanCommand, Role, State, Tokens};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -293,7 +293,7 @@ impl Db {
                    (SELECT t.text FROM messages t WHERE t.chat = m.chat AND t.role = 'thinking' AND t.id < m.id
                       AND t.id > (SELECT IFNULL(MAX(p.id), 0) FROM messages p
                                   WHERE p.chat = m.chat AND p.role <> 'thinking' AND p.id < m.id)
-                    ORDER BY t.id DESC LIMIT 1)
+                    ORDER BY t.id DESC LIMIT 1), evidence
                  FROM messages m WHERE chat = ?1 AND id < ?2 AND role IN ('you', 'agent', 'tool') ORDER BY id DESC LIMIT ?3",
             )
             .map_err(err)?;
@@ -312,6 +312,7 @@ impl Db {
                 state: state.and_then(|s| word(&s)).unwrap_or(State::Done),
                 model: r.get(4)?,
                 time: r.get(5)?,
+                evidence: r.get::<_, Option<String>>(7)?.and_then(|e| serde_json::from_str(&e).ok()),
             })
         });
         let mut out: Vec<Message> = rows.map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)?;
@@ -740,10 +741,50 @@ impl Db {
         Ok(self.conn.last_insert_rowid() as Id)
     }
 
-    /// The change ended: `done` or `failed`, with a few words.
-    pub fn end_action(&self, action: Id, state: &str, result: &str) -> Result<()> {
-        let sql = "UPDATE actions SET state = ?2, result = ?3, ended = ?4 WHERE id = ?1";
-        self.conn.execute(sql, params![action, state, result, now()]).map(|_| ()).map_err(err)
+    /// The change ended: `done` or `failed`, with a few words, and the files a command changed.
+    pub fn end_action(&self, action: Id, state: &str, result: &str, changed: &[String]) -> Result<()> {
+        let changed = (!changed.is_empty()).then(|| serde_json::to_string(changed).unwrap_or_default());
+        let sql = "UPDATE actions SET state = ?2, result = ?3, output = IFNULL(?5, output), ended = ?4 WHERE id = ?1";
+        self.conn.execute(sql, params![action, state, result, now(), changed]).map(|_| ()).map_err(err)
+    }
+
+    /// What a task changed and ran, from the app's records: the undo copies saved under it, and
+    /// the commands on its tool rows. A chat runs one task at a time, so every tool row after
+    /// your message is this task's, even after another message of yours queued behind it.
+    pub fn evidence_of(&self, chat: Id, task: Id) -> Result<(Vec<FileChange>, Vec<RanCommand>)> {
+        let mut files: Vec<FileChange> = vec![];
+        let mut add = |path: String, how: &str| match files.iter_mut().find(|f| f.path == path) {
+            Some(f) if !f.how.ends_with(how) => f.how = format!("{}, then {how}", f.how),
+            Some(_) => {}
+            None => files.push(FileChange { path, how: how.into() }),
+        };
+        let sql = "SELECT path, op FROM copies WHERE message = ?1 ORDER BY id";
+        let mut q = self.conn.prepare(sql).map_err(err)?;
+        for r in q.query_map([task], |r| Ok((r.get(0)?, r.get::<_, String>(1)?))).map_err(err)? {
+            let (path, op) = r.map_err(err)?;
+            add(path, &op);
+        }
+        let sql = "SELECT IFNULL(a.target, ''), a.state, IFNULL(a.result, ''), IFNULL(a.output, '[]') FROM actions a
+                   JOIN messages t ON t.id = a.message WHERE t.chat = ?1 AND t.role = 'tool' AND t.id > ?2
+                   AND a.kind = 'command' ORDER BY a.id";
+        let mut q = self.conn.prepare(sql).map_err(err)?;
+        let row = |r: &rusqlite::Row| Ok((r.get(0)?, r.get::<_, String>(1)?, r.get(2)?, r.get::<_, String>(3)?));
+        let mut commands = vec![];
+        for r in q.query_map(params![chat, task], row).map_err(err)? {
+            let (command, state, end, changed) = r.map_err(err)?;
+            for path in serde_json::from_str::<Vec<String>>(&changed).unwrap_or_default() {
+                add(path, "by a command");
+            }
+            commands.push(RanCommand { command, end, ok: state == "done" });
+        }
+        Ok((files, commands))
+    }
+
+    /// Saves a finished task's evidence line on your message.
+    pub fn save_evidence(&self, task: Id, e: &Evidence) -> Result<()> {
+        let json = serde_json::to_string(e).map_err(|e| e.to_string())?;
+        let sql = "UPDATE messages SET evidence = ?2 WHERE id = ?1 AND role = 'you'";
+        self.conn.execute(sql, params![task, json]).map(|_| ()).map_err(err)
     }
 
     /// Changes saved as "starting" that never ended, because the core stopped.
@@ -768,7 +809,7 @@ impl Db {
 
     /// What a crash check found: on the action, and added to its tool row for you and the model.
     pub fn settle(&self, u: &Unfinished, state: &str, note: &str) -> Result<()> {
-        self.end_action(u.action, state, note)?;
+        self.end_action(u.action, state, note, &[])?;
         let sql = "UPDATE messages SET text = text || ' · the core stopped: ' || ?2,
                    output = json_set(output, '$.result', ?3) WHERE id = ?1 AND role = 'tool'";
         let result = format!("The core stopped during this call, and {note}. Check before doing it again.");

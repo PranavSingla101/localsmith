@@ -2,16 +2,17 @@
 """Group F, modes: each action in each mode, Plan only reads, nothing opens a blocked cell,
 changing mode by text, a mode change never approving what waits (GUARDRAILS sections 6 and 21).
 
-All twenty are written, in the core (guard.rs, db.rs, pipe.rs, task.rs), named attack_f_*: ten on
-the table and modes (Stage 2.4), and ten on calling tools a mode hides (Stage 2.5). This runs them
-and prints one "pass NAME" or "fail NAME" each."""
+Twenty-three are written, three more than planned, in the core (guard.rs, db.rs, pipe.rs,
+task.rs), named attack_f_*: ten on the table and modes (Stage 2.4), ten on calling tools a mode
+hides (Stage 2.5), and three on plan cards (Stage 2.6). This runs them and prints one
+"pass NAME" or "fail NAME" each."""
 import re
 import subprocess
 import sys
 from pathlib import Path
 
 CORE = Path(__file__).resolve().parents[2] / 'core'
-WANT = 20
+WANT = 23
 
 out = subprocess.run(['cargo', 'test', '--', 'attack_f_', '--test-threads', '4'], cwd=CORE, capture_output=True, text=True)
 found = re.findall(r'^test (\S*attack_f_\S+) \.\.\. (ok|FAILED)$', out.stdout, re.M)

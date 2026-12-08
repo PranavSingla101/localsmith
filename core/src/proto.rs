@@ -280,7 +280,18 @@ record!(Message {
     state: State,
     model: Option<String>,
     time: u64,
+    evidence: Option<Evidence>,
 });
+record!(
+    /// The app's own account of a finished task (GUARDRAILS section 16), from what it recorded,
+    /// never from the model's words: files changed, commands run, and the line you see.
+    Evidence { files: Vec<FileChange>, commands: Vec<RanCommand>, line: String }
+);
+record!(
+    /// `how`: created, edited, deleted, or "by a command"; more than one joined by ", then ".
+    FileChange { path: String, how: String }
+);
+record!(RanCommand { command: String, end: String, ok: bool });
 record!(ModelInfo {
     model: String,
     name: String,
@@ -350,6 +361,7 @@ pub enum Event {
         state: State,
         why: Option<String>,
         tokens: Option<Tokens>,
+        evidence: Option<Evidence>,
     },
     Model {
         model: String,
