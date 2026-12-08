@@ -16,10 +16,9 @@ pub type Id = u64;
 
 /// The 30 asks in docs/backend/0-MAP.md section 7 that later stages type. Until then they
 /// are answered `not_yet`, which is not the same as an ask nobody knows.
-pub const LATER: [&str; 15] = [
-    "mission.get", "chat.summarise", "task.steer", "task.unsteer", "install.check", "project.add", "project.set",
-    "project.remove", "project.check", "files.list", "files.read", "files.find", "undo.preview", "undo.apply",
-    "mission.hide",
+pub const LATER: [&str; 12] = [
+    "mission.get", "chat.summarise", "task.steer", "task.unsteer", "install.check", "project.check", "files.list",
+    "files.read", "files.find", "undo.preview", "undo.apply", "mission.hide",
 ];
 
 /// An enum written as lowercase words: `Effort::Low` is `"low"`, `AcceptEdits` is `"accept_edits"`.
@@ -53,7 +52,7 @@ words!(EngineKind: Llama, Ollama);
 // ---- Asks ----
 
 record!(NoFields {});
-record!(ChatCreate { text: String, model: Option<String>, effort: Option<Effort> });
+record!(ChatCreate { text: String, model: Option<String>, effort: Option<Effort>, project: Option<Id> });
 record!(ChatSend { chat: Id, text: String });
 record!(
     /// 50 messages at a time, the newest first, older than `before` if given.
@@ -62,7 +61,20 @@ record!(
 // The three modes (GUARDRAILS section 6): only `chat.set`, sent by your click, changes one.
 words!(ChatMode: Manual, Plan, AcceptEdits);
 type Opt<T> = Option<T>;
-record!(ChatSet { chat: Id, title: Opt<String>, model: Opt<String>, effort: Opt<Effort>, mode: Opt<ChatMode> });
+record!(
+    /// `project` moves a Recents chat into a project.
+    ChatSet { chat: Id, title: Opt<String>, model: Opt<String>, effort: Opt<Effort>, mode: Opt<ChatMode>, project: Opt<Id> }
+);
+record!(
+    /// A folder you chose in the Mac's folder window. Without `save` it's only looked at. `notes`
+    /// approves the notes you were shown, by fingerprint; `again` points a missing project here.
+    ProjectAdd { path: String, save: Opt<bool>, notes: Opt<String>, again: Opt<Id> }
+);
+record!(
+    /// Rename, or approve notes by fingerprint ("" turns them off). With neither, it looks again.
+    ProjectSet { project: Id, name: Opt<String>, notes: Opt<String> }
+);
+record!(ProjectRef { project: Id });
 // Your answer, naming the approval and the exact action you saw: anything else is a Deny or nothing.
 words!(Choice: Allow, Always, Deny);
 record!(AnswerAsk { approval: String, fingerprint: String, say: Choice });
@@ -136,6 +148,9 @@ asks! {
     "log.get" => LogGet(LogGet),
     "answer" => Answer(AnswerAsk),
     "data.delete" => DataDelete(NoFields),
+    "project.add" => ProjectAdd(ProjectAdd),
+    "project.set" => ProjectSet(ProjectSet),
+    "project.remove" => ProjectRemove(ProjectRef),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -228,7 +243,34 @@ pub fn refusal_line(r: &Refusal) -> String {
 // ---- Answers ----
 
 record!(Problem { code: String, text: String });
-record!(ChatSummary { chat: Id, title: String, model: String, effort: Option<Effort>, state: State, updated: u64 });
+record!(ChatSummary {
+    chat: Id,
+    title: String,
+    model: String,
+    effort: Option<Effort>,
+    state: State,
+    updated: u64,
+    project: Option<Id>,
+});
+words!(
+    /// A project's notes: none found, found but not approved, in use, or changed since you approved them.
+    NotesState: Absent, Off, On, Changed
+);
+record!(ProjectInfo { project: Id, name: String, path: String, missing: bool, env: bool, notes: NotesState });
+record!(NotesFile { file: String, text: String, tokens: u32, hash: String });
+/// What a folder holds (GUARDRAILS section 7): at most 20 names in each list.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Look {
+    pub notes: Option<NotesFile>,
+    pub control: Vec<String>,
+    pub secrets: Vec<String>,
+    pub links_out: Vec<String>,
+    pub projects_inside: u32,
+    pub looked: u32,
+    pub stopped: bool,
+    pub warning: Option<String>,
+}
 record!(Message {
     message: Id,
     role: Role,
@@ -253,7 +295,8 @@ record!(LogEntry { time: u64, text: String });
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum Reply {
-    Chats { chats: Vec<ChatSummary> },
+    Chats { chats: Vec<ChatSummary>, projects: Vec<ProjectInfo> },
+    Project { project: Option<ProjectInfo>, look: Box<Look> },
     Created { chat: Id, message: Id },
     Sent { message: Id },
     Messages { messages: Vec<Message>, more: bool },
@@ -466,6 +509,7 @@ pub mod tests {
     fn sample_answers_and_events_read_and_write_back_the_same() {
         let shape = |r: &Reply| match r {
             Reply::Chats { .. } => "chat.list",
+            Reply::Project { .. } => "project.add",
             Reply::Created { .. } => "chat.create",
             Reply::Sent { .. } => "chat.send",
             Reply::Messages { .. } => "chat.open",

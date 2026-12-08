@@ -64,11 +64,11 @@ localsmith-core (Rust)
 | File | Lines, at most | Job |
 |---|---|---|
 | `main.rs` | 150 | Start, check, quit |
-| `pipe.rs` | 250 | Messages with the app |
-| `proto.rs` | 400 | The message types |
-| `db.rs` | 780 | All database reads and writes |
+| `pipe.rs` | 260 | Messages with the app |
+| `proto.rs` | 420 | The message types |
+| `db.rs` | 880 | All database reads and writes |
 | `queue.rs` | 200 | Whose turn; one writer per project; the 60-second rule |
-| `task.rs` | 1040 | The loop and `act()` |
+| `task.rs` | 1060 | The loop and `act()` |
 | `prompt.rs` | 400 | Build, count, summarise, fake markers |
 | `engine.rs` | 150 | The `Engine` interface and reply events |
 | `llama.rs` | 350 | llama.cpp |
@@ -82,12 +82,12 @@ localsmith-core (Rust)
 | `files.rs` | 500 | Read, edit, create, delete, undo |
 | `run.rs` | 520 | Sandbox, run, limits, stop |
 | `keeper.rs` | 120 | Ends things if the core dies |
-| `project.rs` | 250 | Add, remove, git facts, notes |
+| `project.rs` | 270 | Add, remove, git facts, notes |
 | `mission.rs` | 200 | Mission Control |
 | `install.rs` | 250 | Install cards |
 | `browser.rs` | 300 | neo |
 | `mac.rs` | 200 | The only file with unsafe code: memory and process calls |
-| **Total** | **about 7,300** | |
+| **Total** | **about 8,500** | |
 
 The Swift app should be about 5,000 lines.
 

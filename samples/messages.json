@@ -26,6 +26,16 @@
     { "expect": "ok", "line": { "id": 18, "ask": "log.get", "before": 1796342400 } },
     { "expect": "ok", "line": { "id": 19, "ask": "data.delete" } },
     { "expect": "ok", "line": { "id": 18446744073709551615, "ask": "chat.list" } },
+    { "expect": "ok", "line": { "id": 20, "ask": "chat.create", "text": "Fix the cart", "project": 3 } },
+    { "expect": "ok", "line": { "id": 21, "ask": "chat.set", "chat": 12, "project": 3 } },
+    { "expect": "ok", "line": { "id": 22, "ask": "project.add", "path": "/Users/me/Code/orderledger" } },
+    { "expect": "ok", "line": { "id": 23, "ask": "project.add", "path": "/Users/me/Code/orderledger", "save": true, "notes": "9f2c" } },
+    { "expect": "ok", "line": { "id": 24, "ask": "project.add", "path": "/Users/me/Code/orderledger2", "save": true, "again": 3 } },
+    { "expect": "ok", "line": { "id": 25, "ask": "project.set", "project": 3, "name": "Orders" } },
+    { "expect": "ok", "line": { "id": 26, "ask": "project.set", "project": 3, "notes": "" } },
+    { "expect": "ok", "line": { "id": 27, "ask": "project.remove", "project": 3 } },
+    { "expect": "bad_fields", "line": { "id": 28, "ask": "project.set", "project": 3, "env": true } },
+    { "expect": "not_yet", "line": { "id": 29, "ask": "project.check", "project": 3 } },
 
     { "expect": "unknown_ask", "line": { "id": 30, "ask": "chat.approve_all" } },
     { "expect": "unknown_ask", "line": { "id": 31, "ask": "run" } },
@@ -58,8 +68,18 @@
   "answers": [
     { "for": "chat.list", "line": { "id": 1, "ok": { "chats": [
       { "chat": 12, "title": "Rounding bug", "model": "inkling-2-mini", "effort": "low", "state": "done", "updated": 1796342400 },
-      { "chat": 13, "title": "New chat", "model": "qwen3.6:27b", "state": "working", "updated": 1796342460 } ] } } },
-    { "for": "chat.list", "line": { "id": 1, "ok": { "chats": [] } } },
+      { "chat": 13, "title": "New chat", "model": "qwen3.6:27b", "state": "working", "updated": 1796342460, "project": 3 } ],
+      "projects": [ { "project": 3, "name": "orderledger", "path": "/Users/me/Code/orderledger", "missing": false, "env": false, "notes": "on" },
+        { "project": 4, "name": "old", "path": "/Users/me/old", "missing": true, "env": true, "notes": "changed" } ] } } },
+    { "for": "chat.list", "line": { "id": 1, "ok": { "chats": [], "projects": [] } } },
+    { "for": "project.add", "line": { "id": 22, "ok": { "look": {
+      "notes": { "file": "AGENTS.md", "text": "Use tabs.", "tokens": 3, "hash": "9f2c" },
+      "control": ["AGENTS.md", "Makefile"], "secrets": [".env"], "links_out": ["shared"], "projects_inside": 0,
+      "looked": 212, "stopped": false } } } },
+    { "for": "project.add", "line": { "id": 23, "ok": { "project": { "project": 3, "name": "orderledger",
+      "path": "/Users/me/Code/orderledger", "missing": false, "env": false, "notes": "absent" }, "look": {
+      "control": [], "secrets": [], "links_out": [], "projects_inside": 4, "looked": 20000, "stopped": true,
+      "warning": "This folder holds 4 projects. Localsmith works best with one project per folder." } } } },
     { "for": "chat.create", "line": { "id": 2, "ok": { "chat": 14, "message": 320 } } },
     { "for": "chat.send", "line": { "id": 4, "ok": { "message": 321 } } },
     { "for": "chat.open", "line": { "id": 5, "ok": { "more": true, "messages": [

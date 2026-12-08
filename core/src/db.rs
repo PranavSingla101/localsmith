@@ -10,6 +10,17 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub type Result<T> = std::result::Result<T, String>;
 
+/// A project as saved: `file_id` is the folder's identity, `notes` the approved notes' fingerprint.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProjectRow {
+    pub id: Id,
+    pub name: String,
+    pub path: String,
+    pub file_id: String,
+    pub env: bool,
+    pub notes: Option<String>,
+}
+
 /// Each step upgrades by one version; `PRAGMA user_version` counts the steps done.
 pub const STEPS: &[&str] = &[r#"
 CREATE TABLE projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL, file_id TEXT,
@@ -198,7 +209,7 @@ impl Db {
         let mut q = self
             .conn
             .prepare(
-                "SELECT c.id, c.title, c.model, c.effort, c.updated,
+                "SELECT c.id, c.title, c.model, c.effort, c.updated, c.project,
                    (SELECT state FROM messages m WHERE m.chat = c.id AND m.role = 'you' ORDER BY m.id DESC LIMIT 1)
                  FROM chats c
                  ORDER BY (SELECT MAX(id) FROM messages m WHERE m.chat = c.id) DESC, c.id DESC",
@@ -206,7 +217,7 @@ impl Db {
             .map_err(err)?;
         let rows = q.query_map([], |r| {
             let effort: Option<String> = r.get(3)?;
-            let state: Option<String> = r.get(5)?;
+            let state: Option<String> = r.get(6)?;
             Ok(ChatSummary {
                 chat: r.get(0)?,
                 title: r.get(1)?,
@@ -214,13 +225,27 @@ impl Db {
                 effort: effort.and_then(|e| word(&e)),
                 state: state.and_then(|s| word(&s)).unwrap_or(State::Done),
                 updated: r.get(4)?,
+                project: r.get(5)?,
             })
         });
         rows.map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)
     }
 
     /// A new chat with its first message, queued. Model and effort default to the settings.
+    #[cfg(test)]
     pub fn create_chat(&self, text: &str, model: Option<&str>, effort: Option<Effort>) -> Result<(Id, Id)> {
+        self.create_chat_in(None, text, model, effort)
+    }
+
+    /// The same, in a project (`+` on a project). The caller refuses a missing project; the
+    /// database refuses an unknown one.
+    pub fn create_chat_in(
+        &self,
+        project: Option<Id>,
+        text: &str,
+        model: Option<&str>,
+        effort: Option<Effort>,
+    ) -> Result<(Id, Id)> {
         let model = match model {
             Some(m) => m.to_string(),
             None => self.setting("default_model")?,
@@ -233,8 +258,8 @@ impl Db {
             text.lines().find(|l| !l.trim().is_empty()).unwrap_or("New chat").trim().chars().take(60).collect();
         self.conn
             .execute(
-                "INSERT INTO chats (title, model, effort, updated) VALUES (?1, ?2, ?3, ?4)",
-                params![title, model, effort.map(name), now()],
+                "INSERT INTO chats (title, model, effort, updated, project) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![title, model, effort.map(name), now(), project],
             )
             .map_err(err)?;
         let chat = self.conn.last_insert_rowid() as Id;
@@ -425,6 +450,86 @@ impl Db {
                    WHERE c.id = ?1";
         let row = |r: &rusqlite::Row| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?));
         self.conn.query_row(sql, [chat], row).optional().map_err(err)
+    }
+
+    // ---- Projects (F7) ----
+
+    /// Every project, oldest first.
+    pub fn projects(&self) -> Result<Vec<ProjectRow>> {
+        let sql = "SELECT id, name, path, IFNULL(file_id, ''), env_on != 0, notes_hash FROM projects ORDER BY id";
+        let mut q = self.conn.prepare(sql).map_err(err)?;
+        let row = |r: &rusqlite::Row| {
+            Ok(ProjectRow {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                path: r.get(2)?,
+                file_id: r.get(3)?,
+                env: r.get(4)?,
+                notes: r.get(5)?,
+            })
+        };
+        q.query_map([], row).map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)
+    }
+
+    pub fn project(&self, id: Id) -> Result<Option<ProjectRow>> {
+        Ok(self.projects()?.into_iter().find(|p| p.id == id))
+    }
+
+    pub fn add_project(&self, name: &str, path: &str, file_id: &str, notes: Option<&str>) -> Result<Id> {
+        let sql = "INSERT INTO projects (name, path, file_id, notes_hash, opened) VALUES (?1, ?2, ?3, ?4, ?5)";
+        self.conn.execute(sql, params![name, path, file_id, notes, now()]).map_err(err)?;
+        let id = self.conn.last_insert_rowid() as Id;
+        self.log("project", &format!("project {id} added: {path}"))?;
+        Ok(id)
+    }
+
+    /// You chose the folder again for a missing project.
+    pub fn repoint_project(&self, id: Id, path: &str, file_id: &str) -> Result<()> {
+        let sql = "UPDATE projects SET path = ?2, file_id = ?3 WHERE id = ?1";
+        if self.conn.execute(sql, params![id, path, file_id]).map_err(err)? == 0 {
+            return Err(format!("no project {id}"));
+        }
+        self.log("project", &format!("project {id} chosen again: {path}"))
+    }
+
+    /// A new name, and notes approved (`Some(Some(hash))`) or turned off (`Some(None)`).
+    pub fn set_project(&self, id: Id, name: Option<&str>, notes: Option<Option<&str>>) -> Result<()> {
+        self.conn
+            .execute("UPDATE projects SET name = IFNULL(?2, name) WHERE id = ?1", params![id, name])
+            .map_err(err)?;
+        if let Some(n) = notes {
+            self.conn.execute("UPDATE projects SET notes_hash = ?2 WHERE id = ?1", params![id, n]).map_err(err)?;
+            self.log("project", &format!("project {id}: notes {}", if n.is_some() { "approved" } else { "off" }))?;
+        }
+        Ok(())
+    }
+
+    /// Deletes the project's row and its saved rules; its chats move to Recents. Refused while
+    /// one of its tasks is unfinished. Returns how many chats moved.
+    pub fn remove_project(&self, id: Id) -> Result<u32> {
+        let tx = self.conn.unchecked_transaction().map_err(err)?;
+        let busy = "SELECT COUNT(*) FROM messages m JOIN chats c ON c.id = m.chat WHERE c.project = ?1
+                    AND m.role = 'you' AND m.state IN ('queued', 'loading', 'working', 'waiting')";
+        if tx.query_row(busy, [id], |r| r.get::<_, u32>(0)).map_err(err)? > 0 {
+            return Err("A task in this project hasn't finished; stop it first".into());
+        }
+        let moved = tx.execute("UPDATE chats SET project = NULL WHERE project = ?1", [id]).map_err(err)? as u32;
+        if tx.execute("DELETE FROM projects WHERE id = ?1", [id]).map_err(err)? == 0 {
+            return Err(format!("no project {id}"));
+        }
+        tx.commit().map_err(err)?;
+        Ok(moved)
+    }
+
+    /// Links a Recents chat to a project. Not while one of its tasks is unfinished.
+    pub fn move_chat(&self, chat: Id, project: Id) -> Result<()> {
+        self.project(project)?.ok_or_else(|| format!("no project {project}"))?;
+        let sql = "UPDATE chats SET project = ?2 WHERE id = ?1 AND project IS NULL AND NOT EXISTS
+                   (SELECT 1 FROM messages m WHERE m.chat = ?1 AND m.role = 'you' AND m.state IN ('queued', 'loading', 'working', 'waiting'))";
+        if self.conn.execute(sql, params![chat, project]).map_err(err)? == 0 {
+            return Err("Only a Recents chat with no task running can move into a project".into());
+        }
+        Ok(())
     }
 
     /// The model's task list for the chat (UI.md section 12).
@@ -1110,6 +1215,39 @@ pub mod tests {
             assert_eq!(db.mode(b).unwrap(), Mode::Manual, "Accept edits lasts for that chat only");
         }
         assert!(db.set_mode(99, Mode::Plan).is_err() && db.mode(99).is_err());
+    }
+
+    #[test]
+    fn removing_a_project_moves_its_chats_to_recents_but_not_while_a_task_runs() {
+        let (_t, db) = fresh();
+        let (chat, message) = db.create_chat("hi", Some("m"), None).unwrap();
+        let project = db.link_project(chat, Path::new("/tmp"));
+        assert_eq!(db.chats().unwrap()[0].project, Some(project));
+        let e = db.remove_project(project).unwrap_err();
+        assert!(e.contains("stop it first"), "{e}");
+        db.set_state(message, State::Done, None).unwrap();
+        db.set_rules(project, &[]).unwrap();
+        assert_eq!(db.remove_project(project).unwrap(), 1);
+        assert!(db.projects().unwrap().is_empty());
+        assert_eq!(db.chats().unwrap()[0].project, None, "the chat is in Recents, with its messages");
+        assert_eq!(db.messages(chat, None).unwrap().0.len(), 1);
+        assert!(db.remove_project(project).is_err(), "already gone");
+    }
+
+    #[test]
+    fn only_a_recents_chat_with_no_task_running_moves_into_a_project() {
+        let (_t, db) = fresh();
+        let (a, first) = db.create_chat("a", Some("m"), None).unwrap();
+        let p = db.add_project("p", "/tmp/p", "1:2", None).unwrap();
+        assert!(db.move_chat(a, p).is_err(), "its task is queued");
+        db.set_state(first, State::Done, None).unwrap();
+        assert!(db.move_chat(a, 99).is_err(), "no such project");
+        db.move_chat(a, p).unwrap();
+        let q = db.add_project("q", "/tmp/q", "1:3", None).unwrap();
+        assert!(db.move_chat(a, q).is_err(), "already in a project");
+        let (b, _) = db.create_chat_in(Some(q), "b", Some("m"), None).unwrap();
+        assert_eq!(db.chats().unwrap().iter().find(|c| c.chat == b).unwrap().project, Some(q));
+        assert!(db.create_chat_in(Some(99), "c", Some("m"), None).is_err());
     }
 
     #[test]

@@ -50,7 +50,7 @@ private func until(_ seconds: Double = 5, _ check: () -> Bool) async -> Bool {
     defer { try? FileManager.default.removeItem(at: home) }
     link.start()
     #expect(await ask(link, .chatCreate(text: "Hello")) == .success(.created(chat: 1, message: 1)))
-    guard case .success(.chats(let chats)) = await ask(link, .chatList) else {
+    guard case .success(.chats(let chats, _)) = await ask(link, .chatList) else {
         Issue.record("no chat list")
         return
     }
@@ -71,7 +71,7 @@ private func until(_ seconds: Double = 5, _ check: () -> Bool) async -> Bool {
     let first = try #require(link.pid)
     kill(first, SIGKILL)
     #expect(await until { link.pid != nil && link.pid != first })
-    guard case .success(.chats(let chats)) = await ask(link, .chatList) else {
+    guard case .success(.chats(let chats, _)) = await ask(link, .chatList) else {
         Issue.record("no answer after the restart")
         return
     }

@@ -39,23 +39,35 @@ struct MainView: View {
 struct Sidebar: View {
     @Bindable var model: AppModel
     @State private var deleting: ChatSummary?
+    @State private var removing: ProjectInfo?
+    @State private var renaming: ProjectInfo?
+    @State private var newName = ""
 
     var body: some View {
         List(selection: selected) {
             Label("New", systemImage: "plus").tag(AppModel.Screen.new)
-            Section("Recents") {
-                ForEach(model.chats, id: \.chat) { c in
-                    HStack {
-                        Text(c.title).lineLimit(1)
-                        Spacer()
-                        Mark(state: c.state)
-                    }
-                    .tag(AppModel.Screen.chat(c.chat))
-                    .contextMenu {
-                        Button("Export…") { export(c) }
-                        Button("Delete…", role: .destructive) { deleting = c }
+            Section {
+                ForEach(model.projects, id: \.project) { p in
+                    DisclosureGroup {
+                        ForEach(model.chats(in: p.project), id: \.chat) { chatRow($0) }
+                    } label: {
+                        ProjectLabel(project: p).contextMenu { projectMenu(p) }
                     }
                 }
+            } header: {
+                HStack {
+                    Text("Projects")
+                    Spacer()
+                    Button {
+                        if let path = chooseFolder() { model.lookAt(path) }
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .buttonStyle(.plain).help("Add a project folder").accessibilityLabel("Add a project")
+                }
+            }
+            Section("Recents") {
+                ForEach(model.chats(in: nil), id: \.chat) { chatRow($0) }
             }
         }
         .scrollContentBackground(.hidden)
@@ -69,6 +81,62 @@ struct Sidebar: View {
         } message: {
             Text("The chat and all its messages are deleted, and can't be brought back.")
         }
+        .confirmationDialog(
+            "Remove \(removing?.name ?? "")?",
+            isPresented: .init(get: { removing != nil }, set: { if !$0 { removing = nil } })
+        ) {
+            Button("Remove from Localsmith", role: .destructive) {
+                if let p = removing { model.removeProject(p.project) }
+            }
+        } message: {
+            Text(removing.map { model.removeWarning($0.project) } ?? "")
+        }
+        .alert("Rename project", isPresented: .init(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("Name", text: $newName)
+            Button("Rename") { if let p = renaming { model.renameProject(p.project, to: newName) } }
+            Button("Cancel", role: .cancel) {}
+        }
+        .sheet(item: $model.adding) { a in AddingSheet(model: model, adding: a) }
+    }
+
+    private func chatRow(_ c: ChatSummary) -> some View {
+        HStack {
+            Text(c.title).lineLimit(1)
+            Spacer()
+            Mark(state: c.state)
+        }
+        .tag(AppModel.Screen.chat(c.chat))
+        .contextMenu {
+            if c.project == nil, !model.projects.isEmpty {
+                Menu("Move to Project") {
+                    ForEach(model.projects, id: \.project) { p in
+                        Button(p.name) { model.moveChat(c.chat, to: p.project) }
+                    }
+                }
+            }
+            Button("Export…") { export(c) }
+            Button("Delete…", role: .destructive) { deleting = c }
+        }
+    }
+
+    /// The `⋯` menu beside a project (UI.md section 3), here as its right-click menu.
+    @ViewBuilder private func projectMenu(_ p: ProjectInfo) -> some View {
+        Button("New Chat") { model.newChat(in: p.project) }.disabled(p.missing)
+        Button("Show in Finder") { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: p.path) }
+            .disabled(p.missing)
+        Button("Rename…") { (newName, renaming) = (p.name, p) }
+        if p.missing {
+            Button("Choose Folder Again…") { if let path = chooseFolder() { model.lookAt(path, again: p.project) } }
+        }
+        Divider()
+        switch p.notes {
+        case .absent: Text("No project notes (AGENTS.md or CLAUDE.md)")
+        case .on: Button("Stop Using Project Notes") { model.setNotes(p.project, use: false) }
+        case .off: Button("Use Project Notes…") { model.reviewNotes(p.project) }.disabled(p.missing)
+        case .changed: Button("Project Notes Changed: Review…") { model.reviewNotes(p.project) }.disabled(p.missing)
+        }
+        Divider()
+        Button("Remove from Localsmith…", role: .destructive) { removing = p }
     }
 
     /// Saves the chat as Markdown where you choose.
@@ -92,7 +160,10 @@ private struct NewChat: View {
             Spacer()
             Text("What would you like to do?").font(.title2)
             MessageBox(model: model, prompt: "Describe a task or ask a question", stop: nil)
-            ModelMenu(model: model)
+            HStack {
+                ProjectMenu(model: model)
+                ModelMenu(model: model)
+            }
             Spacer()
         }
         .frame(maxWidth: Look.column).padding(24).frame(maxWidth: .infinity)

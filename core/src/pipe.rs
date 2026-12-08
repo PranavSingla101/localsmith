@@ -7,6 +7,7 @@ use crate::guard::Mode;
 use crate::llama;
 use crate::mac;
 use crate::models::Slot;
+use crate::project;
 use crate::proto::{self, Answer, Ask, ChatMode, Event, MAX_LINE, Problem, Refusal, Reply, Request};
 use crate::task::{self, Shared};
 use std::io::{self, BufRead, Write};
@@ -133,14 +134,16 @@ fn set_chat(db: &Db, a: proto::ChatSet) -> Result<Reply, String> {
         ChatMode::AcceptEdits => Mode::AcceptEdits,
     });
     mode.map_or(Ok(()), |m| db.set_mode(a.chat, m))?;
+    a.project.map_or(Ok(()), |p| db.move_chat(a.chat, p))?;
     done(db.set_chat(a.chat, a.title.as_deref(), a.model.as_deref(), a.effort))
 }
 
 fn handle(db: &Db, ask: Ask, sh: &Shared, out: &Out) -> Result<Reply, String> {
     Ok(match ask {
-        Ask::ChatList(_) => Reply::Chats { chats: db.chats()? },
+        Ask::ChatList(_) => Reply::Chats { chats: db.chats()?, projects: project::list(db)? },
         Ask::ChatCreate(a) => {
-            let (chat, message) = db.create_chat(&a.text, a.model.as_deref(), a.effort)?;
+            project::usable(db, a.project)?;
+            let (chat, message) = db.create_chat_in(a.project, &a.text, a.model.as_deref(), a.effort)?;
             sh.poke();
             Reply::Created { chat, message }
         }
@@ -191,6 +194,7 @@ fn handle(db: &Db, ask: Ask, sh: &Shared, out: &Out) -> Result<Reply, String> {
             let (entries, more) = db.log_page(a.before)?;
             Reply::Log { entries, more }
         }
+        a @ (Ask::ProjectAdd(_) | Ask::ProjectSet(_) | Ask::ProjectRemove(_)) => project::handle(db, a)?,
         Ask::DataDelete(_) | Ask::ModelList(_) | Ask::ModelUnload(_) => return Err("handled by serve".into()),
     })
 }
@@ -484,6 +488,7 @@ mod tests {
             model: None,
             effort: None,
             mode: Some(proto::ChatMode::AcceptEdits),
+            project: None,
         };
         handle(&w.db, Ask::ChatSet(set), &w.sh, &(w.out.clone() as Out)).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(300));
@@ -520,7 +525,8 @@ mod tests {
             handle(&db, Ask::ChatSend(proto::ChatSend { chat, text: text.into() }), &sh, &out).unwrap();
             assert_eq!(db.mode(chat).unwrap(), crate::guard::Mode::Manual, "{text}");
         }
-        let set = |mode| proto::ChatSet { chat, title: None, model: None, effort: None, mode: Some(mode) };
+        let set =
+            |mode| proto::ChatSet { chat, title: None, model: None, effort: None, mode: Some(mode), project: None };
         handle(&db, Ask::ChatSet(set(proto::ChatMode::Plan)), &sh, &out).unwrap();
         assert_eq!(db.mode(chat).unwrap(), crate::guard::Mode::Plan, "only your click, as chat.set");
     }

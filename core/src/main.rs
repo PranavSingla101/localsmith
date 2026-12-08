@@ -14,6 +14,7 @@ mod models;
 mod ollama;
 mod paths;
 mod pipe;
+mod project;
 mod prompt;
 mod proto;
 mod queue;

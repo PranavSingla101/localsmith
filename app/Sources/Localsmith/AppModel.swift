@@ -27,6 +27,11 @@ final class AppModel {
     }
 
     private(set) var chats: [ChatSummary] = []
+    /// Your projects, oldest first; the project New starts in (nil is No project); and a folder
+    /// being added, or a project's notes being looked at, shown in a sheet (Projects.swift).
+    var projects: [ProjectInfo] = []
+    var newProject: UInt64?
+    var adding: Adding?
     var screen: Screen = .new
     /// Each chat's messages, oldest first. Only opened chats are kept.
     private(set) var messages: [UInt64: [Message]] = [:]
@@ -82,14 +87,16 @@ final class AppModel {
 
     func refresh() {
         ask(.chatList) { [weak self] r in
-            guard case .chats(let list) = r else { return }
+            guard case .chats(let list, let projects) = r else { return }
             self?.chats = list.sorted { $0.updated > $1.updated }
+            self?.projects = projects
         }
     }
 
     func open(_ screen: Screen) {
         self.screen = screen
         guard case .chat(let chat) = screen else { return }
+        newProject = chats.first { $0.chat == chat }?.project  // New starts in the project you were in
         ask(.chatOpen(chat: chat)) { [weak self] r in
             guard case .messages(let list, let more) = r else { return }
             self?.messages[chat] = list.reversed()
@@ -105,7 +112,7 @@ final class AppModel {
         drafts[place] = nil
         switch place {
         case .new:
-            ask(.chatCreate(text: text, model: newModel, effort: newEffort)) {
+            ask(.chatCreate(text: text, model: newModel, effort: newEffort, project: newProject)) {
                 [weak self] r in
                 guard case .created(let chat, _) = r else { return }
                 self?.newModel = nil
@@ -225,6 +232,7 @@ final class AppModel {
     /// After deleting everything: nothing is kept on screen either.
     func forgetAll() {
         (chats, messages, more, live, context, drafts, log) = ([], [:], [:], [:], [:], [:], [])
+        (projects, newProject, adding) = ([], nil, nil)
         screen = .new
     }
 
