@@ -108,3 +108,50 @@ private func answers(_ core: Core) -> [Choice] {
     model.apply(.ended(EndedEvent(chat: 12, approval: "k7Q2", why: "Stopped")))
     #expect(model.approvals[12] == nil)
 }
+
+private func planCard(_ plan: String = "1. Fix the rounding\n2. Run the tests") -> AskEvent {
+    AskEvent(
+        chat: 12, message: 322, approval: "p3R8", kind: "plan", fingerprint: "e07a",
+        shows: Shows(what: "Approve this plan?", detail: plan, risk: nil, always: false))
+}
+
+@MainActor @Test func attackFAPlanLeavesPlanModeOnlyByItsOwnApproveButtonsOnceReady() {
+    let (model, core, wait) = waiting(planCard())
+    wait(0.5)
+    model.answer(.manual, in: 12)
+    model.press(.commandReturn, in: 12)
+    #expect(answers(core).isEmpty, "not before 0.8 s")
+    wait(1)
+    model.answer(.allow, in: 12)
+    model.answer(.always, in: 12)
+    #expect(answers(core).isEmpty, "Allow is no way out of Plan mode")
+    model.answer(.acceptEdits, in: 12)
+    #expect(answers(core) == [.acceptEdits])
+    #expect(model.approvals[12] == nil)
+}
+
+@MainActor @Test func keepPlanningIsTheDefaultAndCommandReturnApprovesInManual() {
+    let (model, core, wait) = waiting(planCard())
+    model.press(.returnKey, in: 12)
+    #expect(answers(core) == [.deny], "Return keeps planning, even at once")
+    model.apply(.ask(planCard()))
+    wait(1)
+    model.press(.commandReturn, in: 12)
+    #expect(answers(core) == [.deny, .manual])
+}
+
+@MainActor @Test func aLongPlanMustBeReadToTheEndAndModesAreOnlyForPlans() {
+    let long = (1...30).map { "\($0). step" }.joined(separator: "\n")
+    let (model, core, wait) = waiting(planCard(long))
+    wait(1)
+    model.answer(.manual, in: 12)
+    #expect(answers(core).isEmpty)
+    model.readToEnd(in: 12)
+    model.answer(.manual, in: 12)
+    #expect(answers(core) == [.manual])
+    model.apply(.ask(event("Run make test")))
+    wait(3)
+    model.answer(.manual, in: 12)
+    model.answer(.acceptEdits, in: 12)
+    #expect(answers(core) == [.manual], "a command card has no mode answers")
+}

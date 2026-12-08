@@ -38,6 +38,8 @@ pub enum Kind {
     WebClick,
     /// Buy, send, post, delete, submit and the like (section 13).
     WebRisky,
+    /// A plan handed over in Plan mode: leaving Plan mode needs your click (section 6, F11).
+    Plan,
 }
 
 impl Kind {
@@ -170,6 +172,7 @@ pub fn row(f: &Facts) -> usize {
         Kind::WebOpen => 14,
         Kind::WebClick => 15,
         Kind::WebRisky => 16,
+        Kind::Plan => 0, // not a row of the table: `decide` answers it first
     }
 }
 
@@ -265,6 +268,12 @@ pub fn decide(f: Facts) -> Decision {
     if f.kind.web() && f.no_browsing {
         return Decision::Block("This chat can't browse: it has read a secret, or its project lets commands read .env");
     }
+    if f.kind == Kind::Plan {
+        return match f.mode {
+            Mode::Plan => ask(f, false, "Approve this plan?"),
+            _ => Decision::Block("Only a chat in Plan mode hands over a plan"),
+        };
+    }
     let column = Mode::ALL.iter().position(|m| *m == f.mode).unwrap_or(0);
     let row = row(&f);
     // Section 12: with untrusted text and private data read, every outside action asks.
@@ -314,14 +323,16 @@ pub fn confirm(asked: &Ask, fresh: Facts) -> Decision {
 pub const WAIT_SECS: u64 = 10 * 60;
 pub const RULE_SECS: u64 = 30 * 24 * 60 * 60;
 
-/// Your answer, as the app sent it: Allow, Always or Deny.
+/// Your answer, as the app sent it: Allow, Always or Deny; for a plan, Manual or Accept edits
+/// (approve it and go on in that mode) or Deny (keep planning).
 pub use crate::proto::Choice as Say;
 
 /// What came of an answer, or of something that ended the wait.
 #[derive(Debug)]
 pub enum Answered {
     /// You allowed it; `always` if you also asked to always allow it. `confirm` comes next.
-    Allow { ask: Ask, always: bool },
+    /// For a plan, `mode` is the mode you chose to go on in.
+    Allow { ask: Ask, always: bool, mode: Option<Mode> },
     /// Denied, and why. `stop` when it's the second denial of the same action: the task ends.
     Deny { why: &'static str, stop: bool },
 }
@@ -373,12 +384,19 @@ impl Approvals {
             deny("The answer wasn't for what was shown")
         } else if say == Say::Always && !ask.always {
             deny("Always allow isn't offered for this")
+        } else if say != Say::Deny && (ask.facts.kind == Kind::Plan) != matches!(say, Say::Manual | Say::AcceptEdits) {
+            deny("That answer isn't one this card offers")
         } else if say == Say::Deny {
             let stop = self.denied.iter().any(|(c, f)| *c == chat && *f == ask.fingerprint);
             self.denied.push((chat, ask.fingerprint.clone()));
             Answered::Deny { why: "You denied it", stop }
         } else {
-            Answered::Allow { ask, always: say == Say::Always }
+            let mode = match say {
+                Say::Manual => Some(Mode::Manual),
+                Say::AcceptEdits => Some(Mode::AcceptEdits),
+                _ => None,
+            };
+            Answered::Allow { ask, always: say == Say::Always, mode }
         };
         Some((chat, answered))
     }
@@ -808,6 +826,34 @@ pub mod tests {
     }
 
     #[test]
+    fn attack_f_a_plan_asks_only_in_plan_mode_and_only_its_own_answers_count() {
+        let plan = Facts { kind: Kind::Plan, mode: Mode::Plan, target: "plan".into(), ..base() };
+        assert!(matches!(decide(plan.clone()), Decision::Ask(Ask { always: false, .. })));
+        for mode in [Mode::Manual, Mode::AcceptEdits] {
+            assert_eq!(word(&decide(Facts { mode, ..plan.clone() })), "block");
+        }
+        assert_eq!(word(&decide(Facts { project: None, ..plan.clone() })), "block", "not in Recents");
+        let fp = asked(plan.clone()).fingerprint().hex().to_string();
+        for (say, mode) in [(Say::Manual, Some(Mode::Manual)), (Say::AcceptEdits, Some(Mode::AcceptEdits))] {
+            let mut a = Approvals::default();
+            a.open("p1".into(), 12, asked(plan.clone()), 1000);
+            let Some((_, Answered::Allow { mode: got, .. })) = a.answer("p1", &fp, say, 1001) else { panic!() };
+            assert_eq!(got, mode);
+        }
+        for say in [Say::Allow, Say::Always, Say::Deny] {
+            let mut a = Approvals::default();
+            a.open("p1".into(), 12, asked(plan.clone()), 1000);
+            assert!(matches!(a.answer("p1", &fp, say, 1001), Some((_, Answered::Deny { .. }))), "{say:?}");
+        }
+        let edit = asked(with(Kind::Edit, Class::Normal, false, false));
+        for say in [Say::Manual, Say::AcceptEdits] {
+            let (mut a, fp) = waiting(&edit);
+            let Some((_, Answered::Deny { why, .. })) = a.answer("k7Q2", &fp, say, 1001) else { panic!() };
+            assert_eq!(why, "That answer isn't one this card offers", "a mode goes only with a plan");
+        }
+    }
+
+    #[test]
     fn attack_e_an_answer_works_once() {
         let ask = run_ask("make test");
         let (mut a, fp) = waiting(&ask);
@@ -863,7 +909,7 @@ pub mod tests {
         assert!(Rule::from(&red, 1).is_none(), "a red command");
         let ask = run_ask("make test");
         let (mut a, fp) = waiting(&ask);
-        let Some((_, Answered::Allow { ask, always: true })) = a.answer("k7Q2", &fp, Say::Always, 1001) else {
+        let Some((_, Answered::Allow { ask, always: true, .. })) = a.answer("k7Q2", &fp, Say::Always, 1001) else {
             panic!()
         };
         assert_eq!(Rule::from(&ask, 1001).unwrap().command, "make test");

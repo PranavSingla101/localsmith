@@ -90,6 +90,22 @@ pub fn parse(name: &str, args: &str, shown: &[&str]) -> Result<Call, String> {
     })
 }
 
+/// A plan's steps as the task list: its numbered or bulleted lines, at most 30, 200 letters each.
+pub fn plan_tasks(plan: &str) -> Value {
+    let step = |l: &str| {
+        let l = l.trim();
+        let rest = l.trim_start_matches(|c: char| c.is_ascii_digit());
+        let rest = match (rest.len() < l.len(), rest.chars().next()) {
+            (true, Some('.' | ')')) => &rest[1..],
+            (false, Some('-' | '*' | '•')) => &rest[rest.chars().next().map_or(0, char::len_utf8)..],
+            _ => return None,
+        };
+        let text: String = rest.trim().chars().take(200).collect();
+        (!text.is_empty()).then(|| serde_json::json!({"text": text, "done": false}))
+    };
+    Value::Array(plan.lines().filter_map(step).take(30).collect())
+}
+
 /// At most 30 tasks, each a short text and whether it's done.
 fn tasks(v: Option<&Value>) -> Result<Value, String> {
     let list = v.and_then(Value::as_array).filter(|l| l.len() <= 30).ok_or("tasks must be a list of at most 30")?;
@@ -294,6 +310,7 @@ pub fn shows(ask: &Ask, detail: Option<&str>) -> Shows {
         Kind::Install => format!("Install with {target}"),
         Kind::WebRead | Kind::WebOpen => format!("Open {target}"),
         Kind::WebClick | Kind::WebRisky => format!("On the page: {target}"),
+        Kind::Plan => "Approve this plan?".into(),
     };
     let mut risks: Vec<&str> = match f.kind {
         Kind::Run | Kind::AutoCheck | Kind::Git => r.risky.clone(),
@@ -318,6 +335,7 @@ pub fn action_kind(f: &Facts) -> &'static str {
         Kind::Create => "create",
         Kind::Delete => "delete",
         Kind::Install => "install",
+        Kind::Plan => "plan",
         Kind::List | Kind::Read if f.class == Class::Secret => "secret",
         Kind::List | Kind::Read => "read",
         _ => "web",
@@ -517,6 +535,19 @@ mod tests {
         }
         assert!(parse("list_files", "", &shown).unwrap_err().contains("needs path"), "no inputs at all");
         assert!(parse("submit_plan", r#"{"plan": "x"}"#, &shown).unwrap_err().contains("no tool"));
+    }
+
+    #[test]
+    fn a_plans_numbered_and_bulleted_lines_become_its_tasks() {
+        let plan = "Plan:\n1. Read cart.py\n 2) Fix it\n- Test\n* Ship\n• Tell\n2024 was a year\n3.\nnotes";
+        let texts: Vec<String> =
+            plan_tasks(plan).as_array().unwrap().iter().map(|t| t["text"].as_str().unwrap().to_string()).collect();
+        assert_eq!(texts, ["Read cart.py", "Fix it", "Test", "Ship", "Tell"]);
+        let long = format!("1. {}", "x".repeat(300));
+        assert_eq!(plan_tasks(&long)[0]["text"].as_str().unwrap().len(), 200);
+        let many: String = (1..=40).map(|i| format!("{i}. step\n")).collect();
+        assert_eq!(plan_tasks(&many).as_array().unwrap().len(), 30);
+        assert_eq!(plan_tasks(&many)[0]["done"], false);
     }
 
     #[test]

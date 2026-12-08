@@ -36,8 +36,12 @@ enum ChatMode: String, Codable, Sendable {
     case manual, plan
     case acceptEdits = "accept_edits"
 }
-/// Your answer to an approval.
-enum Choice: String, Codable, Sendable { case allow, always, deny }
+/// Your answer to an approval. A plan card's are manual or acceptEdits (approve, and go on in
+/// that mode) or deny (keep planning).
+enum Choice: String, Codable, Sendable {
+    case allow, always, deny, manual
+    case acceptEdits = "accept_edits"
+}
 
 // MARK: Asks
 

@@ -26,29 +26,33 @@ struct Approval: Equatable {
     var detail: String? { ask.shows.detail.map { Approval.codes($0, strict: false) } }
     var risk: String? { ask.shows.risk.map { Approval.codes($0, strict: false) } }
     var offersAlways: Bool { ask.shows.always && ask.kind == "command" }
+    /// A plan (F11): Keep planning, Approve in Manual, or Approve in Accept edits.
+    var isPlan: Bool { ask.kind == "plan" }
 
     func ready(at now: Date) -> Bool {
         now.timeIntervalSince(shown) >= Approval.delay && readToEnd
     }
 
-    /// A click on one of the buttons. Deny always works; Allow and Always allow only once ready,
-    /// and Always allow only where the core offered it.
+    /// A click on one of the buttons. Deny (Keep planning, on a plan) always works; the rest only
+    /// once ready. Always allow only where the core offered it; a plan's two approvals only on a
+    /// plan, and Allow never on one.
     func click(_ choice: Choice, at now: Date) -> Choice? {
         switch choice {
         case .deny: return .deny
-        case .allow: return ready(at: now) ? .allow : nil
+        case .allow: return ready(at: now) && !isPlan ? .allow : nil
         case .always: return ready(at: now) && offersAlways ? .always : nil
+        case .manual, .acceptEdits: return ready(at: now) && isPlan ? choice : nil
         }
     }
 
     enum Key { case returnKey, escape, commandReturn }
 
     /// A key. Deny is the default button, so Return and Escape deny. Command-Return allows, but
-    /// never a risky action and never before it's ready.
+    /// never a risky action and never before it's ready; on a plan it approves in Manual.
     func key(_ key: Key, at now: Date) -> Choice? {
         switch key {
         case .returnKey, .escape: return .deny
-        case .commandReturn: return risk == nil && ready(at: now) ? .allow : nil
+        case .commandReturn: return risk == nil && ready(at: now) ? (isPlan ? .manual : .allow) : nil
         }
     }
 

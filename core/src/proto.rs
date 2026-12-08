@@ -76,7 +76,8 @@ record!(
 );
 record!(ProjectRef { project: Id });
 // Your answer, naming the approval and the exact action you saw: anything else is a Deny or nothing.
-words!(Choice: Allow, Always, Deny);
+// A plan card's answers are Manual or AcceptEdits (approve, and go on in that mode) or Deny (keep planning).
+words!(Choice: Allow, Always, Deny, Manual, AcceptEdits);
 record!(AnswerAsk { approval: String, fingerprint: String, say: Choice });
 record!(ChatRef { chat: Id });
 record!(

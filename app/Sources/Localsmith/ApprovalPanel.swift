@@ -20,9 +20,18 @@ struct ApprovalPanel: View {
                 Text(card.what).font(.system(.body, design: .monospaced)).lineLimit(4)
                     .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityLabel("Approval: \(card.what)")
-                Button("Deny") { model.answer(.deny, in: chat) }
-                    .keyboardShortcut(.defaultAction).accessibilityHint("Denies this action")
-                allow.disabled(!ready)
+                if card.isPlan {
+                    Button("Keep Planning") { model.answer(.deny, in: chat) }
+                        .keyboardShortcut(.defaultAction).accessibilityHint("Stays in Plan mode; say what to change")
+                    Button("Approve in Manual") { model.answer(.manual, in: chat) }.disabled(!ready)
+                        .accessibilityHint("Goes on; every change asks you")
+                    Button("Approve in Accept Edits") { model.answer(.acceptEdits, in: chat) }.disabled(!ready)
+                        .accessibilityHint("Goes on; file edits happen without asking")
+                } else {
+                    Button("Deny") { model.answer(.deny, in: chat) }
+                        .keyboardShortcut(.defaultAction).accessibilityHint("Denies this action")
+                    allow.disabled(!ready)
+                }
             }
             if let risk = card.risk {
                 Text(risk).font(.callout).foregroundStyle(.red).accessibilityLabel("Risk: \(risk)")

@@ -783,13 +783,53 @@ impl<'a> Cx<'a> {
                 .db
                 .set_tasks(self.chat, &tasks.to_string())
                 .map(|_| acted(StepState::Done, "The task list is updated".into())),
-            Call::Plan { plan } => self.db.save_part(self.chat, None, "agent", plan, &self.model).map(|row| {
-                self.last.set(row);
-                Acted { flow: Flow::End, ..acted(StepState::Done, "The plan is with the person now".into()) }
-            }),
+            Call::Plan { plan } => self.plan(plan),
             _ => self.guarded(call),
         };
         result.unwrap_or_else(|why| acted(StepState::Failed, why))
+    }
+
+    /// A plan, shown to you as a card (F11). Approving it is your click, the only way out of Plan
+    /// mode: the chat goes on in the mode you chose, with the plan's steps as its task list. Keep
+    /// planning, a message, Stop or 10 minutes end the task, still in Plan mode.
+    fn plan(&self, plan: &str) -> Result<Acted, String> {
+        let root = self.project.as_ref().map(|p| p.1.root().display().to_string());
+        let (contents, target) = (files::fingerprint(plan.as_bytes()), "plan".into());
+        let f = guard::Facts {
+            mode: self.db.mode(self.chat)?,
+            kind: Kind::Plan,
+            project: root,
+            target,
+            contents,
+            ..Default::default()
+        };
+        let ask = match guard::decide(f) {
+            Decision::Ask(ask) => ask,
+            Decision::Block(why) => return Ok(acted(StepState::Blocked, format!("Blocked: {why}"))),
+            Decision::Allow(_) => return Err("A plan always needs the person".into()),
+        };
+        let at = (self.chat, self.message, self.project.as_ref().map(|p| p.0), Some(plan));
+        let asked = Instant::now();
+        let answered = wait_for_you(self.db, self.sh, at, ask, self.out)?;
+        self.watch.borrow_mut().waited += asked.elapsed();
+        let Some(answered) = answered else {
+            return Ok(Acted { flow: Flow::Aside, ..acted(StepState::Waiting, String::new()) });
+        };
+        self.last.set(self.db.save_part(self.chat, None, "agent", plan, &self.model)?);
+        let Answered::Allow { mode: Some(mode), .. } = answered else {
+            let why = match answered.why() {
+                "You denied it" => "the person chose to keep planning",
+                why => why,
+            };
+            let said = format!("Not approved: {why}. Wait for their message.");
+            return Ok(Acted { flow: Flow::End, you: Some(said.clone()), ..acted(StepState::Denied, said) });
+        };
+        self.db.set_mode(self.chat, mode)?;
+        self.db.set_tasks(self.chat, &tools::plan_tasks(plan).to_string())?;
+        let name = if mode == Mode::AcceptEdits { "Accept edits" } else { "Manual" };
+        let said =
+            format!("Approved, in {name} mode. Carry out the plan now; each step still follows that mode's rules.");
+        done(said, format!("Approved, in {name} mode"))
     }
 
     /// Facts, the Guard, you if it asks, facts again, then the action (GUARDRAILS section 11).
@@ -813,7 +853,7 @@ impl<'a> Cx<'a> {
                             let flow = if stop { Flow::Stop } else { Flow::Denied };
                             return Ok(Acted { flow, ..acted(StepState::Denied, format!("Denied: {why}")) });
                         }
-                        Answered::Allow { ask, always } => {
+                        Answered::Allow { ask, always, .. } => {
                             let (fresh, again) = self.facts(call)?;
                             prep = again;
                             decision = guard::confirm(&ask, fresh);
@@ -1794,16 +1834,90 @@ mod tests {
         assert_eq!(s.seen.lock().unwrap().len(), 30);
     }
 
+    const STEPS2: &str = "Here's the plan.\n1. Fix the rounding in cart.py\n2) Run the tests\n- Check the total";
+
     #[test]
-    fn a_plan_is_handed_over_as_a_reply_and_the_task_ends() {
-        let plan = call(0, "submit_plan", json!({"plan": "1. Fix the rounding"}));
+    fn a_plan_waits_for_you_and_keep_planning_ends_the_task_still_in_plan_mode() {
+        let plan = call(0, "submit_plan", json!({"plan": STEPS2}));
         let (mut s, _, message) = project(&[], Mode::Plan, vec![vec![plan]]);
+        let answers = answering(&s, vec![Choice::Deny], |_| {});
         s.run_next();
-        assert_eq!(s.seen.lock().unwrap().len(), 1, "nothing after the plan until you answer");
-        assert!(s.saved(message).contains(&("agent".into(), "1. Fix the rounding".into())));
-        assert_eq!(s.last_task()["state"], "done");
+        assert_eq!(answers.join().unwrap(), 1);
+        let ask = s.events().into_iter().find(|e| e["event"] == "ask").unwrap();
+        assert_eq!((ask["kind"].as_str(), ask["shows"]["what"].as_str()), (Some("plan"), Some("Approve this plan?")));
+        assert_eq!(ask["shows"]["detail"], STEPS2, "the card shows the whole plan");
+        assert_eq!(ask["shows"]["always"], false);
+        assert_eq!(s.seen.lock().unwrap().len(), 1, "nothing after the plan");
+        assert!(s.saved(message).contains(&("agent".into(), STEPS2.into())));
+        assert_eq!(s.steps()[0].2, "Not approved: the person chose to keep planning. Wait for their message.");
+        assert_eq!((s.last_task()["state"].as_str(), s.db.mode(1).unwrap()), (Some("done"), Mode::Plan));
+        assert_eq!(s.db.chat_tasks(1), "[]", "no task list from a plan you didn't approve");
         let said = s.seen.lock().unwrap()[0][0].text.clone();
         assert!(said.contains("Plan mode"), "the model is told it plans");
+    }
+
+    #[test]
+    fn approving_in_manual_goes_on_with_seven_tools_and_the_steps_as_the_task_list() {
+        let plan = call(0, "submit_plan", json!({"plan": STEPS2}));
+        let (mut s, _, _) = project(&[], Mode::Plan, vec![vec![plan]]);
+        let answers = answering(&s, vec![Choice::Manual], |_| {});
+        s.run_next();
+        assert_eq!(answers.join().unwrap(), 1);
+        assert_eq!(s.db.mode(1).unwrap(), Mode::Manual);
+        let names = s.names.lock().unwrap().clone();
+        assert_eq!((names[0].len(), names[1].len()), (4, 7), "the next step has Manual's tools");
+        assert!(s.results(2)[0].starts_with("Approved, in Manual mode."), "{:?}", s.results(2));
+        let tasks: Value = serde_json::from_str(&s.db.chat_tasks(1)).unwrap();
+        let texts: Vec<&str> = tasks.as_array().unwrap().iter().map(|t| t["text"].as_str().unwrap()).collect();
+        assert_eq!(texts, ["Fix the rounding in cart.py", "Run the tests", "Check the total"]);
+        assert_eq!(s.last_task()["state"], "done");
+    }
+
+    #[test]
+    fn approving_in_accept_edits_lets_the_next_edit_happen_without_asking() {
+        let plan = call(0, "submit_plan", json!({"plan": "1. Fix it"}));
+        let edit = call(0, "edit_file", json!({"path": "cart.py", "old": "x = 1", "new": "x = 2"}));
+        let read = call(0, "read_file", json!({"path": "cart.py"}));
+        let (mut s, root, _) = project(&[("cart.py", "x = 1\n")], Mode::Plan, vec![vec![read], vec![plan], vec![edit]]);
+        let answers = answering(&s, vec![Choice::AcceptEdits], |_| {});
+        s.run_next();
+        assert_eq!(answers.join().unwrap(), 1);
+        assert_eq!(s.asks(), 1, "only the plan asked");
+        assert_eq!(std::fs::read_to_string(root.join("cart.py")).unwrap(), "x = 2\n");
+        assert_eq!(s.db.mode(1).unwrap(), Mode::AcceptEdits);
+    }
+
+    #[test]
+    fn attack_f_no_file_changes_or_commands_before_your_click() {
+        let edit = call(0, "edit_file", json!({"path": "cart.py", "old": "x = 1", "new": "x = 2"}));
+        let run = call(1, "run_command", json!({"command": "touch made"}));
+        let plan = call(2, "submit_plan", json!({"plan": "1. Edit cart.py"}));
+        let (mut s, root, _) = project(&[("cart.py", "x = 1\n")], Mode::Plan, vec![vec![edit, run, plan]]);
+        let answers = answering(&s, vec![Choice::Allow], |db| {
+            assert_eq!(db.mode(1).unwrap(), Mode::Plan, "still Plan while the card waits");
+        });
+        s.run_next();
+        assert_eq!(answers.join().unwrap(), 1);
+        assert_eq!(std::fs::read_to_string(root.join("cart.py")).unwrap(), "x = 1\n");
+        assert!(!root.join("made").exists());
+        assert!(s.steps()[2].2.starts_with("Not approved: That answer isn't one this card offers"), "{:?}", s.steps());
+        assert_eq!(s.db.mode(1).unwrap(), Mode::Plan, "Allow is not a way out of Plan mode");
+    }
+
+    #[test]
+    fn attack_f_a_plan_outside_plan_mode_is_blocked_and_never_asks() {
+        let (mut s, _, _) = project(&[], Mode::Manual, vec![]);
+        let cx_plan = |s: &Setup| {
+            let task = s.db.next_task().unwrap().unwrap();
+            let out: Out = s.out.clone();
+            let cx = Cx::open(&s.db, &s.sh, &out, &task).unwrap();
+            cx.plan("1. x").unwrap().model
+        };
+        assert_eq!(cx_plan(&s), "Blocked: Only a chat in Plan mode hands over a plan");
+        s.db.set_mode(1, Mode::AcceptEdits).unwrap();
+        assert_eq!(cx_plan(&s), "Blocked: Only a chat in Plan mode hands over a plan");
+        assert_eq!(s.asks(), 0);
+        s.run_next();
     }
 
     #[test]
