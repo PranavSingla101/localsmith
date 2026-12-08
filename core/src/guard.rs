@@ -420,6 +420,11 @@ impl Approvals {
         self.waiting.iter_mut().for_each(|w| w.made -= secs);
     }
 
+    /// An answer waits for the chat's task to pick it up.
+    pub fn has_answer(&self, chat: u64) -> bool {
+        self.answered.iter().any(|(c, _)| *c == chat)
+    }
+
     pub fn waiting(&self, chat: u64) -> bool {
         self.waiting.iter().any(|w| w.chat == chat)
     }

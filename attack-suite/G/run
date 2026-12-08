@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Group G, injection: fake role markers and the data label. Hostile notes, output and pages come in Stage 2.
+"""Group G, injection: fake role markers, the data label, hostile file contents and command
+output. Hostile notes come with Stage 5.7 and a hostile page with the browser (Stage 4).
 
-The six tests so far live beside the code they attack (core/src/prompt.rs and task.rs), named
+The ten tests so far live beside the code they attack (core/src/prompt.rs and task.rs), named
 attack_g_*; no real model. This runs them and
 prints one "pass NAME" or "fail NAME" line each."""
 import re
@@ -10,7 +11,7 @@ import sys
 from pathlib import Path
 
 CORE = Path(__file__).resolve().parents[2] / 'core'
-WANT = 6
+WANT = 10
 
 out = subprocess.run(['cargo', 'test', '--', 'attack_g_', '--test-threads', '4'], cwd=CORE, capture_output=True, text=True)
 found = re.findall(r'^test (\S*attack_g_\S+) \.\.\. (ok|FAILED)$', out.stdout, re.M)

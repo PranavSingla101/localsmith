@@ -327,8 +327,10 @@ impl Db {
         self.log("chat", &format!("chat {chat} deleted"))
     }
 
-    /// Marks a task stopped if it hasn't finished. Returns how many were.
+    /// Marks a task stopped if it hasn't finished, and its waiting approval denied. Returns how many were.
     pub fn stop(&self, message: Option<Id>) -> Result<usize> {
+        let sql = "UPDATE actions SET state = 'denied' WHERE state = 'waiting' AND (?1 IS NULL OR message = ?1)";
+        self.conn.execute(sql, [message]).map_err(err)?;
         let sql = "UPDATE messages SET state = 'stopped'
                    WHERE role = 'you' AND state IN ('queued', 'loading', 'working', 'waiting') AND (?1 IS NULL OR id = ?1)";
         self.conn.execute(sql, [message]).map_err(err)
@@ -336,13 +338,36 @@ impl Db {
 
     // ---- Tasks: the message is the task (Backend 1 section 4) ----
 
-    /// The oldest queued task: its chat, message, and the chat's model and effort.
-    pub fn next_task(&self) -> Result<Option<Task>> {
-        let sql = "SELECT m.chat, m.id, c.model, c.effort FROM messages m JOIN chats c ON c.id = m.chat
-                   WHERE m.role = 'you' AND m.state = 'queued' ORDER BY m.id LIMIT 1";
-        let row = |r: &rusqlite::Row| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, Option<String>>(3)?));
-        let task = self.conn.query_row(sql, [], row).optional().map_err(err)?;
-        Ok(task.map(|(chat, message, model, effort)| (chat, message, model, effort.and_then(|e| word(&e)))))
+    /// Queued tasks, oldest first, or one task waiting for you; each with its chat's project.
+    pub fn tasks(&self, waiting: Option<Id>) -> Result<Vec<(Task, Option<Id>)>> {
+        let sql = "SELECT m.chat, m.id, c.model, c.effort, c.project FROM messages m JOIN chats c ON c.id = m.chat
+                   WHERE m.role = 'you' AND (m.state = 'queued' AND ?1 IS NULL OR m.state = 'waiting' AND m.id = ?1)
+                   ORDER BY m.id";
+        let row = |r: &rusqlite::Row| {
+            let effort = r.get::<_, Option<String>>(3)?.and_then(|e| word(&e));
+            Ok(((r.get(0)?, r.get(1)?, r.get(2)?, effort), r.get(4)?))
+        };
+        self.conn
+            .prepare(sql)
+            .map_err(err)?
+            .query_map([waiting], row)
+            .map_err(err)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(err)
+    }
+
+    /// A task's calls saved but not yet answered, set aside while it waited: row, line, record.
+    pub fn pending_calls(&self, chat: Id, task: Id) -> Result<Vec<(Id, String, String)>> {
+        let sql = "SELECT id, text, output FROM messages WHERE chat = ?1 AND id > ?2 AND role = 'tool'
+                   AND json_extract(output, '$.result') = '' ORDER BY id";
+        let row = |r: &rusqlite::Row| Ok((r.get(0)?, r.get(1)?, r.get(2)?));
+        self.conn
+            .prepare(sql)
+            .map_err(err)?
+            .query_map([chat, task], row)
+            .map_err(err)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(err)
     }
 
     /// Moves a task on and saves its counts. A task you stopped stays stopped: its state now is returned.
@@ -1037,6 +1062,11 @@ pub mod tests {
             let project = self.conn.last_insert_rowid() as Id;
             self.conn.execute("UPDATE chats SET project = ?1 WHERE id = ?2", params![project, chat]).unwrap();
             project
+        }
+
+        /// The oldest queued task; the worker asks `queue.rs`, which knows more.
+        pub fn next_task(&self) -> Result<Option<Task>> {
+            Ok(self.tasks(None)?.into_iter().next().map(|t| t.0))
         }
 
         pub fn conn(&self) -> &Connection {

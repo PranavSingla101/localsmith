@@ -16,6 +16,7 @@ mod paths;
 mod pipe;
 mod prompt;
 mod proto;
+mod queue;
 mod run;
 mod secrets;
 mod task;
@@ -57,10 +58,8 @@ fn main() -> ExitCode {
 fn data_dir() -> Result<PathBuf, String> {
     let dir = match std::env::var_os("LOCALSMITH_HOME") {
         Some(d) => PathBuf::from(d),
-        None => {
-            let home = std::env::var_os("HOME").ok_or("HOME isn't set")?;
-            PathBuf::from(home).join("Library/Application Support/Localsmith")
-        }
+        None => PathBuf::from(std::env::var_os("HOME").ok_or("HOME isn't set")?)
+            .join("Library/Application Support/Localsmith"),
     };
     DirBuilder::new().recursive(true).mode(0o700).create(&dir).map_err(|e| e.to_string())?;
     std::fs::set_permissions(&dir, Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
