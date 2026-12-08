@@ -106,6 +106,15 @@ fn join(parts: &[String]) -> String {
 const DIR: OFlags = OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
 
 impl Project {
+    /// Opens a saved project: its folder, and its identity as saved, "disk:number".
+    pub fn open_saved(path: &str, saved: &str) -> Result<Project> {
+        let mut parts = saved.split(':').map(|t| t.parse().ok());
+        let (Some(Some(dev)), Some(Some(ino))) = (parts.next(), parts.next()) else {
+            return Err("The project's folder was never checked; add it again".into());
+        };
+        Project::open(Path::new(path), Identity { dev, ino }, vec![])
+    }
+
     /// Opens the folder and checks it is the one you added: same disk, same number.
     pub fn open(path: &Path, saved: Identity, extra: Vec<String>) -> Result<Project> {
         let dir = openat(rustix::fs::CWD, path, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty())

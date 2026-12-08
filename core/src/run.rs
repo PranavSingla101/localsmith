@@ -396,7 +396,7 @@ fn sweep(marker: &CString, beside: &CString, since: u64) -> usize {
     ended
 }
 
-fn free(dir: &str) -> u64 {
+pub fn free(dir: &str) -> u64 {
     rustix::fs::statvfs(dir).map(|s| s.f_bavail * s.f_frsize).unwrap_or(0)
 }
 

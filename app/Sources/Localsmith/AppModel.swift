@@ -142,6 +142,15 @@ final class AppModel {
         approvals[chat]?.readToEnd = true
     }
 
+    /// Continue: an ordinary message you can see (Backend map section 7).
+    func resume(_ chat: UInt64) {
+        ask(.chatSend(chat: chat, text: "Continue")) { [weak self] r in
+            guard case .sent = r else { return }
+            self?.refresh()
+            self?.open(.chat(chat))
+        }
+    }
+
     func stop(message: UInt64) {
         ask(.taskStop(message: message)) { _ in }
     }
@@ -163,7 +172,7 @@ final class AppModel {
         case .task(let t):
             setState(t.message, in: t.chat, t.state)
             if [.done, .stopped, .failed, .interrupted].contains(t.state) {
-                if let why = t.why, t.state == .failed { problem = why }
+                if let why = t.why, [.failed, .stopped].contains(t.state) { problem = why }  // a limit says why
                 announce(ending(t))
                 refresh()
                 reload(t.chat, clearing: t.message)

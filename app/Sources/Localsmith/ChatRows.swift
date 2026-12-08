@@ -11,6 +11,8 @@ enum ChatRow: Hashable, Identifiable {
     case step(id: UInt64, text: String, problem: Bool)
     /// What a task is doing now: "Waiting for the model", "Loading", "Writing", or why it ended.
     case state(id: UInt64, text: String, problem: Bool)
+    /// "Continue" under the chat's last task when it stopped or was interrupted (UI.md section 6).
+    case resume(id: UInt64)
 
     var id: String {
         switch self {
@@ -19,12 +21,14 @@ enum ChatRow: Hashable, Identifiable {
         case .divider(let id, _): "d\(id)"
         case .state(let id, _, _): "s\(id)"
         case .step(let id, _, _): "t\(id)"
+        case .resume(let id): "r\(id)"
         }
     }
 
     static func build(_ messages: [Message], live: [UInt64: AppModel.Live], names: [String: String]) -> [ChatRow] {
         var rows: [ChatRow] = []
         var lastModel: String?
+        let lastTask = messages.lastIndex { $0.role == .user }
         for (i, m) in messages.enumerated() {
             switch m.role {
             case .user:
@@ -36,6 +40,9 @@ enum ChatRow: Hashable, Identifiable {
                 }
                 if let s = state(m.state, live: live[m.message]) {
                     rows.append(.state(id: m.message, text: s.0, problem: s.1))
+                }
+                if i == lastTask, [.stopped, .interrupted].contains(m.state) {
+                    rows.append(.resume(id: m.message))
                 }
             case .assistant:
                 if let model = m.model {

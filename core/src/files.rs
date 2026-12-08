@@ -334,6 +334,17 @@ pub fn delete(auth: Authorized, p: &Project, undo: Undo) -> Result<Option<String
     }
 }
 
+/// A file's fingerprint now, "" if it's gone, `None` if that can't be told (after a crash).
+pub fn now(p: &Project, rel: &str) -> Option<String> {
+    match p.open_read(rel) {
+        Ok(o) => hash_file(&o.file).ok(),
+        Err(_) => match std::fs::symlink_metadata(p.root().join(rel)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(String::new()),
+            _ => None,
+        },
+    }
+}
+
 /// A fingerprint of a whole file of any size, read in pieces.
 pub fn hash_file(mut f: &File) -> Result<String> {
     let mut h = Sha256::new();

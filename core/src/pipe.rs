@@ -438,7 +438,7 @@ mod tests {
         w.say(proto::Choice::Allow).unwrap();
         assert!(matches!(w.join(), Answered::Allow { always: false, .. }));
         assert!(w.say(proto::Choice::Allow).is_err(), "a replay finds nothing");
-        assert_eq!(w.state(), "starting");
+        assert_eq!(w.state(), "allowed");
         let ended = events(&w.out).into_iter().find(|e| e["event"] == "ended").unwrap();
         assert_eq!((ended["approval"].clone(), ended["why"].as_str()), (w.ask["approval"].clone(), Some("Allowed")));
     }

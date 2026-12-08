@@ -22,7 +22,7 @@ The soak passed on 7 Dec.
 | 2.2 Paths and secrets | Built, 7 Dec | `paths.rs`, `secrets.rs`, `files.rs`: safe opening, swap saving, create, delete, undo copies, the `.env` switch in the database. Attack A 14 of 14; B 9 of 18 at the time; 36 of 36 rule removals caught |
 | 2.3 Sandbox | Built, 7 Dec | `run.rs`, `tools.rs`, `command.sb`: draft 7 rules, clean environment, the five limits, the keeper's sweep, output kept and hidden, the git profile, reading commands. Attack B 16 of 18, C 18 of 18, D 14 of 14; 44 of 54 rule removals caught, the other 10 second layers |
 | 2.4 Approvals | Built, 7 Dec | Approvals in the Guard and the worker, the `answer` message, the panel above the message box, always-allow rules. Attack E 14 of 14, F 10 of 20 (the rest need 2.5's tools); 38 of 38 rule removals caught |
-| 2.5 Tools and loop | 2.5a built, 7 Dec | In three parts, you chose. 2.5a: the tools, `act()`, the step loop, tool calls and results through both engines, the `step` message and rows in the app. Attack F 20 of 20; 44 of 44 rule removals caught. Next: 2.5b (limits, Stop everything, crash records), 2.5c (lease, queue, groups G and J) |
+| 2.5 Tools and loop | 2.5a and 2.5b built, 8 Dec | In three parts, you chose. 2.5a: the tools, `act()`, the step loop, tool calls and results through both engines, the `step` message and rows in the app; attack F 20 of 20; 44 of 44 rule removals caught. 2.5b: the runaway limits, Continue, Stop everything tested, "starting" and "done" records, the after-crash check; 30 of 30 rule removals caught. Next: 2.5c (lease, queue, groups G and J) |
 
 ## Stage 1
 
@@ -59,9 +59,9 @@ From the [Stage 0 report](../stage0/REPORT.md):
 
 | What | Figure |
 |---|---|
-| Tests (`make test`, 7 Dec) | Rust 278 pass, 4 skipped (need a real model); Swift 66; scripts 25; all pass |
+| Tests (`make test`, 8 Dec) | Rust 292 pass, 4 skipped (need a real model); Swift 69; scripts 25; all pass |
 | Attack suite | 112 of 180 written (A 14, B 16, C 18, D 14, E 14, F 20, G 6, I 10), all pass |
-| Rules checked by removing them | 254 recorded in PLAN.md (1.4 12; 1.5 prompt 14, switching 8; 1.6 31; 2.1 19; 2.2 36; 2.3 54; 2.4 38; 2.5a 44), all caught but 10 second layers in 2.3 |
+| Rules checked by removing them | 284 recorded in PLAN.md (1.4 12; 1.5 prompt 14, switching 8; 1.6 31; 2.1 19; 2.2 36; 2.3 54; 2.4 38; 2.5a 44; 2.5b 30), all caught but 10 second layers in 2.3 |
 | Rust libraries | 7 of 9 added |
 | App size (3 Dec) | Swift program 572 KB, core 3.0 MB (SQLite inside) |
 | Core start to first answer | 3.2 ms median, release build |

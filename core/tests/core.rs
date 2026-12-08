@@ -213,6 +213,26 @@ fn a_killed_core_leaves_its_task_interrupted_and_the_lock_free() {
 }
 
 #[test]
+fn at_start_a_change_cut_off_by_a_crash_is_checked_and_shown_on_its_row() {
+    let home = Tmp::new("started");
+    let mut core = Core::start(&home.0);
+    core.ask(json!({"id": 1, "ask": "chat.create", "text": "Run it"}));
+    core.child.kill().unwrap(); // SIGKILL: no tidying
+    core.child.wait().unwrap();
+    let sql = "INSERT INTO messages (chat, role, text, output, created) VALUES (1, 'tool', 'Run make', \
+               '{\"step\":1,\"id\":\"c\",\"name\":\"run_command\",\"args\":\"{}\",\"result\":\"\"}', 1);
+               INSERT INTO actions (message, kind, target, state) VALUES (2, 'command', 'make', 'starting');";
+    let db = home.0.join("localsmith.db");
+    assert!(Command::new("/usr/bin/sqlite3").arg(&db).arg(sql).status().unwrap().success());
+    let mut again = Core::start(&home.0);
+    let opened = again.ask(json!({"id": 1, "ask": "chat.open", "chat": 1}));
+    let texts: Vec<&str> =
+        opened["ok"]["messages"].as_array().unwrap().iter().map(|m| m["text"].as_str().unwrap()).collect();
+    assert!(texts.contains(&"Run make · the core stopped: it may have happened"), "{texts:?}");
+    again.close();
+}
+
+#[test]
 fn a_damaged_database_is_reported_first() {
     let home = Tmp::new("damage");
     std::fs::create_dir_all(&home.0).unwrap();

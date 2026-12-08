@@ -101,6 +101,7 @@ fn run(load: Option<(&str, bool)>) -> ExitCode {
         };
         println!("{}", proto::line(&event).unwrap_or_default());
     }
+    let _ = task::after_crash(&db).map_err(|e| db.log("crash", &format!("the after-crash check failed: {e}")));
     let tidied = llama::tidy();
     if tidied > 0 {
         let _ = db.log("engine", &format!("{tidied} engine folders left by a stopped core removed"));

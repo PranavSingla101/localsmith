@@ -73,3 +73,14 @@ private func msg(_ id: UInt64, _ role: Role, _ text: String, _ state: TaskState 
     m.apply(.step(done))
     #expect(m.live[1]?.steps == [done])
 }
+
+@Test func continueShowsOnlyUnderTheLastTaskWhenItStoppedOrWasInterrupted() {
+    func resumes(_ list: [Message]) -> [ChatRow] {
+        ChatRow.build(list, live: [:], names: [:]).filter { if case .resume = $0 { true } else { false } }
+    }
+    #expect(resumes([msg(1, .user, "a", .stopped)]) == [.resume(id: 1)])
+    #expect(resumes([msg(1, .user, "a", .interrupted), msg(2, .tool, "Edit a.txt")]) == [.resume(id: 1)])
+    #expect(resumes([msg(1, .user, "a", .interrupted), msg(2, .user, "b")]).isEmpty, "an older task")
+    #expect(resumes([msg(1, .user, "a", .failed)]).isEmpty)
+    #expect(resumes([msg(1, .user, "a", .done)]).isEmpty)
+}

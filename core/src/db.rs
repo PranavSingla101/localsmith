@@ -155,6 +155,7 @@ impl Db {
     }
 
     /// After a crash: nothing starts again by itself, and waiting approvals are cancelled.
+    /// Changes saved as "starting" are left for `task::after_crash`, which can look at the files.
     fn recover(&self) -> Result<usize> {
         let n = self
             .conn
@@ -165,7 +166,6 @@ impl Db {
             )
             .map_err(err)?;
         self.conn.execute("UPDATE actions SET state = 'denied' WHERE state = 'waiting'", []).map_err(err)?;
-        self.conn.execute("UPDATE actions SET state = 'unknown' WHERE state = 'starting'", []).map_err(err)?;
         if n > 0 {
             self.log("crash", &format!("{n} unfinished tasks marked interrupted"))?;
         }
@@ -593,11 +593,56 @@ impl Db {
         Ok(self.conn.last_insert_rowid() as Id)
     }
 
-    /// The approval ended: `starting` if allowed, else `denied`. Only a waiting one changes.
+    /// The approval ended: `allowed` or `denied`. Only a waiting one changes. What then happens
+    /// is saved on its own row (`start_action`).
     pub fn end_wait(&self, action: Id, allowed: bool) -> Result<bool> {
         let sql = "UPDATE actions SET state = ?1, ended = ?2 WHERE id = ?3 AND state = 'waiting'";
-        let state = if allowed { "starting" } else { "denied" };
+        let state = if allowed { "allowed" } else { "denied" };
         Ok(self.conn.execute(sql, params![state, now(), action]).map_err(err)? == 1)
+    }
+
+    /// "Starting", saved before a change happens (Backend 1 section 6), on the tool row it
+    /// belongs to, with the file's fingerprints before and after ("" for no file). Its row.
+    pub fn start_action(&self, row: Id, project: Id, kind: &str, target: &str, fp: (&str, &str)) -> Result<Id> {
+        let sql = "INSERT INTO actions (message, project, kind, target, state, \"before\", \"after\", started)
+                   VALUES (?1, ?2, ?3, ?4, 'starting', ?5, ?6, ?7)";
+        self.conn.execute(sql, params![row, project, kind, target, fp.0, fp.1, now()]).map_err(err)?;
+        Ok(self.conn.last_insert_rowid() as Id)
+    }
+
+    /// The change ended: `done` or `failed`, with a few words.
+    pub fn end_action(&self, action: Id, state: &str, result: &str) -> Result<()> {
+        let sql = "UPDATE actions SET state = ?2, result = ?3, ended = ?4 WHERE id = ?1";
+        self.conn.execute(sql, params![action, state, result, now()]).map(|_| ()).map_err(err)
+    }
+
+    /// Changes saved as "starting" that never ended, because the core stopped.
+    pub fn unfinished(&self) -> Result<Vec<Unfinished>> {
+        let sql = "SELECT a.id, a.message, a.kind, IFNULL(a.target, ''), IFNULL(a.\"before\", ''),
+                     IFNULL(a.\"after\", ''), p.path, p.file_id
+                   FROM actions a LEFT JOIN projects p ON p.id = a.project WHERE a.state = 'starting' ORDER BY a.id";
+        let mut q = self.conn.prepare(sql).map_err(err)?;
+        let row = |r: &rusqlite::Row| {
+            let project = r.get::<_, Option<String>>(6)?.zip(r.get::<_, Option<String>>(7)?);
+            Ok(Unfinished {
+                action: r.get(0)?,
+                row: r.get(1)?,
+                kind: r.get(2)?,
+                target: r.get(3)?,
+                fp: (r.get(4)?, r.get(5)?),
+                project,
+            })
+        };
+        q.query_map([], row).map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)
+    }
+
+    /// What a crash check found: on the action, and added to its tool row for you and the model.
+    pub fn settle(&self, u: &Unfinished, state: &str, note: &str) -> Result<()> {
+        self.end_action(u.action, state, note)?;
+        let sql = "UPDATE messages SET text = text || ' · the core stopped: ' || ?2,
+                   output = json_set(output, '$.result', ?3) WHERE id = ?1 AND role = 'tool'";
+        let result = format!("The core stopped during this call, and {note}. Check before doing it again.");
+        self.conn.execute(sql, params![u.row, note, result]).map(|_| ()).map_err(err)
     }
 
     pub fn rules(&self, project: Id) -> Result<Vec<Rule>> {
@@ -615,6 +660,17 @@ impl Db {
             .map(|_| ())
             .map_err(err)
     }
+}
+
+/// A change that started and never ended: its row, tool row, kind, path, fingerprints before
+/// and after, and its project's folder and saved identity.
+pub struct Unfinished {
+    pub action: Id,
+    pub row: Id,
+    pub kind: String,
+    pub target: String,
+    pub fp: (String, String),
+    pub project: Option<(String, String)>,
 }
 
 /// The modes as the database spells them.
@@ -864,7 +920,7 @@ pub mod tests {
             .unwrap()
             .map(|s| s.unwrap())
             .collect();
-        assert_eq!(states, ["denied", "unknown", "done"]);
+        assert_eq!(states, ["denied", "starting", "done"], "starting is left for task::after_crash");
         let (msgs, _) = db.messages(1, None).unwrap();
         assert_eq!(msgs.iter().map(|m| m.state).collect::<Vec<_>>(), [State::Done, State::Interrupted]);
         assert_eq!(db.log_page(None).unwrap().0[0].text, "1 unfinished tasks marked interrupted");
@@ -983,6 +1039,10 @@ pub mod tests {
             project
         }
 
+        pub fn conn(&self) -> &Connection {
+            &self.conn
+        }
+
         pub fn last_action_state(&self) -> Result<String> {
             self.conn.query_row("SELECT state FROM actions ORDER BY id DESC LIMIT 1", [], |r| r.get(0)).map_err(err)
         }
@@ -1004,7 +1064,7 @@ pub mod tests {
         let state =
             |id: Id| db.conn.query_row("SELECT state FROM actions WHERE id = ?1", [id], |r| r.get::<_, String>(0));
         assert_eq!(state(first).unwrap(), "denied");
-        assert_eq!(state(second).unwrap(), "unknown", "allowed but never finished");
+        assert_eq!(state(second).unwrap(), "allowed", "allowed, and what then happened has its own row");
         assert!(!db.end_wait(first, true).unwrap(), "a denied approval can't be allowed later");
     }
 

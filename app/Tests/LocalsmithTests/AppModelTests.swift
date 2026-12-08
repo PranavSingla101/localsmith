@@ -113,6 +113,21 @@ private func model(_ core: FakeCore) -> AppModel {
     #expect(m.problem == "no model")
 }
 
+@MainActor @Test func aTaskStoppedByALimitSaysWhy() {
+    let core = FakeCore()
+    core.answer = { _ in .success(.chats([])) }
+    let m = model(core)
+    m.apply(.task(TaskEvent(chat: 1, message: 1, state: .stopped, why: "it reached 30 steps", tokens: nil)))
+    #expect(m.problem == "it reached 30 steps")
+}
+
+@MainActor @Test func continueSendsAnOrdinaryMessage() {
+    let core = FakeCore()
+    let m = model(core)
+    m.resume(7)
+    #expect(core.asked == [.chatSend(chat: 7, text: "Continue")])
+}
+
 @MainActor @Test func aRefusedAskSaysWhy() {
     let core = FakeCore()
     core.answer = { _ in .failure(Problem(code: "failed", text: "no such chat")) }

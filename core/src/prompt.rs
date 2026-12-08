@@ -252,6 +252,7 @@ pub fn build(app: &str, rows: &[Row], w: &Words) -> Vec<Said> {
             }),
             "you" => {
                 thinking = None; // thinking from a reply that never came isn't kept
+                group = None; // a new task numbers its steps from 1 again
                 out.push(Said { role: "user", text, ..Default::default() })
             }
             "thinking" if i >= think_from => thinking = Some(text),
@@ -535,5 +536,24 @@ pub mod tests {
         );
         assert_eq!(p[2].thinking.as_deref(), Some("hmm"), "the step keeps its thinking");
         assert_eq!((p[4].calls[0].id.as_str(), p[5].calls[0].id.as_str()), ("c2", "c3"));
+    }
+
+    #[test]
+    fn a_new_tasks_first_step_never_joins_the_last_tasks() {
+        let w = Words::new(&list()).unwrap();
+        let tool = |id: &str| Row {
+            role: "tool".into(),
+            text: "Read a".into(),
+            output: Some(
+                serde_json::json!({"step": 1, "id": id, "name": "read_file", "args": "{}", "result": "r"}).to_string(),
+            ),
+        };
+        let rows = [row("you", "one"), tool("a"), row("you", "two"), tool("b")];
+        let p = build("app", &rows, &w);
+        let shape: Vec<(&str, usize)> = p.iter().map(|s| (s.role, s.calls.len())).collect();
+        assert_eq!(
+            shape,
+            [("system", 0), ("user", 0), ("assistant", 1), ("tool", 1), ("user", 0), ("assistant", 1), ("tool", 1)]
+        );
     }
 }

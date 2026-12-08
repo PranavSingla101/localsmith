@@ -117,7 +117,9 @@ private struct ChatScreen: View {
             }
             .padding(.horizontal, 16).padding(.vertical, 10)
             Divider()
-            ChatList(rows: ChatRow.build(model.messages[chat] ?? [], live: model.live, names: names))
+            ChatList(rows: ChatRow.build(model.messages[chat] ?? [], live: model.live, names: names)) {
+                model.resume(chat)
+            }
             VStack(spacing: 6) {
                 if let card = model.approvals[chat] {
                     ApprovalPanel(model: model, chat: chat, card: card)
