@@ -96,6 +96,9 @@ pub fn parts(rel: &str) -> Result<Vec<String>> {
     if parts.is_empty() {
         return Err("The path names no file".into());
     }
+    if parts.iter().any(|p| secrets::folds_wide(p)) {
+        return Err(format!("{rel}: a letter macOS reads as two, such as \u{df} or \u{fb01}, isn't allowed in a name"));
+    }
     Ok(parts)
 }
 
@@ -308,6 +311,14 @@ pub mod tests {
 
     fn err(r: Result<impl std::fmt::Debug>) -> String {
         r.expect_err("should be refused")
+    }
+
+    #[test]
+    fn attack_a_a_name_with_a_letter_macos_reads_as_two_is_refused() {
+        for rel in ["Make\u{FB01}le", "x.tf\u{FB06}ate", ".\u{DF}h/config", "a/\u{1E9E}/b"] {
+            assert!(err(parts(rel)).contains("reads as two"), "{rel}");
+        }
+        assert!(parts("caf\u{E9}/na\u{EF}ve.md").is_ok());
     }
 
     #[test]

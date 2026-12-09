@@ -485,7 +485,7 @@ mod tests {
         let alive = PathBuf::from(format!("/private/tmp/lsm-eng-{}-tidytest", std::process::id()));
         fs::create_dir_all(gone.join("work")).unwrap();
         fs::create_dir_all(&alive).unwrap();
-        assert!(tidy() >= 1);
+        tidy(); // another core running tests at the same time may tidy it first, so no count
         assert!(!gone.exists() && alive.exists());
         fs::remove_dir_all(&alive).unwrap();
     }

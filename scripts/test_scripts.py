@@ -161,6 +161,24 @@ class AttackSuite(unittest.TestCase):
         self.assertIn('Total: **180 planned tests.**', (ROOT / 'GUARDRAILS.md').read_text())
 
 
+class Removals(unittest.TestCase):
+    """The list of guardrails turned off on purpose (attack-suite/removals.json) stays true to
+    the code: each removal's text is found exactly once, so `make removals` can make it."""
+
+    def test_each_removal_still_applies_once(self):
+        import json
+        for e in json.loads((ROOT / 'attack-suite/removals.json').read_text()):
+            with self.subTest(file=e['file'], old=e['old'][:60]):
+                self.assertEqual((ROOT / e['file']).read_text().count(e['old']), 1)
+                self.assertNotEqual(e['old'], e['new'])
+
+    def test_a_second_layer_says_why(self):
+        import json
+        layers = [e for e in json.loads((ROOT / 'attack-suite/removals.json').read_text()) if 'layer' in e]
+        self.assertEqual(len(layers), 10)
+        self.assertTrue(all(len(e['layer']) > 10 for e in layers))
+
+
 class Licences(unittest.TestCase):
     def test_licence_expressions(self):
         self.assertTrue(deps.ok('MIT OR Apache-2.0'))

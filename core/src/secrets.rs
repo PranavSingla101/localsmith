@@ -11,6 +11,13 @@ pub fn fold(name: &str) -> String {
     name.chars().flat_map(char::to_lowercase).map(|c| if c == 'ſ' { 's' } else { c }).collect()
 }
 
+/// Whether a name holds a letter macOS folds into more than one when it looks a name up
+/// (`ß` as `ss`, `ﬁ` as `fi`, `ﬆ` as `st`). `fold` can't follow those, so such a name could
+/// open a secret or control file that no list here would catch.
+pub fn folds_wide(name: &str) -> bool {
+    name.chars().any(|c| c.to_lowercase().count() > 1 || c.to_lowercase().any(|l| l.to_uppercase().count() > 1))
+}
+
 /// `*` matches any run of letters; everything else must match exactly. Both sides folded first.
 fn glob(pattern: &str, name: &str) -> bool {
     match pattern.split_once('*') {
@@ -82,6 +89,9 @@ pub fn class(rel: &str, extra: &[String]) -> Class {
     // `.git` as a file is a worktree's or submodule's pointer, which is just as dangerous.
     if parts.iter().any(|p| p == ".git") {
         return Class::Protected;
+    }
+    if parts.iter().any(|p| folds_wide(p)) {
+        return Class::Secret; // what it opens can't be told from its spelling, so it's asked for
     }
     let sample = SAMPLES.iter().any(|s| name.ends_with(s));
     let secret_name = is_env(name) || (!sample && any(SECRET_NAMES, name));
@@ -200,6 +210,17 @@ pub fn hide_values(text: &str, values: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn attack_b_a_letter_macos_reads_as_two_counts_as_secret() {
+        for name in ["x.tf\u{FB06}ate", "Make\u{FB01}le", ".\u{DF}h/config", ".\u{1E9E}SH/config", "a/\u{FB00}.txt"] {
+            assert!(folds_wide(name), "{name}");
+            assert_eq!(class(name, &[]), Class::Secret, "{name}");
+        }
+        for name in ["caf\u{E9}.txt", "na\u{EF}ve.md", "\u{212A}ube/x", "\u{17F}ecret", "src/main.rs"] {
+            assert!(!folds_wide(name), "{name}");
+        }
+    }
+
     use super::*;
     use crate::guard::Class::*;
 

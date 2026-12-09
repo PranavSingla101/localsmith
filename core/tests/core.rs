@@ -202,14 +202,17 @@ fn only_one_copy_runs() {
 fn a_killed_core_leaves_its_task_interrupted_and_the_lock_free() {
     let home = Tmp::new("kill");
     let mut core = Core::start(&home.0);
-    core.ask(json!({"id": 1, "ask": "chat.create", "text": "Working on it"}));
-    core.child.kill().unwrap(); // SIGKILL: no tidying
+    for id in 1..=20 {
+        core.ask(json!({"id": id, "ask": "chat.create", "text": "Working on it"}));
+    }
+    core.child.kill().unwrap(); // SIGKILL: no tidying. Tasks run one at a time, so the last is unfinished
     core.child.wait().unwrap();
     let mut again = Core::start(&home.0);
-    let opened = again.ask(json!({"id": 1, "ask": "chat.open", "chat": 1}));
+    let opened = again.ask(json!({"id": 1, "ask": "chat.open", "chat": 20}));
     assert_eq!(opened["ok"]["messages"][0]["state"], "interrupted");
     let log = again.ask(json!({"id": 2, "ask": "log.get"}));
-    assert_eq!(log["ok"]["entries"][0]["text"], "1 unfinished tasks marked interrupted");
+    let text = log["ok"]["entries"][0]["text"].as_str().unwrap();
+    assert!(text.ends_with(" unfinished tasks marked interrupted"), "{text}");
     again.close();
 }
 

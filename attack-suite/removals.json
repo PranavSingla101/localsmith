@@ -1,0 +1,1741 @@
+[
+ {
+  "stage": "2.2",
+  "file": "core/src/paths.rs",
+  "old": "if rel.starts_with('/') || rel.starts_with('~') {",
+  "new": "if false {",
+  "what": "absolute"
+ },
+ {
+  "stage": "2.2",
+  "file": "core/src/paths.rs",
+  "old": "Err(_) if target.starts_with('/') => {",
+  "new": "Err(_) if target.starts_with('/') && false => {",
+  "what": "absolute link out"
+ },
+ {
+  "stage": "2.2",
+  "file": "core/src/files.rs",
+  "old": "if f.kind != kind || f.target != rel",
+  "new": "if f.target != rel",
+  "what": "action kind"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/command.sb",
+  "old": "(deny network*)\n",
+  "new": "",
+  "layer": "the profile refuses everything not allowed, network included"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/command.sb",
+  "old": "(deny process-info*)\n",
+  "new": "",
+  "layer": "refused by default; the kern.procargs line and the default cover it"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/command.sb",
+  "old": "(deny sysctl-read (sysctl-name-prefix \"kern.procargs\"))\n",
+  "new": "",
+  "layer": "with process-info refused, other programs' details stay hidden"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/command.sb",
+  "old": "(deny appleevent-send)\n",
+  "new": "",
+  "layer": "refused by default"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/command.sb",
+  "old": "(deny job-creation)\n",
+  "new": "",
+  "layer": "refused by default"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/command.sb",
+  "old": "  (regex #\"/\\.[eE][nN][vV]($|\\.)\")\n  (regex #\"\\.[pP][eE][mM]$\")",
+  "new": "  (regex #\"\\.[pP][eE][mM]$\")"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/command.sb",
+  "old": "  (regex #\"\\.[pP][eE][mM]$\")\n",
+  "new": ""
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/command.sb",
+  "old": "(deny file-write-unlink (literal (param \"PROJECT\")) (literal (param \"WORK\")) (literal (param \"FAKEHOME\")))\n",
+  "new": ""
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/command.sb",
+  "old": "(allow file-write-data (literal (string-append (param \"WORK\") \"-marker\")))\n",
+  "new": ""
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/command.sb",
+  "old": "(deny network*)\n",
+  "new": "(deny network*)\n(allow file-read* (subpath \"/private/var/folders\"))\n"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/command.sb",
+  "old": "(allow signal (target same-sandbox))\n",
+  "new": "(allow signal)\n"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/command.sb",
+  "old": "  (global-name-regex #\"^com\\.apple\\.pasteboard\")\n",
+  "new": "",
+  "layer": "mach-lookup is refused by default"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/command.sb",
+  "old": "(global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd.xpc\")",
+  "new": "",
+  "layer": "mach-lookup is refused by default"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/command.sb",
+  "old": "    (regex #\"/[sS][eE][cC][rR][eE][tT][sS]\\.[^/]*$\"))))",
+  "new": "    (regex #\"/NOMATCH$\"))))"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/command.sb",
+  "old": "    (regex #\"/\\.[sS][sS][hH](/|$)\")\n",
+  "new": ""
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/run.rs",
+  "old": "        p.push_str(&name_rule(name));\n",
+  "new": ""
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/run.rs",
+  "old": "    if env_on && !git {",
+  "new": "    if env_on {"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/run.rs",
+  "old": "  (regex #\"/\\.[gG][iI][tT]/(.*/)?[hH][oO][oO][kK][sS](/|$)\")\n",
+  "new": ""
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/run.rs",
+  "old": "  (regex #\"/\\.[gG][iI][tT]/(.*/)?[cC][oO][nN][fF][iI][gG](\\.|$)\")\n",
+  "new": ""
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/run.rs",
+  "old": "    if git {\n        p.push_str(GIT);",
+  "new": "    if true {\n        p.push_str(GIT);"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/run.rs",
+  "old": ".env_clear().envs(",
+  "new": ".envs("
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/run.rs",
+  "old": "if secret && meta.is_file() && meta.nlink() > 1 {",
+  "new": "if false {"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/run.rs",
+  "old": "        let entries = std::fs::read_dir(root.join(&rel))\n            .map_err(|e| format!(\"Commands are refused: {} can't be looked into ({e})\", rel.display()))?;",
+  "new": "        let Ok(entries) = std::fs::read_dir(root.join(&rel)) else { continue };"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/run.rs",
+  "old": "                let _ = kill_process(pid, Signal::KILL);\n",
+  "new": ""
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/run.rs",
+  "old": "if since == 0 || !ours(&marker, &beside, 0).is_empty() {",
+  "new": "if since == 0 {"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/run.rs",
+  "old": "if start.elapsed() > Duration::from_secs(l.secs) {",
+  "new": "if false {"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/run.rs",
+  "old": "if mine.len() > l.processes {",
+  "new": "if false {"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/run.rs",
+  "old": ".sum::<u64>() > l.memory {",
+  "new": ".sum::<u64>() > u64::MAX {"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/run.rs",
+  "old": "if now < l.disk_floor || disk_start.saturating_sub(now) > l.disk_drop {",
+  "new": "if false {"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/run.rs",
+  "old": "    setrlimit(Resource::Fsize, Rlimit { current: Some(l.file), maximum: Some(l.file) }).map_err(|e| e.to_string())?;\n",
+  "new": "    let _ = (setrlimit, Resource::Fsize, Rlimit { current: None, maximum: None });\n"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/run.rs",
+  "old": "            drop(hold.take()); // the keeper",
+  "new": "            // drop(hold.take()); // the keeper"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/run.rs",
+  "old": "let shown = secrets::hide_values(&shorten(&String::from_utf8_lossy(&output)), &values);",
+  "new": "let shown = shorten(&String::from_utf8_lossy(&output)); let _ = &values;"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/run.rs",
+  "old": "    if chars.len() <= SHOWN {",
+  "new": "    if true {"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/run.rs",
+  "old": "let warnings = changed.iter().filter(holds).cloned().collect();",
+  "new": "let warnings = changed.iter().filter(holds).cloned().take(0).collect();"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/run.rs",
+  "old": "Kind::Git) || f.network {",
+  "new": "Kind::Git) {",
+  "layer": "the Guard blocks a command asking for network first"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/run.rs",
+  "old": "    if (f.kind == Kind::Git) != reading.git {",
+  "new": "    if false {"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/run.rs",
+  "old": "    if let Some(why) = reading.refused {\n        return Err(why);\n    }\n",
+  "new": ""
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/run.rs",
+  "old": "if !matches!(f.kind, Kind::Run | Kind::AutoCheck | Kind::Git)",
+  "new": "if !matches!(f.kind, Kind::Run | Kind::AutoCheck | Kind::Git | Kind::Edit)"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/run.rs",
+  "old": "(\"HOME\", home),",
+  "new": "(\"HOME\", \"/Users\"),"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/run.rs",
+  "old": "c.args(&args[at + 2..]).process_group(0).stdin(Stdio::null());",
+  "new": "c.args(&args[at + 2..]).stdin(Stdio::null());",
+  "layer": "the sweep ends every program the command started without it"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/run.rs",
+  "old": "        found.sort_unstable_by_key(|a| std::cmp::Reverse(a.1));\n",
+  "new": "        found.sort_unstable_by_key(|a| a.1);\n",
+  "layer": "the sweep ends everything whatever the order"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/mac.rs",
+  "old": "                && sandbox_check(pid, op.as_ptr(), path | quiet, beside.as_ptr()) == 1\n",
+  "new": ""
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/tools.rs",
+  "old": "    (\"sudo\", \"sudo can't work here: commands never get more rights\"),\n",
+  "new": ""
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/tools.rs",
+  "old": "if prog == \"git\" && sub == Some(\"push\") {",
+  "new": "if false {"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/tools.rs",
+  "old": "prog == \"git\" && matches!(w, \"-C\"",
+  "new": "false && matches!(w, \"-C\""
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/tools.rs",
+  "old": "        r.install |= installs(&prog, rest);\n",
+  "new": ""
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/tools.rs",
+  "old": "    if cmd.chars().any(hidden) {",
+  "new": "    if false {"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/tools.rs",
+  "old": "|| cmd.contains('|') ||",
+  "new": "||"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/tools.rs",
+  "old": "\"bash\" | \"sh\" | \"zsh\" | \"fish\" | \"eval\" | \"source\" | \".\"",
+  "new": "\"fish\""
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/tools.rs",
+  "old": "let plain = r.programs.len() == 1 && !r.complex",
+  "new": "let plain = !r.complex"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/tools.rs",
+  "old": "const WRAPPERS: &[&str] = &[\"env\", ",
+  "new": "const WRAPPERS: &[&str] = &["
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/tools.rs",
+  "old": "(\"rm\" | \"rmdir\" | \"unlink\" | \"shred\" | \"srm\", _) => Some(\"deletes files\"),",
+  "new": "(\"rmdir\" | \"unlink\" | \"shred\" | \"srm\", _) => Some(\"deletes files\"),"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/tools.rs",
+  "old": "    if overwrites(cmd) {",
+  "new": "    if false {"
+ },
+ {
+  "stage": "2.3",
+  "file": "core/src/tools.rs",
+  "old": "    let ands = cmd.replace(\">&\", \"\").replace(\"&>\", \"\");",
+  "new": "    let ands = cmd.replace(\">&\", \"\").replace(\"&>\", \"\").replace('&', \"\");"
+ },
+ {
+  "stage": "2.4",
+  "file": "core/src/guard.rs",
+  "old": "let answered = if now.saturating_sub(made) > WAIT_SECS {",
+  "new": "let answered = if false {"
+ },
+ {
+  "stage": "2.4",
+  "file": "core/src/guard.rs",
+  "old": "} else if fingerprint != ask.fingerprint.hex() {",
+  "new": "} else if false {"
+ },
+ {
+  "stage": "2.4",
+  "file": "core/src/guard.rs",
+  "old": "} else if say == Say::Always && !ask.always {",
+  "new": "} else if false {"
+ },
+ {
+  "stage": "2.4",
+  "file": "core/src/guard.rs",
+  "old": "        self.waiting.retain(|w| w.chat != chat);\n",
+  "new": ""
+ },
+ {
+  "stage": "2.4",
+  "file": "core/src/guard.rs",
+  "old": "let stop = self.denied.iter().any(|(c, f)| *c == chat && *f == ask.fingerprint);",
+  "new": "let stop = false;"
+ },
+ {
+  "stage": "2.4",
+  "file": "core/src/guard.rs",
+  "old": "        self.denied.retain(|(c, _)| *c != chat);\n",
+  "new": ""
+ },
+ {
+  "stage": "2.4",
+  "file": "core/src/guard.rs",
+  "old": "partition(|w| now.saturating_sub(w.made) > WAIT_SECS)",
+  "new": "partition(|_: &Waiting| false)"
+ },
+ {
+  "stage": "2.4",
+  "file": "core/src/guard.rs",
+  "old": "(ask.always && f.kind == Kind::Run)",
+  "new": "(f.kind == Kind::Run)"
+ },
+ {
+  "stage": "2.4",
+  "file": "core/src/guard.rs",
+  "old": "    if f.kind != Kind::Run {\n        return None;",
+  "new": "    if false {\n        return None;"
+ },
+ {
+  "stage": "2.4",
+  "file": "core/src/guard.rs",
+  "old": "r.command == f.target && r.sandbox == f.sandbox",
+  "new": "r.command == f.target"
+ },
+ {
+  "stage": "2.4",
+  "file": "core/src/guard.rs",
+  "old": " && fresh(r))",
+  "new": ")"
+ },
+ {
+  "stage": "2.4",
+  "file": "core/src/guard.rs",
+  "old": "r.command == f.target && r.sandbox",
+  "new": "r.command.trim() == f.target.trim() && r.sandbox"
+ },
+ {
+  "stage": "2.4",
+  "file": "core/src/db.rs",
+  "old": ".filter(|r| now().saturating_sub(r.used) <= RULE_SECS)",
+  "new": ".filter(|_| true)"
+ },
+ {
+  "stage": "2.4",
+  "file": "core/src/db.rs",
+  "old": "WHERE id = ?3 AND state = 'waiting'",
+  "new": "WHERE id = ?3"
+ },
+ {
+  "stage": "2.4",
+  "file": "core/src/db.rs",
+  "old": "        self.conn.execute(\"UPDATE actions SET state = 'denied' WHERE state = 'waiting'\", []).map_err(err)?;\n",
+  "new": ""
+ },
+ {
+  "stage": "2.4",
+  "file": "core/src/pipe.rs",
+  "old": "            sh.deny_chat(a.chat); // a message never counts as approval\n",
+  "new": ""
+ },
+ {
+  "stage": "2.4",
+  "file": "core/src/pipe.rs",
+  "old": "Ask::Answer(_) => return Err(\"No approval waits with that id\".into()),",
+  "new": "Ask::Answer(_) => Reply::Done {},"
+ },
+ {
+  "stage": "2.4",
+  "file": "core/src/pipe.rs",
+  "old": "    mode.map_or(Ok(()), |m| db.set_mode(a.chat, m))?;\n",
+  "new": "    let _ = mode;\n"
+ },
+ {
+  "stage": "2.4",
+  "file": "core/src/queue.rs",
+  "old": "        if sh.stop.stopped() {",
+  "new": "        if false {"
+ },
+ {
+  "stage": "2.4",
+  "file": "core/src/queue.rs",
+  "old": "        if d.expire(crate::db::now()).iter().any(|(c, _)| *c == chat) {",
+  "new": "        if false {"
+ },
+ {
+  "stage": "2.4",
+  "file": "core/src/queue.rs",
+  "old": "    db.end_wait(action, matches!(answered, Answered::Allow { .. }))?;\n",
+  "new": "    let _ = action;\n"
+ },
+ {
+  "stage": "2.4",
+  "file": "core/src/queue.rs",
+  "old": "    say(out, Event::Ended { chat, approval: id, why: answered.why().into() });\n",
+  "new": ""
+ },
+ {
+  "stage": "2.4",
+  "file": "core/src/task.rs",
+  "old": "            d.post(chat, &id, Answered::Deny { why: \"You sent a message instead\", stop: false });\n",
+  "new": ""
+ },
+ {
+  "stage": "2.4",
+  "file": "core/src/tools.rs",
+  "old": "    let code = |c: char| hidden(c) || (strict && !c.is_ascii());",
+  "new": "    let code = |c: char| hidden(c) || (strict && false);"
+ },
+ {
+  "stage": "2.4",
+  "file": "core/src/tools.rs",
+  "old": "        r.risky.push(\"letters beyond plain ASCII, which may look like others\");\n",
+  "new": ""
+ },
+ {
+  "stage": "2.4",
+  "file": "core/src/tools.rs",
+  "old": "        Kind::Run | Kind::AutoCheck | Kind::Git => r.risky.clone(),",
+  "new": "        Kind::Run | Kind::AutoCheck | Kind::Git => vec![],"
+ },
+ {
+  "stage": "2.4",
+  "file": "core/src/tools.rs",
+  "old": "detail.map(|d| visible(d, false))",
+  "new": "detail.map(String::from)"
+ },
+ {
+  "stage": "2.4",
+  "file": "core/src/tools.rs",
+  "old": "always: ask.always }",
+  "new": "always: true }"
+ },
+ {
+  "stage": "2.4",
+  "file": "app/Sources/Localsmith/Approval.swift",
+  "old": "now.timeIntervalSince(shown) >= Approval.delay && readToEnd",
+  "new": "readToEnd"
+ },
+ {
+  "stage": "2.4",
+  "file": "app/Sources/Localsmith/Approval.swift",
+  "old": ">= Approval.delay && readToEnd",
+  "new": ">= Approval.delay"
+ },
+ {
+  "stage": "2.4",
+  "file": "app/Sources/Localsmith/Approval.swift",
+  "old": "case .returnKey, .escape: return .deny",
+  "new": "case .returnKey, .escape: return ready(at: now) ? .allow : .deny"
+ },
+ {
+  "stage": "2.4",
+  "file": "app/Sources/Localsmith/Approval.swift",
+  "old": "return risk == nil && ready(at: now) ? (isPlan ? .manual : .allow) : nil",
+  "new": "return ready(at: now) ? (isPlan ? .manual : .allow) : nil"
+ },
+ {
+  "stage": "2.4",
+  "file": "app/Sources/Localsmith/Approval.swift",
+  "old": "ready(at: now) && offersAlways ? .always : nil",
+  "new": "ready(at: now) ? .always : nil"
+ },
+ {
+  "stage": "2.4",
+  "file": "app/Sources/Localsmith/Approval.swift",
+  "old": " || (strict && !u.isASCII)",
+  "new": ""
+ },
+ {
+  "stage": "2.4",
+  "file": "app/Sources/Localsmith/Approval.swift",
+  "old": " || category == .format",
+  "new": ""
+ },
+ {
+  "stage": "2.4",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "            approvals[chat] = nil  // the core denies it: a message never counts as approval\n",
+  "new": ""
+ },
+ {
+  "stage": "2.4",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "case .ended(let e) where approvals[e.chat]?.ask.approval == e.approval:",
+  "new": "case .ended(let e):"
+ },
+ {
+  "stage": "2.4",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "        approvals[chat] = nil\n        ask(.answer(",
+  "new": "        ask(.answer("
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/tools.rs",
+  "old": "Mode::Plan => &[\"create_file\", \"edit_file\", \"delete_file\", \"run_command\"],",
+  "new": "Mode::Plan => &[],"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/tools.rs",
+  "old": "_ => &[\"submit_plan\"],",
+  "new": "_ => &[],"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/tools.rs",
+  "old": "filter(|n| project && !hidden.contains(n))",
+  "new": "filter(|n| !hidden.contains(n))"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/tools.rs",
+  "old": "t.0 == name && shown.contains(&name)",
+  "new": "t.0 == name"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/tools.rs",
+  "old": ".find(|k| !inputs.iter().any(|i| i.trim_end_matches('?') == k.as_str()))",
+  "new": ".find(|_| false)"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/tools.rs",
+  "old": ".filter(|n| *n > 0)",
+  "new": ".filter(|_| true)"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/tools.rs",
+  "old": ".filter(|l| l.len() <= 30)",
+  "new": ".filter(|_| true)"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/tools.rs",
+  "old": "if s.chars().count() <= 200 =>",
+  "new": "if !s.is_empty() || true =>"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/task.rs",
+  "old": "        cx.read_mode()?;\n",
+  "new": "        if n == 1 {\n            cx.read_mode()?;\n        }\n"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/task.rs",
+  "old": "mode: self.db.mode(self.chat)?,\n            kind: Kind::Plan,",
+  "new": "mode: self.mode.get(),\n            kind: Kind::Plan,"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/task.rs",
+  "old": "mode: self.db.mode(self.chat)?,\n            project,",
+  "new": "mode: self.mode.get(),\n            project,"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/task.rs",
+  "old": "(Flow::Go, Ok(c)) =>",
+  "new": "(_, Ok(c)) =>"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/task.rs",
+  "old": "if stop { Flow::Stop } else { Flow::Denied }",
+  "new": "if stop { Flow::Denied } else { Flow::Denied }"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/task.rs",
+  "old": "Acted { flow: Flow::End, you: Some(said.clone())",
+  "new": "Acted { flow: Flow::Go, you: Some(said.clone())"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/task.rs",
+  "old": "self.keep_rule(&ask)?;",
+  "new": "let _ = &ask;"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/task.rs",
+  "old": "r.used = crate::db::now();",
+  "new": "let _ = r;"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/task.rs",
+  "old": "        rules.retain(|r| r.command != rule.command);\n",
+  "new": ""
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/task.rs",
+  "old": "self.db.mark_secret_read(self.chat)?;",
+  "new": ""
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/task.rs",
+  "old": "if t.form == Form::Other {",
+  "new": "if false {"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/task.rs",
+  "old": "prompt::label(&secrets::hide_keys(&text), &path)",
+  "new": "prompt::label(&text, &path)"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/task.rs",
+  "old": "prompt::label(&names.join(\"\\n\"), &path)?",
+  "new": "names.join(\"\\n\")"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/task.rs",
+  "old": "prompt::label(&ran.shown, \"the command's output\")?",
+  "new": "ran.shown.clone()"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/task.rs",
+  "old": "self.db.add_copy(self.message, &path, \"edited\", (&prep.before, &after), copy.as_deref())?;",
+  "new": "let _ = copy;"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/task.rs",
+  "old": "self.db.add_copy(self.message, &path, \"deleted\", (&before, \"\"), copy.as_deref())?;",
+  "new": "let _ = (copy, before);"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/task.rs",
+  "old": "                files::create(auth, p, &prep.bytes)?;\n                self.changed.set(self.changed.get() + 1);\n",
+  "new": "                files::create(auth, p, &prep.bytes)?;\n"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/task.rs",
+  "old": "f.lines_removed = old.lines().count().saturating_sub(new.lines().count()) as u32;",
+  "new": "f.lines_removed = 0;"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/task.rs",
+  "old": "        if n > STEPS {",
+  "new": "        if n > STEPS + 5 {"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/task.rs",
+  "old": "f.risky = !r.risky.is_empty() || r.complex;",
+  "new": "f.risky = false;"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/task.rs",
+  "old": "f.rule = prep.rule.is_some();",
+  "new": "f.rule = false;"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/task.rs",
+  "old": "(false, Mode::Plan) => format!(\"{} {WORK} {PLAN}\", prompt::APP),",
+  "new": "(false, Mode::Plan) => format!(\"{} {WORK}\", prompt::APP),"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/task.rs",
+  "old": "                    return Err(why);\n                }\n                (f.kind, f.target)",
+  "new": "                    let _ = why;\n                }\n                (f.kind, f.target)"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/task.rs",
+  "old": "                let (fresh, again) = self.facts(call)?;\n",
+  "new": "                let (fresh, again) = self.facts(call)?;\n                let fresh = guard::Facts { mode: Mode::Manual, ..fresh };\n"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/task.rs",
+  "old": "                    self.calls[i].1.push_str(&args);\n",
+  "new": "                    self.calls[i].1 = args;\n"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/prompt.rs",
+  "old": "        (Some((at, n)), _) if n == step => at,\n",
+  "new": ""
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/prompt.rs",
+  "old": "out.push(Said { role: \"tool\", text: w.hide(&s(\"result\")),",
+  "new": "out.push(Said { role: \"tool\", text: s(\"result\"),"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/llama.rs",
+  "old": "(\"tool\", Some(c)) => v[\"tool_call_id\"] = json!(c.id),",
+  "new": "(\"tool\", Some(_)) => {}"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/ollama.rs",
+  "old": "\"arguments\": args(c)",
+  "new": "\"arguments\": c.args"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/db.rs",
+  "old": "                    \"tool\" => Role::Tool,\n",
+  "new": ""
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/files.rs",
+  "old": "names.truncate(500);",
+  "new": "names.truncate(usize::MAX);"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/files.rs",
+  "old": "if size + l.len() > 30_000 {",
+  "new": "if false {"
+ },
+ {
+  "stage": "2.5a",
+  "file": "core/src/files.rs",
+  "old": "lines.unwrap_or(2000).min(2000)",
+  "new": "lines.unwrap_or(usize::MAX)"
+ },
+ {
+  "stage": "2.5a",
+  "file": "app/Sources/Localsmith/ChatRows.swift",
+  "old": "                    rows += l.steps.map(step)\n",
+  "new": ""
+ },
+ {
+  "stage": "2.5a",
+  "file": "app/Sources/Localsmith/ChatRows.swift",
+  "old": "messages[i + 1].role != .user",
+  "new": "messages[i + 1].role == .assistant"
+ },
+ {
+  "stage": "2.5a",
+  "file": "app/Sources/Localsmith/ChatRows.swift",
+  "old": "let problem = [.failed, .blocked, .denied].contains(s.state)",
+  "new": "let problem = s.state == .failed"
+ },
+ {
+  "stage": "2.5a",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "if let i = l.steps.firstIndex(where: { $0.step == s.step }) { l.steps[i] = s } else { l.steps.append(s) }",
+  "new": "l.steps.append(s)"
+ },
+ {
+  "stage": "2.5b",
+  "file": "core/src/task.rs",
+  "old": "if n > STEPS {",
+  "new": "if n > STEPS + 5 {"
+ },
+ {
+  "stage": "2.5b",
+  "file": "core/src/task.rs",
+  "old": "} else if n > 1 && worked > self.sh.time.unwrap_or(TASK_TIME) {",
+  "new": "} else if false {"
+ },
+ {
+  "stage": "2.5b",
+  "file": "core/src/task.rs",
+  "old": "self.watch.borrow_mut().waited += asked.elapsed();\n        let Some(answered) = answered else {\n            return",
+  "new": "let _ = asked;\n        let Some(answered) = answered else {\n            return"
+ },
+ {
+  "stage": "2.5b",
+  "file": "core/src/task.rs",
+  "old": "self.watch.borrow_mut().waited += asked.elapsed();\n                    let Some",
+  "new": "let _ = asked;\n                    let Some"
+ },
+ {
+  "stage": "2.5b",
+  "file": "core/src/task.rs",
+  "old": "} else if n > 1 && worked",
+  "new": "} else if worked"
+ },
+ {
+  "stage": "2.5b",
+  "file": "core/src/task.rs",
+  "old": "(*n >= SAME_CALL).then(",
+  "new": "(*n >= SAME_CALL + 5).then("
+ },
+ {
+  "stage": "2.5b",
+  "file": "core/src/task.rs",
+  "old": "            self.calls.clear();\n",
+  "new": ""
+ },
+ {
+  "stage": "2.5b",
+  "file": "core/src/task.rs",
+  "old": "        self.broken = 0;\n",
+  "new": ""
+ },
+ {
+  "stage": "2.5b",
+  "file": "core/src/task.rs",
+  "old": "(self.broken >= BROKEN).then(",
+  "new": "(self.broken >= BROKEN + 5).then("
+ },
+ {
+  "stage": "2.5b",
+  "file": "core/src/task.rs",
+  "old": "(self.stalled >= STALL).then(",
+  "new": "(false).then("
+ },
+ {
+  "stage": "2.5b",
+  "file": "core/src/task.rs",
+  "old": "let mut new = changed;",
+  "new": "let mut new = false;"
+ },
+ {
+  "stage": "2.5b",
+  "file": "core/src/task.rs",
+  "old": "(flow, [said, vec![text]].concat())",
+  "new": "(flow, { let _ = text; said })"
+ },
+ {
+  "stage": "2.5b",
+  "file": "core/src/task.rs",
+  "old": "told.push(a.model);",
+  "new": "let _ = &a.model;"
+ },
+ {
+  "stage": "2.5b",
+  "file": "core/src/task.rs",
+  "old": "< sh.disk.unwrap_or(DISK)",
+  "new": "< 0"
+ },
+ {
+  "stage": "2.5b",
+  "file": "core/src/task.rs",
+  "old": ".filter(|_| !matches!(call, Call::List { .. } | Call::Read { .. }))",
+  "new": ".filter(|_| false)"
+ },
+ {
+  "stage": "2.5b",
+  "file": "core/src/task.rs",
+  "old": ".filter(|_| !matches!(call, Call::List { .. } | Call::Read { .. }))",
+  "new": ".filter(|_| true)"
+ },
+ {
+  "stage": "2.5b",
+  "file": "core/src/task.rs",
+  "old": "self.db.end_action(action, state, &words, touched)?;",
+  "new": "let _ = (action, state, words, touched);"
+ },
+ {
+  "stage": "2.5b",
+  "file": "core/src/task.rs",
+  "old": "let after = if matches!(call, Call::Delete { .. }) { String::new() } else { files::fingerprint(&prep.bytes) };",
+  "new": "let after = String::new();"
+ },
+ {
+  "stage": "2.5b",
+  "file": "core/src/task.rs",
+  "old": "            Some(now) if now == u.fp.1 => (\"happened\", \"it happened\"),\n",
+  "new": ""
+ },
+ {
+  "stage": "2.5b",
+  "file": "core/src/task.rs",
+  "old": "            Some(now) if now == u.fp.0 => (\"not_happened\", \"it didn't happen\"),\n",
+  "new": ""
+ },
+ {
+  "stage": "2.5b",
+  "file": "core/src/task.rs",
+  "old": "let file = [\"create\", \"edit\", \"delete\"].contains(&u.kind.as_str());",
+  "new": "let file = true;"
+ },
+ {
+  "stage": "2.5b",
+  "file": "core/src/task.rs",
+  "old": "let why = why.filter(|_| now == state && state != State::Waiting);",
+  "new": "let why = why.filter(|_| now != State::Stopped && state != State::Waiting);"
+ },
+ {
+  "stage": "2.5b",
+  "file": "core/src/task.rs",
+  "old": "format!(\"call_{}_{n}_{i}\", self.message)",
+  "new": "format!(\"call_{n}_{i}\")"
+ },
+ {
+  "stage": "2.5b",
+  "file": "core/src/db.rs",
+  "old": "WHERE id = ?1 AND role = 'tool'\";",
+  "new": "WHERE 0\";"
+ },
+ {
+  "stage": "2.5b",
+  "file": "core/src/db.rs",
+  "old": "let state = if allowed { \"allowed\" } else { \"denied\" };",
+  "new": "let state = if allowed { \"starting\" } else { \"denied\" };"
+ },
+ {
+  "stage": "2.5b",
+  "file": "core/src/files.rs",
+  "old": "Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(String::new()),",
+  "new": "Err(_) if false => Some(String::new()),"
+ },
+ {
+  "stage": "2.5b",
+  "file": "core/src/main.rs",
+  "old": "let _ = task::after_crash(&db).map_err(|e| db.log(\"crash\", &format!(\"the after-crash check failed: {e}\")));",
+  "new": ""
+ },
+ {
+  "stage": "2.5b",
+  "file": "core/src/prompt.rs",
+  "old": "                group = None; // a new task numbers its steps from 1 again\n",
+  "new": ""
+ },
+ {
+  "stage": "2.5b",
+  "file": "app/Sources/Localsmith/ChatRows.swift",
+  "old": "if i == lastTask, [.stopped, .interrupted].contains(m.state) {",
+  "new": "if [.stopped, .interrupted].contains(m.state) {"
+ },
+ {
+  "stage": "2.5b",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "[.failed, .stopped].contains(t.state)",
+  "new": "t.state == .failed"
+ },
+ {
+  "stage": "2.5b",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "ask(.chatSend(chat: chat, text: \"Continue\"))",
+  "new": "ask(.chatSend(chat: chat, text: \"Go\"))"
+ },
+ {
+  "stage": "2.5c",
+  "file": "core/src/queue.rs",
+  "old": "*self.leases.entry(project).or_insert(task) == task",
+  "new": "true"
+ },
+ {
+  "stage": "2.5c",
+  "file": "core/src/queue.rs",
+  "old": "        self.leases.retain(|_, t| *t != task);\n",
+  "new": ""
+ },
+ {
+  "stage": "2.5c",
+  "file": "core/src/queue.rs",
+  "old": "self.aside.iter().find(|a| Some(a.task) != except && answered(a.chat))",
+  "new": "self.aside.iter().find(|_| false)"
+ },
+ {
+  "stage": "2.5c",
+  "file": "core/src/queue.rs",
+  "old": "Some(a.task) != except && answered(a.chat)",
+  "new": "Some(a.task) != except"
+ },
+ {
+  "stage": "2.5c",
+  "file": "core/src/queue.rs",
+  "old": ".find(|(t, p)| free(*p, t.1))",
+  "new": ".find(|_| true)"
+ },
+ {
+  "stage": "2.5c",
+  "file": "core/src/queue.rs",
+  "old": ".find(|a| Some(a.task) != except && answered(a.chat))",
+  "new": ".find(|a| answered(a.chat))"
+ },
+ {
+  "stage": "2.5c",
+  "file": "core/src/queue.rs",
+  "old": "if aside && sh.next(db, Some(message))?.is_some() {",
+  "new": "if false {"
+ },
+ {
+  "stage": "2.5c",
+  "file": "core/src/queue.rs",
+  "old": "since.elapsed() >= sh.hold.unwrap_or(HOLD)",
+  "new": "true"
+ },
+ {
+  "stage": "2.5c",
+  "file": "core/src/queue.rs",
+  "old": "let back = hold(&sh.turns).take_aside(message).map(|a| (a.approval, a.action));",
+  "new": "let back: Option<(String, Id)> = None;"
+ },
+ {
+  "stage": "2.5c",
+  "file": "core/src/task.rs",
+  "old": "d.post(chat, &id, Answered::Deny { why: \"The approval waited more than 10 minutes\", stop: false });",
+  "new": "let _ = (chat, id);"
+ },
+ {
+  "stage": "2.5c",
+  "file": "core/src/task.rs",
+  "old": "self.poke(); // a task set aside goes first",
+  "new": ""
+ },
+ {
+  "stage": "2.5c",
+  "file": "core/src/task.rs",
+  "old": ".filter_map(|m| t.ended(m))",
+  "new": ".filter_map(|_| None::<Aside>)"
+ },
+ {
+  "stage": "2.5c",
+  "file": "core/src/task.rs",
+  "old": "(d.task_ended(a.chat), (a.chat, a.approval)).1",
+  "new": "(a.chat, a.approval)"
+ },
+ {
+  "stage": "2.5c",
+  "file": "core/src/task.rs",
+  "old": "        hold(&shared.turns).ended(message); // set aside, it keeps its project\n",
+  "new": ""
+ },
+ {
+  "stage": "2.5c",
+  "file": "core/src/task.rs",
+  "old": "if now != State::Waiting {",
+  "new": "if true {"
+ },
+ {
+  "stage": "2.5c",
+  "file": "core/src/task.rs",
+  "old": "if !hold(&self.sh.turns).lease(*pid, self.message) {",
+  "new": "if false {"
+ },
+ {
+  "stage": "2.5c",
+  "file": "core/src/task.rs",
+  "old": "if a.flow == Flow::Aside {",
+  "new": "if false {"
+ },
+ {
+  "stage": "2.5c",
+  "file": "core/src/task.rs",
+  "old": "let mut pending = cx.pending()?;",
+  "new": "let mut pending: Option<(u32, Vec<Pending>)> = None;"
+ },
+ {
+  "stage": "2.5c",
+  "file": "core/src/task.rs",
+  "old": "(Flow::Aside, _) => return Ok(Some((total, Some((State::Waiting, String::new()))))),",
+  "new": "(Flow::Aside, _) => return Ok(None),"
+ },
+ {
+  "stage": "2.5c",
+  "file": "core/src/task.rs",
+  "old": "            cx.state(State::Working)?;\n            cx.run_calls(n, calls)?",
+  "new": "            cx.run_calls(n, calls)?"
+ },
+ {
+  "stage": "2.5c",
+  "file": "core/src/db.rs",
+  "old": "\"UPDATE actions SET state = 'denied' WHERE state = 'waiting' AND (?1 IS NULL OR message = ?1)\"",
+  "new": "\"UPDATE actions SET state = state WHERE ?1 IS NULL OR 1\""
+ },
+ {
+  "stage": "2.5c",
+  "file": "core/src/db.rs",
+  "old": "AND json_extract(output, '$.result') = ''",
+  "new": ""
+ },
+ {
+  "stage": "2.5c",
+  "file": "core/src/pipe.rs",
+  "old": "say(out, Event::Ended { chat, approval, why: \"Stopped\".into() }); // a task set aside",
+  "new": "let _ = (chat, approval);"
+ },
+ {
+  "stage": "2.5c",
+  "file": "core/src/guard.rs",
+  "old": "self.answered.iter().any(|(c, ..)| *c == chat)",
+  "new": "{ let _ = chat; false }"
+ },
+ {
+  "stage": "2.6a",
+  "file": "core/src/project.rs",
+  "old": "if p == Path::new(\"/\") || home.starts_with(&p) {",
+  "new": "if p == Path::new(\"/\") {",
+  "what": "refuse a folder holding home"
+ },
+ {
+  "stage": "2.6a",
+  "file": "core/src/project.rs",
+  "old": "[\"library\", \".ssh\"].iter()",
+  "new": "[\".ssh\"].iter()",
+  "what": "refuse ~/Library"
+ },
+ {
+  "stage": "2.6a",
+  "file": "core/src/project.rs",
+  "old": "[\"library\", \".ssh\"].iter()",
+  "new": "[\"library\"].iter()",
+  "what": "refuse ~/.ssh"
+ },
+ {
+  "stage": "2.6a",
+  "file": "core/src/project.rs",
+  "old": "[\"desktop\", \"documents\", \"downloads\"]",
+  "new": "[\"desktop\", \"downloads\"]",
+  "what": "refuse whole Documents"
+ },
+ {
+  "stage": "2.6a",
+  "file": "core/src/project.rs",
+  "old": "if p.starts_with(&data) || data.starts_with(&p) {",
+  "new": "if data.starts_with(&p) {",
+  "what": "refuse inside data"
+ },
+ {
+  "stage": "2.6a",
+  "file": "core/src/project.rs",
+  "old": "if p.starts_with(&data) || data.starts_with(&p) {",
+  "new": "if p.starts_with(&data) {",
+  "what": "refuse holding data"
+ },
+ {
+  "stage": "2.6a",
+  "file": "core/src/project.rs",
+  "old": "let f = |p: &Path| PathBuf::from(fold(&p.to_string_lossy()));",
+  "new": "let f = |p: &Path| p.to_path_buf();",
+  "what": "compare names as macOS does"
+ },
+ {
+  "stage": "2.6a",
+  "file": "core/src/project.rs",
+  "old": ".ok().filter(|t| !t.outside)?;",
+  "new": ".ok()?;",
+  "what": "notes: hard link is outside"
+ },
+ {
+  "stage": "2.6a",
+  "file": "core/src/project.rs",
+  "old": "notes_file(p).filter(|n| Some(n.hash.as_str()) == hash && n.tokens <= NOTES_MAX)",
+  "new": "notes_file(p).filter(|n| Some(n.hash.as_str()) == hash)",
+  "what": "notes: token cap"
+ },
+ {
+  "stage": "2.6a",
+  "file": "core/src/project.rs",
+  "old": "notes_file(p).filter(|n| Some(n.hash.as_str()) == hash && n.tokens <= NOTES_MAX)",
+  "new": "notes_file(p).filter(|n| n.tokens <= NOTES_MAX)",
+  "what": "notes: only as approved"
+ },
+ {
+  "stage": "2.6a",
+  "file": "core/src/project.rs",
+  "old": "== \".git\" {",
+  "new": "== \".gitx\" {",
+  "what": ".git not entered"
+ },
+ {
+  "stage": "2.6a",
+  "file": "core/src/project.rs",
+  "old": "Err(_) => std::fs::read_link(link)",
+  "new": "Err(_) => false && std::fs::read_link(link)",
+  "what": "dangling link out counts"
+ },
+ {
+  "stage": "2.6a",
+  "file": "core/src/project.rs",
+  "old": "if found.looked == LOOK_MAX {",
+  "new": "if false {",
+  "what": "look stops at its limit"
+ },
+ {
+  "stage": "2.6a",
+  "file": "core/src/project.rs",
+  "old": "if found.projects_inside >= MANY {",
+  "new": "if found.projects_inside > MANY {",
+  "what": "many projects warning"
+ },
+ {
+  "stage": "2.6a",
+  "file": "core/src/project.rs",
+  "old": "if !given.is_absolute() {",
+  "new": "if false {",
+  "what": "full path only"
+ },
+ {
+  "stage": "2.6a",
+  "file": "core/src/project.rs",
+  "old": "if a.again.is_none() && db.projects()?.iter().any(|r| r.path == path) {",
+  "new": "if false {",
+  "what": "no duplicate"
+ },
+ {
+  "stage": "2.6a",
+  "file": "core/src/project.rs",
+  "old": "if a.notes.is_some() && notes.is_none() {",
+  "new": "if false {",
+  "what": "add: changed notes refused"
+ },
+ {
+  "stage": "2.6a",
+  "file": "core/src/project.rs",
+  "old": "if a.save != Some(true) {",
+  "new": "if a.save == Some(false) {",
+  "what": "look saves nothing"
+ },
+ {
+  "stage": "2.6a",
+  "file": "core/src/project.rs",
+  "old": "if a.name.as_ref().is_some_and(|n| n.trim().is_empty() || n.chars().count() > 100) {",
+  "new": "if false {",
+  "what": "name limits"
+ },
+ {
+  "stage": "2.6a",
+  "file": "core/src/project.rs",
+  "old": "Some(h) if found.notes.as_ref().is_some_and(|n| n.hash == h && n.tokens <= NOTES_MAX) => Some(Some(h)),",
+  "new": "Some(h) => Some(Some(h)),",
+  "what": "set: changed notes refused"
+ },
+ {
+  "stage": "2.6a",
+  "file": "core/src/project.rs",
+  "old": "i if i.missing => Err(",
+  "new": "i if false => Err(",
+  "what": "no chat in a missing project"
+ },
+ {
+  "stage": "2.6a",
+  "file": "core/src/db.rs",
+  "old": ".map_err(err)? > 0 {\n            return Err(\"A task in this project",
+  "new": ".map_err(err)? > 999 {\n            return Err(\"A task in this project",
+  "what": "remove: not while a task runs"
+ },
+ {
+  "stage": "2.6a",
+  "file": "core/src/db.rs",
+  "old": "        let moved = tx.execute(\"UPDATE chats SET project = NULL WHERE project = ?1\", [id]).map_err(err)? as u32;",
+  "new": "        let moved = 0;",
+  "what": "remove: chats move to Recents"
+ },
+ {
+  "stage": "2.6a",
+  "file": "core/src/db.rs",
+  "old": "WHERE id = ?1 AND project IS NULL AND NOT EXISTS",
+  "new": "WHERE id = ?1 AND NOT EXISTS",
+  "what": "move: only from Recents"
+ },
+ {
+  "stage": "2.6a",
+  "file": "core/src/db.rs",
+  "old": "AND project IS NULL AND NOT EXISTS\n",
+  "new": "AND project IS NULL AND EXISTS\n",
+  "what": "move: not while busy"
+ },
+ {
+  "stage": "2.6a",
+  "file": "core/src/task.rs",
+  "old": "project::prompt_notes(n, &w.hide(&n.text))",
+  "new": "project::prompt_notes(n, &n.text)",
+  "what": "notes: markers hidden"
+ },
+ {
+  "stage": "2.6a",
+  "file": "core/src/pipe.rs",
+  "old": "            project::usable(db, a.project)?;\n",
+  "new": "",
+  "what": "pipe: usable checked"
+ },
+ {
+  "stage": "2.6a",
+  "file": "core/src/pipe.rs",
+  "old": "    a.project.map_or(Ok(()), |p| db.move_chat(a.chat, p))?;\n",
+  "new": "",
+  "what": "pipe: chat.set moves"
+ },
+ {
+  "stage": "2.6a",
+  "file": "core/src/project.rs",
+  "old": "if real.parent().is_some_and(|up| disk(up) != disk(real)) {",
+  "new": "if false {",
+  "what": "refuse a whole disk"
+ },
+ {
+  "stage": "2.6a",
+  "file": "app/Sources/Localsmith/Projects.swift",
+  "old": "let notes = useNotes && a.notesUsable ? a.look.notes?.hash : nil",
+  "new": "let notes = useNotes ? a.look.notes?.hash : nil",
+  "what": "add: notes over 2,000 tokens not approved"
+ },
+ {
+  "stage": "2.6a",
+  "file": "app/Sources/Localsmith/Projects.swift",
+  "old": "let notes = useNotes && a.notesUsable ? a.look.notes?.hash : nil",
+  "new": "let notes = a.notesUsable ? a.look.notes?.hash : nil",
+  "what": "add: notes off unless you turn them on"
+ },
+ {
+  "stage": "2.6a",
+  "file": "app/Sources/Localsmith/Projects.swift",
+  "old": "adding.flatMap { $0.project == project && $0.notesUsable ? $0.look.notes?.hash : nil }",
+  "new": "adding.flatMap { $0.notesUsable ? $0.look.notes?.hash : nil }",
+  "what": "set notes: only after seeing them"
+ },
+ {
+  "stage": "2.6a",
+  "file": "app/Sources/Localsmith/Projects.swift",
+  "old": "adding.flatMap { $0.project == project && $0.notesUsable ? $0.look.notes?.hash : nil }",
+  "new": "adding.flatMap { $0.project == project ? $0.look.notes?.hash : nil }",
+  "what": "set notes: not over 2,000 tokens"
+ },
+ {
+  "stage": "2.6a",
+  "file": "app/Sources/Localsmith/Projects.swift",
+  "old": "            if self?.newProject == project { self?.newProject = nil }\n",
+  "new": "",
+  "what": "remove: New leaves the project"
+ },
+ {
+  "stage": "2.6a",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "        newProject = chats.first { $0.chat == chat }?.project  // New starts in the project you were in\n",
+  "new": "",
+  "what": "New starts in your project"
+ },
+ {
+  "stage": "2.6a",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "effort: newEffort, project: newProject)",
+  "new": "effort: newEffort)",
+  "what": "send in the project"
+ },
+ {
+  "stage": "2.6a",
+  "file": "app/Sources/Localsmith/Projects.swift",
+  "old": "chats.filter { $0.project == project }",
+  "new": "chats",
+  "what": "chats under their project"
+ },
+ {
+  "stage": "2.6b",
+  "file": "core/src/guard.rs",
+  "old": "            Mode::Plan => ask(f, false, \"Approve this plan?\"),",
+  "new": "            Mode::Plan | Mode::Manual => ask(f, false, \"Approve this plan?\"),",
+  "what": "plan asks only in Plan mode"
+ },
+ {
+  "stage": "2.6b",
+  "file": "core/src/guard.rs",
+  "old": "    if f.kind == Kind::Plan {\n        return match",
+  "new": "    if false {\n        return match",
+  "what": "a plan always asks"
+ },
+ {
+  "stage": "2.6b",
+  "file": "core/src/guard.rs",
+  "old": "} else if say != Say::Deny && (ask.facts.kind == Kind::Plan) != matches!(say, Say::Manual | Say::AcceptEdits) {",
+  "new": "} else if false {",
+  "what": "only a card's own answers"
+ },
+ {
+  "stage": "2.6b",
+  "file": "core/src/guard.rs",
+  "old": "                Say::AcceptEdits => Some(Mode::AcceptEdits),",
+  "new": "                Say::AcceptEdits => Some(Mode::Manual),",
+  "what": "the mode you chose"
+ },
+ {
+  "stage": "2.6b",
+  "file": "core/src/task.rs",
+  "old": "        self.db.set_mode(self.chat, mode)?;\n",
+  "new": "",
+  "what": "approving sets the mode"
+ },
+ {
+  "stage": "2.6b",
+  "file": "core/src/task.rs",
+  "old": "        self.db.set_tasks(self.chat, &tools::plan_tasks(plan).to_string())?;\n",
+  "new": "",
+  "what": "steps become the task list"
+ },
+ {
+  "stage": "2.6b",
+  "file": "core/src/task.rs",
+  "old": "            return Ok(Acted { flow: Flow::End, you: Some(said.clone())",
+  "new": "            return Ok(Acted { flow: Flow::Go, you: Some(said.clone())",
+  "what": "keep planning ends the task"
+ },
+ {
+  "stage": "2.6b",
+  "file": "core/src/task.rs",
+  "old": "        self.last.set(self.db.save_part(self.chat, None, \"agent\", plan, &self.model)?);\n",
+  "new": "",
+  "what": "the plan is saved as a reply"
+ },
+ {
+  "stage": "2.6b",
+  "file": "core/src/tools.rs",
+  "old": "        Kind::Plan => \"plan\",",
+  "new": "        Kind::Plan => \"web\",",
+  "what": "the card says it's a plan"
+ },
+ {
+  "stage": "2.6b",
+  "file": "core/src/tools.rs",
+  "old": "Value::Array(plan.lines().filter_map(step).take(30).collect())",
+  "new": "Value::Array(plan.lines().filter_map(step).collect())",
+  "what": "at most 30 tasks"
+ },
+ {
+  "stage": "2.6b",
+  "file": "core/src/tools.rs",
+  "old": "let text: String = rest.trim().chars().take(200).collect();",
+  "new": "let text: String = rest.trim().chars().collect();",
+  "what": "200 letters a task"
+ },
+ {
+  "stage": "2.6b",
+  "file": "core/src/tools.rs",
+  "old": "            (false, Some('-' | '*' | '•')) =>",
+  "new": "            (false, Some('-')) =>",
+  "what": "bullets count"
+ },
+ {
+  "stage": "2.6b",
+  "file": "app/Sources/Localsmith/Approval.swift",
+  "old": "case .allow: return ready(at: now) && !isPlan ? .allow : nil",
+  "new": "case .allow: return ready(at: now) ? .allow : nil",
+  "what": "Allow never on a plan"
+ },
+ {
+  "stage": "2.6b",
+  "file": "app/Sources/Localsmith/Approval.swift",
+  "old": "case .manual, .acceptEdits: return ready(at: now) && isPlan ? choice : nil",
+  "new": "case .manual, .acceptEdits: return isPlan ? choice : nil",
+  "what": "approve only once ready"
+ },
+ {
+  "stage": "2.6b",
+  "file": "app/Sources/Localsmith/Approval.swift",
+  "old": "case .manual, .acceptEdits: return ready(at: now) && isPlan ? choice : nil",
+  "new": "case .manual, .acceptEdits: return ready(at: now) ? choice : nil",
+  "what": "modes only on a plan"
+ },
+ {
+  "stage": "2.6b",
+  "file": "app/Sources/Localsmith/Approval.swift",
+  "old": "(isPlan ? .manual : .allow)",
+  "new": "(isPlan ? .acceptEdits : .allow)",
+  "what": "Command-Return approves in Manual"
+ },
+ {
+  "stage": "2.6b",
+  "file": "app/Sources/Localsmith/Approval.swift",
+  "old": "var isPlan: Bool { ask.kind == \"plan\" }",
+  "new": "var isPlan: Bool { true }",
+  "what": "only a plan card is a plan"
+ },
+ {
+  "stage": "2.6c",
+  "file": "core/src/task.rs",
+  "old": "    db.chat_project(chat).ok()??;\n",
+  "new": ""
+ },
+ {
+  "stage": "2.6c",
+  "file": "core/src/task.rs",
+  "old": "if now == State::Waiting { None } else { evidence(db, chat, message) }",
+  "new": "evidence(db, chat, message)"
+ },
+ {
+  "stage": "2.6c",
+  "file": "core/src/task.rs",
+  "old": "    if failed > 0 {",
+  "new": "    if false {"
+ },
+ {
+  "stage": "2.6c",
+  "file": "core/src/task.rs",
+  "old": "        0 => none.to_string(),",
+  "new": "        0 => format!(\"0 {many}\"),"
+ },
+ {
+  "stage": "2.6c",
+  "file": "core/src/task.rs",
+  "old": "    db.save_evidence(message, &e).ok()?;\n",
+  "new": ""
+ },
+ {
+  "stage": "2.6c",
+  "file": "core/src/task.rs",
+  "old": "touched: ran.changed, ",
+  "new": ""
+ },
+ {
+  "stage": "2.6c",
+  "file": "core/src/db.rs",
+  "old": "\n                   AND a.kind = 'command'",
+  "new": "\n                  "
+ },
+ {
+  "stage": "2.6c",
+  "file": "core/src/db.rs",
+  "old": "ok: state == \"done\"",
+  "new": "ok: true"
+ },
+ {
+  "stage": "2.6c",
+  "file": "core/src/db.rs",
+  "old": "Some(f) if !f.how.ends_with(how)",
+  "new": "Some(f) if true"
+ },
+ {
+  "stage": "2.6c",
+  "file": "core/src/db.rs",
+  "old": "SELECT path, op FROM copies WHERE message = ?1",
+  "new": "SELECT path, op FROM copies WHERE ?1 = ?1"
+ },
+ {
+  "stage": "2.6c",
+  "file": "core/src/db.rs",
+  "old": "AND t.role = 'tool' AND t.id > ?2",
+  "new": "AND t.role = 'tool' AND t.id > 0 AND ?2 = ?2"
+ },
+ {
+  "stage": "2.6c",
+  "file": "core/src/db.rs",
+  "old": "output = IFNULL(?5, output), ",
+  "new": ""
+ },
+ {
+  "stage": "2.6c",
+  "file": "core/src/db.rs",
+  "old": "evidence: r.get::<_, Option<String>>(7)?.and_then(|e| serde_json::from_str(&e).ok()),",
+  "new": "evidence: None,"
+ },
+ {
+  "stage": "2.6c",
+  "file": "core/src/db.rs",
+  "old": "UPDATE messages SET evidence = ?2 WHERE id = ?1 AND role = 'you'",
+  "new": "UPDATE messages SET evidence = ?2 WHERE id = ?1 AND role = 'agent'"
+ },
+ {
+  "stage": "2.6c",
+  "file": "app/Sources/Localsmith/ChatRows.swift",
+  "old": "        if let e = ending { rows.append(e) }\n        return rows",
+  "new": "        return rows"
+ },
+ {
+  "stage": "2.6c",
+  "file": "app/Sources/Localsmith/ChatRows.swift",
+  "old": "                if let e = ending { rows.append(e) }\n",
+  "new": ""
+ },
+ {
+  "stage": "2.6c",
+  "file": "app/Sources/Localsmith/ChatRows.swift",
+  "old": "problem: e.commands.contains { !$0.ok })",
+  "new": "problem: false)"
+ },
+ {
+  "stage": "2.6c",
+  "file": "app/Sources/Localsmith/ChatRows.swift",
+  "old": "\\($0.ok ? \"\" : \"failed, \")",
+  "new": ""
+ },
+ {
+  "stage": "2.7",
+  "file": "core/src/task.rs",
+  "old": "calls.is_empty() && !written_call(&text)",
+  "new": "calls.is_empty()",
+  "what": "a call written as text ends the task"
+ },
+ {
+  "stage": "2.7",
+  "file": "core/src/task.rs",
+  "old": "let flow = self.watch.borrow_mut().broken().map_or(Flow::Go, Flow::Halt);\n        Ok((flow, vec![told]))",
+  "new": "Ok((Flow::Go, vec![told]))",
+  "what": "calls written as text don't count as broken"
+ },
+ {
+  "stage": "2.7",
+  "file": "core/src/task.rs",
+  "old": "last == \"</tool_call>\" || last == \"</function>\"",
+  "new": "text.contains(\"</tool_call>\") || text.contains(\"</function>\")",
+  "what": "a reply that only mentions a call is taken for one"
+ },
+ {
+  "stage": "2.7",
+  "file": "core/src/guard.rs",
+  "old": "        self.answered.retain(|(c, ..)| *c != chat);\n",
+  "new": "",
+  "what": "Stop keeps an answer not yet picked up"
+ },
+ {
+  "stage": "2.7",
+  "file": "core/src/guard.rs",
+  "old": "*c == chat && i == id",
+  "new": "*c == chat",
+  "what": "an answer counts for any card in the chat"
+ },
+ {
+  "stage": "2.7",
+  "file": "core/src/task.rs",
+  "old": "let kept = (auth.facts().class == Class::Secret).then(|| SECRET_NOT_SAVED.to_string());",
+  "new": "let kept: Option<String> = None;",
+  "what": "an approved secret is saved in the chat"
+ },
+ {
+  "stage": "2.7",
+  "file": "core/src/task.rs",
+  "old": "                r.output = Some(real.clone());",
+  "new": "                let _ = real;",
+  "what": "the model isn't given the secret it was allowed"
+ },
+ {
+  "stage": "2.7",
+  "file": "core/src/paths.rs",
+  "old": "    if parts.iter().any(|p| secrets::folds_wide(p)) {\n        return Err(",
+  "new": "    if false {\n        return Err(",
+  "what": "a path with a letter macOS reads as two is taken"
+ },
+ {
+  "stage": "2.7",
+  "file": "core/src/secrets.rs",
+  "old": "    if parts.iter().any(|p| folds_wide(p)) {\n        return Class::Secret;",
+  "new": "    if false {\n        return Class::Secret;",
+  "what": "a name with a letter macOS reads as two isn't secret"
+ },
+ {
+  "stage": "2.7",
+  "file": "core/src/secrets.rs",
+  "old": "    name.chars().any(|c| c.to_lowercase().count() > 1 || c.to_lowercase().any(|l| l.to_uppercase().count() > 1))",
+  "new": "    name.chars().any(|c| c.to_lowercase().count() > 1)",
+  "what": "only letters that lowercase to two are caught"
+ }
+]

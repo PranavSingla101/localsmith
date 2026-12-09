@@ -95,7 +95,7 @@ pub fn wait_for_you(db: &Db, sh: &Shared, at: At, ask: Ask, out: &Out) -> Result
     let since = Instant::now();
     let answered = loop {
         let mut d = hold(&sh.desk.0);
-        if let Some(a) = d.take(chat) {
+        if let Some(a) = d.take(chat, &id) {
             break a;
         }
         if sh.stop.stopped() {

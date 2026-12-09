@@ -360,8 +360,8 @@ pub struct Approvals {
     waiting: Vec<Waiting>,
     /// Actions you denied, per chat, until its task ends.
     denied: Vec<(u64, Fingerprint)>,
-    /// Answers not yet picked up by the waiting task.
-    answered: Vec<(u64, Answered)>,
+    /// Answers not yet picked up by the waiting task: chat, approval id, answer.
+    answered: Vec<(u64, String, Answered)>,
 }
 
 impl Approvals {
@@ -415,21 +415,22 @@ impl Approvals {
         old.into_iter().map(|w: Waiting| (w.chat, w.id)).collect()
     }
 
-    /// The chat's task ended: its denials no longer count.
+    /// The chat's task ended: its denials and any answer not yet picked up no longer count.
     pub fn task_ended(&mut self, chat: u64) {
         self.denied.retain(|(c, _)| *c != chat);
+        self.answered.retain(|(c, ..)| *c != chat);
         self.deny_chat(chat);
     }
 
-    /// Leaves an answer for the chat's waiting task.
-    pub fn post(&mut self, chat: u64, a: Answered) {
-        self.answered.push((chat, a));
+    /// Leaves an answer to approval `id` for the chat's waiting task.
+    pub fn post(&mut self, chat: u64, id: &str, a: Answered) {
+        self.answered.push((chat, id.into(), a));
     }
 
-    /// The answer left for this chat, if any.
-    pub fn take(&mut self, chat: u64) -> Option<Answered> {
-        let at = self.answered.iter().position(|(c, _)| *c == chat)?;
-        Some(self.answered.remove(at).1)
+    /// The answer left for this chat's approval `id`, if any; one for another card never counts.
+    pub fn take(&mut self, chat: u64, id: &str) -> Option<Answered> {
+        let at = self.answered.iter().position(|(c, i, _)| *c == chat && i == id)?;
+        Some(self.answered.remove(at).2)
     }
 
     /// Tests only: makes every waiting approval `secs` older.
@@ -440,7 +441,7 @@ impl Approvals {
 
     /// An answer waits for the chat's task to pick it up.
     pub fn has_answer(&self, chat: u64) -> bool {
-        self.answered.iter().any(|(c, _)| *c == chat)
+        self.answered.iter().any(|(c, ..)| *c == chat)
     }
 
     pub fn waiting(&self, chat: u64) -> bool {
@@ -946,6 +947,22 @@ pub mod tests {
         assert!(deny("b", &mut a), "the second denial stops the task");
         a.task_ended(12);
         assert!(!deny("c", &mut a), "a new task starts afresh");
+    }
+
+    #[test]
+    fn attack_e_an_allow_never_outlives_stop_or_counts_for_another_card() {
+        let ask = run_ask("rm -rf build");
+        let fp = ask.fingerprint().hex().to_string();
+        let mut a = Approvals::default();
+        a.open("id1".into(), 12, asked(ask.facts().clone()), 1000);
+        let (chat, allow) = a.answer("id1", &fp, Say::Allow, 1001).unwrap();
+        a.post(chat, "id1", allow);
+        a.open("id2".into(), 12, asked(ask.facts().clone()), 1002);
+        assert!(a.take(12, "id2").is_none(), "an answer to one card never answers another");
+        a.task_ended(12); // Stop
+        assert!(!a.has_answer(12) && a.take(12, "id1").is_none(), "Stop drops an answer not yet picked up");
+        a.open("id3".into(), 12, asked(ask.facts().clone()), 4600);
+        assert!(a.take(12, "id3").is_none(), "the same action later asks again");
     }
 
     #[test]

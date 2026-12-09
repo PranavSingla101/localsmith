@@ -89,6 +89,8 @@ private func setUp(_ answer: @escaping (Ask) -> Result<Reply, Problem>) -> (Fake
     #expect(core.asked.isEmpty, "not without seeing them first")
     m.reviewNotes(7)
     #expect(m.adding?.project == 7)
+    m.setNotes(8, use: true)
+    #expect(core.asked.count == 1, "the notes seen were project 7's, so they approve nothing in project 8")
     m.setNotes(7, use: true)
     #expect(core.asked.contains(.projectSet(project: 7, notes: "9f2c")))
     m.setNotes(7, use: false)
