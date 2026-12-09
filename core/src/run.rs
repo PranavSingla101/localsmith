@@ -850,8 +850,9 @@ mod tests {
     fn attack_c_no_home_folder() {
         let b = sandbox();
         let home = std::env::var("HOME").unwrap();
-        assert!(!outside(&format!("ls {home}")).is_empty(), "control");
-        let out = b.out(&format!("ls {home} ; cat {home}/.zshrc ; ls {home}/Library/Keychains"));
+        // Each is there on any Mac (CI's has no .zshrc), so a refusal is the sandbox's.
+        assert!(!outside(&format!("ls {home} ; ls {home}/Library/Preferences")).is_empty(), "control");
+        let out = b.out(&format!("ls {home} ; ls {home}/Library/Preferences ; ls {home}/Library/Keychains"));
         assert!(out.matches("Operation not permitted").count() >= 3, "{out}");
     }
 
