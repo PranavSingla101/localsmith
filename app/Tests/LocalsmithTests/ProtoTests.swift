@@ -30,7 +30,9 @@ private func ask(_ f: [String: Any]) -> Ask? {
     switch f["ask"] as? String {
     case "chat.list": return .chatList
     case "chat.create":
-        return .chatCreate(text: s("text")!, model: s("model"), effort: e("effort"), project: n("project"))
+        let mode = s("mode").flatMap(ChatMode.init(rawValue:))
+        return .chatCreate(
+            text: s("text")!, model: s("model"), effort: e("effort"), project: n("project"), mode: mode)
     case "chat.send": return .chatSend(chat: n("chat")!, text: s("text")!)
     case "chat.open": return .chatOpen(chat: n("chat")!, before: n("before"))
     case "chat.set":

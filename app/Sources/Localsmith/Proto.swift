@@ -48,7 +48,8 @@ enum Choice: String, Codable, Sendable {
 /// The asks so far. The other 12 in the backend map come in later stages.
 enum Ask: Equatable, Sendable {
     case chatList
-    case chatCreate(text: String, model: String? = nil, effort: Effort? = nil, project: UInt64? = nil)
+    case chatCreate(
+        text: String, model: String? = nil, effort: Effort? = nil, project: UInt64? = nil, mode: ChatMode? = nil)
     case chatSend(chat: UInt64, text: String)
     case chatOpen(chat: UInt64, before: UInt64? = nil)
     case chatSet(
@@ -108,11 +109,12 @@ struct Request: Encodable, Equatable, Sendable {
         switch ask {
         case .chatList, .modelList, .modelUnload, .settingsGet, .dataDelete:
             break
-        case .chatCreate(let text, let model, let effort, let project):
+        case .chatCreate(let text, let model, let effort, let project, let mode):
             try c.encode(text, forKey: "text")
             try c.encodeIfPresent(model, forKey: "model")
             try c.encodeIfPresent(effort, forKey: "effort")
             try c.encodeIfPresent(project, forKey: "project")
+            try c.encodeIfPresent(mode, forKey: "mode")
         case .chatSend(let chat, let text):
             try c.encode(chat, forKey: "chat")
             try c.encode(text, forKey: "text")
@@ -191,6 +193,8 @@ struct ChatSummary: Codable, Equatable, Sendable {
     let state: TaskState
     let updated: UInt64
     var project: UInt64? = nil
+    /// The chat's mode; only a chat in a project has one that matters.
+    var mode: ChatMode? = nil
 }
 
 /// A project's notes: none found, not approved, in use, or changed since you approved them.

@@ -172,6 +172,22 @@ class Removals(unittest.TestCase):
                 self.assertEqual((ROOT / e['file']).read_text().count(e['old']), 1)
                 self.assertNotEqual(e['old'], e['new'])
 
+    def test_a_time_out_ends_everything_the_tests_started(self):
+        sys.path.insert(0, str(ROOT / 'attack-suite'))
+        import removals
+        copy = Path(tempfile.mkdtemp(prefix='removals-test-'))
+        self.addCleanup(shutil.rmtree, copy)
+        # A grandchild in its own session, as a keeper is, and one left in the group.
+        away = f'import os, time; os.setsid(); time.sleep(60)  # {copy}'
+        cmd = ['sh', '-c', f'python3 -c "{away}" & sleep 60 & wait']
+        import time
+        start = time.monotonic()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            removals.tests(cmd, copy, 1, copy)
+        self.assertLess(time.monotonic() - start, 10, 'ended at the time-out, not when they finished')
+        left = subprocess.run(['pgrep', '-f', str(copy)], capture_output=True, text=True).stdout.split()
+        self.assertEqual(left, [], 'nothing started from the copy keeps running')
+
     def test_a_second_layer_says_why(self):
         import json
         layers = [e for e in json.loads((ROOT / 'attack-suite/removals.json').read_text()) if 'layer' in e]

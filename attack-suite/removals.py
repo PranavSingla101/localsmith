@@ -17,7 +17,9 @@ thing (the sandbox refuses all it doesn't allow), so removing them changes nothi
 see. They're still tried, and reported as "layer" when nothing notices, as expected.
 Prints one line each, then "caught N of M", and exits non-zero if any wasn't caught."""
 import json
+import os
 import re
+import signal
 import shutil
 import subprocess
 import sys
@@ -45,10 +47,26 @@ def copy(dest: Path) -> None:
         raise SystemExit(f'the copy in {dest} lacks {missing[:5]}')
 
 
+def tests(cmd: list[str], cwd: Path, timeout: int, copy: Path) -> subprocess.CompletedProcess:
+    """Runs a side's tests. On a time-out, ends everything they started, not only cargo or
+    swift: the whole process group, then anything still running from this copy's folder (a
+    core's keeper starts its own group). Then raises TimeoutExpired as subprocess.run does."""
+    p = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                         start_new_session=True)
+    try:
+        out, err = p.communicate(timeout=timeout)
+        return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGKILL)
+        subprocess.run(['pkill', '-9', '-f', str(copy)], capture_output=True)
+        p.communicate()
+        raise
+
+
 def baseline(where: Path) -> None:
     """Each copy builds and passes as it is first, so a test failing later is the removal's."""
     for side, cmd in [('core', ['cargo', 'test', '-q', '--', '--test-threads', '4']), ('app', ['swift', 'test'])]:
-        r = subprocess.run(cmd, cwd=where / side, capture_output=True, text=True, timeout=900)
+        r = tests(cmd, where / side, 900, where)
         if r.returncode != 0:
             raise SystemExit(f'{where / side} fails before any removal:\n{(r.stdout + r.stderr)[-3000:]}')
 
@@ -62,8 +80,7 @@ def run(where: Path, e: dict) -> tuple[str, str]:
     app = e['file'].startswith('app/')
     cmd = ['swift', 'test'] if app else ['cargo', 'test', '-q', '--', '--test-threads', '4']
     try:
-        r = subprocess.run(cmd, cwd=where / ('app' if app else 'core'), capture_output=True, text=True,
-                           timeout=TIMEOUT)
+        r = tests(cmd, where / ('app' if app else 'core'), TIMEOUT, where)
         if r.returncode == 0:
             return ('layer', e['layer']) if e.get('layer') else ('MISSED', '')
         out = r.stdout + r.stderr

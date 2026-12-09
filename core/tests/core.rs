@@ -517,6 +517,12 @@ fn a_chat_moves_into_a_project_and_none_starts_in_a_missing_one() {
     assert_eq!(moved, json!({"id": 3, "ok": {}}));
     let list = core.ask(json!({"id": 4, "ask": "chat.list"}));
     assert_eq!(list["ok"]["chats"][0]["project"], project, "{list}");
+    assert_eq!(list["ok"]["chats"][0]["mode"], "manual", "new chats start in Manual");
+    let planned =
+        core.ask(json!({"id": 7, "ask": "chat.create", "text": "Plan it", "project": project, "mode": "plan"}));
+    let list = core.ask(json!({"id": 8, "ask": "chat.list"}));
+    let made = list["ok"]["chats"].as_array().unwrap().iter().find(|c| c["chat"] == planned["ok"]["chat"]).cloned();
+    assert_eq!(made.unwrap()["mode"], "plan", "made in the mode you chose: {list}");
     std::fs::rename(&root, folder.0.join("moved")).unwrap();
     let list = core.ask(json!({"id": 5, "ask": "chat.list"}));
     assert_eq!(list["ok"]["projects"][0]["missing"], true, "{list}");

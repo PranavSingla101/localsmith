@@ -31,6 +31,8 @@ final class AppModel {
     /// being added, or a project's notes being looked at, shown in a sheet (Projects.swift).
     var projects: [ProjectInfo] = []
     var newProject: UInt64?
+    /// The mode New starts in: Manual unless you choose another (GUARDRAILS section 6).
+    var newMode: ChatMode = .manual
     var adding: Adding?
     var screen: Screen = .new
     /// Each chat's messages, oldest first. Only opened chats are kept.
@@ -40,6 +42,9 @@ final class AppModel {
     /// Each screen keeps its own unsent text (UI.md section 7).
     var drafts: [Screen: String] = [:]
     private(set) var problem: String?
+    /// The Settings tab shown, and how to open the Settings window (set by the app).
+    var settingsTab: SettingsTab = .general
+    var showSettings: (() -> Void)?
     var status = "Starting…"
     /// The models this Mac has, and the core's settings, for the model menu.
     var models: [ModelInfo] = []
@@ -112,11 +117,13 @@ final class AppModel {
         drafts[place] = nil
         switch place {
         case .new:
-            ask(.chatCreate(text: text, model: newModel, effort: newEffort, project: newProject)) {
+            let mode = newProject == nil || newMode == .manual ? nil : newMode
+            ask(.chatCreate(text: text, model: newModel, effort: newEffort, project: newProject, mode: mode)) {
                 [weak self] r in
                 guard case .created(let chat, _) = r else { return }
                 self?.newModel = nil
                 self?.newEffort = nil
+                self?.newMode = .manual
                 self?.refresh()
                 self?.open(.chat(chat))
             }
@@ -136,6 +143,9 @@ final class AppModel {
         guard let card = approvals[chat], let said = card.click(choice, at: now()) else { return }
         approvals[chat] = nil
         ask(.answer(approval: card.ask.approval, fingerprint: card.ask.fingerprint, say: said)) { _ in }
+        // Approving a plan moves the chat out of Plan mode: show it now, not at the task's end.
+        let mode: ChatMode? = said == .manual ? .manual : said == .acceptEdits ? .acceptEdits : nil
+        if let mode, let i = chats.firstIndex(where: { $0.chat == chat }) { chats[i].mode = mode }
     }
 
     /// A key on the panel: Return and Escape deny (Approval.key).

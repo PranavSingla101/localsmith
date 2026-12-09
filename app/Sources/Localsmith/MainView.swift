@@ -30,6 +30,9 @@ struct MainView: View {
             Image(systemName: "xmark.octagon").foregroundStyle(Color(Look.red))
             Text(p).textSelection(.enabled)
             Spacer()
+            if let fix = model.problemAction() {
+                Button(fix) { model.fixProblem() }.buttonStyle(.plain).foregroundStyle(Color.accentColor)
+            }
             Button("Dismiss") { model.clearProblem() }.buttonStyle(.plain).foregroundStyle(Color(Look.quiet))
         }
         .padding(10).background(Color(Look.card))
@@ -162,6 +165,7 @@ private struct NewChat: View {
             MessageBox(model: model, prompt: "Describe a task or ask a question", stop: nil)
             HStack {
                 ProjectMenu(model: model)
+                ModeMenu(model: model)
                 ModelMenu(model: model)
             }
             Spacer()
@@ -196,7 +200,10 @@ private struct ChatScreen: View {
                     ApprovalPanel(model: model, chat: chat, card: card)
                 }
                 MessageBox(model: model, prompt: "Reply", stop: model.activeTask(in: chat))
-                ModelMenu(model: model)
+                HStack {
+                    ModeMenu(model: model)
+                    ModelMenu(model: model)
+                }
             }
             .frame(maxWidth: Look.column).padding(16).frame(maxWidth: .infinity)
         }

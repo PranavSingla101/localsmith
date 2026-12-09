@@ -91,6 +91,39 @@ extension AppModel {
     func newChat(in project: UInt64?) {
         screen = .new
         newProject = project
+        newMode = .manual
+    }
+
+    /// A problem you fix in Settings gets a button there: no llama-server chosen yet (a new
+    /// install's first message says only that).
+    func problemAction() -> String? {
+        problem?.contains("llama-server") == true ? "Choose llama-server…" : nil
+    }
+
+    func fixProblem() {
+        guard problemAction() != nil else { return }
+        settingsTab = .models
+        showSettings?()
+    }
+
+    /// The mode the screen shows: New's choice, or the chat's own. None without a project
+    /// (UI.md section 4: "No project" hides the mode).
+    func shownMode() -> ChatMode? {
+        switch screen {
+        case .new: return newProject == nil ? nil : newMode
+        case .chat(let id):
+            guard let c = chats.first(where: { $0.chat == id }), c.project != nil else { return nil }
+            return c.mode ?? .manual
+        }
+    }
+
+    /// Your click in the mode menu, the only way a mode changes besides a plan card's
+    /// Approve. A chat's change applies from its next step.
+    func choose(mode: ChatMode) {
+        switch screen {
+        case .new: newMode = mode
+        case .chat(let id): ask(.chatSet(chat: id, mode: mode)) { [weak self] _ in self?.refresh() }
+        }
     }
 
     /// Links a Recents chat to a project.

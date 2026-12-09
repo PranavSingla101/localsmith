@@ -57,6 +57,44 @@ struct ProjectMenu: View {
     }
 }
 
+/// The mode menu (UI.md section 7): Manual, Plan, Accept edits, each with one line.
+struct ModeMenu: View {
+    @Bindable var model: AppModel
+
+    static let modes: [(ChatMode, String)] = [
+        (.manual, "Asks before every change and command"),
+        (.plan, "Only reads, then hands you a plan to approve"),
+        (.acceptEdits, "Makes edits without asking; commands and deletes still ask"),
+    ]
+
+    static func word(_ m: ChatMode) -> String {
+        switch m {
+        case .manual: "Manual"
+        case .plan: "Plan"
+        case .acceptEdits: "Accept edits"
+        }
+    }
+
+    var body: some View {
+        if let mode = model.shownMode() {
+            Menu {
+                ForEach(ModeMenu.modes, id: \.0) { m, line in
+                    Button {
+                        model.choose(mode: m)
+                    } label: {
+                        Text((m == mode ? "✓ " : "") + ModeMenu.word(m))
+                        Text(line)
+                    }
+                }
+            } label: {
+                Text("Mode: \(ModeMenu.word(mode))").foregroundStyle(Color(Look.quiet))
+            }
+            .menuStyle(.button).buttonStyle(.plain).fixedSize()
+            .accessibilityLabel("Mode: \(ModeMenu.word(mode))")
+        }
+    }
+}
+
 /// What the folder holds, before it's added; or a project's notes, before they're used.
 /// Notes are off unless you turn them on here (F7 step 3).
 struct AddingSheet: View {

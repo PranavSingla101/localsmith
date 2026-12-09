@@ -222,7 +222,7 @@ impl Db {
         let mut q = self
             .conn
             .prepare(
-                "SELECT c.id, c.title, c.model, c.effort, c.updated, c.project,
+                "SELECT c.id, c.title, c.model, c.effort, c.updated, c.project, c.mode,
                    (SELECT state FROM messages m WHERE m.chat = c.id AND m.role = 'you' ORDER BY m.id DESC LIMIT 1)
                  FROM chats c
                  ORDER BY (SELECT MAX(id) FROM messages m WHERE m.chat = c.id) DESC, c.id DESC",
@@ -230,7 +230,7 @@ impl Db {
             .map_err(err)?;
         let rows = q.query_map([], |r| {
             let effort: Option<String> = r.get(3)?;
-            let state: Option<String> = r.get(6)?;
+            let state: Option<String> = r.get(7)?;
             Ok(ChatSummary {
                 chat: r.get(0)?,
                 title: r.get(1)?,
@@ -239,6 +239,7 @@ impl Db {
                 state: state.and_then(|s| word(&s)).unwrap_or(State::Done),
                 updated: r.get(4)?,
                 project: r.get(5)?,
+                mode: word(&r.get::<_, String>(6)?).unwrap_or(crate::proto::ChatMode::Manual),
             })
         });
         rows.map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)
@@ -247,18 +248,20 @@ impl Db {
     /// A new chat with its first message, queued. Model and effort default to the settings.
     #[cfg(test)]
     pub fn create_chat(&self, text: &str, model: Option<&str>, effort: Option<Effort>) -> Result<(Id, Id)> {
-        self.create_chat_in(None, text, model, effort)
+        self.create_chat_in(None, text, (model, effort, None))
     }
 
-    /// The same, in a project (`+` on a project). The caller refuses a missing project; the
-    /// database refuses an unknown one.
+    /// The same, in a project (`+` on a project), and in the mode you chose (Manual if none),
+    /// saved before the message is queued. The caller refuses a missing project; the database
+    /// refuses an unknown one.
     pub fn create_chat_in(
         &self,
         project: Option<Id>,
         text: &str,
-        model: Option<&str>,
-        effort: Option<Effort>,
+        how: (Option<&str>, Option<Effort>, Option<Mode>),
     ) -> Result<(Id, Id)> {
+        let (model, effort, mode) = how;
+        let mode = MODES.iter().find(|(_, m)| Some(*m) == mode).map_or("manual", |(w, _)| w);
         let model = match model {
             Some(m) => m.to_string(),
             None => self.setting("default_model")?,
@@ -271,8 +274,8 @@ impl Db {
             text.lines().find(|l| !l.trim().is_empty()).unwrap_or("New chat").trim().chars().take(60).collect();
         self.conn
             .execute(
-                "INSERT INTO chats (title, model, effort, updated, project) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![title, model, effort.map(name), now(), project],
+                "INSERT INTO chats (title, model, effort, updated, project, mode) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![title, model, effort.map(name), now(), project, mode],
             )
             .map_err(err)?;
         let chat = self.conn.last_insert_rowid() as Id;
@@ -1315,6 +1318,18 @@ pub mod tests {
     }
 
     #[test]
+    fn a_new_chat_starts_in_the_mode_you_chose_else_manual_and_its_summary_says_which() {
+        let (_t, db) = fresh();
+        let p = db.add_project("p", "/tmp/p", "1:2", None).unwrap();
+        let (a, _) = db.create_chat_in(Some(p), "a", (Some("m"), None, Some(Mode::Plan))).unwrap();
+        let (b, _) = db.create_chat_in(Some(p), "b", (Some("m"), None, None)).unwrap();
+        assert_eq!((db.mode(a).unwrap(), db.mode(b).unwrap()), (Mode::Plan, Mode::Manual));
+        db.set_mode(b, Mode::AcceptEdits).unwrap();
+        let mode = |c: Id| db.chats().unwrap().into_iter().find(|s| s.chat == c).unwrap().mode;
+        assert_eq!((mode(a), mode(b)), (crate::proto::ChatMode::Plan, crate::proto::ChatMode::AcceptEdits));
+    }
+
+    #[test]
     fn only_a_recents_chat_with_no_task_running_moves_into_a_project() {
         let (_t, db) = fresh();
         let (a, first) = db.create_chat("a", Some("m"), None).unwrap();
@@ -1325,9 +1340,9 @@ pub mod tests {
         db.move_chat(a, p).unwrap();
         let q = db.add_project("q", "/tmp/q", "1:3", None).unwrap();
         assert!(db.move_chat(a, q).is_err(), "already in a project");
-        let (b, _) = db.create_chat_in(Some(q), "b", Some("m"), None).unwrap();
+        let (b, _) = db.create_chat_in(Some(q), "b", (Some("m"), None, None)).unwrap();
         assert_eq!(db.chats().unwrap().iter().find(|c| c.chat == b).unwrap().project, Some(q));
-        assert!(db.create_chat_in(Some(99), "c", Some("m"), None).is_err());
+        assert!(db.create_chat_in(Some(99), "c", (Some("m"), None, None)).is_err());
     }
 
     #[test]

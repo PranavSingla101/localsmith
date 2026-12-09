@@ -459,8 +459,8 @@
  {
   "stage": "2.4",
   "file": "core/src/pipe.rs",
-  "old": "    mode.map_or(Ok(()), |m| db.set_mode(a.chat, m))?;\n",
-  "new": "    let _ = mode;\n"
+  "old": "    a.mode.map(mode_of).map_or(Ok(()), |m| db.set_mode(a.chat, m))?;\n",
+  "new": "    let _ = a.mode.map(mode_of);\n"
  },
  {
   "stage": "2.4",
@@ -1367,7 +1367,7 @@
  {
   "stage": "2.6a",
   "file": "core/src/pipe.rs",
-  "old": "            project::usable(db, a.project)?;\n",
+  "old": "    project::usable(db, a.project)?;\n",
   "new": "",
   "what": "pipe: usable checked"
  },
@@ -1430,8 +1430,8 @@
  {
   "stage": "2.6a",
   "file": "app/Sources/Localsmith/AppModel.swift",
-  "old": "effort: newEffort, project: newProject)",
-  "new": "effort: newEffort)",
+  "old": "effort: newEffort, project: newProject, mode: mode)",
+  "new": "effort: newEffort, mode: mode)",
   "what": "send in the project"
  },
  {
@@ -1793,5 +1793,68 @@
   "old": "WHERE message = ?1 AND op != 'folder' ORDER BY id",
   "new": "WHERE message = ?1 ORDER BY id",
   "what": "folders show as files changed"
+ },
+ {
+  "stage": "3.1",
+  "file": "core/src/pipe.rs",
+  "old": "    let how = (a.model.as_deref(), a.effort, a.mode.map(mode_of));",
+  "new": "    let how = (a.model.as_deref(), a.effort, None);",
+  "what": "chat.create ignores the mode you chose"
+ },
+ {
+  "stage": "3.1",
+  "file": "core/src/db.rs",
+  "old": "params![title, model, effort.map(name), now(), project, mode],",
+  "new": "params![title, model, effort.map(name), now(), project, \"plan\"],",
+  "what": "new chats don't start in Manual"
+ },
+ {
+  "stage": "3.1",
+  "file": "core/src/db.rs",
+  "old": "                mode: word(&r.get::<_, String>(6)?).unwrap_or(crate::proto::ChatMode::Manual),",
+  "new": "                mode: crate::proto::ChatMode::Manual,",
+  "what": "the chat list always says Manual"
+ },
+ {
+  "stage": "3.1",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "            let mode = newProject == nil || newMode == .manual ? nil : newMode",
+  "new": "            let mode: ChatMode? = nil",
+  "what": "New never sends the mode you chose"
+ },
+ {
+  "stage": "3.1",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "                self?.newMode = .manual\n",
+  "new": "",
+  "what": "New keeps the last mode after sending"
+ },
+ {
+  "stage": "3.1",
+  "file": "app/Sources/Localsmith/Projects.swift",
+  "old": "        newProject = project\n        newMode = .manual\n",
+  "new": "        newProject = project\n",
+  "what": "a new chat keeps the last mode chosen"
+ },
+ {
+  "stage": "3.1",
+  "file": "app/Sources/Localsmith/Projects.swift",
+  "old": "        case .new: return newProject == nil ? nil : newMode",
+  "new": "        case .new: return newMode",
+  "what": "the mode shows with No project"
+ },
+ {
+  "stage": "3.1",
+  "file": "app/Sources/Localsmith/Projects.swift",
+  "old": "        case .chat(let id): ask(.chatSet(chat: id, mode: mode)) { [weak self] _ in self?.refresh() }",
+  "new": "        case .chat: refresh()",
+  "what": "a chat's mode choice is never sent"
+ },
+ {
+  "stage": "3.1",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "        if let mode, let i = chats.firstIndex(where: { $0.chat == chat }) { chats[i].mode = mode }\n",
+  "new": "        _ = mode\n",
+  "what": "the mode label stays on Plan after you approve a plan"
  }
 ]

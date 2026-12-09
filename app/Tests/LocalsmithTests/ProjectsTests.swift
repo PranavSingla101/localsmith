@@ -130,8 +130,104 @@ private func setUp(_ answer: @escaping (Ask) -> Result<Reply, Problem>) -> (Fake
     #expect(m.newProject == nil && m.screen == .new)
 }
 
+@MainActor @Test func newStartsInManualAndSendsTheModeYouChoseOnlyInAProject() {
+    let (core, m) = setUp { a in
+        switch a {
+        case .chatList: .success(.chats([], projects: [info(7, "shop")]))
+        case .chatCreate: .success(.created(chat: 2, message: 5))
+        default: .success(.messages([], more: false))
+        }
+    }
+    m.refresh()
+    m.newChat(in: nil)
+    #expect(m.shownMode() == nil, "No project hides the mode")
+    m.newChat(in: 7)
+    #expect(m.shownMode() == .manual)
+    m.choose(mode: .plan)
+    #expect(m.shownMode() == .plan && core.asked.allSatisfy { if case .chatSet = $0 { false } else { true } })
+    m.drafts[.new] = "fix it"
+    m.send()
+    #expect(core.asked.contains(.chatCreate(text: "fix it", project: 7, mode: .plan)))
+    #expect(m.newMode == .manual, "once sent, New is back in Manual")
+    m.newChat(in: 7)
+    m.choose(mode: .acceptEdits)
+    #expect(m.shownMode() == .acceptEdits)
+    m.newChat(in: 7)
+    #expect(m.shownMode() == .manual, "the next new chat starts in Manual again")
+    m.choose(mode: .acceptEdits)
+    m.newProject = nil
+    m.drafts[.new] = "hi"
+    m.send()
+    #expect(core.asked.contains(.chatCreate(text: "hi")), "a Recents chat sends no mode")
+}
+
+@MainActor @Test func aChatShowsItsOwnModeAndYourChoiceIsSentForIt() {
+    var inProject = chat(1, in: 7)
+    inProject.mode = .acceptEdits
+    let (core, m) = setUp { a in
+        switch a {
+        case .chatList: .success(.chats([inProject, chat(2, in: nil)], projects: [info(7, "shop")]))
+        case .chatSet: .success(.done)
+        default: .success(.messages([], more: false))
+        }
+    }
+    m.refresh()
+    m.open(.chat(1))
+    #expect(m.shownMode() == .acceptEdits)
+    m.choose(mode: .plan)
+    #expect(core.asked.contains(.chatSet(chat: 1, mode: .plan)))
+    m.open(.chat(2))
+    #expect(m.shownMode() == nil, "a Recents chat has no mode to show")
+    #expect(ModeMenu.modes.map(\.0) == [.manual, .plan, .acceptEdits])
+}
+
 @MainActor @Test func aRecentsChatMovesIntoAProject() {
     let (core, m) = setUp { _ in .success(.done) }
     m.moveChat(3, to: 7)
     #expect(core.asked.first == .chatSet(chat: 3, project: 7))
+}
+
+@MainActor @Test func approvingAPlanShowsTheNewModeAtOnceAndKeepPlanningDoesNot() {
+    var planning = chat(1, in: 7)
+    planning.mode = .plan
+    let (core, m) = setUp { a in
+        switch a {
+        case .chatList: .success(.chats([planning], projects: [info(7, "shop")]))
+        case .answer: .success(.done)
+        default: .success(.messages([], more: false))
+        }
+    }
+    m.refresh()
+    m.open(.chat(1))
+    #expect(m.shownMode() == .plan)
+    var at = Date(timeIntervalSince1970: 1_796_342_400)
+    m.now = { at }
+    let card = { (id: String) in
+        AskEvent(
+            chat: 1, message: 5, approval: id, kind: "plan", fingerprint: "e07a",
+            shows: Shows(what: "Approve this plan?", detail: "1. Fix it", risk: nil, always: false))
+    }
+    m.apply(.ask(card("p1")))
+    at += 1
+    m.answer(.deny, in: 1)
+    #expect(m.shownMode() == .plan, "Keep planning stays in Plan")
+    m.apply(.ask(card("p2")))
+    at += 1
+    m.answer(.acceptEdits, in: 1)
+    #expect(m.shownMode() == .acceptEdits)
+    #expect(core.asked.filter { if case .answer = $0 { true } else { false } }.count == 2)
+}
+
+@MainActor @Test func noLlamaServerYetOffersSettingsOnItsModelsTab() {
+    let (_, m) = setUp { _ in .success(.done) }
+    var opened = 0
+    m.showSettings = { opened += 1 }
+    m.apply(.error(ErrorEvent(code: "failed", text: "the model isn't free", chat: nil)))
+    #expect(m.problemAction() == nil)
+    m.fixProblem()
+    #expect(opened == 0, "other problems have no Settings button")
+    m.apply(.error(ErrorEvent(code: "failed", text: "choose llama.cpp's llama-server first", chat: 1)))
+    #expect(m.problemAction() == "Choose llama-server…")
+    m.fixProblem()
+    #expect(opened == 1 && m.settingsTab == .models)
 }

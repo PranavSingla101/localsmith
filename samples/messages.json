@@ -29,6 +29,7 @@
     { "expect": "ok", "line": { "id": 19, "ask": "data.delete" } },
     { "expect": "ok", "line": { "id": 18446744073709551615, "ask": "chat.list" } },
     { "expect": "ok", "line": { "id": 20, "ask": "chat.create", "text": "Fix the cart", "project": 3 } },
+    { "expect": "ok", "line": { "id": 20, "ask": "chat.create", "text": "Plan the cart fix", "project": 3, "mode": "plan" } },
     { "expect": "ok", "line": { "id": 21, "ask": "chat.set", "chat": 12, "project": 3 } },
     { "expect": "ok", "line": { "id": 22, "ask": "project.add", "path": "/Users/me/Code/orderledger" } },
     { "expect": "ok", "line": { "id": 23, "ask": "project.add", "path": "/Users/me/Code/orderledger", "save": true, "notes": "9f2c" } },
@@ -70,8 +71,8 @@
   ],
   "answers": [
     { "for": "chat.list", "line": { "id": 1, "ok": { "chats": [
-      { "chat": 12, "title": "Rounding bug", "model": "inkling-2-mini", "effort": "low", "state": "done", "updated": 1796342400 },
-      { "chat": 13, "title": "New chat", "model": "qwen3.6:27b", "state": "working", "updated": 1796342460, "project": 3 } ],
+      { "chat": 12, "title": "Rounding bug", "model": "inkling-2-mini", "effort": "low", "state": "done", "updated": 1796342400, "mode": "manual" },
+      { "chat": 13, "title": "New chat", "model": "qwen3.6:27b", "state": "working", "updated": 1796342460, "project": 3, "mode": "accept_edits" } ],
       "projects": [ { "project": 3, "name": "orderledger", "path": "/Users/me/Code/orderledger", "missing": false, "env": false, "notes": "on" },
         { "project": 4, "name": "old", "path": "/Users/me/old", "missing": true, "env": true, "notes": "changed" } ] } } },
     { "for": "chat.list", "line": { "id": 1, "ok": { "chats": [], "projects": [] } } },

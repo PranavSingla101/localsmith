@@ -52,7 +52,7 @@ words!(EngineKind: Llama, Ollama);
 // ---- Asks ----
 
 record!(NoFields {});
-record!(ChatCreate { text: String, model: Option<String>, effort: Option<Effort>, project: Option<Id> });
+record!(ChatCreate { text: String, model: Option<String>, effort: Option<Effort>, project: Option<Id>, mode: Option<ChatMode> });
 record!(ChatSend { chat: Id, text: String });
 record!(
     /// 50 messages at a time, the newest first, older than `before` if given.
@@ -252,6 +252,7 @@ record!(ChatSummary {
     state: State,
     updated: u64,
     project: Option<Id>,
+    mode: ChatMode,
 });
 words!(
     /// A project's notes: none found, found but not approved, in use, or changed since you approved them.

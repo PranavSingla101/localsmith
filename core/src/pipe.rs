@@ -127,26 +127,34 @@ fn answer(id: u64, result: Result<Reply, String>) -> String {
 }
 
 /// Title, model, effort and mode. A new mode applies to the next action only: it never answers one waiting.
-fn set_chat(db: &Db, a: proto::ChatSet) -> Result<Reply, String> {
-    let mode = a.mode.map(|m| match m {
+/// The mode you chose in the app's mode menu; only your click there sends one.
+fn mode_of(m: ChatMode) -> Mode {
+    match m {
         ChatMode::Manual => Mode::Manual,
         ChatMode::Plan => Mode::Plan,
         ChatMode::AcceptEdits => Mode::AcceptEdits,
-    });
-    mode.map_or(Ok(()), |m| db.set_mode(a.chat, m))?;
+    }
+}
+
+fn set_chat(db: &Db, a: proto::ChatSet) -> Result<Reply, String> {
+    a.mode.map(mode_of).map_or(Ok(()), |m| db.set_mode(a.chat, m))?;
     a.project.map_or(Ok(()), |p| db.move_chat(a.chat, p))?;
     done(db.set_chat(a.chat, a.title.as_deref(), a.model.as_deref(), a.effort))
+}
+
+/// A new chat, in the mode you chose, its first message queued only once all is saved.
+fn create_chat(db: &Db, a: proto::ChatCreate, sh: &Shared) -> Result<Reply, String> {
+    project::usable(db, a.project)?;
+    let how = (a.model.as_deref(), a.effort, a.mode.map(mode_of));
+    let (chat, message) = db.create_chat_in(a.project, &a.text, how)?;
+    sh.poke();
+    Ok(Reply::Created { chat, message })
 }
 
 fn handle(db: &Db, ask: Ask, sh: &Shared, out: &Out) -> Result<Reply, String> {
     Ok(match ask {
         Ask::ChatList(_) => Reply::Chats { chats: db.chats()?, projects: project::list(db)? },
-        Ask::ChatCreate(a) => {
-            project::usable(db, a.project)?;
-            let (chat, message) = db.create_chat_in(a.project, &a.text, a.model.as_deref(), a.effort)?;
-            sh.poke();
-            Reply::Created { chat, message }
-        }
+        Ask::ChatCreate(a) => create_chat(db, a, sh)?,
         Ask::ChatSend(a) => {
             sh.deny_chat(a.chat); // a message never counts as approval
             let message = db.send(a.chat, &a.text)?;
