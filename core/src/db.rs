@@ -11,6 +11,19 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub type Result<T> = std::result::Result<T, String>;
 
 /// A project as saved: `file_id` is the folder's identity, `notes` the approved notes' fingerprint.
+/// One file or folder in a checkpoint. `op` is the first thing done to it (created, edited,
+/// deleted, folder); `before` and `after` are fingerprints, "" for no file. `copy` is the undo
+/// copy's name, holding `expect`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Point {
+    pub path: String,
+    pub op: String,
+    pub before: String,
+    pub after: String,
+    pub copy: Option<String>,
+    pub expect: String,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProjectRow {
     pub id: Id,
@@ -694,10 +707,32 @@ impl Db {
         self.conn.execute(sql, row).map(|_| ()).map_err(err)
     }
 
-    /// Whether this message already holds a copy of the file: one copy, how it was before.
+    /// Whether this message already knows how the file was before it: a copy, or a record that
+    /// it didn't exist. One copy per file per message, so a file the agent made is never copied.
     pub fn has_copy(&self, message: Id, path: &str) -> Result<bool> {
-        let sql = "SELECT 1 FROM copies WHERE message = ?1 AND path = ?2 AND file IS NOT NULL";
+        let sql = "SELECT 1 FROM copies WHERE message = ?1 AND path = ?2 LIMIT 1";
         Ok(self.conn.query_row(sql, params![message, path], |_| Ok(())).optional().map_err(err)?.is_some())
+    }
+
+    /// The checkpoint your message started (ARCHITECTURE section 10): for each file and folder
+    /// the task changed, in order, how it was before (its first record) and the last version
+    /// the agent left. A late save found later counts as the last version, and the copy is then
+    /// expected to hold it.
+    pub fn checkpoint(&self, message: Id) -> Result<Vec<Point>> {
+        let sql = r#"SELECT path, op, IFNULL("before", ''), IFNULL("after", ''), file FROM copies
+                     WHERE message = ?1 ORDER BY id"#;
+        let mut q = self.conn.prepare(sql).map_err(err)?;
+        let mut points: Vec<Point> = vec![];
+        let row = |r: &rusqlite::Row| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?));
+        for r in q.query_map([message], row).map_err(err)? {
+            let (path, op, before, after, file): (String, String, String, String, Option<String>) = r.map_err(err)?;
+            match points.iter_mut().find(|p| p.path == path) {
+                Some(p) if op == "late" => (p.after, p.expect) = (after.clone(), after),
+                Some(p) => p.after = after,
+                None => points.push(Point { expect: before.clone(), path, op, before, after, copy: file }),
+            }
+        }
+        Ok(points)
     }
 
     // ---- Modes, approvals and "always allow" (GUARDRAILS sections 6 and 11) ----
@@ -758,11 +793,11 @@ impl Db {
             Some(_) => {}
             None => files.push(FileChange { path, how: how.into() }),
         };
-        let sql = "SELECT path, op FROM copies WHERE message = ?1 ORDER BY id";
+        let sql = "SELECT path, op FROM copies WHERE message = ?1 AND op != 'folder' ORDER BY id";
         let mut q = self.conn.prepare(sql).map_err(err)?;
         for r in q.query_map([task], |r| Ok((r.get(0)?, r.get::<_, String>(1)?))).map_err(err)? {
             let (path, op) = r.map_err(err)?;
-            add(path, &op);
+            add(path, if op == "late" { "your late save put back" } else { &op });
         }
         let sql = "SELECT IFNULL(a.target, ''), a.state, IFNULL(a.result, ''), IFNULL(a.output, '[]') FROM actions a
                    JOIN messages t ON t.id = a.message WHERE t.chat = ?1 AND t.role = 'tool' AND t.id > ?2
@@ -1194,7 +1229,7 @@ pub mod tests {
         db.add_copy(m, "a.txt", "edited", ("b0", "a0"), Some("x1")).unwrap();
         db.add_copy(m, "new.txt", "created", ("", "a1"), None).unwrap();
         assert!(db.has_copy(m, "a.txt").unwrap());
-        assert!(!db.has_copy(m, "new.txt").unwrap(), "a created file has no copy");
+        assert!(db.has_copy(m, "new.txt").unwrap(), "made by the agent: nothing was there before, so no copy");
         let expires: u64 = db.conn.query_row("SELECT expires FROM copies LIMIT 1", [], |r| r.get(0)).unwrap();
         assert!(expires >= now() + DAY - 5);
     }

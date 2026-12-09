@@ -420,7 +420,11 @@ pub fn part(text: &str, from: usize, lines: Option<usize>) -> (String, String) {
     (shown, format!("{} lines", end - start))
 }
 
-/// The undo folder for a chat, made if missing, readable only by you.
+/// Time Machine skips a folder that has this mark, and everything inside it.
+pub const NO_BACKUP: (&str, &[u8]) = ("com.apple.metadata:com_apple_backup_excludeItem", b"com.apple.backupd");
+
+/// The undo folder for a chat, made if missing, readable only by you. The whole `undo` folder
+/// is kept out of Time Machine (section 8): the copies live 24 hours and may hold old text.
 pub fn undo_folder(data: &Path, chat: i64) -> Result<OwnedFd> {
     let path = data.join("undo").join(chat.to_string());
     std::fs::DirBuilder::new()
@@ -428,9 +432,40 @@ pub fn undo_folder(data: &Path, chat: i64) -> Result<OwnedFd> {
         .mode(0o700)
         .create(&path)
         .map_err(|e| format!("Couldn't make the undo folder: {e}"))?;
-    let dir = openat(rustix::fs::CWD, &path, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW, Mode::empty())
-        .map_err(|e| e.to_string())?;
-    Ok(dir)
+    let open = |p: &Path| {
+        openat(rustix::fs::CWD, p, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW, Mode::empty())
+            .map_err(|e| e.to_string())
+    };
+    let top = open(&data.join("undo"))?;
+    rustix::fs::fsetxattr(&top, NO_BACKUP.0, NO_BACKUP.1, rustix::fs::XattrFlags::empty())
+        .map_err(|e| format!("Couldn't keep the undo folder out of Time Machine: {e}"))?;
+    open(&path)
+}
+
+/// The later checks for a late save (step 15): before the next edit to the file and when the
+/// task ends. `expect` is what the undo copy should hold. If an editor wrote to it, that save is
+/// put back on top and what came out (the agent's version) is kept as a new copy, so nothing is
+/// lost. Answers the save's fingerprint and the new copy's name, if anything came out.
+pub type Late = Option<(String, Option<String>)>;
+pub fn late_again(p: &Project, rel: &str, undo: &OwnedFd, copy: &str, expect: &str) -> Result<Late> {
+    let (yours, _) = read_at(undo, copy)?;
+    if fingerprint(&yours) == expect {
+        return Ok(None);
+    }
+    let (dir, name, _) = p.open_parent(rel, false)?;
+    let (temp, _) = write_temp(&dir, &yours, 0o644)?;
+    let put = match swap(&dir, &temp, &name) {
+        Ok(()) => move_out(&dir, &temp, undo).map(Some),
+        // The agent had deleted it, so nothing comes out.
+        Err(_) => renameat_with(&dir, temp.as_str(), &dir, name.as_str(), RenameFlags::NOREPLACE)
+            .map(|()| None)
+            .map_err(|e| e.to_string()),
+    };
+    let kept = put.inspect_err(|_| {
+        let _ = unlinkat(&dir, temp.as_str(), AtFlags::empty());
+    })?;
+    rustix::fs::fsync(&dir).map_err(|e| e.to_string())?;
+    Ok(Some((fingerprint(&yours), kept)))
 }
 
 #[cfg(test)]
@@ -598,6 +633,38 @@ mod tests {
         assert!(matches!(saved.unwrap(), Saved::Done { copy: Some(_) }));
         assert_eq!(std::fs::read_to_string(s.path("src/main.rs")).unwrap(), "late save\n");
         assert!(s.temps().is_empty());
+    }
+
+    #[test]
+    fn a_late_save_found_later_is_put_back_and_the_agents_version_kept() {
+        let s = setup();
+        let main = s.path("src/main.rs");
+        let old = std::fs::read(&main).unwrap();
+        let Saved::Done { copy: Some(copy) } = s.edit("{}", "{ run() }", true).unwrap() else { panic!() };
+        let agents = std::fs::read(&main).unwrap();
+        let at = |c: &str| s.t.0.join("data/undo/1").join(c);
+        assert_eq!(late_again(&s.p, "src/main.rs", &s.undo, &copy, &fingerprint(&old)).unwrap(), None);
+        std::fs::write(at(&copy), "late save\n").unwrap(); // an editor that held the old file
+        let (yours, kept) = late_again(&s.p, "src/main.rs", &s.undo, &copy, &fingerprint(&old)).unwrap().unwrap();
+        assert_eq!(yours, fingerprint(b"late save\n"));
+        assert_eq!(std::fs::read_to_string(&main).unwrap(), "late save\n", "your save is on top");
+        assert_eq!(std::fs::read(at(&kept.unwrap())).unwrap(), agents, "the agent's version is kept");
+        assert_eq!(late_again(&s.p, "src/main.rs", &s.undo, &copy, &yours).unwrap(), None, "found once");
+        std::fs::remove_file(&main).unwrap(); // the agent deleted it, then the editor saved
+        std::fs::write(at(&copy), "later\n").unwrap();
+        let (_, kept) = late_again(&s.p, "src/main.rs", &s.undo, &copy, &yours).unwrap().unwrap();
+        assert_eq!((std::fs::read_to_string(&main).unwrap().as_str(), kept), ("later\n", None));
+        assert!(s.temps().is_empty());
+    }
+
+    #[test]
+    fn the_undo_folder_is_kept_out_of_time_machine() {
+        // `tmutil isexcluded` can't tell: macOS already keeps temporary folders out. So read
+        // the mark itself, which Time Machine reads (and `tmutil addexclusion` writes).
+        let s = setup();
+        let mut mark = [0u8; 64];
+        let n = rustix::fs::getxattr(s.t.0.join("data/undo"), NO_BACKUP.0, &mut mark[..]).unwrap();
+        assert_eq!(&mark[..n], NO_BACKUP.1);
     }
 
     #[test]

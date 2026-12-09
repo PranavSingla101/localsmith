@@ -186,10 +186,37 @@ fn run(db: &Db, shared: &Shared, words: &mut HashMap<String, Words>, task: Task,
     let why = why.filter(|_| now == state && state != State::Waiting); // not when you stopped it first
     if now != State::Waiting {
         hold(&shared.turns).ended(message); // set aside, it keeps its project
+        late_at_end(db, chat, message);
     }
     let evidence = if now == State::Waiting { None } else { evidence(db, chat, message) };
     tell(now, why, tokens, evidence);
     *hold(&shared.current) = None;
+}
+
+/// An editor that had a file open before the agent's edit may save into the undo copy after
+/// the first check (Backend 2 step 15). Checked again before the next edit of that file
+/// (`only`) and when the task ends (which also catches a file the agent deleted since); a late save is put back on top and recorded.
+fn late_saves(db: &Db, p: &Project, chat: Id, message: Id, only: Option<&str>) -> Result<(), String> {
+    let undo = files::undo_folder(db.dir(), chat as i64)?;
+    for point in db.checkpoint(message)? {
+        let Some(copy) = point.copy.as_deref().filter(|_| point.op == "edited") else { continue };
+        if only.is_some_and(|o| o != point.path) {
+            continue;
+        }
+        if let Some((yours, kept)) = files::late_again(p, &point.path, &undo, copy, &point.expect)? {
+            db.add_copy(message, &point.path, "late", (&point.after, &yours), kept.as_deref())?;
+        }
+    }
+    Ok(())
+}
+
+fn late_at_end(db: &Db, chat: Id, message: Id) {
+    if let Ok(Some((_, path, saved, _))) = db.chat_project(chat)
+        && let Ok(p) = Project::open_saved(&path, &saved)
+        && let Err(e) = late_saves(db, &p, chat, message, None)
+    {
+        let _ = db.log("undo", &format!("Couldn't check for late saves: {e}"));
+    }
 }
 
 /// The evidence line of a finished task in a project, saved on your message (GUARDRAILS section
@@ -1068,12 +1095,15 @@ impl<'a> Cx<'a> {
                 Ok(Acted { kept, ..done(prompt::label(&secrets::hide_keys(&text), &path)?, you)? })
             }
             Call::Create { .. } => {
-                files::create(auth, p, &prep.bytes)?;
+                for folder in files::create(auth, p, &prep.bytes)? {
+                    self.db.add_copy(self.message, &folder, "folder", ("", ""), None)?;
+                }
                 self.changed.set(self.changed.get() + 1);
                 self.db.add_copy(self.message, &path, "created", ("", &after), None)?;
                 done(format!("Created {path}"), "created".into())
             }
             Call::Edit { .. } => {
+                late_saves(self.db, p, self.chat, self.message, Some(&path))?;
                 let (dir, keep) = undo()?;
                 match files::edit(auth, p, &prep.before, &prep.bytes, Undo { dir: &dir, keep })? {
                     Saved::Done { copy } => {
@@ -1712,6 +1742,7 @@ mod tests {
         let root = s._t.0.join("project");
         std::fs::create_dir_all(&root).unwrap();
         for (name, body) in files {
+            std::fs::create_dir_all(root.join(name).parent().unwrap()).unwrap();
             std::fs::write(root.join(name), body).unwrap();
         }
         let message = s.send("Fix it");
@@ -2210,6 +2241,133 @@ mod tests {
         assert!(s.db.has_copy(message, "a.txt").unwrap());
         let copies = std::fs::read_dir(s._t.0.join("undo/1")).unwrap().count();
         assert_eq!(copies, 1);
+    }
+
+    #[test]
+    fn a_checkpoint_records_folders_made_and_never_copies_a_file_the_agent_made() {
+        let steps = vec![
+            vec![call(0, "create_file", json!({"path": "src/new/a.txt", "text": "one\n"}))],
+            vec![call(0, "edit_file", json!({"path": "src/new/a.txt", "old": "one", "new": "two"}))],
+            vec![call(0, "delete_file", json!({"path": "src/new/a.txt"}))],
+        ];
+        let (mut s, root, message) = project(&[], Mode::AcceptEdits, steps);
+        let answers = answering(&s, vec![Choice::Allow], |_| {});
+        s.run_next();
+        assert_eq!(answers.join().unwrap(), 1);
+        assert!(!root.join("src/new/a.txt").exists());
+        let points = s.db.checkpoint(message).unwrap();
+        let first: Vec<(&str, &str, &str)> =
+            points.iter().map(|p| (p.path.as_str(), p.op.as_str(), p.before.as_str())).collect();
+        assert_eq!(first, [("src", "folder", ""), ("src/new", "folder", ""), ("src/new/a.txt", "created", "")]);
+        assert_eq!((points[2].after.as_str(), &points[2].copy), ("", &None), "the agent's last word: gone");
+        let copies = std::fs::read_dir(s._t.0.join("undo/1")).map_or(0, |d| d.count());
+        assert_eq!(copies, 0, "nothing of the agent's own was copied");
+        let files = &evidence(&s, message)["files"];
+        assert_eq!(files.as_array().unwrap().len(), 1, "folders aren't files changed: {files}");
+    }
+
+    /// An editor that held a.txt open writes into the undo copy while a card waits.
+    fn editor_writes_into_the_copy(db: &Db) {
+        let undo = db.dir().join("undo/1");
+        let copy = std::fs::read_dir(undo).unwrap().next().unwrap().unwrap().path();
+        std::fs::write(copy, "late save\n").unwrap();
+    }
+
+    #[test]
+    fn a_late_save_into_the_undo_copy_is_put_back_when_the_task_ends() {
+        let steps = vec![
+            vec![call(0, "edit_file", json!({"path": "a.txt", "old": "one", "new": "two"}))],
+            vec![call(0, "delete_file", json!({"path": "b.txt"}))],
+        ];
+        let (mut s, root, message) = project(&[("a.txt", "one\n"), ("b.txt", "b\n")], Mode::AcceptEdits, steps);
+        let answers = answering(&s, vec![Choice::Deny], editor_writes_into_the_copy);
+        s.run_next();
+        assert_eq!(answers.join().unwrap(), 1);
+        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "late save\n", "your save is on top");
+        let points = s.db.checkpoint(message).unwrap();
+        assert_eq!(points[0].after, files::fingerprint(b"late save\n"));
+        let kept: Vec<String> = std::fs::read_dir(s._t.0.join("undo/1"))
+            .unwrap()
+            .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+            .collect();
+        assert!(kept.contains(&"two\n".to_string()), "the agent's version is kept: {kept:?}");
+        assert_eq!(evidence(&s, message)["files"][0]["how"], "edited, then your late save put back");
+    }
+
+    #[test]
+    fn a_late_save_is_put_back_before_the_next_edit_of_that_file() {
+        let steps = vec![
+            vec![call(0, "edit_file", json!({"path": "a.txt", "old": "one", "new": "two"}))],
+            vec![call(0, "delete_file", json!({"path": "b.txt"}))],
+            vec![call(0, "edit_file", json!({"path": "a.txt", "old": "two", "new": "three"}))],
+        ];
+        let (mut s, root, message) = project(&[("a.txt", "one\n"), ("b.txt", "b\n")], Mode::AcceptEdits, steps);
+        let answers = answering(&s, vec![Choice::Allow], editor_writes_into_the_copy);
+        s.run_next();
+        assert_eq!(answers.join().unwrap(), 1);
+        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "late save\n", "never edited over");
+        assert!(s.results(4)[2].contains("changed since it was read"), "the model is told to read it again");
+        assert_eq!(s.db.checkpoint(message).unwrap()[0].after, files::fingerprint(b"late save\n"));
+        let copies = std::fs::read_dir(s._t.0.join("undo/1")).unwrap().count();
+        assert_eq!(copies, 3, "a.txt's copy, b.txt's, and the agent's a.txt kept once, not again at the end");
+    }
+
+    /// Random creates, edits and deletes in one message: the checkpoint always holds each file's
+    /// exact bytes from before the message (or that it didn't exist) and the agent's last version.
+    #[test]
+    fn random_changes_leave_a_checkpoint_with_the_exact_bytes_from_before() {
+        let mut seed: u64 = 0x5eed_1a5e;
+        let mut next = |n: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) % n
+        };
+        let names = ["a.txt", "b.txt", "d/c.txt"];
+        for round in 0..30 {
+            let start: Vec<Option<String>> =
+                names.iter().map(|_| (next(3) > 0).then(|| format!("start {}\n", next(1000)))).collect();
+            let mut now = start.clone();
+            let (mut steps, mut deletes) = (vec![], 0);
+            for i in 0..8 {
+                let f = next(3) as usize;
+                let new = format!("v{round}.{i}.{}\n", next(1_000_000));
+                let (c, then) = match (&now[f], next(4)) {
+                    (None, _) => (call(0, "create_file", json!({"path": names[f], "text": new})), Some(new)),
+                    (Some(_), 0) => {
+                        deletes += 1;
+                        (call(0, "delete_file", json!({"path": names[f]})), None)
+                    }
+                    (Some(old), _) => {
+                        (call(0, "edit_file", json!({"path": names[f], "old": old, "new": new})), Some(new))
+                    }
+                };
+                now[f] = then;
+                steps.push(vec![c]);
+            }
+            let files: Vec<(&str, &str)> =
+                names.iter().zip(&start).filter_map(|(n, b)| b.as_deref().map(|b| (*n, b))).collect();
+            let (mut s, root, message) = project(&files, Mode::AcceptEdits, steps);
+            let answers = answering(&s, vec![Choice::Allow; deletes], |_| {});
+            s.run_next();
+            assert_eq!(answers.join().unwrap(), deletes, "round {round}");
+            let points = s.db.checkpoint(message).unwrap();
+            for (f, name) in names.iter().enumerate() {
+                let on_disk = std::fs::read_to_string(root.join(name)).ok();
+                assert_eq!(on_disk, now[f], "round {round}: {name} as the agent left it");
+                let Some(p) = points.iter().find(|p| p.path == *name) else {
+                    assert_eq!(start[f], now[f], "round {round}: {name} untouched");
+                    continue;
+                };
+                assert_eq!(p.after, on_disk.as_deref().map_or(String::new(), |t| files::fingerprint(t.as_bytes())));
+                match &start[f] {
+                    None => assert_eq!((p.op.as_str(), &p.copy), ("created", &None), "round {round}: {name}"),
+                    Some(b) => {
+                        let copy = s._t.0.join("undo/1").join(p.copy.as_ref().unwrap());
+                        assert_eq!(std::fs::read_to_string(copy).unwrap(), *b, "round {round}: {name}");
+                        assert_eq!(p.before, files::fingerprint(b.as_bytes()));
+                    }
+                }
+            }
+        }
     }
 
     #[test]

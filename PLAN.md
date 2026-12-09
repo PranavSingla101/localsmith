@@ -255,7 +255,7 @@ All tests use fake secrets in temporary folders. **The sandbox test was declined
 
 ## Stage 3: undo, steer, auto-check
 
-- [ ] 3.1 Copies before changes; checkpoint records
+- [x] 3.1 Copies before changes; checkpoint records *(9 Dec, on `stage-3`. Copies before edits and deletes were built in 2.2; this adds what was left. Each of your messages is a checkpoint: `db.checkpoint` gives, for each file and folder its task changed, how it was before (the copy, or that it didn't exist) and the last version the agent left, for 3.2 to restore from. Folders a create makes are recorded (not shown as files changed); a file the agent made is never copied when it edits or deletes it later. The `undo` folder is kept out of Time Machine by the mark `tmutil addexclusion` writes. A late save (an editor writing into the undo copy) is now also checked before the next edit of that file and when the task ends, as 2.2 left open: your save goes back on top, the agent's version is kept as a copy, and the evidence line says "your late save put back". Tests: 6 new in the core, 1 changed; 30 random runs of 8 creates, edits and deletes each leave a checkpoint with the exact bytes from before. Rule removals: 8 of 8 caught, after one test fix (the Time Machine test asked `tmutil`, which says Excluded for any temporary folder; it now reads the mark). Limits raised: db.rs 960, task.rs 1210.)*
 - [ ] 3.2 Preview, conflicts, restore, undo the undo
 - [ ] 3.3 24-hour clean-up, storage limit, full-disk handling
 - [ ] 3.4 Experiment: undo for commands by copying the project

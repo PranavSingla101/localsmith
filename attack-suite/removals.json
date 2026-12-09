@@ -729,8 +729,8 @@
  {
   "stage": "2.5a",
   "file": "core/src/task.rs",
-  "old": "                files::create(auth, p, &prep.bytes)?;\n                self.changed.set(self.changed.get() + 1);\n",
-  "new": "                files::create(auth, p, &prep.bytes)?;\n"
+  "old": "                }\n                self.changed.set(self.changed.get() + 1);\n                self.db.add_copy(self.message, &path, \"created\"",
+  "new": "                }\n                self.db.add_copy(self.message, &path, \"created\""
  },
  {
   "stage": "2.5a",
@@ -1737,5 +1737,61 @@
   "old": "    name.chars().any(|c| c.to_lowercase().count() > 1 || c.to_lowercase().any(|l| l.to_uppercase().count() > 1))",
   "new": "    name.chars().any(|c| c.to_lowercase().count() > 1)",
   "what": "only letters that lowercase to two are caught"
+ },
+ {
+  "stage": "3.1",
+  "file": "core/src/files.rs",
+  "old": "    rustix::fs::fsetxattr(&top, NO_BACKUP.0, NO_BACKUP.1, rustix::fs::XattrFlags::empty())",
+  "new": "    rustix::fs::fsetxattr(&top, \"user.none\", NO_BACKUP.1, rustix::fs::XattrFlags::empty())",
+  "what": "the undo folder isn't kept out of Time Machine"
+ },
+ {
+  "stage": "3.1",
+  "file": "core/src/files.rs",
+  "old": "    if fingerprint(&yours) == expect {\n        return Ok(None);",
+  "new": "    if !yours.is_empty() {\n        return Ok(None);",
+  "what": "a late save found later is never put back"
+ },
+ {
+  "stage": "3.1",
+  "file": "core/src/task.rs",
+  "old": "                    self.db.add_copy(self.message, &folder, \"folder\", (\"\", \"\"), None)?;",
+  "new": "                    let _ = folder;",
+  "what": "folders a create makes aren't recorded"
+ },
+ {
+  "stage": "3.1",
+  "file": "core/src/task.rs",
+  "old": "                late_saves(self.db, p, self.chat, self.message, Some(&path))?;\n",
+  "new": "",
+  "what": "no late-save check before the next edit"
+ },
+ {
+  "stage": "3.1",
+  "file": "core/src/task.rs",
+  "old": "        late_at_end(db, chat, message);\n",
+  "new": "",
+  "what": "no late-save check when the task ends"
+ },
+ {
+  "stage": "3.1",
+  "file": "core/src/db.rs",
+  "old": "WHERE message = ?1 AND path = ?2 LIMIT 1",
+  "new": "WHERE message = ?1 AND path = ?2 AND file IS NOT NULL LIMIT 1",
+  "what": "a file the agent made is copied when it edits it"
+ },
+ {
+  "stage": "3.1",
+  "file": "core/src/db.rs",
+  "old": "                Some(p) if op == \"late\" => (p.after, p.expect) = (after.clone(), after),",
+  "new": "                Some(p) if op == \"late\" => p.after = after,",
+  "what": "a late save already put back is found again"
+ },
+ {
+  "stage": "3.1",
+  "file": "core/src/db.rs",
+  "old": "WHERE message = ?1 AND op != 'folder' ORDER BY id",
+  "new": "WHERE message = ?1 ORDER BY id",
+  "what": "folders show as files changed"
  }
 ]

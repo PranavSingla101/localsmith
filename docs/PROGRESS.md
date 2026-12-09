@@ -14,6 +14,14 @@ The soak passed on 7 Dec.
 
 **Stage 2, agent and guardrails**, started 7 Dec on `stage-2`, branched from `stage-1` at your choice; `stage-1` merges into `main` once its checks are done.
 
+**Stage 3, undo, steer, auto-check**, started 9 Dec on `stage-3`, branched from `stage-2` (committed, not pushed). Stage 2's own check (two bugs fixed in a copied project, in each mode) is still yours to do.
+
+## Stage 3
+
+| Item | State | Notes |
+|---|---|---|
+| 3.1 Copies and checkpoint records | Built, 9 Dec | Checkpoints per message (`db.checkpoint`), folders a create makes recorded, no copy of the agent's own files, `undo` kept out of Time Machine, late saves checked before the next edit and at the end of a task. 8 of 8 rule removals caught |
+
 ## Stage 2
 
 | Item | State | Notes |
