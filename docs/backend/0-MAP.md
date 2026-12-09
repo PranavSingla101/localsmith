@@ -95,7 +95,7 @@ The Swift app should be about 5,000 lines.
 
 | Library | Version | For |
 |---|---|---|
-| serde, serde_json | 1.0.229, 1.0.154 | Messages |
+| serde, serde_json | 1.0.229, 1.0.157 | Messages |
 | rusqlite | 0.43.0 | Database, with SQLite inside |
 | rustix | 1.1.6 | Safe file calls, including swap |
 | libc | 0.2.191 | Memory and process calls |

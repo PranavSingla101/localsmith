@@ -40,7 +40,7 @@ class Shape(unittest.TestCase):
     def test_map_lists_24_files_and_9_libraries(self):
         self.assertEqual(len(shape.map_files(ROOT)), 24)
         self.assertEqual(len(shape.map_libraries(ROOT)), 9)
-        self.assertEqual(shape.map_libraries(ROOT)['serde_json'], '1.0.154')
+        self.assertEqual(shape.map_libraries(ROOT)['serde_json'], '1.0.157')
 
     def test_clean_file_passes(self):
         self.assertEqual(self.problems('main.rs', 'fn main() {}\n'), [])
@@ -94,9 +94,9 @@ class Shape(unittest.TestCase):
 
     def test_library_rules(self):
         cargo = self.tmp / 'core/Cargo.toml'
-        cargo.write_text('[dependencies]\nserde_json = "=1.0.154"\n')
+        cargo.write_text('[dependencies]\nserde_json = "=1.0.157"\n')
         self.assertEqual(self.problems('main.rs', ''), [])
-        cargo.write_text('[dependencies]\nserde_json = "1.0.154"\ntokio = "=1.0.0"\n')
+        cargo.write_text('[dependencies]\nserde_json = "1.0.157"\ntokio = "=1.0.0"\n')
         found = self.problems('main.rs', '')
         self.assertTrue(any('must be pinned' in p for p in found))
         self.assertTrue(any('tokio is not in MAP' in p for p in found))
@@ -126,6 +126,14 @@ class Secrets(unittest.TestCase):
     def test_marked_fake_is_listed_not_failed(self):
         found, allowed = scan.scan_text('f', 'k = "AKIA' + 'ABCDEFGHIJKLMNOP"  # secrets-ok\n')
         self.assertEqual((found, allowed), ([], [('f', 1)]))
+
+    def test_a_past_fake_passes_only_at_its_own_blob_and_line(self):
+        key = '-----BEGIN ' + 'RSA PRIVATE KEY-----'
+        text = f'a\n{key}\n{key}\n'
+        found, allowed = scan.scan_text('f', text, {2})
+        self.assertEqual((len(found), allowed), (1, [('f', 2)]), 'line 3 still fails')
+        self.assertEqual(len(scan.scan_text('f', text)[0]), 2, 'another blob gets no pass')
+        self.assertTrue(all(len(b) == 40 and len(n) <= 2 for b, n in scan.PAST_FAKES.items()))
 
     def test_secret_file_names(self):
         for bad in ('.env', 'a/.env.local', 'id_ed25519', 'model.gguf', 'certs/server.key'):
