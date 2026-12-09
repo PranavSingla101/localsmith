@@ -1856,5 +1856,12 @@
   "old": "        if let mode, let i = chats.firstIndex(where: { $0.chat == chat }) { chats[i].mode = mode }\n",
   "new": "        _ = mode\n",
   "what": "the mode label stays on Plan after you approve a plan"
+ },
+ {
+  "stage": "3.1",
+  "file": "core/src/run.rs",
+  "old": "if name.ends_with(\".app\") && name.len() > 4 && !name.contains('/') =>",
+  "new": "=>",
+  "what": "commands may read any folder xcode-select names under /Applications, not one .app"
  }
 ]

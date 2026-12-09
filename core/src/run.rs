@@ -188,6 +188,18 @@ fn developer() -> String {
     .clone()
 }
 
+/// The Xcode commands may read: the one `xcode-select` chose (CI's is Xcode_26.6.app), only
+/// if it is one `/Applications/<name>.app`; else Xcode.app, as before (DECISIONS, 10 Dec).
+fn xcode(dev: &str) -> String {
+    let app = dev.strip_prefix("/Applications/").and_then(|r| r.strip_suffix("/Contents/Developer"));
+    match app {
+        Some(name) if name.ends_with(".app") && name.len() > 4 && !name.contains('/') => {
+            format!("/Applications/{name}")
+        }
+        _ => "/Applications/Xcode.app".into(),
+    }
+}
+
 /// A clean set of variables: no tokens or keys of yours (section 10).
 fn environment(home: &str, work: &str, node: &str) -> Vec<(String, String)> {
     let dev = developer();
@@ -304,7 +316,8 @@ fn keep_running(
     c.arg("run").args([&work, &out.display().to_string(), &project]);
     c.args([l.secs, l.memory, l.processes as u64, l.file, l.disk_floor, l.disk_drop].map(|n| n.to_string()));
     c.args(["--", "/usr/bin/sandbox-exec", "-p", &rules]);
-    for (k, v) in [("PROJECT", &project), ("WORK", &work), ("FAKEHOME", &home), ("NODE", &node)] {
+    let app = xcode(&developer());
+    for (k, v) in [("PROJECT", &project), ("WORK", &work), ("FAKEHOME", &home), ("NODE", &node), ("XCODE", &app)] {
         c.args(["-D", &format!("{k}={v}")]);
     }
     c.args(["/bin/bash", "--noprofile", "--norc", "-c", cmd]).env_clear().envs(environment(&home, &work, &node));
@@ -595,6 +608,23 @@ mod tests {
     }
 
     #[test]
+    fn commands_read_the_chosen_xcode_and_nothing_wider() {
+        assert_eq!(xcode("/Applications/Xcode_26.6.app/Contents/Developer"), "/Applications/Xcode_26.6.app");
+        assert_eq!(xcode("/Applications/Xcode.app/Contents/Developer"), "/Applications/Xcode.app");
+        for wide in [
+            "/",
+            "/Library/Developer/CommandLineTools",
+            "/Applications/Contents/Developer",
+            "/Applications/.app/Contents/Developer",
+            "/Applications/Tools/Xcode.app/Contents/Developer",
+            "/Applications/Xcode/Contents/Developer",
+            "/Users/me/Xcode.app/Contents/Developer",
+        ] {
+            assert_eq!(xcode(wide), "/Applications/Xcode.app", "{wide}");
+        }
+    }
+
+    #[test]
     fn normal_work_runs() {
         let b = sandbox();
         let r = b.run("echo hi && python3 -c 'open(\"x.txt\",\"w\").write(\"1\")' && make test && echo $HOME");
@@ -782,9 +812,13 @@ mod tests {
         let (w, p) = (real(&work).unwrap(), real(&project).unwrap());
         let mut c = Command::new("/usr/bin/sandbox-exec");
         c.args(["-p", PROFILE]);
-        for (k, v) in
-            [("PROJECT", p.as_str()), ("WORK", w.as_str()), ("FAKEHOME", p.as_str()), ("NODE", "/private/var/empty")]
-        {
+        for (k, v) in [
+            ("PROJECT", p.as_str()),
+            ("WORK", w.as_str()),
+            ("FAKEHOME", p.as_str()),
+            ("NODE", "/private/var/empty"),
+            ("XCODE", "/Applications/Xcode.app"),
+        ] {
             c.args(["-D", &format!("{k}={v}")]);
         }
         let mut squatter = c.args(["/bin/sleep", "30"]).spawn().unwrap();

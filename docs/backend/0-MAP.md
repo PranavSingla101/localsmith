@@ -80,7 +80,7 @@ localsmith-core (Rust)
 | `paths.rs` | 350 | Safe file opening |
 | `secrets.rs` | 215 | Secret and control files, hiding keys |
 | `files.rs` | 500 | Read, edit, create, delete, undo |
-| `run.rs` | 520 | Sandbox, run, limits, stop |
+| `run.rs` | 540 | Sandbox, run, limits, stop |
 | `keeper.rs` | 120 | Ends things if the core dies |
 | `project.rs` | 270 | Add, remove, git facts, notes |
 | `mission.rs` | 200 | Mission Control |

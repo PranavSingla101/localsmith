@@ -21,7 +21,7 @@
 (allow file-read*
   (literal "/") (subpath "/usr") (subpath "/bin") (subpath "/sbin")
   (subpath "/System") (subpath "/Library/Developer") (subpath "/private/etc")
-  (subpath "/opt/homebrew") (subpath "/Applications/Xcode.app")
+  (subpath "/opt/homebrew") (subpath (param "XCODE"))
   (literal "/private/var/db/xcode_select_link") (subpath "/private/var/select")
   (subpath "/private/var/db/timezone") (subpath (param "NODE"))
   (subpath (param "PROJECT")) (subpath (param "WORK")) (subpath (param "FAKEHOME")))
