@@ -5,6 +5,8 @@ import SwiftUI
 /// section 14). New text follows the bottom unless you've scrolled up (UI.md section 6).
 struct ChatList: NSViewRepresentable {
     let rows: [ChatRow]
+    /// Continue was clicked.
+    var resume: () -> Void = {}
 
     func makeCoordinator() -> Lister { Lister() }
 
@@ -31,6 +33,7 @@ struct ChatList: NSViewRepresentable {
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.resume = resume
         guard let table = scroll.documentView as? NSTableView, context.coordinator.rows != rows else { return }
         let clip = scroll.contentView
         let atBottom = clip.bounds.maxY >= table.frame.height - 40
@@ -53,6 +56,7 @@ final class ListTable: NSTableView {
 
 @MainActor final class Lister: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     var rows: [ChatRow] = []
+    var resume: () -> Void = {}
     weak var table: NSTableView?
     /// Rows whose thinking is open, kept here so a row keeps it while the reply streams.
     private(set) var open: Set<String> = []
@@ -100,7 +104,9 @@ final class ListTable: NSTableView {
 
     private func view(for row: Int) -> RowView {
         let r = rows[row]
-        return RowView(row: r, thinkingOpen: open.contains(r.id)) { [weak self] in self?.toggleThinking(r.id) }
+        return RowView(
+            row: r, thinkingOpen: open.contains(r.id), resume: { [weak self] in self?.resume() },
+            toggleThinking: { [weak self] in self?.toggleThinking(r.id) })
     }
 }
 
@@ -108,6 +114,7 @@ final class ListTable: NSTableView {
 struct RowView: View {
     let row: ChatRow
     var thinkingOpen = false
+    var resume: () -> Void = {}
     var toggleThinking: () -> Void = {}
 
     var body: some View {
@@ -138,8 +145,12 @@ struct RowView: View {
                 Text(text).font(.caption).foregroundStyle(Color(Look.quiet))
                 line
             }
-        case .state(_, let text, let problem):
+        case .state(_, let text, let problem), .step(_, let text, let problem):
             wrapping(text).font(.callout).foregroundStyle(Color(problem ? Look.red : Look.quiet))
+        case .resume:
+            Button("Continue", action: resume).accessibilityHint("Sends “Continue” as your message")
+        case .evidence(_, let line, let details, let problem):
+            EvidenceView(line: line, details: details, problem: problem)
         }
     }
 
@@ -148,4 +159,33 @@ struct RowView: View {
     }
 
     private var line: some View { Rectangle().fill(Color(Look.lines)).frame(height: 1) }
+}
+
+/// The app's evidence line: one line, opened to list each file and command. Marked as the
+/// app's, so it can't be mistaken for the model's words.
+struct EvidenceView: View {
+    let line: String
+    let details: [String]
+    let problem: Bool
+    @State private var open = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                open.toggle()
+            } label: {
+                Text("\(details.isEmpty ? "" : open ? "▾ " : "▸ ")\(line)")
+                    .foregroundStyle(Color(problem ? Look.red : Look.quiet))
+            }
+            .buttonStyle(.plain).disabled(details.isEmpty)
+            .help("From Localsmith, not the model")
+            .accessibilityLabel("Checked by Localsmith: \(line)")
+            if open {
+                ForEach(details, id: \.self) { Text($0).textSelection(.enabled) }
+                    .font(.callout).foregroundStyle(Color(Look.quiet)).padding(.leading, 14)
+            }
+        }
+        .font(.callout)
+        .padding(.top, 4)
+    }
 }

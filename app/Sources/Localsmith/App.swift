@@ -35,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.title = AppInfo.name
         window.contentMinSize = NSSize(width: 900, height: 600)
         window.contentViewController = NSHostingController(rootView: MainView(model: model))
+        model.showSettings = { [weak self] in self?.openSettings() }
         window.setFrameAutosaveName("Main")
         window.center()
         window.makeKeyAndOrderFront(nil)

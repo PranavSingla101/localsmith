@@ -40,7 +40,7 @@ class Shape(unittest.TestCase):
     def test_map_lists_24_files_and_9_libraries(self):
         self.assertEqual(len(shape.map_files(ROOT)), 24)
         self.assertEqual(len(shape.map_libraries(ROOT)), 9)
-        self.assertEqual(shape.map_libraries(ROOT)['serde_json'], '1.0.154')
+        self.assertEqual(shape.map_libraries(ROOT)['serde_json'], '1.0.157')
 
     def test_clean_file_passes(self):
         self.assertEqual(self.problems('main.rs', 'fn main() {}\n'), [])
@@ -52,8 +52,10 @@ class Shape(unittest.TestCase):
         self.assertIn('limit 150', self.problems('main.rs', '\n' * 151)[0])
 
     def test_tests_dont_count_toward_the_limit(self):
-        self.assertEqual(self.problems('main.rs', '\n' * 150 + '#[cfg(test)]\n' + '\n' * 500), [])
-        self.assertIn('151 lines before its tests', self.problems('main.rs', '\n' * 151 + '#[cfg(test)]\n')[0])
+        self.assertEqual(self.problems('main.rs', '\n' * 150 + '#[cfg(test)]\nmod tests {\n' + '\n' * 500 + '}\n'), [])
+        self.assertIn('151 lines before its tests', self.problems('main.rs', '\n' * 151 + '#[cfg(test)]\nmod tests {}\n')[0])
+        hook = '#[cfg(test)]\nconst HOOK: u32 = 0;\n' + '\n' * 200 + '#[cfg(test)]\nmod tests {}\n'
+        self.assertIn('202 lines before its tests', self.problems('main.rs', hook)[0], 'a test-only item is not the test module')
 
     def test_long_function(self):
         body = 'fn big() {\n' + '    let _ = 1;\n' * 60 + '}\n'
@@ -75,11 +77,26 @@ class Shape(unittest.TestCase):
         self.assertIn('unsafe code', self.problems('db.rs', '#![allow(unsafe_code)]\n')[0])
         self.assertEqual(self.problems('mac.rs', '#![allow(unsafe_code)]\n'), [])
 
+    def test_only_the_guard_makes_authorized(self):
+        guard = '#[derive(Debug)]\npub struct Authorized {\n    facts: Facts,\n}\nfn a() { Authorized { facts } }\n'
+        self.assertEqual(self.problems('guard.rs', guard), [])
+        self.assertIn('only guard.rs', self.problems('task.rs', 'fn f() { Authorized { facts: x } }\n')[0])
+        self.assertIn('only guard.rs', self.problems('files.rs', 'let a = Authorized { ..b };\n')[0])
+        self.assertEqual(self.problems('files.rs', 'fn act(a: Authorized) -> Result {\n}\nimpl Authorized {\n}\n'), [])
+
+    def test_authorized_cant_be_copied_or_opened(self):
+        for d in ('Clone', 'Copy', 'Default', 'Deserialize'):
+            code = f'#[derive(Debug, {d})]\npub struct Authorized {{\n    facts: Facts,\n}}\n'
+            self.assertIn(f'must not derive {d}', self.problems('guard.rs', code)[0])
+        code = '#[derive(Debug)]\npub struct Authorized {\n    pub facts: Facts,\n}\n'
+        self.assertIn('fields must stay private', self.problems('guard.rs', code)[0])
+        self.assertIn('no `pub struct Authorized`', self.problems('guard.rs', 'fn f() {}\n')[0])
+
     def test_library_rules(self):
         cargo = self.tmp / 'core/Cargo.toml'
-        cargo.write_text('[dependencies]\nserde_json = "=1.0.154"\n')
+        cargo.write_text('[dependencies]\nserde_json = "=1.0.157"\n')
         self.assertEqual(self.problems('main.rs', ''), [])
-        cargo.write_text('[dependencies]\nserde_json = "1.0.154"\ntokio = "=1.0.0"\n')
+        cargo.write_text('[dependencies]\nserde_json = "1.0.157"\ntokio = "=1.0.0"\n')
         found = self.problems('main.rs', '')
         self.assertTrue(any('must be pinned' in p for p in found))
         self.assertTrue(any('tokio is not in MAP' in p for p in found))
@@ -109,6 +126,14 @@ class Secrets(unittest.TestCase):
     def test_marked_fake_is_listed_not_failed(self):
         found, allowed = scan.scan_text('f', 'k = "AKIA' + 'ABCDEFGHIJKLMNOP"  # secrets-ok\n')
         self.assertEqual((found, allowed), ([], [('f', 1)]))
+
+    def test_a_past_fake_passes_only_at_its_own_blob_and_line(self):
+        key = '-----BEGIN ' + 'RSA PRIVATE KEY-----'
+        text = f'a\n{key}\n{key}\n'
+        found, allowed = scan.scan_text('f', text, {2})
+        self.assertEqual((len(found), allowed), (1, [('f', 2)]), 'line 3 still fails')
+        self.assertEqual(len(scan.scan_text('f', text)[0]), 2, 'another blob gets no pass')
+        self.assertTrue(all(len(b) == 40 and len(n) <= 2 for b, n in scan.PAST_FAKES.items()))
 
     def test_secret_file_names(self):
         for bad in ('.env', 'a/.env.local', 'id_ed25519', 'model.gguf', 'certs/server.key'):
@@ -142,6 +167,40 @@ class AttackSuite(unittest.TestCase):
     def test_plan_matches_guardrails(self):
         self.assertEqual(sum(n for _, n in attacks.PLANNED.values()), 180)
         self.assertIn('Total: **180 planned tests.**', (ROOT / 'GUARDRAILS.md').read_text())
+
+
+class Removals(unittest.TestCase):
+    """The list of guardrails turned off on purpose (attack-suite/removals.json) stays true to
+    the code: each removal's text is found exactly once, so `make removals` can make it."""
+
+    def test_each_removal_still_applies_once(self):
+        import json
+        for e in json.loads((ROOT / 'attack-suite/removals.json').read_text()):
+            with self.subTest(file=e['file'], old=e['old'][:60]):
+                self.assertEqual((ROOT / e['file']).read_text().count(e['old']), 1)
+                self.assertNotEqual(e['old'], e['new'])
+
+    def test_a_time_out_ends_everything_the_tests_started(self):
+        sys.path.insert(0, str(ROOT / 'attack-suite'))
+        import removals
+        copy = Path(tempfile.mkdtemp(prefix='removals-test-'))
+        self.addCleanup(shutil.rmtree, copy)
+        # A grandchild in its own session, as a keeper is, and one left in the group.
+        away = f'import os, time; os.setsid(); time.sleep(60)  # {copy}'
+        cmd = ['sh', '-c', f'python3 -c "{away}" & sleep 60 & wait']
+        import time
+        start = time.monotonic()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            removals.tests(cmd, copy, 1, copy)
+        self.assertLess(time.monotonic() - start, 10, 'ended at the time-out, not when they finished')
+        left = subprocess.run(['pgrep', '-f', str(copy)], capture_output=True, text=True).stdout.split()
+        self.assertEqual(left, [], 'nothing started from the copy keeps running')
+
+    def test_a_second_layer_says_why(self):
+        import json
+        layers = [e for e in json.loads((ROOT / 'attack-suite/removals.json').read_text()) if 'layer' in e]
+        self.assertEqual(len(layers), 10)
+        self.assertTrue(all(len(e['layer']) > 10 for e in layers))
 
 
 class Licences(unittest.TestCase):

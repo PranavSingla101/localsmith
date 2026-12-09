@@ -29,10 +29,17 @@ private func ask(_ f: [String: Any]) -> Ask? {
     let e = { (k: String) in s(k).flatMap(Effort.init(rawValue:)) }
     switch f["ask"] as? String {
     case "chat.list": return .chatList
-    case "chat.create": return .chatCreate(text: s("text")!, model: s("model"), effort: e("effort"))
+    case "chat.create":
+        let mode = s("mode").flatMap(ChatMode.init(rawValue:))
+        return .chatCreate(
+            text: s("text")!, model: s("model"), effort: e("effort"), project: n("project"), mode: mode)
     case "chat.send": return .chatSend(chat: n("chat")!, text: s("text")!)
     case "chat.open": return .chatOpen(chat: n("chat")!, before: n("before"))
-    case "chat.set": return .chatSet(chat: n("chat")!, title: s("title"), model: s("model"), effort: e("effort"))
+    case "chat.set":
+        let mode = s("mode").flatMap(ChatMode.init(rawValue:))
+        return .chatSet(
+            chat: n("chat")!, title: s("title"), model: s("model"), effort: e("effort"), mode: mode,
+            project: n("project"))
     case "chat.delete": return .chatDelete(chat: n("chat")!)
     case "chat.export": return .chatExport(chat: n("chat")!, path: s("path")!)
     case "task.stop": return f["all"] as? Bool == true ? .taskStopAll : .taskStop(message: n("message")!)
@@ -43,6 +50,12 @@ private func ask(_ f: [String: Any]) -> Ask? {
     case "settings.set": return .settingsSet(key: s("key")!, value: s("value")!)
     case "log.get": return .logGet(before: n("before"))
     case "data.delete": return .dataDelete
+    case "project.add":
+        return .projectAdd(path: s("path")!, save: f["save"] as? Bool, notes: s("notes"), again: n("again"))
+    case "project.set": return .projectSet(project: n("project")!, name: s("name"), notes: s("notes"))
+    case "project.remove": return .projectRemove(project: n("project")!)
+    case "answer":
+        return .answer(approval: s("approval")!, fingerprint: s("fingerprint")!, say: Choice(rawValue: s("say")!)!)
     default: return nil
     }
 }
@@ -54,13 +67,17 @@ private func anyAsk(_ name: String) -> Ask {
         .chatDelete(chat: 0), .chatExport(chat: 0, path: ""), .taskStopAll, .modelList, .modelUnload,
         .memoryWatch(on: true),
         .settingsGet, .settingsSet(key: "", value: ""), .logGet(), .dataDelete,
+        .answer(approval: "", fingerprint: "", say: .deny), .projectAdd(path: ""), .projectSet(project: 0),
+        .projectRemove(project: 0),
     ]
     return all.first { $0.name == name }!
 }
 
 private func replyJSON(_ r: Reply) -> Any {
     switch r {
-    case .chats(let c): ["chats": json(c)]
+    case .chats(let c, let p): ["chats": json(c), "projects": json(p)]
+    case .project(let p, let look):
+        p.map { ["project": json($0), "look": json(look)] } ?? ["look": json(look)]
     case .created(let chat, let message): ["chat": chat, "message": message]
     case .sent(let message): ["message": message]
     case .messages(let m, let more): ["messages": json(m), "more": more]
@@ -80,6 +97,9 @@ private func eventJSON(_ e: Event) -> Any {
         case .memory(let x): ("memory", json(x))
         case .context(let x): ("context", json(x))
         case .error(let x): ("error", json(x))
+        case .ask(let x): ("ask", json(x))
+        case .ended(let x): ("ended", json(x))
+        case .step(let x): ("step", json(x))
         case .unknown(let k): (k, [String: Any]())
         }
     var d = body as! [String: Any]
@@ -98,7 +118,7 @@ private func eventJSON(_ e: Event) -> Any {
         #expect(same(back, line), "\(line)")
         names.insert(request.ask.name)
     }
-    #expect(names.count == 15, "every Stage 1 ask has a sample")
+    #expect(names.count == 19, "every ask so far has a sample")
 }
 
 @Test func sampleAnswersReadAsTheirAsk() throws {
@@ -129,7 +149,7 @@ private func eventJSON(_ e: Event) -> Any {
         #expect(same(eventJSON(e), line), "\(line)")
         kinds.insert(line["event"] as! String)
     }
-    #expect(kinds == ["text", "task", "model", "memory", "context", "error"])
+    #expect(kinds == ["text", "task", "model", "memory", "context", "error", "ask", "ended", "step"])
 }
 
 @Test func nullMeansNoneLikeAMissingField() throws {
@@ -140,8 +160,8 @@ private func eventJSON(_ e: Event) -> Any {
 }
 
 @Test func anEventFromALaterStageIsKeptByName() throws {
-    let line = #"{"event":"step","chat":1,"tool":"read_file"}"#
-    #expect(try Incoming.read(Data(line.utf8)) { _ in nil } == .event(.unknown("step")))
+    let line = #"{"event":"files","chat":1,"changed":["a.rs"]}"#
+    #expect(try Incoming.read(Data(line.utf8)) { _ in nil } == .event(.unknown("files")))
 }
 
 @Test func anAnswerToNoPendingAskIsRefused() {

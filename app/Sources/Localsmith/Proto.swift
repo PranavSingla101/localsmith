@@ -25,21 +25,36 @@ enum Proto {
 enum Effort: String, Codable, Sendable { case low, medium, high, off, on }
 /// A message's state. The message is the task.
 enum TaskState: String, Codable, Sendable { case queued, loading, working, waiting, done, stopped, failed, interrupted }
-enum Role: String, Codable, Sendable { case user, assistant }
+enum Role: String, Codable, Sendable { case user, assistant, tool }
 enum EngineKind: String, Codable, Sendable { case llama, ollama }
 enum Part: String, Codable, Sendable { case text, thinking }
+enum StepState: String, Codable, Sendable { case waiting, running, done, failed, blocked, denied, cancelled }
 enum ModelState: String, Codable, Sendable { case loading, ready, unloading, unloaded, failed }
 enum Pressure: String, Codable, Sendable { case normal, warn, critical }
+/// The three modes (GUARDRAILS section 6); only your click sends one.
+enum ChatMode: String, Codable, Sendable {
+    case manual, plan
+    case acceptEdits = "accept_edits"
+}
+/// Your answer to an approval. A plan card's are manual or acceptEdits (approve, and go on in
+/// that mode) or deny (keep planning).
+enum Choice: String, Codable, Sendable {
+    case allow, always, deny, manual
+    case acceptEdits = "accept_edits"
+}
 
 // MARK: Asks
 
-/// The asks Stage 1 uses. The other 16 in the backend map come in later stages.
+/// The asks so far. The other 12 in the backend map come in later stages.
 enum Ask: Equatable, Sendable {
     case chatList
-    case chatCreate(text: String, model: String? = nil, effort: Effort? = nil)
+    case chatCreate(
+        text: String, model: String? = nil, effort: Effort? = nil, project: UInt64? = nil, mode: ChatMode? = nil)
     case chatSend(chat: UInt64, text: String)
     case chatOpen(chat: UInt64, before: UInt64? = nil)
-    case chatSet(chat: UInt64, title: String? = nil, model: String? = nil, effort: Effort? = nil)
+    case chatSet(
+        chat: UInt64, title: String? = nil, model: String? = nil, effort: Effort? = nil, mode: ChatMode? = nil,
+        project: UInt64? = nil)
     case chatDelete(chat: UInt64)
     case chatExport(chat: UInt64, path: String)
     case taskStop(message: UInt64)
@@ -51,6 +66,12 @@ enum Ask: Equatable, Sendable {
     case settingsSet(key: String, value: String)
     case logGet(before: UInt64? = nil)
     case dataDelete
+    case answer(approval: String, fingerprint: String, say: Choice)
+    /// A folder you chose: looked at, or saved with `save`; `notes` approves the notes you saw.
+    case projectAdd(path: String, save: Bool? = nil, notes: String? = nil, again: UInt64? = nil)
+    /// Rename, or approve notes ("" turns them off). With neither, the core looks again.
+    case projectSet(project: UInt64, name: String? = nil, notes: String? = nil)
+    case projectRemove(project: UInt64)
 
     var name: String {
         switch self {
@@ -69,6 +90,10 @@ enum Ask: Equatable, Sendable {
         case .settingsSet: "settings.set"
         case .logGet: "log.get"
         case .dataDelete: "data.delete"
+        case .answer: "answer"
+        case .projectAdd: "project.add"
+        case .projectSet: "project.set"
+        case .projectRemove: "project.remove"
         }
     }
 }
@@ -84,21 +109,25 @@ struct Request: Encodable, Equatable, Sendable {
         switch ask {
         case .chatList, .modelList, .modelUnload, .settingsGet, .dataDelete:
             break
-        case .chatCreate(let text, let model, let effort):
+        case .chatCreate(let text, let model, let effort, let project, let mode):
             try c.encode(text, forKey: "text")
             try c.encodeIfPresent(model, forKey: "model")
             try c.encodeIfPresent(effort, forKey: "effort")
+            try c.encodeIfPresent(project, forKey: "project")
+            try c.encodeIfPresent(mode, forKey: "mode")
         case .chatSend(let chat, let text):
             try c.encode(chat, forKey: "chat")
             try c.encode(text, forKey: "text")
         case .chatOpen(let chat, let before):
             try c.encode(chat, forKey: "chat")
             try c.encodeIfPresent(before, forKey: "before")
-        case .chatSet(let chat, let title, let model, let effort):
+        case .chatSet(let chat, let title, let model, let effort, let mode, let project):
             try c.encode(chat, forKey: "chat")
             try c.encodeIfPresent(title, forKey: "title")
             try c.encodeIfPresent(model, forKey: "model")
             try c.encodeIfPresent(effort, forKey: "effort")
+            try c.encodeIfPresent(mode, forKey: "mode")
+            try c.encodeIfPresent(project, forKey: "project")
         case .chatDelete(let chat):
             try c.encode(chat, forKey: "chat")
         case .chatExport(let chat, let path):
@@ -115,6 +144,21 @@ struct Request: Encodable, Equatable, Sendable {
             try c.encodeIfPresent(before, forKey: "before")
         case .memoryWatch(let on):
             try c.encode(on, forKey: "on")
+        case .answer(let approval, let fingerprint, let say):
+            try c.encode(approval, forKey: "approval")
+            try c.encode(fingerprint, forKey: "fingerprint")
+            try c.encode(say, forKey: "say")
+        case .projectAdd(let path, let save, let notes, let again):
+            try c.encode(path, forKey: "path")
+            try c.encodeIfPresent(save, forKey: "save")
+            try c.encodeIfPresent(notes, forKey: "notes")
+            try c.encodeIfPresent(again, forKey: "again")
+        case .projectSet(let project, let name, let notes):
+            try c.encode(project, forKey: "project")
+            try c.encodeIfPresent(name, forKey: "name")
+            try c.encodeIfPresent(notes, forKey: "notes")
+        case .projectRemove(let project):
+            try c.encode(project, forKey: "project")
         }
     }
 
@@ -148,6 +192,35 @@ struct ChatSummary: Codable, Equatable, Sendable {
     let effort: Effort?
     let state: TaskState
     let updated: UInt64
+    var project: UInt64? = nil
+    /// The chat's mode; only a chat in a project has one that matters.
+    var mode: ChatMode? = nil
+}
+
+/// A project's notes: none found, not approved, in use, or changed since you approved them.
+enum NotesState: String, Codable, Sendable { case absent, off, on, changed }
+
+struct ProjectInfo: Codable, Equatable, Sendable {
+    let project: UInt64
+    let name, path: String
+    /// The folder at its path isn't the one you added: moved, renamed or replaced.
+    let missing, env: Bool
+    let notes: NotesState
+}
+
+struct NotesFile: Codable, Equatable, Sendable {
+    let file, text: String
+    let tokens: UInt32
+    let hash: String
+}
+
+/// What a folder holds (GUARDRAILS section 7): at most 20 names in each list.
+struct FolderLook: Codable, Equatable, Sendable {
+    let notes: NotesFile?
+    let control, secrets, linksOut: [String]
+    let projectsInside, looked: UInt32
+    let stopped: Bool
+    let warning: String?
 }
 
 struct Message: Codable, Equatable, Sendable {
@@ -158,6 +231,23 @@ struct Message: Codable, Equatable, Sendable {
     let state: TaskState
     let model: String?
     let time: UInt64
+    /// On your message once its task has ended in a project: the app's own account of it.
+    var evidence: Evidence? = nil
+}
+
+/// What a finished task changed and ran, from the core's records, never the model's words
+/// (GUARDRAILS section 16). `line` is what you see.
+struct Evidence: Codable, Equatable, Sendable {
+    struct FileChange: Codable, Equatable, Sendable {
+        let path, how: String
+    }
+    struct RanCommand: Codable, Equatable, Sendable {
+        let command, end: String
+        let ok: Bool
+    }
+    let files: [FileChange]
+    let commands: [RanCommand]
+    let line: String
 }
 
 struct ModelInfo: Codable, Equatable, Sendable {
@@ -177,7 +267,8 @@ struct LogEntry: Codable, Equatable, Sendable {
 
 /// What `ok` holds, by the ask it answers.
 enum Reply: Equatable, Sendable {
-    case chats([ChatSummary])
+    case chats([ChatSummary], projects: [ProjectInfo] = [])
+    case project(ProjectInfo?, look: FolderLook)
     case created(chat: UInt64, message: UInt64)
     case sent(message: UInt64)
     case messages([Message], more: Bool)
@@ -222,7 +313,14 @@ extension Incoming {
         try Proto.decoder.decode(Ok<T>.self, from: line).ok
     }
 
-    private struct Chats: Decodable { let chats: [ChatSummary] }
+    private struct Chats: Decodable {
+        let chats: [ChatSummary]
+        let projects: [ProjectInfo]
+    }
+    private struct Project: Decodable {
+        let project: ProjectInfo?
+        let look: FolderLook
+    }
     private struct Created: Decodable { let chat, message: UInt64 }
     private struct Sent: Decodable { let message: UInt64 }
     private struct Messages: Decodable {
@@ -239,7 +337,12 @@ extension Incoming {
 
     static func reply(_ line: Data, for ask: Ask) throws -> Reply {
         switch ask {
-        case .chatList: return .chats(try ok(line, Chats.self).chats)
+        case .chatList:
+            let c = try ok(line, Chats.self)
+            return .chats(c.chats, projects: c.projects)
+        case .projectAdd, .projectSet:
+            let p = try ok(line, Project.self)
+            return .project(p.project, look: p.look)
         case .chatCreate:
             let c = try ok(line, Created.self)
             return .created(chat: c.chat, message: c.message)
@@ -253,7 +356,7 @@ extension Incoming {
             let l = try ok(line, Log.self)
             return .log(l.entries, more: l.more)
         case .chatSet, .chatDelete, .chatExport, .taskStop, .taskStopAll, .modelUnload, .memoryWatch, .settingsSet,
-            .dataDelete:
+            .dataDelete, .answer, .projectRemove:
             _ = try ok(line, Nothing.self)
             return .done
         }
@@ -282,6 +385,7 @@ struct TaskEvent: Codable, Equatable, Sendable {
     let state: TaskState
     let why: String?
     let tokens: Tokens?
+    var evidence: Evidence? = nil
 }
 
 struct ModelEvent: Codable, Equatable, Sendable {
@@ -308,6 +412,32 @@ struct ErrorEvent: Codable, Equatable, Sendable {
     let chat: UInt64?
 }
 
+/// An approval card, written by the core from the action itself.
+struct Shows: Codable, Equatable, Sendable {
+    let what: String
+    let detail, risk: String?
+    let always: Bool
+}
+
+struct AskEvent: Codable, Equatable, Sendable {
+    let chat, message: UInt64
+    let approval, kind, fingerprint: String
+    let shows: Shows
+}
+
+struct EndedEvent: Codable, Equatable, Sendable {
+    let chat: UInt64
+    let approval, why: String
+}
+
+/// A tool call, as one row: "Read src/a.rs", its state, and a short result.
+struct StepEvent: Codable, Equatable, Sendable {
+    let chat, message, step: UInt64
+    let tool, what: String
+    let state: StepState
+    let result: String?
+}
+
 /// What the core tells the app. An event this app doesn't know is kept by name and not shown.
 enum Event: Decodable, Equatable, Sendable {
     case text(TextEvent)
@@ -316,6 +446,9 @@ enum Event: Decodable, Equatable, Sendable {
     case memory(MemoryEvent)
     case context(ContextEvent)
     case error(ErrorEvent)
+    case ask(AskEvent)
+    case ended(EndedEvent)
+    case step(StepEvent)
     case unknown(String)
 
     init(from decoder: Decoder) throws {
@@ -327,6 +460,9 @@ enum Event: Decodable, Equatable, Sendable {
         case "memory": self = .memory(try MemoryEvent(from: decoder))
         case "context": self = .context(try ContextEvent(from: decoder))
         case "error": self = .error(try ErrorEvent(from: decoder))
+        case "ask": self = .ask(try AskEvent(from: decoder))
+        case "ended": self = .ended(try EndedEvent(from: decoder))
+        case "step": self = .step(try StepEvent(from: decoder))
         default: self = .unknown(kind)
         }
     }

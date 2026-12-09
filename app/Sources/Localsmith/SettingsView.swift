@@ -6,15 +6,17 @@ struct SettingsView: View {
     @Bindable var model: AppModel
 
     var body: some View {
-        TabView {
-            General().tabItem { Label("General", systemImage: "gearshape") }
-            Models(model: model).tabItem { Label("Models", systemImage: "cpu") }
-            DataTab(model: model).tabItem { Label("Data", systemImage: "externaldrive") }
+        TabView(selection: $model.settingsTab) {
+            General().tabItem { Label("General", systemImage: "gearshape") }.tag(SettingsTab.general)
+            Models(model: model).tabItem { Label("Models", systemImage: "cpu") }.tag(SettingsTab.models)
+            DataTab(model: model).tabItem { Label("Data", systemImage: "externaldrive") }.tag(SettingsTab.data)
         }
         .frame(width: 560, height: 420)
         .onAppear { model.loadModels() }
     }
 }
+
+enum SettingsTab: Hashable { case general, models, data }
 
 /// The app's own look: Mac, dark or light (REQUIREMENTS D23).
 enum Theme: String, CaseIterable {

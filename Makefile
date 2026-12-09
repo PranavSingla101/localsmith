@@ -11,7 +11,7 @@ CARGO := cargo --locked
 CORE := --manifest-path core/Cargo.toml
 APP := --package-path app
 
-.PHONY: build test lint attack deps secrets secrets-history ci clean
+.PHONY: build test lint attack removals deps secrets secrets-history ci clean
 
 build:
 	$(CARGO) build --release $(CORE)
@@ -31,6 +31,9 @@ lint:
 
 attack:
 	python3 attack-suite/run.py
+
+removals:
+	python3 attack-suite/removals.py
 
 deps:
 	python3 scripts/deps.py

@@ -1,6 +1,7 @@
 """Looks for real-looking secrets in the files git tracks, or with --history in every version ever committed.
 Fake secrets used by tests are made at run time in temporary folders, so none should be found.
-A line may end with the comment `secrets-ok` to pass a known fake; each one is listed.
+A line may end with the comment `secrets-ok` to pass a known fake; each one is listed. A fake
+already pushed without that comment is passed by its exact blob and line in PAST_FAKES.
 Usage: python3 scripts/secrets.py [--history]. Exits 1 if anything is found."""
 import re
 import subprocess
@@ -22,15 +23,20 @@ PATTERNS = {
 SECRET_NAMES = re.compile(r'(^|/)(\.env(\..*)?|.*\.(pem|key|p12|gguf)|id_(rsa|ed25519|ecdsa))$')
 SAMPLE_NAMES = re.compile(r'\.env\.example$')
 RULES = [(name, re.compile(p)) for name, p in PATTERNS.items()]
+# Pushed before the pieces trick: test keys of repeated letters ("Z" * 16, "AAAA no end") in
+# core/src/secrets.rs, Stages 2.2 and 2.3 (DECISIONS, 10 Dec). Any other line still fails.
+PAST_FAKES = {'4720507060cccc387c1c10746941c8cdc099c0ef': {343, 357}}
 
 
-def scan_text(label, text):
-    """[(label, line number, kind)] for each secret-looking line, and [(label, line)] for allowed fakes."""
+def scan_text(label, text, past=frozenset()):
+    """[(label, line number, kind)] for each secret-looking line, and [(label, line)] for allowed fakes.
+    `past`: line numbers of this exact blob listed in PAST_FAKES."""
     found, allowed = [], []
     for n, line in enumerate(text.splitlines(), 1):
         for kind, rx in RULES:
             if rx.search(line):
-                (allowed.append((label, n)) if line.rstrip().endswith('secrets-ok') else found.append((label, n, kind)))
+                ok = line.rstrip().endswith('secrets-ok') or n in past
+                (allowed.append((label, n)) if ok else found.append((label, n, kind)))
     return found, allowed
 
 
@@ -68,7 +74,7 @@ def main(history):
         data = git('cat-file', 'blob', blob)
         if b'\0' in data[:8000]:
             continue
-        f, a = scan_text(label, data.decode('utf-8', 'replace'))
+        f, a = scan_text(label, data.decode('utf-8', 'replace'), PAST_FAKES.get(blob, frozenset()))
         found += f
         allowed += a
     for label, n in allowed:

@@ -7,8 +7,15 @@ enum ChatRow: Hashable, Identifiable {
     case agent(id: UInt64, text: String, thinking: String?)
     /// Switching models leaves a divider.
     case divider(id: UInt64, text: String)
+    /// A tool call: "Read src/a.rs · 48 lines".
+    case step(id: UInt64, text: String, problem: Bool)
     /// What a task is doing now: "Waiting for the model", "Loading", "Writing", or why it ended.
     case state(id: UInt64, text: String, problem: Bool)
+    /// "Continue" under the chat's last task when it stopped or was interrupted (UI.md section 6).
+    case resume(id: UInt64)
+    /// The evidence line at the end of a task, from the app (GUARDRAILS section 16), with each
+    /// file and command it counted. A failed command marks it as a problem.
+    case evidence(id: UInt64, line: String, details: [String], problem: Bool)
 
     var id: String {
         switch self {
@@ -16,22 +23,33 @@ enum ChatRow: Hashable, Identifiable {
         case .agent(let id, _, _): "a\(id)"
         case .divider(let id, _): "d\(id)"
         case .state(let id, _, _): "s\(id)"
+        case .step(let id, _, _): "t\(id)"
+        case .resume(let id): "r\(id)"
+        case .evidence(let id, _, _, _): "e\(id)"
         }
     }
 
     static func build(_ messages: [Message], live: [UInt64: AppModel.Live], names: [String: String]) -> [ChatRow] {
         var rows: [ChatRow] = []
         var lastModel: String?
+        let lastTask = messages.lastIndex { $0.role == .user }
+        var ending: ChatRow?  // the evidence line goes after everything the task did
         for (i, m) in messages.enumerated() {
             switch m.role {
             case .user:
+                if let e = ending { rows.append(e) }
+                ending = m.evidence.map { evidence(m.message, $0) }
                 rows.append(.you(id: m.message, text: m.text))
-                let answered = messages.indices.contains(i + 1) && messages[i + 1].role == .assistant
+                let answered = messages.indices.contains(i + 1) && messages[i + 1].role != .user
                 if let l = live[m.message], !answered {
                     rows.append(.agent(id: m.message, text: l.text, thinking: l.thinking.isEmpty ? nil : l.thinking))
+                    rows += l.steps.map(step)
                 }
                 if let s = state(m.state, live: live[m.message]) {
                     rows.append(.state(id: m.message, text: s.0, problem: s.1))
+                }
+                if i == lastTask, [.stopped, .interrupted].contains(m.state) {
+                    rows.append(.resume(id: m.message))
                 }
             case .assistant:
                 if let model = m.model {
@@ -41,9 +59,31 @@ enum ChatRow: Hashable, Identifiable {
                     lastModel = model
                 }
                 rows.append(.agent(id: m.message, text: m.text, thinking: m.thinking))
+            case .tool:
+                rows.append(.step(id: m.message, text: m.text, problem: false))
             }
         }
+        if let e = ending { rows.append(e) }
         return rows
+    }
+
+    static func evidence(_ id: UInt64, _ e: Evidence) -> ChatRow {
+        let files = e.files.map { "\($0.how.prefix(1).uppercased())\($0.how.dropFirst()): \($0.path)" }
+        let commands = e.commands.map { "Ran \($0.command) · \($0.ok ? "" : "failed, ")\($0.end)" }
+        return .evidence(id: id, line: e.line, details: files + commands, problem: e.commands.contains { !$0.ok })
+    }
+
+    /// A step as it streams: what, then its state or result.
+    static func step(_ s: StepEvent) -> ChatRow {
+        let after: String? =
+            switch s.state {
+            case .done: s.result
+            case .waiting: "needs you"
+            case .running: "…"
+            default: s.result.map { "\(s.state.rawValue): \($0)" } ?? s.state.rawValue
+            }
+        let problem = [.failed, .blocked, .denied].contains(s.state)
+        return .step(id: s.step, text: [s.what, after].compactMap { $0 }.joined(separator: " · "), problem: problem)
     }
 
     /// The state line under your message, or nil once it's done.

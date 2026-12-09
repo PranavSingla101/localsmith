@@ -5,6 +5,8 @@
 - No Rust function over 60 lines (MAP section 2, rule 5). Relies on rustfmt's layout.
 - Only some files may start programs or open connections (ARCHITECTURE section 3).
 - Unsafe code only in mac.rs (GUARDRAILS section 20).
+- Only guard.rs makes an `Authorized` action, which can't be copied, defaulted or read from a
+  message, and has no public fields (GUARDRAILS section 4).
 - Rust libraries only from MAP section 5, each pinned with "="; no Swift libraries.
 - rust-toolchain.toml names the Rust this Mac runs.
 
@@ -21,6 +23,8 @@ UNSAFE_OK = {'mac.rs'}
 PROGRAM_RE = re.compile(r'\b(process::Command|Command::new|process::Stdio|posix_spawn|fork\s*\(|exec[lv]p?e?\s*\()')
 CONNECT_RE = re.compile(r'\b(TcpStream|TcpListener|UnixStream|UnixListener|UdpSocket|net::)')
 UNSAFE_RE = re.compile(r'\bunsafe\b|allow\s*\(\s*unsafe_code')
+AUTHORIZED_RE = re.compile(r'\bAuthorized\s*\{\s*(\w+\s*[:,}]|\.\.)')
+AUTHORIZED_DERIVES = ('Clone', 'Copy', 'Default', 'Deserialize')
 FN_RE = re.compile(r'^(\s*)(pub(\([^)]*\))?\s+)?(const\s+)?(unsafe\s+)?(extern\s+"C"\s+)?fn\s+(\w+)')
 
 
@@ -59,8 +63,10 @@ def long_functions(lines):
 
 
 def code_lines(lines):
-    """How many lines come before the test module, or all of them if there is none."""
-    return next((i for i, line in enumerate(lines) if line.strip() == '#[cfg(test)]'), len(lines))
+    """How many lines come before the test module, or all of them if there is none. Only a
+    `#[cfg(test)]` right above a `mod` counts, so a test-only hook can't hide the code below it."""
+    return next((i for i, line in enumerate(lines[:-1])
+                 if line.strip() == '#[cfg(test)]' and re.match(r'(pub )?mod \w+', lines[i + 1].strip())), len(lines))
 
 
 def code_only(line):
@@ -89,6 +95,27 @@ def check_core(root, problems):
                 problems.append(f'{rel}:{at}: opens a connection; only {sorted(OPENS_CONNECTIONS)} may')
             if UNSAFE_RE.search(code) and name not in UNSAFE_OK:
                 problems.append(f'{rel}:{at}: unsafe code; only mac.rs may have it')
+            if AUTHORIZED_RE.search(code) and name != 'guard.rs':
+                problems.append(f'{rel}:{at}: makes an Authorized action; only guard.rs may')
+        if name == 'guard.rs':
+            check_authorized(rel, lines, problems)
+
+
+def check_authorized(rel, lines, problems):
+    """`Authorized` exists, derives nothing that copies or forges it, and keeps its fields private."""
+    at = next((i for i, line in enumerate(lines) if re.match(r'pub struct Authorized\b', line)), None)
+    if at is None:
+        problems.append(f'{rel}: no `pub struct Authorized`')
+        return
+    above = ' '.join(lines[max(0, at - 3):at])
+    for d in AUTHORIZED_DERIVES:
+        if re.search(rf'derive\([^)]*\b{d}\b', above):
+            problems.append(f'{rel}:{at + 1}: Authorized must not derive {d}')
+    for i in range(at + 1, len(lines)):
+        if lines[i].startswith('}'):
+            break
+        if lines[i].strip().startswith('pub'):
+            problems.append(f'{rel}:{i + 1}: Authorized fields must stay private')
 
 
 def check_libraries(root, problems):

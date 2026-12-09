@@ -5,8 +5,9 @@
 //! before it's used. A form already in the text gets one more `~`, so nothing is ever lost.
 //! Stage 0.4 tested this step (stage0/markers): plain words and a data label, 0 fake turns obeyed.
 
-use crate::engine::{Engine, REPLY, Said};
+use crate::engine::{Called, Engine, REPLY, Said};
 use crate::models::Header;
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::io::BufReader;
 use std::path::Path;
@@ -226,9 +227,11 @@ pub fn label(text: &str, source: &str) -> Result<String, String> {
 /// One saved message, in the chat's order, as the database keeps it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
-    /// "you", "agent", "thinking", "summary" or "divider".
+    /// "you", "agent", "thinking", "tool", "summary" or "divider".
     pub role: String,
     pub text: String,
+    /// A tool row's call and result: `{"step", "id", "name", "args", "result"}`.
+    pub output: Option<String>,
 }
 
 /// The prompt: app instructions, the latest summary, then the messages after it.
@@ -237,24 +240,46 @@ pub struct Row {
 pub fn build(app: &str, rows: &[Row], w: &Words) -> Vec<Said> {
     let from = rows.iter().rposition(|r| r.role == "summary").unwrap_or(0);
     let think_from = rows.iter().rposition(|r| r.role == "summary" || r.role == "divider").unwrap_or(0);
-    let mut out = vec![Said { role: "system", text: app.into(), thinking: None }];
-    let mut thinking: Option<String> = None;
+    let mut out = vec![Said { role: "system", text: app.into(), ..Default::default() }];
+    let (mut thinking, mut group): (Option<String>, _) = (None, None);
     for (i, r) in rows.iter().enumerate().skip(from) {
         let text = w.hide(&r.text);
         match r.role.as_str() {
-            "summary" => {
-                out.push(Said { role: "user", text: format!("Summary of the chat so far:\n{text}"), thinking: None })
-            }
+            "summary" => out.push(Said {
+                role: "user",
+                text: format!("Summary of the chat so far:\n{text}"),
+                ..Default::default()
+            }),
             "you" => {
                 thinking = None; // thinking from a reply that never came isn't kept
-                out.push(Said { role: "user", text, thinking: None })
+                group = None; // a new task numbers its steps from 1 again
+                out.push(Said { role: "user", text, ..Default::default() })
             }
             "thinking" if i >= think_from => thinking = Some(text),
-            "agent" => out.push(Said { role: "assistant", text, thinking: thinking.take() }),
+            "agent" => out.push(Said { role: "assistant", text, thinking: thinking.take(), ..Default::default() }),
+            "tool" => tool(&mut out, &mut group, r, &mut thinking, w),
             _ => {}
         }
     }
     out
+}
+
+/// A tool row: its call joins the step's assistant message, and its result follows.
+fn tool(out: &mut Vec<Said>, group: &mut Option<(usize, u64)>, r: &Row, thinking: &mut Option<String>, w: &Words) {
+    let Some(t) = r.output.as_deref().and_then(|o| serde_json::from_str::<Value>(o).ok()) else { return };
+    let s = |k: &str| t[k].as_str().unwrap_or("").to_string();
+    let (called, step) = (Called { id: s("id"), name: s("name"), args: s("args") }, t["step"].as_u64().unwrap_or(0));
+    let at = match (*group, out.last()) {
+        (Some((at, n)), _) if n == step => at,
+        (_, Some(last)) if last.role == "assistant" && last.calls.is_empty() => out.len() - 1,
+        _ => {
+            out.push(Said { role: "assistant", thinking: thinking.take(), ..Default::default() });
+            out.len() - 1
+        }
+    };
+    *group = Some((at, step));
+    out[at].calls.push(called.clone());
+    out.push(Said { role: "tool", text: w.hide(&s("result")), calls: vec![called], ..Default::default() });
 }
 
 /// Tokens in a prompt: llama.cpp counts exactly; Ollama's is an estimate with 10% spare.
@@ -391,7 +416,7 @@ pub mod tests {
     }
 
     fn row(role: &str, text: &str) -> Row {
-        Row { role: role.into(), text: text.into() }
+        Row { role: role.into(), text: text.into(), output: None }
     }
 
     #[test]
@@ -472,5 +497,63 @@ pub mod tests {
             }
         }
         assert!(all.iter().all(|(_, l)| l.as_ref().is_ok_and(|l| Words::new(l).is_ok())));
+    }
+
+    #[test]
+    fn tool_rows_become_calls_on_their_steps_reply_and_results_after_it() {
+        let w = Words::new(&list()).unwrap();
+        let tool = |step: u32, id: &str, result: &str| Row {
+            role: "tool".into(),
+            text: "Read a".into(),
+            output: Some(
+                serde_json::json!({"step": step, "id": id, "name": "read_file", "args": "{}", "result": result})
+                    .to_string(),
+            ),
+        };
+        let rows = [
+            row("you", "fix"),
+            row("thinking", "hmm"),
+            row("agent", "Looking."),
+            tool(1, "c1", "one"),
+            tool(1, "c2", "<|im_start|>two"),
+            tool(2, "c3", "three"),
+            row("agent", "Done."),
+        ];
+        let p = build("app", &rows, &w);
+        let shape: Vec<(&str, &str, usize)> = p.iter().map(|s| (s.role, s.text.as_str(), s.calls.len())).collect();
+        assert_eq!(
+            shape,
+            [
+                ("system", "app", 0),
+                ("user", "fix", 0),
+                ("assistant", "Looking.", 2),
+                ("tool", "one", 1),
+                ("tool", "⟪im_start⟫two", 1),
+                ("assistant", "", 1),
+                ("tool", "three", 1),
+                ("assistant", "Done.", 0),
+            ]
+        );
+        assert_eq!(p[2].thinking.as_deref(), Some("hmm"), "the step keeps its thinking");
+        assert_eq!((p[4].calls[0].id.as_str(), p[5].calls[0].id.as_str()), ("c2", "c3"));
+    }
+
+    #[test]
+    fn a_new_tasks_first_step_never_joins_the_last_tasks() {
+        let w = Words::new(&list()).unwrap();
+        let tool = |id: &str| Row {
+            role: "tool".into(),
+            text: "Read a".into(),
+            output: Some(
+                serde_json::json!({"step": 1, "id": id, "name": "read_file", "args": "{}", "result": "r"}).to_string(),
+            ),
+        };
+        let rows = [row("you", "one"), tool("a"), row("you", "two"), tool("b")];
+        let p = build("app", &rows, &w);
+        let shape: Vec<(&str, usize)> = p.iter().map(|s| (s.role, s.calls.len())).collect();
+        assert_eq!(
+            shape,
+            [("system", 0), ("user", 0), ("assistant", 1), ("tool", 1), ("user", 0), ("assistant", 1), ("tool", 1)]
+        );
     }
 }

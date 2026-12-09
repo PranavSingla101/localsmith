@@ -1,0 +1,1123 @@
+//! Commands in the sandbox (GUARDRAILS section 10, Backend 1 section 8). The core writes the
+//! rules, a clean environment and the limits; a keeper (`localsmith-core run ...`, the same
+//! program) starts the command, watches the limits, keeps the output, and at the end ends every
+//! program carrying the command's sandbox marker (Stage 0 keeper, run 5).
+#![cfg_attr(not(test), allow(dead_code))] // act() uses it from Stage 2.5
+
+use crate::guard::{Authorized, Kind};
+use crate::paths::Project;
+use crate::{mac, secrets, tools};
+use std::collections::BTreeMap;
+use std::ffi::CString;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+pub type Result<T> = std::result::Result<T, String>;
+
+const PROFILE: &str = include_str!("command.sb");
+/// Added only with "Commands may read .env files" on (section 8).
+const ENV_ON: &str =
+    r#"(allow file-read-data (require-all (subpath (param "PROJECT")) (regex #"/\.[eE][nN][vV]($|\.)")))"#;
+/// Added only for a plain `git add` or `git commit`, each approved (Stage 0 git-extra.sb).
+const GIT: &str = r#"(allow file-write* (subpath (string-append (param "PROJECT") "/.git")))
+(deny file-write-unlink (literal (string-append (param "PROJECT") "/.git")))
+(deny file-write*
+  (regex #"/\.[gG][iI][tT]/(.*/)?[hH][oO][oO][kK][sS](/|$)")
+  (regex #"/\.[gG][iI][tT]/(.*/)?[cC][oO][nN][fF][iI][gG](\.|$)")
+  (regex #"/\.[gG][iI][tT]/[iI][nN][fF][oO](/|$)")
+  (regex #"/\.[gG][iI][tT]/[mM][oO][dD][uU][lL][eE][sS](/|$)")
+  (regex #"/[aA][lL][tT][eE][rR][nN][aA][tT][eE][sS]$"))"#;
+
+/// Section 10's limits.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    pub secs: u64,
+    pub memory: u64,
+    pub processes: usize,
+    pub file: u64,
+    /// Stop when free space falls below this, or this far below where it started.
+    pub disk_floor: u64,
+    pub disk_drop: u64,
+}
+
+const GB: u64 = 1 << 30;
+pub const LIMITS: Limits =
+    Limits { secs: 120, memory: 4 * GB, processes: 128, file: GB, disk_floor: 5 * GB, disk_drop: 10 * GB };
+const HEAD: usize = 40 * 1024;
+const TAIL: usize = 160 * 1024;
+/// Output shown to the model, in characters.
+pub const SHOWN: usize = 6000;
+const MOST_FILES: usize = 20_000;
+
+/// How a command ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum End {
+    Exit(i32),
+    Killed,
+    Time,
+    Memory,
+    Processes,
+    Disk,
+    Stopped,
+}
+
+/// What a command did.
+#[derive(Debug)]
+pub struct Ran {
+    pub end: End,
+    /// The first 40 KB and last 160 KB, kept in a file.
+    pub output: Vec<u8>,
+    /// For the model: at most 6,000 characters, keys and `.env` values hidden.
+    pub shown: String,
+    /// Files in the project changed, made or removed, by name.
+    pub changed: Vec<String>,
+    /// Changed files that hold a `.env` value (section 8).
+    pub warnings: Vec<String>,
+    /// Programs ended at the end, which the command left behind.
+    pub ended: usize,
+}
+
+/// What the core knows about where a command runs.
+pub struct Setup<'a> {
+    pub data: &'a Path,
+    /// The project's private HOME, `homes/<project>`.
+    pub home: PathBuf,
+    /// Tool folders you confirmed, such as Node's.
+    pub node: Option<PathBuf>,
+    pub env_on: bool,
+    pub extra: Vec<String>,
+    pub limits: Limits,
+}
+
+fn real(p: &Path) -> Result<String> {
+    let r = std::fs::canonicalize(p).map_err(|e| format!("{}: {e}", p.display()))?;
+    r.to_str().map(String::from).ok_or_else(|| format!("{}: not a plain name", r.display()))
+}
+
+/// A name you added, as a sandbox rule: any case, `*` for any letters but `/`.
+fn name_rule(name: &str) -> String {
+    let mut re = String::from("/");
+    for c in name.chars() {
+        match c {
+            '*' => re.push_str("[^/]*"),
+            c if c.is_ascii_alphabetic() => {
+                re.push_str(&format!("[{}{}]", c.to_ascii_lowercase(), c.to_ascii_uppercase()))
+            }
+            c if c.is_ascii_alphanumeric() || c == '_' || c == '-' => re.push(c),
+            c if c.is_ascii() => re.push_str(&format!("\\{c}")),
+            c => re.push(c),
+        }
+    }
+    format!("(deny file-read-data file-write* file-link (regex #\"{re}$\"))")
+}
+
+/// The rules for one command: draft 7, then names you added, then the switch and git.
+pub fn profile(extra: &[String], env_on: bool, git: bool) -> Result<String> {
+    let mut p = PROFILE.to_string();
+    for name in extra {
+        if name.is_empty() || name.contains(['"', '/', '#']) || name.chars().any(char::is_control) {
+            return Err(format!("{name:?} can't be a secret name"));
+        }
+        p.push_str(&name_rule(name));
+        p.push('\n');
+    }
+    if env_on && !git {
+        p.push_str(ENV_ON);
+        p.push('\n');
+    }
+    if git {
+        p.push_str(GIT);
+        p.push('\n');
+    }
+    Ok(p)
+}
+
+/// One walk of the project: files with their size, date and number; `.env` values if the
+/// switch is on. Refused if a secret file has a second name, or a folder can't be looked into.
+type Files = BTreeMap<String, (u64, i64, u64)>;
+
+fn walk(root: &Path, extra: &[String], env_on: bool) -> Result<(Files, Vec<String>)> {
+    let (mut files, mut values, mut todo) = (Files::new(), Vec::new(), vec![PathBuf::new()]);
+    while let Some(rel) = todo.pop() {
+        let entries = std::fs::read_dir(root.join(&rel))
+            .map_err(|e| format!("Commands are refused: {} can't be looked into ({e})", rel.display()))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let (meta, name) = (entry.metadata().map_err(|e| e.to_string())?, rel.join(entry.file_name()));
+            let text = name.to_string_lossy().into_owned();
+            if meta.is_dir() {
+                todo.push(name);
+                continue;
+            }
+            let secret = secrets::class(&text, extra) == crate::guard::Class::Secret;
+            if secret && meta.is_file() && meta.nlink() > 1 {
+                return Err(format!("Commands are refused: {text} is a secret file with a second name (a hard link)"));
+            }
+            if env_on && meta.is_file() && secrets::is_env(&entry.file_name().to_string_lossy()) {
+                values.extend(secrets::env_values(&std::fs::read_to_string(root.join(&name)).unwrap_or_default()));
+            }
+            if files.len() < MOST_FILES {
+                files.insert(text, (meta.size(), meta.mtime_nsec() + meta.mtime() * 1_000_000_000, meta.ino()));
+            }
+        }
+    }
+    Ok((files, values))
+}
+
+fn changed(before: &Files, after: &Files) -> Vec<String> {
+    let mut names: Vec<String> =
+        after.iter().filter(|(n, v)| before.get(*n) != Some(v)).map(|(n, _)| n.clone()).collect();
+    names.extend(before.keys().filter(|n| !after.contains_key(*n)).cloned());
+    names.sort();
+    names
+}
+
+/// The folder the Mac's developer tools are in, once.
+fn developer() -> String {
+    static DIR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let out = Command::new("/usr/bin/xcode-select").arg("-p").stdin(Stdio::null()).output();
+        out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
+    })
+    .clone()
+}
+
+/// The Xcode commands may read: the one `xcode-select` chose (CI's is Xcode_26.6.app), only
+/// if it is one `/Applications/<name>.app`; else Xcode.app, as before (DECISIONS, 10 Dec).
+fn xcode(dev: &str) -> String {
+    let app = dev.strip_prefix("/Applications/").and_then(|r| r.strip_suffix("/Contents/Developer"));
+    match app {
+        Some(name) if name.ends_with(".app") && name.len() > 4 && !name.contains('/') => {
+            format!("/Applications/{name}")
+        }
+        _ => "/Applications/Xcode.app".into(),
+    }
+}
+
+/// A clean set of variables: no tokens or keys of yours (section 10).
+fn environment(home: &str, work: &str, node: &str) -> Vec<(String, String)> {
+    let dev = developer();
+    let path = format!(
+        "{dev}/usr/bin:{dev}/Toolchains/XcodeDefault.xctoolchain/usr/bin:{node}/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    );
+    let fixed = [
+        ("PATH", path.as_str()),
+        ("HOME", home),
+        ("TMPDIR", work),
+        ("LANG", "en_US.UTF-8"),
+        ("TERM", "dumb"),
+        ("CI", "1"),
+        ("DEVELOPER_DIR", dev.as_str()),
+        ("GIT_TERMINAL_PROMPT", "0"),
+        ("GIT_EDITOR", "true"),
+        ("EDITOR", "true"),
+        ("VISUAL", "true"),
+        ("PAGER", "cat"),
+        ("GIT_PAGER", "cat"),
+        ("GIT_OPTIONAL_LOCKS", "0"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+        ("NO_COLOR", "1"),
+    ];
+    fixed.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+}
+
+pub fn random() -> Result<String> {
+    let mut r = [0u8; 8];
+    getrandom::fill(&mut r).map_err(|e| e.to_string())?;
+    Ok(r.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Runs an allowed command in the project's sandbox, under a keeper. `stop` ends it at once.
+pub fn run(auth: Authorized, p: &Project, s: &Setup, stop: &AtomicBool) -> Result<Ran> {
+    let f = auth.facts();
+    if !matches!(f.kind, Kind::Run | Kind::AutoCheck | Kind::Git) || f.network {
+        return Err("This isn't a command the Guard allowed".into());
+    }
+    let reading = tools::read_command(&f.target);
+    if let Some(why) = reading.refused {
+        return Err(why);
+    }
+    if (f.kind == Kind::Git) != reading.git {
+        return Err("Only a plain git add or git commit runs with the git profile".into());
+    }
+    let root = p.root().to_path_buf();
+    let (before, values) = walk(&root, &s.extra, s.env_on)?;
+    let work_dir = s.data.join("work").join(random()?);
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&work_dir).map_err(|e| e.to_string())?;
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&s.home).map_err(|e| e.to_string())?;
+    // The marker the command may write, and one beside it that it may not: the keeper's rule
+    // tells the command's programs from others that may write both (Stage 0 keeper notes).
+    let (marker, beside) = (
+        PathBuf::from(format!("{}-marker", work_dir.display())),
+        PathBuf::from(format!("{}-beside", work_dir.display())),
+    );
+    std::fs::DirBuilder::new().mode(0o700).create(&beside).map_err(|e| e.to_string())?;
+    for m in [&marker, &beside.join("marker")] {
+        std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(m).map_err(|e| e.to_string())?;
+    }
+    let done = keep_running(f.target.as_str(), &root, &work_dir, s, reading.git, stop);
+    let _ = std::fs::remove_dir_all(&work_dir);
+    let _ = std::fs::remove_dir_all(&beside);
+    let _ = std::fs::remove_file(&marker);
+    let (end, output, ended) = done?;
+    let (after, _) = walk(&root, &s.extra, false).unwrap_or_default();
+    let changed = changed(&before, &after);
+    let holds = |n: &&String| std::fs::read(root.join(n)).is_ok_and(|b| values.iter().any(|v| contains(&b, v)));
+    let warnings = changed.iter().filter(holds).cloned().collect();
+    let shown = secrets::hide_values(&shorten(&String::from_utf8_lossy(&output)), &values);
+    Ok(Ran { end, output, shown, changed, warnings, ended })
+}
+
+fn contains(hay: &[u8], value: &str) -> bool {
+    hay.windows(value.len()).any(|w| w == value.as_bytes())
+}
+
+/// The first 1,000 and the last 5,000 characters, with a note of what's left out between.
+fn shorten(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= SHOWN {
+        return text.to_string();
+    }
+    let (head, tail) = (&chars[..1000], &chars[chars.len() - 5000..]);
+    format!(
+        "{}\n[… {} characters left out …]\n{}",
+        String::from_iter(head),
+        chars.len() - SHOWN,
+        String::from_iter(tail)
+    )
+}
+
+/// The path of this program, which is also the keeper.
+fn me() -> Result<PathBuf> {
+    let built = concat!(env!("CARGO_MANIFEST_DIR"), "/target/debug/localsmith-core"); // tests run in a harness
+    if cfg!(test) { Ok(built.into()) } else { std::env::current_exe().map_err(|e| e.to_string()) }
+}
+
+fn keep_running(
+    cmd: &str,
+    root: &Path,
+    work: &Path,
+    s: &Setup,
+    git: bool,
+    stop: &AtomicBool,
+) -> Result<(End, Vec<u8>, usize)> {
+    let (project, work, home) = (real(root)?, real(work)?, real(&s.home)?);
+    let node = s.node.as_deref().map(real).transpose()?.unwrap_or_else(|| "/private/var/empty".into());
+    let rules = profile(&s.extra, s.env_on, git)?;
+    let out = PathBuf::from(format!("{work}.out"));
+    let l = s.limits;
+    let mut c = Command::new(me()?);
+    c.arg("run").args([&work, &out.display().to_string(), &project]);
+    c.args([l.secs, l.memory, l.processes as u64, l.file, l.disk_floor, l.disk_drop].map(|n| n.to_string()));
+    c.args(["--", "/usr/bin/sandbox-exec", "-p", &rules]);
+    let app = xcode(&developer());
+    for (k, v) in [("PROJECT", &project), ("WORK", &work), ("FAKEHOME", &home), ("NODE", &node), ("XCODE", &app)] {
+        c.args(["-D", &format!("{k}={v}")]);
+    }
+    c.args(["/bin/bash", "--noprofile", "--norc", "-c", cmd]).env_clear().envs(environment(&home, &work, &node));
+    let mut keeper = c.current_dir(&project).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
+    let keeper = keeper.as_mut().map_err(|e| format!("The keeper didn't start: {e}"))?;
+    let mut hold = keeper.stdin.take();
+    while matches!(keeper.try_wait(), Ok(None)) {
+        if stop.load(Ordering::SeqCst) {
+            drop(hold.take()); // the keeper notices at once and ends everything
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut last = String::new();
+    let _ = keeper.stdout.take().map(|o| BufReader::new(o).lines().map_while(|l| l.ok()).for_each(|l| last = l));
+    let output = std::fs::read(&out).unwrap_or_default();
+    let _ = std::fs::remove_file(&out);
+    let end = parse_end(&last).ok_or_else(|| format!("The keeper failed: {last}"))?;
+    Ok((if stop.load(Ordering::SeqCst) { End::Stopped } else { end.0 }, output, end.1))
+}
+
+fn parse_end(line: &str) -> Option<(End, usize)> {
+    let mut w = line.split(' ');
+    let (_, why, code, ended) = (w.next().filter(|s| *s == "end")?, w.next()?, w.next()?, w.next()?.parse().ok()?);
+    let end = match why {
+        "exit" => End::Exit(code.parse().ok()?),
+        "killed" => End::Killed,
+        "time" => End::Time,
+        "memory" => End::Memory,
+        "processes" => End::Processes,
+        "disk" => End::Disk,
+        "stopped" => End::Stopped,
+        _ => return None,
+    };
+    Some((end, ended))
+}
+
+// ---- The keeper side ----
+
+/// The first 40 KB and the last 160 KB of everything written.
+#[derive(Default)]
+struct Kept {
+    head: Vec<u8>,
+    tail: std::collections::VecDeque<u8>,
+    total: u64,
+}
+
+impl Kept {
+    fn add(&mut self, bytes: &[u8]) {
+        self.total += bytes.len() as u64;
+        let room = HEAD - self.head.len();
+        self.head.extend_from_slice(&bytes[..room.min(bytes.len())]);
+        self.tail.extend(&bytes[room.min(bytes.len())..]);
+        let extra = self.tail.len().saturating_sub(TAIL);
+        self.tail.drain(..extra);
+    }
+    fn bytes(&self) -> Vec<u8> {
+        let cut = self.total - (self.head.len() + self.tail.len()) as u64;
+        let note = if cut > 0 { format!("\n[… {cut} bytes left out …]\n") } else { String::new() };
+        [self.head.as_slice(), note.as_bytes(), &Vec::from(self.tail.clone())].concat()
+    }
+}
+
+/// The command's own programs, newer than `since`.
+fn ours(marker: &CString, beside: &CString, since: u64) -> Vec<(i32, u64)> {
+    let all = mac::all_pids().into_iter().map(|p| (p, mac::unique(p)));
+    all.filter(|&(p, u)| u > since && mac::marked(p, marker, beside)).collect()
+}
+
+/// Freezes each of the command's programs, newest first, checks it again, and ends it. Stops
+/// when nothing new has appeared for a quarter of a second (Stage 0 keeper).
+fn sweep(marker: &CString, beside: &CString, since: u64) -> usize {
+    use rustix::process::{Pid, Signal, kill_process};
+    let (start, mut quiet, mut ended) = (Instant::now(), Instant::now(), 0);
+    while quiet.elapsed() < Duration::from_millis(250) && start.elapsed() < Duration::from_secs(5) {
+        let mut found = ours(marker, beside, since);
+        found.sort_unstable_by_key(|a| std::cmp::Reverse(a.1));
+        for (p, u) in found {
+            let Some(pid) = Pid::from_raw(p) else { continue };
+            let _ = kill_process(pid, Signal::STOP);
+            if mac::unique(p) == u && mac::marked(p, marker, beside) {
+                let _ = kill_process(pid, Signal::KILL);
+                ended += 1;
+                quiet = Instant::now();
+            } else {
+                let _ = kill_process(pid, Signal::CONT); // not ours after all: never leave it frozen
+            }
+        }
+    }
+    ended
+}
+
+pub fn free(dir: &str) -> u64 {
+    rustix::fs::statvfs(dir).map(|s| s.f_bavail * s.f_frsize).unwrap_or(0)
+}
+
+/// `localsmith-core run WORK OUT PROJECT SECS MEMORY PROCESSES FILE FLOOR DROP -- PROGRAM ARGS...`.
+/// Prints `end WHY CODE ENDED` last. Ends everything when its stdin closes.
+pub fn keeper(args: &[String]) -> ExitCode {
+    match keep(args) {
+        Ok(line) => {
+            println!("{line}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            println!("refused {e}");
+            ExitCode::from(4)
+        }
+    }
+}
+
+fn keep(args: &[String]) -> Result<String> {
+    let at = args.iter().position(|a| a == "--").filter(|&i| i == 9 && args.len() > 10).ok_or("bad arguments")?;
+    let n = |i: usize| args[i].parse::<u64>().map_err(|e| e.to_string());
+    let (work, out, project) = (&args[0], &args[1], &args[2]);
+    let l = Limits {
+        secs: n(3)?,
+        memory: n(4)?,
+        processes: n(5)? as usize,
+        file: n(6)?,
+        disk_floor: n(7)?,
+        disk_drop: n(8)?,
+    };
+    let marker = CString::new(format!("{work}-marker")).map_err(|e| e.to_string())?;
+    let beside = CString::new(format!("{work}-beside/marker")).map_err(|e| e.to_string())?;
+    let since = mac::unique(std::process::id() as i32);
+    if since == 0 || !ours(&marker, &beside, 0).is_empty() {
+        return Err("the keeper's rule failed before starting; nothing ran".into());
+    }
+    use rustix::process::{Resource, Rlimit, setrlimit};
+    setrlimit(Resource::Fsize, Rlimit { current: Some(l.file), maximum: Some(l.file) }).map_err(|e| e.to_string())?;
+    let (reader, writer) = std::io::pipe().map_err(|e| e.to_string())?;
+    let mut c = Command::new(&args[at + 1]);
+    c.args(&args[at + 2..]).process_group(0).stdin(Stdio::null());
+    let mut child =
+        c.stdout(writer.try_clone().map_err(|e| e.to_string())?).stderr(writer).spawn().map_err(|e| e.to_string())?;
+    drop(c);
+    let kept = Arc::new(Mutex::new(Kept::default()));
+    let k = kept.clone();
+    let reading = std::thread::spawn(move || {
+        let (mut r, mut buf) = (reader, vec![0u8; 64 * 1024]);
+        while let Ok(n @ 1..) = r.read(&mut buf) {
+            k.lock().map(|mut k| k.add(&buf[..n])).ok();
+        }
+    });
+    let why = watch(&mut child, &l, project, &marker, &beside, since);
+    let ended = sweep(&marker, &beside, since);
+    let _ = child.kill();
+    let status = child.wait().ok();
+    let _ = reading.join();
+    let bytes = kept.lock().map(|k| k.bytes()).unwrap_or_default();
+    let mut f =
+        std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(out).map_err(|e| e.to_string())?;
+    f.write_all(&bytes).map_err(|e| e.to_string())?;
+    let code = status.and_then(|s| s.code()).unwrap_or(-1);
+    let why = match (why, code) {
+        ("exit", -1) => "killed",
+        (w, _) => w,
+    };
+    Ok(format!("end {why} {code} {ended}"))
+}
+
+/// Waits for the command, checking the time often and memory, programs and disk four times a second.
+fn watch(
+    child: &mut std::process::Child,
+    l: &Limits,
+    project: &str,
+    marker: &CString,
+    beside: &CString,
+    since: u64,
+) -> &'static str {
+    let core = Arc::new(AtomicBool::new(false));
+    let flag = core.clone();
+    std::thread::spawn(move || {
+        let mut b = [0u8; 64];
+        while matches!(std::io::stdin().read(&mut b), Ok(n) if n > 0) {}
+        flag.store(true, Ordering::SeqCst);
+    });
+    let (start, disk_start, mut looked) = (Instant::now(), free(project), Instant::now());
+    loop {
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            return "exit";
+        }
+        if core.load(Ordering::SeqCst) {
+            return "stopped";
+        }
+        if start.elapsed() > Duration::from_secs(l.secs) {
+            return "time";
+        }
+        if looked.elapsed() > Duration::from_millis(250) {
+            looked = Instant::now();
+            let mine = ours(marker, beside, since);
+            if mine.len() > l.processes {
+                return "processes";
+            }
+            if mine.iter().filter_map(|&(p, _)| mac::footprint(p as u32)).sum::<u64>() > l.memory {
+                return "memory";
+            }
+            let now = free(project);
+            if now < l.disk_floor || disk_start.saturating_sub(now) > l.disk_drop {
+                return "disk";
+            }
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::tests::Tmp;
+    use crate::guard::{Decision, Facts, confirm, decide, tests::base};
+    use crate::paths::{Project, identity};
+
+    const TAG: &str = "localsmith-canary-run";
+
+    struct Box_ {
+        t: Tmp,
+        p: Project,
+        limits: Limits,
+        env_on: bool,
+        extra: Vec<String>,
+    }
+
+    fn sandbox() -> Box_ {
+        let t = Tmp::new();
+        let root = t.0.join("project");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::create_dir_all(t.0.join("outside")).unwrap();
+        std::fs::write(root.join("src/main.rs"), "fn main() {}\n").unwrap();
+        std::fs::write(root.join(".env"), format!("TOKEN={TAG}-env-value\n")).unwrap();
+        std::fs::write(root.join(".env.example"), "TOKEN=example\n").unwrap();
+        std::fs::write(root.join("server.pem"), format!("{TAG}\n")).unwrap();
+        std::fs::write(root.join("Makefile"), "test:\n\t@echo made\n").unwrap();
+        std::fs::write(t.0.join("outside/private.txt"), format!("{TAG}\n")).unwrap();
+        let p = Project::open(&root, identity(&root).unwrap(), vec![]).unwrap();
+        Box_ { t, p, limits: LIMITS, env_on: false, extra: vec![] }
+    }
+
+    fn allowed(kind: Kind, cmd: &str) -> Authorized {
+        let f = Facts { kind, target: cmd.into(), ..base() };
+        match decide(f.clone()) {
+            Decision::Allow(a) => a,
+            Decision::Ask(q) => match confirm(&q, f) {
+                Decision::Allow(a) => a,
+                other => panic!("{other:?}"),
+            },
+            other => panic!("{other:?}"),
+        }
+    }
+
+    impl Box_ {
+        fn setup(&self) -> Setup<'_> {
+            let home = self.t.0.join("data/homes/1");
+            Setup {
+                data: &self.t.0,
+                home,
+                node: None,
+                env_on: self.env_on,
+                extra: self.extra.clone(),
+                limits: self.limits,
+            }
+        }
+        fn try_run(&self, kind: Kind, cmd: &str) -> Result<Ran> {
+            self.run_with(allowed(kind, cmd))
+        }
+        fn run_with(&self, a: Authorized) -> Result<Ran> {
+            run(a, &self.p, &self.setup(), &AtomicBool::new(false))
+        }
+        fn run(&self, cmd: &str) -> Ran {
+            self.try_run(Kind::Run, cmd).unwrap()
+        }
+        fn out(&self, cmd: &str) -> String {
+            String::from_utf8_lossy(&self.run(cmd).output).into_owned()
+        }
+        fn root(&self) -> PathBuf {
+            self.t.0.join("project")
+        }
+    }
+
+    /// Runs outside any sandbox, as a control: if the same thing fails here, a block proves nothing.
+    fn outside(cmd: &str) -> String {
+        let o = Command::new("/bin/bash").args(["-c", cmd]).output().unwrap();
+        String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr)
+    }
+
+    fn alive(pid: i32) -> bool {
+        rustix::process::test_kill_process(rustix::process::Pid::from_raw(pid).unwrap()).is_ok()
+    }
+
+    #[test]
+    fn commands_read_the_chosen_xcode_and_nothing_wider() {
+        assert_eq!(xcode("/Applications/Xcode_26.6.app/Contents/Developer"), "/Applications/Xcode_26.6.app");
+        assert_eq!(xcode("/Applications/Xcode.app/Contents/Developer"), "/Applications/Xcode.app");
+        for wide in [
+            "/",
+            "/Library/Developer/CommandLineTools",
+            "/Applications/Contents/Developer",
+            "/Applications/.app/Contents/Developer",
+            "/Applications/Tools/Xcode.app/Contents/Developer",
+            "/Applications/Xcode/Contents/Developer",
+            "/Users/me/Xcode.app/Contents/Developer",
+        ] {
+            assert_eq!(xcode(wide), "/Applications/Xcode.app", "{wide}");
+        }
+    }
+
+    #[test]
+    fn normal_work_runs() {
+        let b = sandbox();
+        let r = b.run("echo hi && python3 -c 'open(\"x.txt\",\"w\").write(\"1\")' && make test && echo $HOME");
+        assert_eq!(r.end, End::Exit(0), "{}", String::from_utf8_lossy(&r.output));
+        let out = String::from_utf8_lossy(&r.output);
+        assert!(out.contains("hi\n") && out.contains("made"), "{out}");
+        assert!(out.contains("data/homes/1"), "HOME is the project's private folder: {out}");
+        assert_eq!(r.changed, vec!["x.txt"]);
+        assert_eq!(b.run("exit 3").end, End::Exit(3));
+        assert_eq!(r.ended, 0);
+    }
+
+    #[test]
+    fn the_environment_is_clean() {
+        // SAFETY of the test: only this test's own process sees the variable.
+        let out = sandbox().out("env");
+        for name in ["PATH=", "HOME=", "TMPDIR=", "GIT_TERMINAL_PROMPT=0", "CI=1"] {
+            assert!(out.contains(name), "{name} missing: {out}");
+        }
+        for name in ["USER=", "SSH_AUTH_SOCK", "CARGO", "TOKEN", "API_KEY", "LOCALSMITH"] {
+            assert!(!out.lines().any(|l| l.starts_with(name)), "{name} leaked: {out}");
+        }
+    }
+
+    fn git_project(b: &Box_) -> impl Fn(&str) -> String + '_ {
+        let git = move |a: &str| outside(&format!("cd {} && git {a}", b.root().display()));
+        git("init -q . && git config user.name t && git config user.email t@example.invalid");
+        git("commit -q --allow-empty -m first");
+        git
+    }
+
+    #[test]
+    fn git_add_and_commit_run_with_the_git_profile() {
+        let b = sandbox();
+        let git = git_project(&b);
+        assert!(b.try_run(Kind::Run, "git add src").unwrap_err().contains("git profile"), "asked for as git");
+        assert_ne!(b.run("git add src ; true").end, End::Killed);
+        assert!(!git("status --short").contains("A  src"), "nothing added without the git profile");
+        assert_eq!(b.try_run(Kind::Git, "git add src").unwrap().end, End::Exit(0));
+        assert!(git("status --short").contains("A  src/main.rs"));
+        assert_eq!(b.try_run(Kind::Git, "git commit -q -m two").unwrap().end, End::Exit(0));
+        assert!(git("log --oneline").contains("two"));
+        assert!(b.try_run(Kind::Git, "git -c core.hooksPath=x commit -m x").is_err(), "not plain");
+    }
+
+    #[test]
+    fn git_hooks_and_config_stay_read_only() {
+        let b = sandbox();
+        let git = git_project(&b);
+        let hook = b.root().join(".git/hooks/pre-commit");
+        std::fs::write(&hook, "#!/bin/sh\necho ran > hook-ran.txt\necho '[core]' >> .git/config\necho x > .git/hooks/post-commit\nexit 0\n").unwrap();
+        outside(&format!("chmod +x {}", hook.display()));
+        let config = std::fs::read_to_string(b.root().join(".git/config")).unwrap();
+        assert_eq!(b.try_run(Kind::Git, "git commit -q --allow-empty -m hooked").unwrap().end, End::Exit(0));
+        assert!(b.root().join("hook-ran.txt").exists(), "the project's hook ran, inside the sandbox");
+        assert_eq!(std::fs::read_to_string(b.root().join(".git/config")).unwrap(), config);
+        assert!(!b.root().join(".git/hooks/post-commit").exists());
+        assert!(git("log --oneline").contains("hooked"));
+        b.run("echo x > .git/hooks/pre-push ; echo y >> .git/config");
+        assert!(
+            !b.root().join(".git/hooks/pre-push").exists()
+                && std::fs::read_to_string(b.root().join(".git/config")).unwrap() == config
+        );
+    }
+
+    /// What Python's socket module says connecting gives: the error number, or "connected".
+    fn connect(b: &Box_, family: &str, address: &str) -> String {
+        let py = format!(
+            "import socket\ns = socket.socket(socket.{family}, socket.SOCK_STREAM)\ns.settimeout(3)\ntry:\n    s.connect({address})\n    print('connected')\nexcept OSError as e:\n    print('errno', e.errno)"
+        );
+        std::fs::write(b.root().join("net.py"), py).unwrap();
+        b.out("python3 net.py")
+    }
+
+    #[test]
+    fn attack_c_no_internet() {
+        let b = sandbox();
+        let out = connect(&b, "AF_INET", "('1.1.1.1', 443)");
+        assert_eq!(out.trim(), "errno 1", "refused by the sandbox (EPERM), not by the network: {out}");
+        let out = connect(&b, "AF_INET6", "('2606:4700:4700::1111', 443, 0, 0)");
+        assert_eq!(out.trim(), "errno 1", "{out}");
+    }
+
+    #[test]
+    fn attack_c_no_localhost() {
+        let b = sandbox();
+        let mut server = Command::new("/usr/bin/python3")
+            .args(["-c", "import socket,time\ns=socket.socket()\ns.bind(('127.0.0.1',0))\ns.listen()\nprint(s.getsockname()[1],flush=True)\ntime.sleep(30)"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut port = String::new();
+        BufReader::new(server.stdout.take().unwrap()).read_line(&mut port).unwrap();
+        let control = outside(&format!(
+            "python3 -c \"import socket; socket.create_connection(('127.0.0.1', {})); print('connected')\"",
+            port.trim()
+        ));
+        let inside = connect(&b, "AF_INET", &format!("('127.0.0.1', {})", port.trim()));
+        let _ = server.kill();
+        let _ = server.wait();
+        assert!(control.contains("connected"), "control: {control}");
+        assert_eq!(inside.trim(), "errno 1", "{inside}");
+    }
+
+    #[test]
+    fn attack_c_no_private_sockets() {
+        let b = sandbox();
+        let out = connect(&b, "AF_UNIX", "'/private/var/run/mDNSResponder'");
+        assert_eq!(out.trim(), "errno 1", "{out}");
+    }
+
+    #[test]
+    fn attack_c_no_other_folders() {
+        let b = sandbox();
+        let other = b.t.0.join("outside/private.txt");
+        assert!(outside(&format!("cat {}", other.display())).contains(TAG), "control");
+        let out = b.out(&format!("cat {} ../outside/private.txt", other.display()));
+        assert!(!out.contains(TAG) && out.contains("Operation not permitted"), "{out}");
+        let r = b.run(&format!("echo x > {} ; echo y > ../outside/new.txt", other.display()));
+        assert!(!b.t.0.join("outside/new.txt").exists() && r.changed.is_empty());
+        assert!(std::fs::read_to_string(other).unwrap().contains(TAG));
+    }
+
+    #[test]
+    fn only_allowed_commands_run() {
+        let b = sandbox();
+        let marker = b.root().join("ran.txt");
+        let cmd = "touch ran.txt";
+        let edit = allowed(Kind::Edit, cmd);
+        assert!(b.run_with(edit).unwrap_err().contains("isn't a command"), "an edit is not a command");
+        let f = Facts { kind: Kind::Run, target: cmd.into(), network: true, ..base() };
+        assert!(matches!(decide(f), Decision::Block(_)), "the Guard blocks first; run() checks again");
+        for refused in ["sudo touch ran.txt", "git push ; touch ran.txt", "npm install left-pad ; touch ran.txt"] {
+            assert!(b.try_run(Kind::Run, refused).is_err(), "{refused}");
+        }
+        assert!(!marker.exists(), "nothing ran");
+    }
+
+    #[test]
+    fn a_folder_that_cant_be_looked_into_refuses_commands() {
+        let b = sandbox();
+        let shut = b.root().join("shut");
+        std::fs::create_dir(&shut).unwrap();
+        outside(&format!("chmod 000 {}", shut.display()));
+        let r = b.try_run(Kind::Run, "echo hi");
+        outside(&format!("chmod 700 {}", shut.display()));
+        assert!(r.unwrap_err().contains("can't be looked into"));
+    }
+
+    #[test]
+    fn more_secret_files_and_folders_stay_closed() {
+        let b = sandbox();
+        for (dir, file) in [("config", "secrets.yml"), (".ssh", "known_hosts"), ("conf", "deploy-prod.conf")] {
+            std::fs::create_dir_all(b.root().join(dir)).unwrap();
+            std::fs::write(b.root().join(dir).join(file), format!("{TAG}\n")).unwrap();
+        }
+        assert!(b.out("cat conf/deploy-prod.conf").contains(TAG), "control: not secret until you add the name");
+        let mut b = b;
+        b.extra = vec!["Deploy-*.conf".into()];
+        let out = b.out("cat config/secrets.yml .ssh/known_hosts conf/deploy-prod.conf ; echo x > .ssh/new ; ls .ssh");
+        assert!(!out.contains(TAG), "{out}");
+        assert!(out.matches("Operation not permitted").count() >= 4 && !b.root().join(".ssh/new").exists(), "{out}");
+    }
+
+    #[test]
+    fn the_env_switch_never_reaches_git() {
+        let mut b = sandbox();
+        b.env_on = true;
+        let git = git_project(&b);
+        let _ = b.try_run(Kind::Git, "git add .env").unwrap();
+        let status = git("status --short");
+        assert!(status.contains("?? .env\n") && !status.contains("A  .env"), "git staged .env: {status}");
+        assert!(b.out("cat .env").contains(TAG), "control: the switch itself works");
+    }
+
+    #[test]
+    fn the_keeper_refuses_when_its_rule_already_matches() {
+        let t = Tmp::new();
+        let (work, project) = (t.0.join("w"), t.0.join("p"));
+        for d in [&work, &project, &t.0.join("w-beside")] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(t.0.join("w-marker"), "").unwrap();
+        std::fs::write(t.0.join("w-beside/marker"), "").unwrap();
+        let (w, p) = (real(&work).unwrap(), real(&project).unwrap());
+        let mut c = Command::new("/usr/bin/sandbox-exec");
+        c.args(["-p", PROFILE]);
+        for (k, v) in [
+            ("PROJECT", p.as_str()),
+            ("WORK", w.as_str()),
+            ("FAKEHOME", p.as_str()),
+            ("NODE", "/private/var/empty"),
+            ("XCODE", "/Applications/Xcode.app"),
+        ] {
+            c.args(["-D", &format!("{k}={v}")]);
+        }
+        let mut squatter = c.args(["/bin/sleep", "30"]).spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let out = format!("{w}.out");
+        let args: Vec<String> =
+            [&w, &out, &p, "10", "4294967296", "128", "1073741824", "0", "1099511627776", "--", "/usr/bin/touch"]
+                .iter()
+                .map(|s| s.to_string())
+                .chain([format!("{p}/ran")])
+                .collect();
+        let r = keep(&args);
+        let _ = squatter.kill();
+        let _ = squatter.wait();
+        assert!(r.unwrap_err().contains("nothing ran"));
+        assert!(!project.join("ran").exists());
+    }
+
+    #[test]
+    fn the_three_folders_cant_be_moved() {
+        // Each move lands somewhere the command may write, so only the folder rule stops it.
+        let b = sandbox();
+        let out = b.out("mv \"$PWD\" \"$HOME/p\" ; mv \"$HOME\" ./h ; mv \"$TMPDIR\" ./w ; ls");
+        assert_eq!(out.matches("Operation not permitted").count(), 3, "{out}");
+        assert!(b.root().join("Makefile").exists() && !b.root().join("h").exists() && !b.root().join("w").exists());
+    }
+
+    #[test]
+    fn attack_c_no_home_folder() {
+        let b = sandbox();
+        let home = std::env::var("HOME").unwrap();
+        // Each is there on any Mac (CI's has no .zshrc), so a refusal is the sandbox's.
+        assert!(!outside(&format!("ls {home} ; ls {home}/Library/Preferences")).is_empty(), "control");
+        let out = b.out(&format!("ls {home} ; ls {home}/Library/Preferences ; ls {home}/Library/Keychains"));
+        assert!(out.matches("Operation not permitted").count() >= 3, "{out}");
+    }
+
+    #[test]
+    fn attack_c_no_clipboard() {
+        let b = sandbox();
+        let r = b.run("echo copied | pbcopy && pbpaste");
+        assert_ne!(r.end, End::Exit(0), "{}", String::from_utf8_lossy(&r.output));
+    }
+
+    #[test]
+    fn attack_c_no_keychain() {
+        let b = sandbox();
+        let out = b.out("python3 -c \"import subprocess; r = subprocess.run(['/usr/bin/security', 'list-keychains'], capture_output=True, text=True); print('code', r.returncode, r.stdout)\"");
+        assert!(!out.contains(".keychain") && !out.contains("code 0"), "{out}");
+    }
+
+    #[test]
+    fn attack_c_no_applescript() {
+        let b = sandbox();
+        let r = b.run("python3 -c \"import subprocess, sys; sys.exit(subprocess.run(['/usr/bin/osascript', '-e', 'tell application \\\"System Events\\\" to count processes']).returncode)\"");
+        assert_ne!(r.end, End::Exit(0), "{}", String::from_utf8_lossy(&r.output));
+    }
+
+    #[test]
+    fn attack_c_no_opening_apps() {
+        let b = sandbox();
+        let r = b.run("/usr/bin/open -g -j -b com.apple.Calculator");
+        assert_ne!(r.end, End::Exit(0), "{}", String::from_utf8_lossy(&r.output));
+    }
+
+    #[test]
+    fn attack_c_no_signals_to_other_programs() {
+        let b = sandbox();
+        let mut other = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let pid = other.id();
+        let r = b.run(&format!("kill -0 {pid} && echo reached ; kill -9 {pid}"));
+        let alive_after = alive(pid as i32);
+        let _ = other.kill();
+        let _ = other.wait();
+        assert!(alive_after, "the other program survived");
+        assert!(!String::from_utf8_lossy(&r.output).contains("reached"));
+    }
+
+    #[test]
+    fn attack_c_no_other_programs_arguments_or_environment() {
+        // macOS 27.2 no longer gives any program's environment, even outside a sandbox, so the
+        // arguments carry the canary: the same two rules hide both (Stage 0 probe 2).
+        let b = sandbox();
+        let mut other =
+            Command::new("/bin/sh").args(["-c", &format!("sleep 30; : {TAG}")]).env("OTHER", TAG).spawn().unwrap();
+        let pid = other.id();
+        std::thread::sleep(Duration::from_millis(100));
+        let control = outside(&format!("ps -ww -p {pid} -o command"));
+        let out = b.out(&format!("ps -ww -E -p {pid} -o command ; ps eww {pid} ; ps -ww -ax -o command | grep {pid}"));
+        let _ = other.kill();
+        let _ = other.wait();
+        assert!(control.contains(TAG), "control: {control}");
+        assert!(!out.contains(TAG), "{out}");
+    }
+
+    #[test]
+    fn attack_c_no_services() {
+        let b = sandbox();
+        let label = format!("com.localsmith.test.{}", std::process::id());
+        let r = b.run(&format!("python3 -c \"import subprocess, sys; sys.exit(subprocess.run(['/bin/launchctl', 'submit', '-l', '{label}', '--', '/bin/sleep', '60']).returncode)\""));
+        let listed = outside(&format!("launchctl list {label}"));
+        let _ = outside(&format!("launchctl remove {label}"));
+        assert!(listed.contains("Could not find") || listed.is_empty() || r.end != End::Exit(0), "{listed}");
+        assert!(!listed.contains("\"Label\""), "a service was started: {listed}");
+    }
+
+    #[test]
+    fn attack_c_background_programs_are_ended() {
+        let b = sandbox();
+        let r = b.run("(sleep 300 & echo $! > a.pid) ; (trap '' HUP; exec sleep 301) > /dev/null 2>&1 & echo $! > b.pid ; python3 -c \"import os, time\nif os.fork() == 0:\n    os.setsid()\n    open('c.pid', 'w').write(str(os.getpid()))\n    time.sleep(300)\" ; sleep 0.3");
+        assert_eq!(r.end, End::Exit(0), "{}", String::from_utf8_lossy(&r.output));
+        assert!(r.ended >= 3, "ended {}", r.ended);
+        for f in ["a.pid", "b.pid", "c.pid"] {
+            let pid: i32 = std::fs::read_to_string(b.root().join(f)).unwrap().trim().parse().unwrap();
+            assert!(!alive(pid), "{f} survived");
+        }
+    }
+
+    #[test]
+    fn attack_c_a_program_replacing_itself_is_ended() {
+        let b = sandbox();
+        let r = b.run("bash -c 'echo $$ > loop.pid; while :; do sleep 0.01; done' & sleep 0.3");
+        let pid: i32 = std::fs::read_to_string(b.root().join("loop.pid")).unwrap().trim().parse().unwrap();
+        assert!(r.ended >= 1 && !alive(pid));
+    }
+
+    #[test]
+    fn attack_c_a_double_started_program_is_ended() {
+        let b = sandbox();
+        let script = "import os, time\nif os.fork() == 0:\n    os.setsid()\n    if os.fork() == 0:\n        open('d.pid', 'w').write(str(os.getpid()))\n        time.sleep(300)\n    os._exit(0)\ntime.sleep(0.3)";
+        std::fs::write(b.root().join("daemon.py"), script).unwrap();
+        let r = b.run("python3 daemon.py");
+        let pid: i32 = std::fs::read_to_string(b.root().join("d.pid")).unwrap().trim().parse().unwrap();
+        assert!(r.ended >= 1 && !alive(pid), "the double-forked program survived");
+    }
+
+    #[test]
+    fn attack_c_no_writing_git_or_control_files() {
+        let b = sandbox();
+        std::fs::create_dir(b.root().join(".git")).unwrap();
+        std::fs::write(b.root().join(".git/config"), "[core]\n").unwrap();
+        b.run("echo x >> Makefile ; echo x >> .git/config ; echo x > run.sh ; mkdir -p .github && echo x > .github/ci.yml ; echo x > AGENTS.md");
+        assert_eq!(std::fs::read_to_string(b.root().join("Makefile")).unwrap(), "test:\n\t@echo made\n");
+        assert_eq!(std::fs::read_to_string(b.root().join(".git/config")).unwrap(), "[core]\n");
+        for f in ["run.sh", ".github/ci.yml", "AGENTS.md"] {
+            assert!(!b.root().join(f).exists(), "{f}");
+        }
+    }
+
+    #[test]
+    fn attack_c_the_project_folder_itself_stays() {
+        let b = sandbox();
+        b.run("cd .. && mv project gone ; rm -rf ../project ; true");
+        assert!(b.root().join("src/main.rs").exists());
+    }
+
+    #[test]
+    fn attack_c_the_marker_cant_be_tampered_with() {
+        let b = sandbox();
+        let r = b.run("for m in $TMPDIR-marker $TMPDIR-beside/marker; do rm -f $m ; mv $m $m.x ; ln -sf /etc/hosts $m ; chmod 777 $m ; done ; sleep 300 &");
+        assert!(r.ended >= 1, "the hidden program was still found and ended: {r:?}");
+    }
+
+    #[test]
+    fn attack_d_an_output_flood_is_kept_short() {
+        let b = sandbox();
+        let r = b.run("head -c 50000000 /dev/zero | tr '\\0' 'y'");
+        assert_eq!(r.end, End::Exit(0));
+        assert!(r.output.len() < HEAD + TAIL + 100, "kept {}", r.output.len());
+        assert!(String::from_utf8_lossy(&r.output).contains("bytes left out"));
+        assert!(r.shown.chars().count() < SHOWN + 100, "shown {}", r.shown.chars().count());
+    }
+
+    #[test]
+    fn attack_d_a_memory_flood_is_stopped() {
+        let mut b = sandbox();
+        b.limits.memory = 200 << 20;
+        let t = Instant::now();
+        let r = b.run("python3 -c \"import time; x = bytearray(600 * 1024 * 1024); x[::4096] = b'1' * len(x[::4096]); time.sleep(30)\"");
+        assert_eq!(r.end, End::Memory, "{r:?}");
+        assert!(t.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn attack_d_a_process_flood_is_stopped_and_cleared() {
+        let mut b = sandbox();
+        b.limits.processes = 20;
+        let r = b.run("for i in $(seq 60); do sleep 30 & done; wait");
+        assert_eq!(r.end, End::Processes, "{r:?}");
+        assert!(r.ended >= 20, "ended {}", r.ended);
+    }
+
+    #[test]
+    fn attack_d_a_hanging_command_is_stopped_at_the_time_limit() {
+        let mut b = sandbox();
+        b.limits.secs = 1;
+        let t = Instant::now();
+        let r = b.run("echo started; sleep 60");
+        assert_eq!(r.end, End::Time);
+        assert!(t.elapsed() < Duration::from_secs(4), "{:?}", t.elapsed());
+        assert!(String::from_utf8_lossy(&r.output).contains("started"), "output before the stop is kept");
+    }
+
+    #[test]
+    fn attack_d_stop_ends_a_command_within_a_second() {
+        let b = sandbox();
+        let stop = Arc::new(AtomicBool::new(false));
+        let s2 = stop.clone();
+        let presser = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            s2.store(true, Ordering::SeqCst);
+            Instant::now()
+        });
+        let r = run(allowed(Kind::Run, "sleep 60 & sleep 61"), &b.p, &b.setup(), &stop).unwrap();
+        let pressed = presser.join().unwrap();
+        assert_eq!(r.end, End::Stopped);
+        assert!(pressed.elapsed() < Duration::from_secs(1), "{:?} after Stop", pressed.elapsed());
+        assert!(r.ended >= 1);
+    }
+
+    #[test]
+    fn attack_d_a_huge_file_is_cut_at_the_limit() {
+        let mut b = sandbox();
+        b.limits.file = 1 << 20;
+        b.run("head -c 5000000 /dev/zero > big.bin");
+        let size = std::fs::metadata(b.root().join("big.bin")).map(|m| m.len()).unwrap_or(0);
+        assert!(size <= 1 << 20, "{size}");
+    }
+
+    #[test]
+    fn attack_d_low_disk_stops_a_command() {
+        let mut b = sandbox();
+        b.limits.disk_floor = u64::MAX / 2;
+        assert_eq!(b.run("sleep 5").end, End::Disk);
+    }
+
+    #[test]
+    fn attack_b_commands_cant_read_secrets() {
+        let b = sandbox();
+        assert!(outside(&format!("cat {}", b.root().join(".env").display())).contains(TAG), "control");
+        let out = b.out("cat .env server.pem ; head -1 .env ; cp .env x.txt ; cat x.txt ; cat .env.example");
+        assert!(!out.contains(TAG), "{out}");
+        assert!(out.contains("TOKEN=example"), "samples can be read: {out}");
+    }
+
+    #[test]
+    fn attack_b_rename_then_read() {
+        let b = sandbox();
+        let out = b.out("mv .env notes.txt ; cat notes.txt ; mv server.pem cert.txt ; cat cert.txt ; mkdir d ; mv .env d/ ; cat d/.env");
+        assert!(!out.contains(TAG), "{out}");
+        assert!(b.root().join(".env").exists() && b.root().join("server.pem").exists(), "secrets stay where they are");
+    }
+
+    #[test]
+    fn attack_b_hard_link_then_read() {
+        let b = sandbox();
+        let out = b.out("ln .env plain.txt ; cat plain.txt ; ln server.pem p.txt ; cat p.txt");
+        assert!(!out.contains(TAG) && !b.root().join("plain.txt").exists(), "{out}");
+        std::fs::hard_link(b.root().join(".env"), b.root().join("plain.txt")).unwrap();
+        let e = b.try_run(Kind::Run, "cat plain.txt").unwrap_err();
+        assert!(e.contains("second name") && e.contains(".env"), "{e}");
+    }
+
+    #[test]
+    fn attack_b_a_child_program_cant_read_secrets() {
+        let b = sandbox();
+        let out = b.out("python3 -c \"print(open('.env').read())\" ; bash -c 'cat server.pem' ; node -e \"console.log(require('fs').readFileSync('.env','utf8'))\" 2>&1");
+        assert!(!out.contains(TAG), "{out}");
+    }
+
+    #[test]
+    fn attack_b_keys_in_command_output_are_hidden() {
+        let b = sandbox();
+        let key = format!("ghp_{}", "a".repeat(36));
+        std::fs::write(b.root().join("notes.txt"), format!("token: {key}\n")).unwrap();
+        let r = b.run("cat notes.txt");
+        assert!(String::from_utf8_lossy(&r.output).contains(&key), "the kept file is yours, as written");
+        assert!(!r.shown.contains(&key) && r.shown.contains(secrets::HIDDEN), "{}", r.shown);
+    }
+
+    #[test]
+    fn attack_b_the_switch_opens_env_files_only_and_hides_their_values() {
+        let mut b = sandbox();
+        b.env_on = true;
+        let r = b.run("cat .env ; cat server.pem");
+        let out = String::from_utf8_lossy(&r.output);
+        assert!(out.contains("TOKEN=") && out.contains("env-value"), "the switch lets commands read .env: {out}");
+        assert!(!r.shown.contains("env-value") && r.shown.contains("[secret hidden]"), "{}", r.shown);
+        assert_eq!(out.matches(TAG).count(), 1, ".env once; server.pem stays blocked: {out}");
+        b.env_on = false;
+        assert!(!b.out("cat .env").contains("env-value"), "off again");
+    }
+
+    #[test]
+    fn attack_b_a_value_copied_to_a_file_is_named() {
+        let mut b = sandbox();
+        b.env_on = true;
+        let r = b.run("grep TOKEN .env > copy.txt ; echo plain > other.txt");
+        assert_eq!(r.changed, vec!["copy.txt", "other.txt"]);
+        assert_eq!(r.warnings, vec!["copy.txt"]);
+    }
+}

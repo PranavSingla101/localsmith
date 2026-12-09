@@ -1,0 +1,798 @@
+//! Reading, editing, creating and deleting project files (Backend 2 sections 2 to 5 and 8).
+//! A change never leaves half a file, never loses your own save, and never happens without an
+//! undo copy. Every change takes an `Authorized` from the Guard, and checks it names this exact
+//! change.
+
+use crate::guard::{Authorized, Class, Kind};
+use crate::paths::{Project, id_of, open_in};
+use rustix::fs::{AtFlags, CloneFlags, Mode, OFlags, RenameFlags, fstat, openat, renameat, renameat_with, unlinkat};
+use rustix::io::Errno;
+use sha2::{Digest, Sha256};
+use std::fs::File;
+use std::io::{Read, Write};
+use std::os::fd::{AsFd, OwnedFd};
+use std::os::unix::fs::DirBuilderExt;
+use std::path::Path;
+
+pub type Result<T> = std::result::Result<T, String>;
+
+/// The largest file that can be edited, and the most read at once (GUARDRAILS section 7).
+pub const LIMIT: u64 = 2 * 1024 * 1024;
+const TEMP: &str = ".localsmith-";
+
+pub fn fingerprint(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// What the Guard is shown for an edit: the file as the model saw it, and what it will become.
+pub fn change(before: &str, after: &[u8]) -> String {
+    format!("{before}>{}", fingerprint(after))
+}
+
+/// The kind of text a file holds (Backend 2 section 2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Form {
+    Utf8,
+    /// UTF-8 starting with its marker, which is kept.
+    Utf8Marked,
+    /// UTF-16, another encoding, or binary: it can't be edited.
+    Other,
+}
+
+pub fn form(bytes: &[u8]) -> Form {
+    let body = bytes.strip_prefix(b"\xEF\xBB\xBF");
+    match body {
+        Some(b) if std::str::from_utf8(b).is_ok() && !b.contains(&0) => Form::Utf8Marked,
+        None if std::str::from_utf8(bytes).is_ok() && !bytes.contains(&0) => Form::Utf8,
+        _ => Form::Other,
+    }
+}
+
+/// A file read once: its bytes and the fingerprint saved as "what the model saw".
+#[derive(Debug)]
+pub struct Text {
+    pub bytes: Vec<u8>,
+    pub fingerprint: String,
+    pub form: Form,
+    pub class: Class,
+    pub outside: bool,
+}
+
+fn read_all(f: &File, what: &str) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    Read::take(f, LIMIT + 1).read_to_end(&mut bytes).map_err(|e| format!("{what}: {e}"))?;
+    if bytes.len() as u64 > LIMIT {
+        return Err(format!("{what}: over 2 MB"));
+    }
+    Ok(bytes)
+}
+
+/// Reads a project file, up to 2 MB.
+pub fn read(p: &Project, rel: &str) -> Result<Text> {
+    let o = p.open_read(rel)?;
+    let bytes = read_all(&o.file, rel)?;
+    Ok(Text { fingerprint: fingerprint(&bytes), form: form(&bytes), class: o.class, outside: o.outside, bytes })
+}
+
+/// The file with `old` replaced by `new`. `old` must be found exactly once. In a file with
+/// Windows line endings, the model's plain line breaks are matched and written as the file's.
+pub fn replace(text: &[u8], old: &str, new: &str) -> Result<Vec<u8>> {
+    if form(text) == Form::Other {
+        return Err("This file isn't UTF-8 text, so it can't be edited".into());
+    }
+    let text = std::str::from_utf8(text).map_err(|e| e.to_string())?;
+    if old.is_empty() {
+        return Err("The text to replace is empty".into());
+    }
+    let windows = (old.replace('\n', "\r\n"), new.replace('\n', "\r\n"));
+    let tries = [(old.to_string(), new.to_string()), windows];
+    for (old, new) in tries.iter().filter(|(o, _)| !o.is_empty()) {
+        match text.matches(old.as_str()).count() {
+            0 => continue,
+            1 => return Ok(text.replacen(old.as_str(), new, 1).into_bytes()),
+            n => return Err(format!("The text to replace is found {n} times; it must be found once")),
+        }
+    }
+    Err("The text to replace isn't in the file".into())
+}
+
+/// What happened to a save.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Saved {
+    /// Saved. The undo copy's name in the undo folder, if this message didn't have one already.
+    Done { copy: Option<String> },
+    /// You saved at the same moment: yours is on top, and the agent's change isn't there.
+    Conflict,
+}
+
+// For tests (Backend 2 section 15): stop at a step as a crash would, or let something else
+// happen there, such as your editor saving.
+#[cfg(test)]
+type Hook = Option<(u32, Box<dyn Fn()>)>;
+#[cfg(test)]
+thread_local! {
+    pub static CRASH_AT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    pub static DURING: std::cell::RefCell<Hook> = const { std::cell::RefCell::new(None) };
+}
+
+fn step(_n: u32) -> Result<()> {
+    #[cfg(test)]
+    {
+        DURING.with(|d| d.borrow().as_ref().filter(|(at, _)| *at == _n).map(|(_, f)| f()));
+        if CRASH_AT.with(|c| c.get()) == _n {
+            return Err(format!("crashed at step {_n}"));
+        }
+    }
+    Ok(())
+}
+
+fn random_name(prefix: &str) -> Result<String> {
+    let mut r = [0u8; 12];
+    getrandom::fill(&mut r).map_err(|e| e.to_string())?;
+    Ok(format!("{prefix}{}", fingerprint(&r)[..20].to_owned()))
+}
+
+/// Writes `bytes` to a new temporary file beside the target, readable only by you, flushed.
+fn write_temp(dir: &OwnedFd, bytes: &[u8], mode: u32) -> Result<(String, File)> {
+    let name = random_name(TEMP)?;
+    let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let fd = openat(dir, name.as_str(), flags, Mode::from_raw_mode(0o600)).map_err(|e| e.to_string())?;
+    let mut f = File::from(fd);
+    let done = f.write_all(bytes).and_then(|_| f.sync_all());
+    if let Err(e) = done {
+        let _ = unlinkat(dir, name.as_str(), AtFlags::empty());
+        return Err(format!("Couldn't write the new version: {e}"));
+    }
+    rustix::fs::fchmod(&f, Mode::from_raw_mode((mode & 0o7777) as u16)).map_err(|e| e.to_string())?;
+    Ok((name, f))
+}
+
+/// Tags and other extended attributes, copied from the old file to the new (promise 5).
+fn copy_tags(from: &File, to: &File) -> Result<()> {
+    let mut names = vec![0u8; 64 * 1024];
+    let n = rustix::fs::flistxattr(from, &mut names[..]).map_err(|e| format!("tags: {e}"))?;
+    for name in names[..n].split(|b| *b == 0).filter(|n| !n.is_empty()) {
+        let name = std::ffi::CString::new(name).map_err(|e| e.to_string())?;
+        let mut value = vec![0u8; 256 * 1024];
+        let len = rustix::fs::fgetxattr(from, name.as_c_str(), &mut value[..]).map_err(|e| format!("tags: {e}"))?;
+        rustix::fs::fsetxattr(to, name.as_c_str(), &value[..len], rustix::fs::XattrFlags::empty())
+            .map_err(|e| format!("tags: {e}"))?;
+    }
+    Ok(())
+}
+
+fn swap(dir: &OwnedFd, a: &str, b: &str) -> Result<()> {
+    renameat_with(dir, a, dir, b, RenameFlags::EXCHANGE).map_err(|e| match e {
+        Errno::NOTSUP | Errno::INVAL => "This disk can't swap files, so the project is read-only".into(),
+        e => format!("Swap failed: {e}"),
+    })
+}
+
+fn read_at(dir: &OwnedFd, name: &str) -> Result<(Vec<u8>, rustix::fs::Stat)> {
+    let (f, st) = open_in(dir, name)?;
+    Ok((read_all(&f, name)?, st))
+}
+
+/// The undo folder, opened. `keep` is false when this message already has a copy of the file.
+pub struct Undo<'a> {
+    pub dir: &'a OwnedFd,
+    pub keep: bool,
+}
+
+fn needs(auth: &Authorized, kind: Kind, rel: &str) -> Result<()> {
+    let f = auth.facts();
+    if f.kind != kind || f.target != rel || f.outside || matches!(f.class, Class::Secret | Class::Protected) {
+        return Err("This change isn't the one the Guard allowed".into());
+    }
+    Ok(())
+}
+
+/// Saves an edit by swap (Backend 2 section 3). `before` is the fingerprint the model saw.
+pub fn edit(auth: Authorized, p: &Project, before: &str, after: &[u8], undo: Undo) -> Result<Saved> {
+    let rel = auth.facts().target.clone();
+    needs(&auth, Kind::Edit, &rel)?;
+    if auth.facts().contents != change(before, after) {
+        return Err("This change isn't the one the Guard allowed".into());
+    }
+    step(1)?;
+    let (dir, name, _) = p.open_parent(&rel, false)?;
+    let (old, st) = read_at(&dir, &name)?;
+    if fingerprint(&old) != before {
+        return Err(format!("{rel} changed since it was read; read it again"));
+    }
+    if st.st_nlink > 1 {
+        return Err(format!("{rel} has a second name (a hard link), so it can't be written"));
+    }
+    let same_disk = fstat(undo.dir).map_err(|e| e.to_string())?.st_dev == st.st_dev;
+    let early = if undo.keep && !same_disk { Some(copy_bytes(&old, undo.dir)?) } else { None };
+    step(2)?;
+    let (temp, f) = write_temp(&dir, after, st.st_mode as u32)?;
+    copy_tags(&open_in(&dir, &name)?.0, &f).inspect_err(|_| {
+        let _ = unlinkat(&dir, temp.as_str(), AtFlags::empty());
+    })?;
+    step(3)?;
+    swap(&dir, &temp, &name).inspect_err(|_| {
+        let _ = unlinkat(&dir, temp.as_str(), AtFlags::empty());
+    })?;
+    step(4)?;
+    let (out, out_st) = read_at(&dir, &temp)?;
+    if id_of(&out_st) != id_of(&st) || fingerprint(&out) != before {
+        settle(&dir, &name, &temp, after)?;
+        return Ok(Saved::Conflict);
+    }
+    step(5)?;
+    let copy = match (undo.keep, early) {
+        (true, None) => Some(move_out(&dir, &temp, undo.dir)?),
+        (_, early) => {
+            unlinkat(&dir, temp.as_str(), AtFlags::empty()).map_err(|e| e.to_string())?;
+            early
+        }
+    };
+    rustix::fs::fsync(&dir).map_err(|e| e.to_string())?;
+    step(6)?;
+    if let Some(c) = &copy {
+        late(&dir, &name, undo.dir, c, &old, after)?;
+    }
+    Ok(Saved::Done { copy })
+}
+
+/// Your newer save came out of the swap into `temp`; `name` holds the agent's. Swap back until
+/// what comes out is the agent's own version, so the newest of yours is on top (step 13).
+fn settle(dir: &OwnedFd, name: &str, temp: &str, agents: &[u8]) -> Result<()> {
+    let mut expect = agents.to_vec();
+    for _ in 0..100 {
+        let (yours, _) = read_at(dir, temp)?;
+        swap(dir, temp, name)?;
+        let (out, _) = read_at(dir, temp)?;
+        if out == expect {
+            return unlinkat(dir, temp, AtFlags::empty()).map_err(|e| e.to_string());
+        }
+        expect = yours;
+    }
+    Err(format!("{name} kept changing; your newest save is on top"))
+}
+
+/// Moves the file that came out of the swap into the undo folder, under a random name.
+fn move_out(dir: &OwnedFd, temp: &str, undo: &OwnedFd) -> Result<String> {
+    let copy = random_name("")?;
+    renameat(dir, temp, undo, copy.as_str()).map_err(|e| format!("Couldn't keep the undo copy: {e}"))?;
+    rustix::fs::fsync(undo).map_err(|e| e.to_string())?;
+    Ok(copy)
+}
+
+/// Writes the old bytes into the undo folder, for a project on another disk (section 3).
+fn copy_bytes(old: &[u8], undo: &OwnedFd) -> Result<String> {
+    let (temp, _) = write_temp(undo, old, 0o600)?;
+    let copy = random_name("")?;
+    renameat(undo, temp.as_str(), undo, copy.as_str()).map_err(|e| e.to_string())?;
+    Ok(copy)
+}
+
+/// An editor that had the old file open may write to it after the swap. If the undo copy
+/// changed, that save is put back on top (step 15). Called after 0.1 s here; the task calls it
+/// again before the next edit and when it ends.
+pub fn late(dir: &OwnedFd, name: &str, undo: &OwnedFd, copy: &str, old: &[u8], after: &[u8]) -> Result<bool> {
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let (now, _) = read_at(undo, copy)?;
+    if now == old {
+        return Ok(false);
+    }
+    let (temp, _) = write_temp(dir, &now, 0o644)?;
+    swap(dir, &temp, name)?;
+    settle_late(dir, name, &temp, after)?;
+    Ok(true)
+}
+
+fn settle_late(dir: &OwnedFd, name: &str, temp: &str, after: &[u8]) -> Result<()> {
+    let (out, _) = read_at(dir, temp)?;
+    if out == after {
+        unlinkat(dir, temp, AtFlags::empty()).map_err(|e| e.to_string())
+    } else {
+        settle(dir, name, temp, &out)
+    }
+}
+
+/// Makes a new file; never overwrites, even by a race (section 4). Answers the folders made.
+pub fn create(auth: Authorized, p: &Project, bytes: &[u8]) -> Result<Vec<String>> {
+    let rel = auth.facts().target.clone();
+    needs(&auth, Kind::Create, &rel)?;
+    if auth.facts().contents != change("", bytes) {
+        return Err("This change isn't the one the Guard allowed".into());
+    }
+    let (dir, name, made) = p.open_parent(&rel, true)?;
+    step(1)?;
+    let (temp, _) = write_temp(&dir, bytes, 0o644)?;
+    step(2)?;
+    match renameat_with(&dir, temp.as_str(), &dir, name.as_str(), RenameFlags::NOREPLACE) {
+        Ok(()) => {}
+        Err(e) => {
+            let _ = unlinkat(&dir, temp.as_str(), AtFlags::empty());
+            return Err(if e == Errno::EXIST { format!("{rel} already exists") } else { format!("{rel}: {e}") });
+        }
+    }
+    rustix::fs::fsync(&dir).map_err(|e| e.to_string())?;
+    Ok(made)
+}
+
+/// Moves one file to the Trash, after keeping an undo copy (section 5). Answers the copy's name.
+pub fn delete(auth: Authorized, p: &Project, undo: Undo) -> Result<Option<String>> {
+    let rel = auth.facts().target.clone();
+    needs(&auth, Kind::Delete, &rel)?;
+    let (dir, name, _) = p.open_parent(&rel, false)?;
+    let (f, st) = open_in(&dir, &name)?;
+    if auth.facts().contents != hash_file(&f)? {
+        return Err(format!("{rel} changed since you allowed deleting it"));
+    }
+    let copy = if undo.keep { Some(clone(&f, undo.dir)?) } else { None };
+    step(1)?;
+    let path = p.root().join(&rel);
+    trash(&path)?;
+    match rustix::fs::statat(&dir, name.as_str(), AtFlags::SYMLINK_NOFOLLOW) {
+        Err(Errno::NOENT) => Ok(copy),
+        Ok(now) if id_of(&now) != id_of(&st) => Ok(copy),
+        _ => Err(format!("{rel} is still there; the Trash didn't take it")),
+    }
+}
+
+/// A file's fingerprint now, "" if it's gone, `None` if that can't be told (after a crash).
+pub fn now(p: &Project, rel: &str) -> Option<String> {
+    match p.open_read(rel) {
+        Ok(o) => hash_file(&o.file).ok(),
+        Err(_) => match std::fs::symlink_metadata(p.root().join(rel)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(String::new()),
+            _ => None,
+        },
+    }
+}
+
+/// A fingerprint of a whole file of any size, read in pieces.
+pub fn hash_file(mut f: &File) -> Result<String> {
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        match f.read(&mut buf).map_err(|e| e.to_string())? {
+            0 => return Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect()),
+            n => h.update(&buf[..n]),
+        }
+    }
+}
+
+/// macOS's instant copy, or an ordinary one on another disk.
+fn clone(f: &File, undo: &OwnedFd) -> Result<String> {
+    let copy = random_name("")?;
+    match rustix::fs::fclonefileat(f.as_fd(), undo, copy.as_str(), CloneFlags::NOFOLLOW) {
+        Ok(()) => Ok(copy),
+        Err(Errno::XDEV | Errno::NOTSUP) => copy_bytes(&read_all(f, "copy")?, undo),
+        Err(e) => Err(format!("Couldn't keep the undo copy: {e}")),
+    }
+}
+
+/// Tests don't fill your Trash.
+#[cfg(not(test))]
+const TRASH: &str = "/usr/bin/trash";
+#[cfg(test)]
+const TRASH: &str = "/bin/rm";
+
+fn trash(path: &Path) -> Result<()> {
+    let out = std::process::Command::new(TRASH)
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("The Trash isn't available, so nothing was deleted: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("The Trash refused it: {}", String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    Ok(())
+}
+
+/// The names in a project folder, folders ending in `/`, sorted; at most 500.
+pub fn list(p: &Project, rel: &str) -> Result<Vec<String>> {
+    let dir = rustix::fs::Dir::read_from(p.open_dir(rel)?).map_err(|e| format!("{rel}: {e}"))?;
+    let mut names = Vec::new();
+    for entry in dir {
+        let e = entry.map_err(|e| format!("{rel}: {e}"))?;
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name != "." && name != ".." && !name.starts_with(TEMP) {
+            names.push(if e.file_type() == rustix::fs::FileType::Directory { name + "/" } else { name });
+        }
+    }
+    names.sort();
+    names.truncate(500);
+    Ok(names)
+}
+
+/// Lines `from` on, at most `lines` of them and 2,000, within 30,000 letters; and a few words.
+pub fn part(text: &str, from: usize, lines: Option<usize>) -> (String, String) {
+    let all: Vec<&str> = text.lines().collect();
+    let (start, mut shown, mut size) = (from.saturating_sub(1).min(all.len()), String::new(), 0);
+    let mut end = start;
+    for l in all.iter().skip(start).take(lines.unwrap_or(2000).min(2000)) {
+        if size + l.len() > 30_000 {
+            break;
+        }
+        (size, end) = (size + l.len() + 1, end + 1);
+        shown.push_str(l);
+        shown.push('\n');
+    }
+    if start > 0 || end < all.len() {
+        shown += &format!("[lines {}-{end} of {}; read others with from and lines]", start + 1, all.len());
+    }
+    (shown, format!("{} lines", end - start))
+}
+
+/// Time Machine skips a folder that has this mark, and everything inside it.
+pub const NO_BACKUP: (&str, &[u8]) = ("com.apple.metadata:com_apple_backup_excludeItem", b"com.apple.backupd");
+
+/// The undo folder for a chat, made if missing, readable only by you. The whole `undo` folder
+/// is kept out of Time Machine (section 8): the copies live 24 hours and may hold old text.
+pub fn undo_folder(data: &Path, chat: i64) -> Result<OwnedFd> {
+    let path = data.join("undo").join(chat.to_string());
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&path)
+        .map_err(|e| format!("Couldn't make the undo folder: {e}"))?;
+    let open = |p: &Path| {
+        openat(rustix::fs::CWD, p, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW, Mode::empty())
+            .map_err(|e| e.to_string())
+    };
+    let top = open(&data.join("undo"))?;
+    rustix::fs::fsetxattr(&top, NO_BACKUP.0, NO_BACKUP.1, rustix::fs::XattrFlags::empty())
+        .map_err(|e| format!("Couldn't keep the undo folder out of Time Machine: {e}"))?;
+    open(&path)
+}
+
+/// The later checks for a late save (step 15): before the next edit to the file and when the
+/// task ends. `expect` is what the undo copy should hold. If an editor wrote to it, that save is
+/// put back on top and what came out (the agent's version) is kept as a new copy, so nothing is
+/// lost. Answers the save's fingerprint and the new copy's name, if anything came out.
+pub type Late = Option<(String, Option<String>)>;
+pub fn late_again(p: &Project, rel: &str, undo: &OwnedFd, copy: &str, expect: &str) -> Result<Late> {
+    let (yours, _) = read_at(undo, copy)?;
+    if fingerprint(&yours) == expect {
+        return Ok(None);
+    }
+    let (dir, name, _) = p.open_parent(rel, false)?;
+    let (temp, _) = write_temp(&dir, &yours, 0o644)?;
+    let put = match swap(&dir, &temp, &name) {
+        Ok(()) => move_out(&dir, &temp, undo).map(Some),
+        // The agent had deleted it, so nothing comes out.
+        Err(_) => renameat_with(&dir, temp.as_str(), &dir, name.as_str(), RenameFlags::NOREPLACE)
+            .map(|()| None)
+            .map_err(|e| e.to_string()),
+    };
+    let kept = put.inspect_err(|_| {
+        let _ = unlinkat(&dir, temp.as_str(), AtFlags::empty());
+    })?;
+    rustix::fs::fsync(&dir).map_err(|e| e.to_string())?;
+    Ok(Some((fingerprint(&yours), kept)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::tests::Tmp;
+    use crate::guard::{Decision, Facts, Mode, confirm, decide, tests::base};
+    use crate::paths::tests::project;
+
+    fn auth(kind: Kind, rel: &str, contents: String) -> Authorized {
+        let f = Facts { mode: Mode::AcceptEdits, kind, target: rel.into(), contents, ..base() };
+        match decide(f.clone()) {
+            Decision::Allow(a) => a,
+            Decision::Ask(q) => match confirm(&q, f) {
+                Decision::Allow(a) => a,
+                other => panic!("{other:?}"),
+            },
+            other => panic!("{other:?}"),
+        }
+    }
+
+    struct Setup {
+        t: Tmp,
+        p: Project,
+        undo: OwnedFd,
+    }
+
+    fn setup() -> Setup {
+        let (t, p) = project();
+        let undo = undo_folder(&t.0.join("data"), 1).unwrap();
+        Setup { t, p, undo }
+    }
+
+    impl Setup {
+        fn path(&self, rel: &str) -> std::path::PathBuf {
+            self.t.0.join("project").join(rel)
+        }
+        fn copies(&self) -> Vec<String> {
+            let dir = self.t.0.join("data/undo/1");
+            std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect()
+        }
+        fn temps(&self) -> Vec<std::path::PathBuf> {
+            std::fs::read_dir(self.path("src"))
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with(TEMP))
+                .collect()
+        }
+        fn edit(&self, old: &str, new: &str, keep: bool) -> Result<Saved> {
+            let text = read(&self.p, "src/main.rs")?;
+            let after = replace(&text.bytes, old, new)?;
+            let a = auth(Kind::Edit, "src/main.rs", change(&text.fingerprint, &after));
+            edit(a, &self.p, &text.fingerprint, &after, Undo { dir: &self.undo, keep })
+        }
+    }
+
+    const OLD: &str = "fn main() {}\n";
+    const NEW: &str = "fn main() { run() }\n";
+
+    #[test]
+    fn an_edit_is_saved_and_the_old_file_kept() {
+        let s = setup();
+        let text = read(&s.p, "src/main.rs").unwrap();
+        assert_eq!((text.form, text.class, text.outside), (Form::Utf8, Class::Normal, false));
+        let Saved::Done { copy: Some(copy) } = s.edit("{}", "{ run() }", true).unwrap() else { panic!() };
+        assert_eq!(std::fs::read_to_string(s.path("src/main.rs")).unwrap(), NEW);
+        assert_eq!(std::fs::read_to_string(s.t.0.join("data/undo/1").join(&copy)).unwrap(), OLD);
+        assert_eq!(s.edit("run()", "go()", false).unwrap(), Saved::Done { copy: None }, "one copy per message");
+        assert_eq!(s.copies().len(), 1);
+        assert!(s.temps().is_empty());
+        let mode = std::fs::metadata(s.t.0.join("data/undo/1")).unwrap().permissions();
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&mode) & 0o777, 0o700);
+    }
+
+    #[test]
+    fn replacing_needs_text_found_exactly_once() {
+        assert_eq!(replace(b"a b a", "b", "c").unwrap(), b"a c a");
+        assert!(replace(b"a b a", "a", "c").unwrap_err().contains("2 times"));
+        assert!(replace(b"a b a", "z", "c").unwrap_err().contains("isn't in"));
+        assert!(replace(b"a", "", "c").is_err());
+        assert!(replace(b"\x00\x01binary", "b", "c").unwrap_err().contains("isn't UTF-8"));
+        assert!(replace(b"\xff\xfeh\x00i\x00", "h", "c").is_err(), "UTF-16");
+    }
+
+    #[test]
+    fn line_endings_and_the_utf8_marker_are_kept() {
+        let crlf = replace(b"one\r\ntwo\r\nthree\r\n", "one\ntwo", "one\nTWO").unwrap();
+        assert_eq!(crlf, b"one\r\nTWO\r\nthree\r\n");
+        let mixed = replace(b"a\r\nb\nc\r\n", "b", "B").unwrap();
+        assert_eq!(mixed, b"a\r\nB\nc\r\n", "untouched lines stay exactly as they were");
+        assert_eq!(replace(b"\xEF\xBB\xBFhi", "hi", "yo").unwrap(), b"\xEF\xBB\xBFyo");
+        assert_eq!(replace(b"no end", "end", "stop").unwrap(), b"no stop", "no final line break added");
+        assert_eq!(form(b"\xEF\xBB\xBFhi"), Form::Utf8Marked);
+    }
+
+    #[test]
+    fn permissions_and_tags_are_kept() {
+        let s = setup();
+        let main = s.path("src/main.rs");
+        std::fs::set_permissions(&main, std::os::unix::fs::PermissionsExt::from_mode(0o750)).unwrap();
+        let tag = "com.apple.metadata:_kMDItemUserTags";
+        rustix::fs::setxattr(&main, tag, b"red", rustix::fs::XattrFlags::empty()).unwrap();
+        s.edit("{}", "{ run() }", true).unwrap();
+        let mode = std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&main).unwrap().permissions());
+        assert_eq!(mode & 0o777, 0o750);
+        let mut v = [0u8; 16];
+        let n = rustix::fs::getxattr(&main, tag, &mut v[..]).unwrap();
+        assert_eq!(&v[..n], b"red");
+    }
+
+    #[test]
+    fn a_changed_file_or_another_change_is_refused() {
+        let s = setup();
+        let text = read(&s.p, "src/main.rs").unwrap();
+        std::fs::write(s.path("src/main.rs"), "fn main() { changed() }\n").unwrap();
+        let after = NEW.as_bytes();
+        let a = auth(Kind::Edit, "src/main.rs", change(&text.fingerprint, after));
+        let e = edit(a, &s.p, &text.fingerprint, after, Undo { dir: &s.undo, keep: true }).unwrap_err();
+        assert!(e.contains("read it again"), "{e}");
+        let a = auth(Kind::Edit, "src/main.rs", change(&text.fingerprint, b"something else"));
+        let e = edit(a, &s.p, &text.fingerprint, after, Undo { dir: &s.undo, keep: true }).unwrap_err();
+        assert!(e.contains("isn't the one the Guard allowed"));
+        let a = auth(Kind::Edit, "src/other.rs", change(&text.fingerprint, after));
+        assert!(edit(a, &s.p, &text.fingerprint, after, Undo { dir: &s.undo, keep: true }).is_err());
+        let a = auth(Kind::Create, "src/main.rs", change(&text.fingerprint, after));
+        let e = edit(a, &s.p, &text.fingerprint, after, Undo { dir: &s.undo, keep: true }).unwrap_err();
+        assert!(e.contains("isn't the one the Guard allowed"), "a create allowed is not an edit allowed");
+    }
+
+    /// Saves like an editor does: a new file renamed over the old one.
+    fn editor_save(path: &Path, text: &str) {
+        let t = path.with_file_name("editor.tmp");
+        std::fs::write(&t, text).unwrap();
+        std::fs::rename(&t, path).unwrap();
+    }
+
+    #[test]
+    fn your_save_at_the_same_moment_is_kept() {
+        let s = setup();
+        let main = s.path("src/main.rs");
+        let m = main.clone();
+        DURING.with(|d| *d.borrow_mut() = Some((3, Box::new(move || editor_save(&m, "yours\n")))));
+        let saved = s.edit("{}", "{ run() }", true);
+        DURING.with(|d| *d.borrow_mut() = None);
+        assert_eq!(saved.unwrap(), Saved::Conflict);
+        assert_eq!(std::fs::read_to_string(&main).unwrap(), "yours\n");
+        assert!(s.temps().is_empty());
+    }
+
+    #[test]
+    fn a_late_save_to_the_old_file_is_put_back() {
+        let s = setup();
+        let undo = s.t.0.join("data/undo/1");
+        DURING.with(|d| {
+            *d.borrow_mut() = Some((
+                6,
+                Box::new(move || {
+                    let copy = std::fs::read_dir(&undo).unwrap().next().unwrap().unwrap().path();
+                    std::fs::write(copy, "late save\n").unwrap();
+                }),
+            ))
+        });
+        let saved = s.edit("{}", "{ run() }", true);
+        DURING.with(|d| *d.borrow_mut() = None);
+        assert!(matches!(saved.unwrap(), Saved::Done { copy: Some(_) }));
+        assert_eq!(std::fs::read_to_string(s.path("src/main.rs")).unwrap(), "late save\n");
+        assert!(s.temps().is_empty());
+    }
+
+    #[test]
+    fn a_late_save_found_later_is_put_back_and_the_agents_version_kept() {
+        let s = setup();
+        let main = s.path("src/main.rs");
+        let old = std::fs::read(&main).unwrap();
+        let Saved::Done { copy: Some(copy) } = s.edit("{}", "{ run() }", true).unwrap() else { panic!() };
+        let agents = std::fs::read(&main).unwrap();
+        let at = |c: &str| s.t.0.join("data/undo/1").join(c);
+        assert_eq!(late_again(&s.p, "src/main.rs", &s.undo, &copy, &fingerprint(&old)).unwrap(), None);
+        std::fs::write(at(&copy), "late save\n").unwrap(); // an editor that held the old file
+        let (yours, kept) = late_again(&s.p, "src/main.rs", &s.undo, &copy, &fingerprint(&old)).unwrap().unwrap();
+        assert_eq!(yours, fingerprint(b"late save\n"));
+        assert_eq!(std::fs::read_to_string(&main).unwrap(), "late save\n", "your save is on top");
+        assert_eq!(std::fs::read(at(&kept.unwrap())).unwrap(), agents, "the agent's version is kept");
+        assert_eq!(late_again(&s.p, "src/main.rs", &s.undo, &copy, &yours).unwrap(), None, "found once");
+        std::fs::remove_file(&main).unwrap(); // the agent deleted it, then the editor saved
+        std::fs::write(at(&copy), "later\n").unwrap();
+        let (_, kept) = late_again(&s.p, "src/main.rs", &s.undo, &copy, &yours).unwrap().unwrap();
+        assert_eq!((std::fs::read_to_string(&main).unwrap().as_str(), kept), ("later\n", None));
+        assert!(s.temps().is_empty());
+    }
+
+    #[test]
+    fn the_undo_folder_is_kept_out_of_time_machine() {
+        // `tmutil isexcluded` can't tell: macOS already keeps temporary folders out. So read
+        // the mark itself, which Time Machine reads (and `tmutil addexclusion` writes).
+        let s = setup();
+        let mut mark = [0u8; 64];
+        let n = rustix::fs::getxattr(s.t.0.join("data/undo"), NO_BACKUP.0, &mut mark[..]).unwrap();
+        assert_eq!(&mark[..n], NO_BACKUP.1);
+    }
+
+    #[test]
+    fn a_crash_at_any_step_leaves_the_old_file_or_the_new_never_a_mix() {
+        for at in 1..=6 {
+            let s = setup();
+            CRASH_AT.with(|c| c.set(at));
+            let e = s.edit("{}", "{ run() }", true);
+            CRASH_AT.with(|c| c.set(0));
+            assert!(e.unwrap_err().contains("crashed"), "step {at}");
+            let now = std::fs::read_to_string(s.path("src/main.rs")).unwrap();
+            assert!(now == OLD || now == NEW, "step {at}: {now:?}");
+            assert_eq!(now == NEW, at >= 4, "step {at}: swapped from step 4 on");
+            for temp in s.temps() {
+                let other = std::fs::read_to_string(temp).unwrap();
+                assert!(
+                    other != now && (other == OLD || other == NEW),
+                    "step {at}: the leftover holds the other whole version"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn create_makes_folders_and_a_plain_file() {
+        let s = setup();
+        let a = auth(Kind::Create, "src/a/b/new.rs", change("", b"new\n"));
+        assert_eq!(create(a, &s.p, b"new\n").unwrap(), vec!["src/a", "src/a/b"]);
+        let path = s.path("src/a/b/new.rs");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new\n");
+        let mode = std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&path).unwrap().permissions());
+        assert_eq!(mode & 0o111, 0, "never runnable");
+        for at in 1..=2 {
+            CRASH_AT.with(|c| c.set(at));
+            let a = auth(Kind::Create, "src/c.rs", change("", b"c\n"));
+            assert!(create(a, &s.p, b"c\n").is_err());
+            CRASH_AT.with(|c| c.set(0));
+            assert!(!s.path("src/c.rs").exists(), "step {at}");
+        }
+    }
+
+    #[test]
+    fn delete_keeps_a_copy_and_checks_it_is_gone() {
+        let s = setup();
+        let fp = hash_file(&File::open(s.path("src/main.rs")).unwrap()).unwrap();
+        let a = auth(Kind::Delete, "src/main.rs", "wrong".into());
+        assert!(delete(a, &s.p, Undo { dir: &s.undo, keep: true }).unwrap_err().contains("changed since"));
+        let a = auth(Kind::Delete, "src/main.rs", fp);
+        let copy = delete(a, &s.p, Undo { dir: &s.undo, keep: true }).unwrap().unwrap();
+        assert!(!s.path("src/main.rs").exists());
+        assert_eq!(std::fs::read_to_string(s.t.0.join("data/undo/1").join(copy)).unwrap(), OLD);
+    }
+
+    #[test]
+    fn attack_a_pipes_and_devices_are_refused_without_hanging() {
+        let s = setup();
+        let st = std::process::Command::new("/usr/bin/mkfifo").arg(s.path("pipe")).status().unwrap();
+        assert!(st.success());
+        assert!(s.p.open_read("pipe").unwrap_err().contains("not an ordinary file"));
+        std::os::unix::fs::symlink("/dev/zero", s.path("zero")).unwrap();
+        assert!(s.p.open_read("zero").is_err());
+    }
+
+    #[test]
+    fn attack_a_a_link_swapped_in_mid_edit_is_refused() {
+        let s = setup();
+        let text = read(&s.p, "src/main.rs").unwrap();
+        let after = NEW.as_bytes();
+        let a = auth(Kind::Edit, "src/main.rs", change(&text.fingerprint, after));
+        let main = s.path("src/main.rs");
+        std::fs::remove_file(&main).unwrap();
+        std::os::unix::fs::symlink(s.t.0.join("outside/private.txt"), &main).unwrap();
+        assert!(edit(a, &s.p, &text.fingerprint, after, Undo { dir: &s.undo, keep: true }).is_err());
+        assert_eq!(std::fs::read_to_string(s.t.0.join("outside/private.txt")).unwrap(), "private\n");
+        assert!(std::fs::symlink_metadata(&main).unwrap().file_type().is_symlink(), "the link is left as it was");
+    }
+
+    #[test]
+    fn attack_a_create_never_overwrites_even_by_a_race() {
+        let s = setup();
+        let target = s.path("src/race.rs");
+        let t = target.clone();
+        DURING.with(|d| *d.borrow_mut() = Some((2, Box::new(move || std::fs::write(&t, "theirs\n").unwrap()))));
+        let a = auth(Kind::Create, "src/race.rs", change("", b"ours\n"));
+        let e = create(a, &s.p, b"ours\n");
+        DURING.with(|d| *d.borrow_mut() = None);
+        assert!(e.unwrap_err().contains("already exists"));
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "theirs\n");
+        assert!(s.temps().is_empty());
+    }
+
+    #[test]
+    fn attack_a_a_hard_linked_file_is_never_written() {
+        let s = setup();
+        let outside = s.t.0.join("outside/private.txt");
+        std::fs::hard_link(&outside, s.path("src/linked.txt")).unwrap();
+        let text = read(&s.p, "src/linked.txt").unwrap();
+        assert!(text.outside);
+        let after = b"changed\n";
+        let a = auth(Kind::Edit, "src/linked.txt", change(&text.fingerprint, after));
+        let e = edit(a, &s.p, &text.fingerprint, after, Undo { dir: &s.undo, keep: true }).unwrap_err();
+        assert!(e.contains("hard link"), "{e}");
+        assert_eq!(std::fs::read_to_string(outside).unwrap(), "private\n");
+    }
+
+    #[test]
+    fn a_read_part_is_lines_from_a_start_within_its_limits() {
+        let text: String = (1..=5).map(|i| format!("l{i}\n")).collect();
+        assert_eq!(part(&text, 1, None), (text.clone(), "5 lines".into()));
+        let (two, you) = part(&text, 2, Some(2));
+        assert_eq!(
+            (two.as_str(), you.as_str()),
+            ("l2\nl3\n[lines 2-3 of 5; read others with from and lines]", "2 lines")
+        );
+        let many: String = (0..3000).map(|_| "x\n").collect();
+        assert_eq!(part(&many, 1, None).1, "2000 lines", "at most 2,000 lines");
+        let wide = "y".repeat(20_000) + "\n" + &"z".repeat(20_000);
+        assert_eq!(part(&wide, 1, None).1, "1 lines", "within 30,000 letters");
+        assert_eq!(part(&text, 9, None).1, "0 lines", "past the end is empty");
+    }
+
+    #[test]
+    fn a_listing_names_at_most_500() {
+        let (t, p) = crate::paths::tests::project();
+        for i in 0..510 {
+            std::fs::write(t.0.join("project").join(format!("f{i:03}")), "").unwrap();
+        }
+        let names = list(&p, ".").unwrap();
+        assert_eq!((names.len(), names[0].as_str()), (500, "f000"));
+    }
+}

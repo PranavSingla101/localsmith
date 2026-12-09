@@ -16,18 +16,17 @@ pub type Id = u64;
 
 /// The 30 asks in docs/backend/0-MAP.md section 7 that later stages type. Until then they
 /// are answered `not_yet`, which is not the same as an ask nobody knows.
-pub const LATER: [&str; 16] = [
-    "mission.get", "chat.summarise", "task.steer", "task.unsteer", "answer", "install.check", "project.add",
-    "project.set", "project.remove", "project.check", "files.list", "files.read", "files.find", "undo.preview",
-    "undo.apply", "mission.hide",
+pub const LATER: [&str; 12] = [
+    "mission.get", "chat.summarise", "task.steer", "task.unsteer", "install.check", "project.check", "files.list",
+    "files.read", "files.find", "undo.preview", "undo.apply", "mission.hide",
 ];
 
-/// An enum written as lowercase words: `Effort::Low` is `"low"`.
+/// An enum written as lowercase words: `Effort::Low` is `"low"`, `AcceptEdits` is `"accept_edits"`.
 macro_rules! words {
     ($(#[$doc:meta])* $name:ident: $($v:ident),+) => {
         $(#[$doc])*
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-        #[serde(rename_all = "lowercase")]
+        #[serde(rename_all = "snake_case")]
         pub enum $name { $($v),+ }
     };
 }
@@ -47,19 +46,39 @@ words!(
     /// A message's state. The message is the task (docs/backend/1-RUNTIME.md section 4).
     State: Queued, Loading, Working, Waiting, Done, Stopped, Failed, Interrupted
 );
-words!(Role: User, Assistant);
+words!(Role: User, Assistant, Tool);
 words!(EngineKind: Llama, Ollama);
 
 // ---- Asks ----
 
 record!(NoFields {});
-record!(ChatCreate { text: String, model: Option<String>, effort: Option<Effort> });
+record!(ChatCreate { text: String, model: Option<String>, effort: Option<Effort>, project: Option<Id>, mode: Option<ChatMode> });
 record!(ChatSend { chat: Id, text: String });
 record!(
     /// 50 messages at a time, the newest first, older than `before` if given.
     ChatOpen { chat: Id, before: Option<Id> }
 );
-record!(ChatSet { chat: Id, title: Option<String>, model: Option<String>, effort: Option<Effort> });
+// The three modes (GUARDRAILS section 6): only `chat.set`, sent by your click, changes one.
+words!(ChatMode: Manual, Plan, AcceptEdits);
+type Opt<T> = Option<T>;
+record!(
+    /// `project` moves a Recents chat into a project.
+    ChatSet { chat: Id, title: Opt<String>, model: Opt<String>, effort: Opt<Effort>, mode: Opt<ChatMode>, project: Opt<Id> }
+);
+record!(
+    /// A folder you chose in the Mac's folder window. Without `save` it's only looked at. `notes`
+    /// approves the notes you were shown, by fingerprint; `again` points a missing project here.
+    ProjectAdd { path: String, save: Opt<bool>, notes: Opt<String>, again: Opt<Id> }
+);
+record!(
+    /// Rename, or approve notes by fingerprint ("" turns them off). With neither, it looks again.
+    ProjectSet { project: Id, name: Opt<String>, notes: Opt<String> }
+);
+record!(ProjectRef { project: Id });
+// Your answer, naming the approval and the exact action you saw: anything else is a Deny or nothing.
+// A plan card's answers are Manual or AcceptEdits (approve, and go on in that mode) or Deny (keep planning).
+words!(Choice: Allow, Always, Deny, Manual, AcceptEdits);
+record!(AnswerAsk { approval: String, fingerprint: String, say: Choice });
 record!(ChatRef { chat: Id });
 record!(
     /// Markdown, to a file you chose in the Mac's save window.
@@ -128,7 +147,11 @@ asks! {
     "settings.get" => SettingsGet(NoFields),
     "settings.set" => SettingsSet(SettingsSet),
     "log.get" => LogGet(LogGet),
+    "answer" => Answer(AnswerAsk),
     "data.delete" => DataDelete(NoFields),
+    "project.add" => ProjectAdd(ProjectAdd),
+    "project.set" => ProjectSet(ProjectSet),
+    "project.remove" => ProjectRemove(ProjectRef),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -221,7 +244,35 @@ pub fn refusal_line(r: &Refusal) -> String {
 // ---- Answers ----
 
 record!(Problem { code: String, text: String });
-record!(ChatSummary { chat: Id, title: String, model: String, effort: Option<Effort>, state: State, updated: u64 });
+record!(ChatSummary {
+    chat: Id,
+    title: String,
+    model: String,
+    effort: Option<Effort>,
+    state: State,
+    updated: u64,
+    project: Option<Id>,
+    mode: ChatMode,
+});
+words!(
+    /// A project's notes: none found, found but not approved, in use, or changed since you approved them.
+    NotesState: Absent, Off, On, Changed
+);
+record!(ProjectInfo { project: Id, name: String, path: String, missing: bool, env: bool, notes: NotesState });
+record!(NotesFile { file: String, text: String, tokens: u32, hash: String });
+/// What a folder holds (GUARDRAILS section 7): at most 20 names in each list.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Look {
+    pub notes: Option<NotesFile>,
+    pub control: Vec<String>,
+    pub secrets: Vec<String>,
+    pub links_out: Vec<String>,
+    pub projects_inside: u32,
+    pub looked: u32,
+    pub stopped: bool,
+    pub warning: Option<String>,
+}
 record!(Message {
     message: Id,
     role: Role,
@@ -230,7 +281,18 @@ record!(Message {
     state: State,
     model: Option<String>,
     time: u64,
+    evidence: Option<Evidence>,
 });
+record!(
+    /// The app's own account of a finished task (GUARDRAILS section 16), from what it recorded,
+    /// never from the model's words: files changed, commands run, and the line you see.
+    Evidence { files: Vec<FileChange>, commands: Vec<RanCommand>, line: String }
+);
+record!(
+    /// `how`: created, edited, deleted, or "by a command"; more than one joined by ", then ".
+    FileChange { path: String, how: String }
+);
+record!(RanCommand { command: String, end: String, ok: bool });
 record!(ModelInfo {
     model: String,
     name: String,
@@ -246,7 +308,8 @@ record!(LogEntry { time: u64, text: String });
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum Reply {
-    Chats { chats: Vec<ChatSummary> },
+    Chats { chats: Vec<ChatSummary>, projects: Vec<ProjectInfo> },
+    Project { project: Option<ProjectInfo>, look: Box<Look> },
     Created { chat: Id, message: Id },
     Sent { message: Id },
     Messages { messages: Vec<Message>, more: bool },
@@ -270,6 +333,7 @@ pub struct Answer {
 // ---- Events ----
 
 words!(Part: Text, Thinking);
+words!(StepState: Waiting, Running, Done, Failed, Blocked, Denied, Cancelled);
 words!(ModelState: Loading, Ready, Unloading, Unloaded, Failed);
 words!(Pressure: Normal, Warn, Critical);
 record!(Tokens { read: u32, reused: u32, written: u32 });
@@ -278,16 +342,76 @@ record!(
     ContextParts { app: u32, notes: u32, messages: u32, files: u32, output: u32 }
 );
 
-/// What the core tells the app. `step`, `ask`, `files` and `mission` come in later stages.
+// An approval card, written by the core from the action, never the model's words: "Run make test",
+// a diff, the red risk line, and whether "Always allow" is offered.
+record!(Shows { what: String, detail: Option<String>, risk: Option<String>, always: bool });
+
+/// What the core tells the app. `files` and `mission` come in later stages.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Event {
-    Text { chat: Id, message: Id, part: Part, text: String },
-    Task { chat: Id, message: Id, state: State, why: Option<String>, tokens: Option<Tokens> },
-    Model { model: String, state: ModelState, percent: Option<u8> },
-    Memory { pressure: Pressure, free: u64, swap: u64, engine: u64, swap_growing: bool },
-    Context { chat: Id, used: u32, limit: u32, estimated: bool, parts: ContextParts },
-    Error { code: String, text: String, chat: Option<Id> },
+    Text {
+        chat: Id,
+        message: Id,
+        part: Part,
+        text: String,
+    },
+    Task {
+        chat: Id,
+        message: Id,
+        state: State,
+        why: Option<String>,
+        tokens: Option<Tokens>,
+        evidence: Option<Evidence>,
+    },
+    Model {
+        model: String,
+        state: ModelState,
+        percent: Option<u8>,
+    },
+    Memory {
+        pressure: Pressure,
+        free: u64,
+        swap: u64,
+        engine: u64,
+        swap_growing: bool,
+    },
+    Context {
+        chat: Id,
+        used: u32,
+        limit: u32,
+        estimated: bool,
+        parts: ContextParts,
+    },
+    Error {
+        code: String,
+        text: String,
+        chat: Option<Id>,
+    },
+    /// An approval waits; `ended` with the same id when it no longer does.
+    Ask {
+        chat: Id,
+        message: Id,
+        approval: String,
+        kind: String,
+        fingerprint: String,
+        shows: Shows,
+    },
+    Ended {
+        chat: Id,
+        approval: String,
+        why: String,
+    },
+    /// A tool call, as its row: "Read src/a.rs", its state, and a short result for you.
+    Step {
+        chat: Id,
+        message: Id,
+        step: Id,
+        tool: String,
+        what: String,
+        state: StepState,
+        result: Option<String>,
+    },
 }
 
 #[cfg(test)]
@@ -399,6 +523,7 @@ pub mod tests {
     fn sample_answers_and_events_read_and_write_back_the_same() {
         let shape = |r: &Reply| match r {
             Reply::Chats { .. } => "chat.list",
+            Reply::Project { .. } => "project.add",
             Reply::Created { .. } => "chat.create",
             Reply::Sent { .. } => "chat.send",
             Reply::Messages { .. } => "chat.open",

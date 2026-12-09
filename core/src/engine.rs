@@ -15,12 +15,21 @@ pub const THINKING: u32 = 2_048;
 /// Unload after this long unused (Backend 3 section 10).
 pub const IDLE_SECS: u64 = 600;
 
-/// One message as an engine is sent it.
-#[derive(Debug, Clone, PartialEq)]
+/// One message as an engine is sent it. An assistant's `calls` are the tools it called; a
+/// "tool" message answers the one call it holds.
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Said {
     pub role: &'static str,
     pub text: String,
     pub thinking: Option<String>,
+    pub calls: Vec<Called>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Called {
+    pub id: String,
+    pub name: String,
+    pub args: String,
 }
 
 pub struct ChatAsk {
@@ -103,6 +112,11 @@ impl Stop {
         self.0.0.load(Ordering::SeqCst)
     }
 
+    /// The flag itself, for a running command to watch.
+    pub fn flag(&self) -> &AtomicBool {
+        &self.0.0
+    }
+
     /// Hands over the open reply's connection. If Stop came first, it's closed at once.
     pub fn watch(&self, s: Stopper) {
         let mut slot = self.0.1.lock().unwrap_or_else(|e| e.into_inner());
@@ -123,7 +137,7 @@ impl Stop {
 /// The test after loading: "Reply with OK", at most 8 tokens. Something must come back.
 /// Returns the writing speed the engine reports, or else tokens over the whole time.
 pub fn test(engine: &mut dyn Engine) -> Result<f64, String> {
-    let said = Said { role: "user", text: "Reply with OK".into(), thinking: None };
+    let said = Said { role: "user", text: "Reply with OK".into(), ..Default::default() };
     let ask = ChatAsk { messages: vec![said], tools: vec![], effort: None, limit: 8 };
     let (started, mut pieces) = (Instant::now(), 0);
     let end = engine.chat(&ask, &Stop::default(), &mut |_| pieces += 1)?;
@@ -152,8 +166,11 @@ pub mod tests {
         /// Every prompt it was sent, and its effort.
         pub seen: Arc<Mutex<Vec<Vec<Said>>>>,
         pub efforts: Arc<Mutex<Vec<Option<Effort>>>>,
-        /// How many tools each prompt offered the model.
+        /// How many tools each prompt offered the model, and their names.
         pub tools: Arc<Mutex<Vec<usize>>>,
+        pub names: Arc<Mutex<Vec<Vec<String>>>>,
+        /// One script per reply, used before `script`: a task's steps.
+        pub replies: Arc<Mutex<std::collections::VecDeque<Vec<Piece>>>>,
     }
 
     impl Engine for Fake {
@@ -173,8 +190,11 @@ pub mod tests {
             self.seen.lock().unwrap().push(ask.messages.clone());
             self.efforts.lock().unwrap().push(ask.effort);
             self.tools.lock().unwrap().push(ask.tools.len());
+            let names = ask.tools.iter().map(|t| t["function"]["name"].as_str().unwrap_or("").to_string()).collect();
+            self.names.lock().unwrap().push(names);
+            let script = self.replies.lock().unwrap().pop_front().unwrap_or_else(|| self.script.clone());
             let mut wrote = 0;
-            for p in self.script.iter().take(ask.limit as usize) {
+            for p in script.iter().take(ask.limit as usize) {
                 std::thread::sleep(self.gap);
                 if stop.stopped() {
                     return Ok(Ended { wrote, why: "stopped".into(), ..Ended::default() });
@@ -182,7 +202,7 @@ pub mod tests {
                 out(p.clone());
                 wrote += 1;
             }
-            let why = if self.script.len() > ask.limit as usize { "length" } else { "stop" };
+            let why = if script.len() > ask.limit as usize { "length" } else { "stop" };
             Ok(Ended { read: 10, wrote, why: why.into(), ..Ended::default() })
         }
 

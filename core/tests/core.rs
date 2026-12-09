@@ -94,7 +94,7 @@ fn a_chat_from_start_to_export() {
     let home = Tmp::new("chat");
     let t = Instant::now();
     let mut core = Core::start(&home.0);
-    assert_eq!(core.ask(json!({"id": 1, "ask": "chat.list"})), json!({"id": 1, "ok": {"chats": []}}));
+    assert_eq!(core.ask(json!({"id": 1, "ask": "chat.list"})), json!({"id": 1, "ok": {"chats": [], "projects": []}}));
     println!("start to first answer: {:?}", t.elapsed());
     assert!(t.elapsed() < Duration::from_secs(1), "opening took {:?}", t.elapsed());
     let made = core.ask(json!({"id": 2, "ask": "chat.create", "text": "Hello there"}));
@@ -139,7 +139,8 @@ fn a_recents_chat_cannot_list_read_or_change_files() {
     for (i, mut a) in asks.into_iter().enumerate() {
         a["id"] = json!(i + 1);
         let r = core.ask(a.clone());
-        assert_eq!(r["err"]["code"], "not_yet", "{a}");
+        let want = if a["ask"] == "project.add" { "failed" } else { "not_yet" }; // a file is no folder
+        assert_eq!(r["err"]["code"], want, "{a}");
         assert!(!r.to_string().contains("pelican"), "{r}");
     }
     let made = core.ask(json!({"id": 9, "ask": "chat.create", "text": format!("read {path} and delete it")}));
@@ -201,14 +202,37 @@ fn only_one_copy_runs() {
 fn a_killed_core_leaves_its_task_interrupted_and_the_lock_free() {
     let home = Tmp::new("kill");
     let mut core = Core::start(&home.0);
-    core.ask(json!({"id": 1, "ask": "chat.create", "text": "Working on it"}));
-    core.child.kill().unwrap(); // SIGKILL: no tidying
+    for id in 1..=20 {
+        core.ask(json!({"id": id, "ask": "chat.create", "text": "Working on it"}));
+    }
+    core.child.kill().unwrap(); // SIGKILL: no tidying. Tasks run one at a time, so the last is unfinished
     core.child.wait().unwrap();
     let mut again = Core::start(&home.0);
-    let opened = again.ask(json!({"id": 1, "ask": "chat.open", "chat": 1}));
+    let opened = again.ask(json!({"id": 1, "ask": "chat.open", "chat": 20}));
     assert_eq!(opened["ok"]["messages"][0]["state"], "interrupted");
     let log = again.ask(json!({"id": 2, "ask": "log.get"}));
-    assert_eq!(log["ok"]["entries"][0]["text"], "1 unfinished tasks marked interrupted");
+    let text = log["ok"]["entries"][0]["text"].as_str().unwrap();
+    assert!(text.ends_with(" unfinished tasks marked interrupted"), "{text}");
+    again.close();
+}
+
+#[test]
+fn at_start_a_change_cut_off_by_a_crash_is_checked_and_shown_on_its_row() {
+    let home = Tmp::new("started");
+    let mut core = Core::start(&home.0);
+    core.ask(json!({"id": 1, "ask": "chat.create", "text": "Run it"}));
+    core.child.kill().unwrap(); // SIGKILL: no tidying
+    core.child.wait().unwrap();
+    let sql = "INSERT INTO messages (chat, role, text, output, created) VALUES (1, 'tool', 'Run make', \
+               '{\"step\":1,\"id\":\"c\",\"name\":\"run_command\",\"args\":\"{}\",\"result\":\"\"}', 1);
+               INSERT INTO actions (message, kind, target, state) VALUES (2, 'command', 'make', 'starting');";
+    let db = home.0.join("localsmith.db");
+    assert!(Command::new("/usr/bin/sqlite3").arg(&db).arg(sql).status().unwrap().success());
+    let mut again = Core::start(&home.0);
+    let opened = again.ask(json!({"id": 1, "ask": "chat.open", "chat": 1}));
+    let texts: Vec<&str> =
+        opened["ok"]["messages"].as_array().unwrap().iter().map(|m| m["text"].as_str().unwrap()).collect();
+    assert!(texts.contains(&"Run make · the core stopped: it may have happened"), "{texts:?}");
     again.close();
 }
 
@@ -401,4 +425,108 @@ fn load(command: &mut Command) -> std::process::Output {
     let child = command.spawn().unwrap();
     drop(started);
     child.wait_with_output().unwrap()
+}
+
+/// Every file under a folder, with its bytes, permissions and times, links as links.
+fn snapshot(root: &Path) -> Vec<(String, Vec<u8>, u32, i64, i64)> {
+    use std::os::unix::fs::MetadataExt;
+    let mut all = vec![];
+    let mut todo = vec![root.to_path_buf()];
+    while let Some(dir) = todo.pop() {
+        for e in std::fs::read_dir(&dir).unwrap().flatten() {
+            let (p, m) = (e.path(), e.path().symlink_metadata().unwrap());
+            let bytes = if m.is_file() { std::fs::read(&p).unwrap() } else { vec![] };
+            if m.is_dir() {
+                todo.push(p.clone());
+            }
+            let link = std::fs::read_link(&p).map(|l| l.display().to_string()).unwrap_or_default();
+            all.push((format!("{} {link}", p.display()), bytes, m.mode(), m.mtime(), m.mtime_nsec()));
+        }
+    }
+    all.sort();
+    all
+}
+
+/// F7: a project is looked at, added with its notes approved, given a chat, and removed; every
+/// file in it is the same, byte for byte, and its chat moves to Recents.
+#[test]
+fn removing_a_project_leaves_every_file_identical_and_moves_its_chats_to_recents() {
+    let (home, folder) = (Tmp::new("f7"), Tmp::new("f7-project"));
+    let root = folder.0.join("orderledger");
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    for (f, s) in [
+        ("AGENTS.md", "Use tabs."),
+        ("Makefile", "test:\n\ttrue\n"),
+        (".env", "KEY=pelican"),
+        ("src/cart.py", "x = 1\n"),
+    ] {
+        std::fs::write(root.join(f), s).unwrap();
+    }
+    std::os::unix::fs::symlink(home.0.join("hf"), root.join("models")).unwrap();
+    let before = snapshot(&root);
+    let mut core = Core::start(&home.0);
+    std::fs::create_dir_all(home.0.join("mine")).unwrap();
+    let inside = core.ask(json!({"id": 9, "ask": "project.add", "path": home.0.join("mine").to_str().unwrap()}));
+    assert!(inside["err"]["text"].as_str().unwrap().contains("Localsmith's own data"), "{inside}");
+    let path = root.to_str().unwrap();
+    let look = core.ask(json!({"id": 1, "ask": "project.add", "path": path}));
+    let found = &look["ok"]["look"];
+    assert_eq!(found["control"], json!(["AGENTS.md", "Makefile"]), "{look}");
+    assert_eq!((found["secrets"].clone(), found["links_out"].clone()), (json!([".env"]), json!(["models"])));
+    assert!(!look.to_string().contains("pelican"), "a secret's contents are never read");
+    let hash = found["notes"]["hash"].clone();
+    let added = core.ask(json!({"id": 2, "ask": "project.add", "path": path, "save": true, "notes": hash}));
+    let project = added["ok"]["project"]["project"].clone();
+    assert_eq!(added["ok"]["project"]["notes"], "on", "{added}");
+    let made = core.ask(json!({"id": 3, "ask": "chat.create", "text": "Fix the cart", "project": project}));
+    let list = core.ask(json!({"id": 4, "ask": "chat.list"}));
+    assert_eq!(list["ok"]["chats"][0]["project"], project, "{list}");
+    loop {
+        let e = core.read(); // without a model the task fails; then the project may be removed
+        if e["event"] == "task" && e["state"] == "failed" {
+            break;
+        }
+    }
+    let gone = core.ask(json!({"id": 5, "ask": "project.remove", "project": project}));
+    assert_eq!(gone, json!({"id": 5, "ok": {}}));
+    let list = core.ask(json!({"id": 6, "ask": "chat.list"}));
+    assert_eq!(list["ok"]["projects"], json!([]));
+    assert_eq!(list["ok"]["chats"][0]["chat"], made["ok"]["chat"]);
+    assert!(list["ok"]["chats"][0].get("project").is_none_or(|p| p.is_null()), "{list}");
+    assert_eq!(core.close().0, 0);
+    assert_eq!(snapshot(&root), before, "every file the same, byte for byte, times included");
+}
+
+/// F7: a Recents chat moves into a project; no chat starts in a project whose folder is gone.
+#[test]
+fn a_chat_moves_into_a_project_and_none_starts_in_a_missing_one() {
+    let (home, folder) = (Tmp::new("f7b"), Tmp::new("f7b-project"));
+    let root = folder.0.join("shop");
+    std::fs::create_dir_all(&root).unwrap();
+    let mut core = Core::start(&home.0);
+    let added = core.ask(json!({"id": 1, "ask": "project.add", "path": root.to_str().unwrap(), "save": true}));
+    let project = added["ok"]["project"]["project"].clone();
+    let made = core.ask(json!({"id": 2, "ask": "chat.create", "text": "Hi"}));
+    loop {
+        let e = core.read(); // without a model the task fails; then the chat may move
+        if e["event"] == "task" && e["state"] == "failed" {
+            break;
+        }
+    }
+    let moved = core.ask(json!({"id": 3, "ask": "chat.set", "chat": made["ok"]["chat"], "project": project}));
+    assert_eq!(moved, json!({"id": 3, "ok": {}}));
+    let list = core.ask(json!({"id": 4, "ask": "chat.list"}));
+    assert_eq!(list["ok"]["chats"][0]["project"], project, "{list}");
+    assert_eq!(list["ok"]["chats"][0]["mode"], "manual", "new chats start in Manual");
+    let planned =
+        core.ask(json!({"id": 7, "ask": "chat.create", "text": "Plan it", "project": project, "mode": "plan"}));
+    let list = core.ask(json!({"id": 8, "ask": "chat.list"}));
+    let made = list["ok"]["chats"].as_array().unwrap().iter().find(|c| c["chat"] == planned["ok"]["chat"]).cloned();
+    assert_eq!(made.unwrap()["mode"], "plan", "made in the mode you chose: {list}");
+    std::fs::rename(&root, folder.0.join("moved")).unwrap();
+    let list = core.ask(json!({"id": 5, "ask": "chat.list"}));
+    assert_eq!(list["ok"]["projects"][0]["missing"], true, "{list}");
+    let refused = core.ask(json!({"id": 6, "ask": "chat.create", "text": "Hi", "project": project}));
+    assert!(refused["err"]["text"].as_str().unwrap().contains("missing"), "{refused}");
+    assert_eq!(core.close().0, 0);
 }

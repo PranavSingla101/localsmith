@@ -22,9 +22,18 @@ final class AppModel {
     struct Live: Equatable {
         var text = ""
         var thinking = ""
+        /// Tool calls so far, in order; a step's later event replaces its row.
+        var steps: [StepEvent] = []
     }
 
     private(set) var chats: [ChatSummary] = []
+    /// Your projects, oldest first; the project New starts in (nil is No project); and a folder
+    /// being added, or a project's notes being looked at, shown in a sheet (Projects.swift).
+    var projects: [ProjectInfo] = []
+    var newProject: UInt64?
+    /// The mode New starts in: Manual unless you choose another (GUARDRAILS section 6).
+    var newMode: ChatMode = .manual
+    var adding: Adding?
     var screen: Screen = .new
     /// Each chat's messages, oldest first. Only opened chats are kept.
     private(set) var messages: [UInt64: [Message]] = [:]
@@ -33,6 +42,9 @@ final class AppModel {
     /// Each screen keeps its own unsent text (UI.md section 7).
     var drafts: [Screen: String] = [:]
     private(set) var problem: String?
+    /// The Settings tab shown, and how to open the Settings window (set by the app).
+    var settingsTab: SettingsTab = .general
+    var showSettings: (() -> Void)?
     var status = "Starting…"
     /// The models this Mac has, and the core's settings, for the model menu.
     var models: [ModelInfo] = []
@@ -51,6 +63,9 @@ final class AppModel {
     var coreRan = false
     var starting: [(Ask, @MainActor (Reply) -> Void)] = []
     private(set) var context: [UInt64: ContextEvent] = [:]
+    /// The approval waiting in each chat, at most one; and the clock, which tests set.
+    private(set) var approvals: [UInt64: Approval] = [:]
+    var now: () -> Date = Date.init
     /// The activity log shown in Settings, newest first, and whether older lines remain.
     var log: [LogEntry] = []
     var logMore = false
@@ -77,14 +92,16 @@ final class AppModel {
 
     func refresh() {
         ask(.chatList) { [weak self] r in
-            guard case .chats(let list) = r else { return }
+            guard case .chats(let list, let projects) = r else { return }
             self?.chats = list.sorted { $0.updated > $1.updated }
+            self?.projects = projects
         }
     }
 
     func open(_ screen: Screen) {
         self.screen = screen
         guard case .chat(let chat) = screen else { return }
+        newProject = chats.first { $0.chat == chat }?.project  // New starts in the project you were in
         ask(.chatOpen(chat: chat)) { [weak self] r in
             guard case .messages(let list, let more) = r else { return }
             self?.messages[chat] = list.reversed()
@@ -100,20 +117,54 @@ final class AppModel {
         drafts[place] = nil
         switch place {
         case .new:
-            ask(.chatCreate(text: text, model: newModel, effort: newEffort)) {
+            let mode = newProject == nil || newMode == .manual ? nil : newMode
+            ask(.chatCreate(text: text, model: newModel, effort: newEffort, project: newProject, mode: mode)) {
                 [weak self] r in
                 guard case .created(let chat, _) = r else { return }
                 self?.newModel = nil
                 self?.newEffort = nil
+                self?.newMode = .manual
                 self?.refresh()
                 self?.open(.chat(chat))
             }
         case .chat(let chat):
+            approvals[chat] = nil  // the core denies it: a message never counts as approval
             ask(.chatSend(chat: chat, text: text)) { [weak self] r in
                 guard case .sent = r else { return }
                 self?.refresh()
                 self?.open(.chat(chat))
             }
+        }
+    }
+
+    /// Your click or key on a chat's approval panel. Nothing is sent until the panel's rules
+    /// allow it; then the card goes and the core gets one answer.
+    func answer(_ choice: Choice, in chat: UInt64) {
+        guard let card = approvals[chat], let said = card.click(choice, at: now()) else { return }
+        approvals[chat] = nil
+        ask(.answer(approval: card.ask.approval, fingerprint: card.ask.fingerprint, say: said)) { _ in }
+        // Approving a plan moves the chat out of Plan mode: show it now, not at the task's end.
+        let mode: ChatMode? = said == .manual ? .manual : said == .acceptEdits ? .acceptEdits : nil
+        if let mode, let i = chats.firstIndex(where: { $0.chat == chat }) { chats[i].mode = mode }
+    }
+
+    /// A key on the panel: Return and Escape deny (Approval.key).
+    func press(_ key: Approval.Key, in chat: UInt64) {
+        guard let card = approvals[chat], let said = card.key(key, at: now()) else { return }
+        answer(said, in: chat)
+    }
+
+    /// The long text was scrolled to its end.
+    func readToEnd(in chat: UInt64) {
+        approvals[chat]?.readToEnd = true
+    }
+
+    /// Continue: an ordinary message you can see (Backend map section 7).
+    func resume(_ chat: UInt64) {
+        ask(.chatSend(chat: chat, text: "Continue")) { [weak self] r in
+            guard case .sent = r else { return }
+            self?.refresh()
+            self?.open(.chat(chat))
         }
     }
 
@@ -138,7 +189,7 @@ final class AppModel {
         case .task(let t):
             setState(t.message, in: t.chat, t.state)
             if [.done, .stopped, .failed, .interrupted].contains(t.state) {
-                if let why = t.why, t.state == .failed { problem = why }
+                if let why = t.why, [.failed, .stopped].contains(t.state) { problem = why }  // a limit says why
                 announce(ending(t))
                 refresh()
                 reload(t.chat, clearing: t.message)
@@ -153,7 +204,16 @@ final class AppModel {
             memory = m
         case .context(let c):
             context[c.chat] = c
-        case .model, .unknown:
+        case .ask(let a):
+            approvals[a.chat] = Approval(a, shown: now())
+            announce("Approval needed in \(chats.first { $0.chat == a.chat }?.title ?? "a chat"): \(a.shows.what)")
+        case .ended(let e) where approvals[e.chat]?.ask.approval == e.approval:
+            approvals[e.chat] = nil
+        case .step(let s):
+            var l = live[s.message] ?? Live()
+            if let i = l.steps.firstIndex(where: { $0.step == s.step }) { l.steps[i] = s } else { l.steps.append(s) }
+            live[s.message] = l
+        case .model, .ended, .unknown:
             break
         }
     }
@@ -182,6 +242,7 @@ final class AppModel {
     /// After deleting everything: nothing is kept on screen either.
     func forgetAll() {
         (chats, messages, more, live, context, drafts, log) = ([], [:], [:], [:], [:], [:], [])
+        (projects, newProject, adding) = ([], nil, nil)
         screen = .new
     }
 

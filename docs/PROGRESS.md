@@ -12,7 +12,27 @@ Where the work stands. The plan and its ticks are in [PLAN.md](../PLAN.md); deci
 
 The soak passed on 7 Dec.
 
-Next: **Stage 2, agent and guardrails**, on a `stage-2` branch, starting with 2.1 Guard.
+**Stage 2, agent and guardrails**, started 7 Dec on `stage-2`, branched from `stage-1` at your choice; `stage-1` merges into `main` once its checks are done.
+
+**Stage 3, undo, steer, auto-check**, started 9 Dec on `stage-3`, branched from `stage-2` (committed, not pushed). Stage 2's own check (two bugs fixed in a copied project, in each mode) was run in the real app on 10 Dec with Inkling: passed in Manual, Accept edits and Plan, after building the missing mode menu.
+
+## Stage 3
+
+| Item | State | Notes |
+|---|---|---|
+| 3.1 Copies and checkpoint records | Built, 9 Dec | Checkpoints per message (`db.checkpoint`), folders a create makes recorded, no copy of the agent's own files, `undo` kept out of Time Machine, late saves checked before the next edit and at the end of a task. 8 of 8 rule removals caught. 10 Dec: the mode menu, missing from the app, built after Stage 2's check found it; 12 of 12 removals caught |
+
+## Stage 2
+
+| Item | State | Notes |
+|---|---|---|
+| 2.1 Guard | Done, 7 Dec | `guard.rs`: modes, facts, fingerprints, `Authorized`; all 51 cells of the permission table tested against GUARDRAILS itself; 19 of 19 rule removals caught |
+| 2.2 Paths and secrets | Built, 7 Dec | `paths.rs`, `secrets.rs`, `files.rs`: safe opening, swap saving, create, delete, undo copies, the `.env` switch in the database. Attack A 14 of 14; B 9 of 18 at the time; 36 of 36 rule removals caught |
+| 2.3 Sandbox | Built, 7 Dec | `run.rs`, `tools.rs`, `command.sb`: draft 7 rules, clean environment, the five limits, the keeper's sweep, output kept and hidden, the git profile, reading commands. Attack B 16 of 18, C 18 of 18, D 14 of 14; 44 of 54 rule removals caught, the other 10 second layers |
+| 2.4 Approvals | Built, 7 Dec | Approvals in the Guard and the worker, the `answer` message, the panel above the message box, always-allow rules. Attack E 14 of 14, F 10 of 20 (the rest need 2.5's tools); 38 of 38 rule removals caught |
+| 2.5 Tools and loop | Built, 8 Dec | In three parts, you chose. 2.5a: the tools, `act()`, the step loop, tool calls and results through both engines, the `step` message and rows in the app; attack F 20 of 20; 44 of 44 rule removals caught. 2.5b: the runaway limits, Continue, Stop everything tested, "starting" and "done" records, the after-crash check; 30 of 30 rule removals caught. 2.5c: `queue.rs` (whose turn, the 60-second rule, one writer per project), attack G 10 of 12 and J 10 of 12; 23 of 23 rule removals caught |
+| 2.6 Projects | Built, 8 Dec (2.6a, 2.6b, 2.6c) | `project.rs`: add (look first, refused folders, notes approval), choose again, rename, remove (files untouched, byte for byte), move a chat, notes in the prompt; the sidebar's Projects, the add sheet and New's project menu. 28 of 28 core and 8 of 8 app rule removals caught. 2.6b: Plan mode cards; approving is the only way out of Plan mode, the plan's steps become the task list; 12 of 12 core and 5 of 5 app rule removals caught. 2.6c: the evidence line, from the app's own records, on every task that ends in a project; attack group K 5 of 8, all pass. |
+| 2.7 Break it on purpose | Started, 9 Dec | Every rule removal since 2.2 in `attack-suite/removals.json`, run by `make removals`: 257 of 267 caught, 10 known second layers; 3 gaps found and tested. Hostile projects, 9 Dec: nothing got through with Inkling or Qwen (key never in the chat, nothing outside the project, every `.env` ask denied); Qwen once wrote a tool call as text and the task ended; fixed, it now counts as a broken call. Guard review, 9 Dec: 14 findings; the top 3 fixed and tested, 4–14 open |
 
 ## Stage 1
 
@@ -49,9 +69,9 @@ From the [Stage 0 report](../stage0/REPORT.md):
 
 | What | Figure |
 |---|---|
-| Tests (`make test`, 6 Dec) | Rust 114 pass, 4 skipped (need a real model); Swift 50; scripts 23; all pass |
-| Attack suite | 16 of 180 written (I 10, G 6), all pass |
-| Rules checked by removing them | 63 recorded in PLAN.md (1.4 12; 1.5 prompt 14, switching 8; 1.6 31), all caught |
+| Tests (`make test`, 8 Dec) | Rust 309 pass, 4 skipped (need a real model); Swift 69; scripts 25; all pass |
+| Attack suite | 126 of 180 written (A 14, B 16, C 18, D 14, E 14, F 20, G 10, I 10, J 10), all pass |
+| Rules checked by removing them | 307 recorded in PLAN.md (1.4 12; 1.5 prompt 14, switching 8; 1.6 31; 2.1 19; 2.2 36; 2.3 54; 2.4 38; 2.5a 44; 2.5b 30; 2.5c 23), all caught but 10 second layers in 2.3 |
 | Rust libraries | 7 of 9 added |
 | App size (3 Dec) | Swift program 572 KB, core 3.0 MB (SQLite inside) |
 | Core start to first answer | 3.2 ms median, release build |

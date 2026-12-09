@@ -2,7 +2,7 @@
 //! in its own sandbox (engine.sb), under the keeper. Its whole folder is fingerprinted, because
 //! the program is a small starter and the code is in the libraries beside it.
 
-use crate::engine::{ChatAsk, Ended, Engine, Loaded, Piece, Stop, THINKING};
+use crate::engine::{Called, ChatAsk, Ended, Engine, Loaded, Piece, Said, Stop, THINKING};
 use crate::http::{self, Addr};
 use crate::keeper::{self, Kept};
 use crate::proto::Effort;
@@ -207,6 +207,21 @@ fn read_event(d: &Value, out: &mut dyn FnMut(Piece), end: &mut Ended) {
     }
 }
 
+/// One message as llama.cpp reads it, with its tool calls or the call it answers.
+fn wire(m: &Said) -> Value {
+    let mut v = json!({"role": m.role, "content": m.text});
+    if let Some(t) = &m.thinking {
+        v["reasoning_content"] = json!(t);
+    }
+    let call = |c: &Called| json!({"id": c.id, "type": "function", "function": {"name": c.name, "arguments": c.args}});
+    match (m.role, m.calls.first()) {
+        ("tool", Some(c)) => v["tool_call_id"] = json!(c.id),
+        (_, Some(_)) => v["tool_calls"] = Value::Array(m.calls.iter().map(call).collect()),
+        _ => {}
+    }
+    v
+}
+
 impl Engine for Llama {
     fn load(&mut self) -> Result<Loaded, String> {
         self.start()?;
@@ -221,10 +236,6 @@ impl Engine for Llama {
 
     fn chat(&mut self, ask: &ChatAsk, stop: &Stop, out: &mut dyn FnMut(Piece)) -> Result<Ended, String> {
         let r = self.run.as_ref().ok_or("the engine isn't running")?;
-        let wire = |m: &crate::engine::Said| match &m.thinking {
-            Some(t) => json!({"role": m.role, "content": m.text, "reasoning_content": t}),
-            None => json!({"role": m.role, "content": m.text}),
-        };
         let mut body = json!({"model": "localsmith", "messages": ask.messages.iter().map(wire).collect::<Vec<_>>(),
             "stream": true, "stream_options": {"include_usage": true}, "max_tokens": ask.limit, "cache_prompt": true,
             "chat_template_kwargs": {"reasoning_effort": effort(ask.effort)}});
@@ -298,7 +309,7 @@ impl Drop for Llama {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::{CONTEXT, Said};
+    use crate::engine::CONTEXT;
 
     /// Options never given (section 5): tools, agents, downloads, saving prompts, network ports, RPC.
     const NEVER: [&str; 9] = [
@@ -346,7 +357,7 @@ mod tests {
 
     fn hi(text: &str) -> ChatAsk {
         ChatAsk {
-            messages: vec![Said { role: "user", text: text.into(), thinking: None }],
+            messages: vec![Said { role: "user", text: text.into(), ..Default::default() }],
             tools: vec![],
             effort: None,
             limit: 8,
@@ -474,7 +485,7 @@ mod tests {
         let alive = PathBuf::from(format!("/private/tmp/lsm-eng-{}-tidytest", std::process::id()));
         fs::create_dir_all(gone.join("work")).unwrap();
         fs::create_dir_all(&alive).unwrap();
-        assert!(tidy() >= 1);
+        tidy(); // another core running tests at the same time may tidy it first, so no count
         assert!(!gone.exists() && alive.exists());
         fs::remove_dir_all(&alive).unwrap();
     }
@@ -514,5 +525,20 @@ mod tests {
         fs::rename(&s.program, s.dir.join("real-server")).unwrap();
         std::os::unix::fs::symlink(s.dir.join("real-server"), &s.program).unwrap();
         assert!(e.load().unwrap_err().starts_with("engine_changed: "), "the link points the folder elsewhere");
+    }
+
+    #[test]
+    fn tool_calls_and_results_go_in_llama_cpps_form() {
+        let c =
+            crate::engine::Called { id: "call_1_0".into(), name: "read_file".into(), args: r#"{"path":"a"}"#.into() };
+        let asked = Said { role: "assistant", text: "Reading.".into(), calls: vec![c.clone()], ..Default::default() };
+        let v = wire(&asked);
+        assert_eq!(v["tool_calls"][0]["function"]["arguments"], r#"{"path":"a"}"#, "inputs stay a string");
+        assert_eq!(
+            (v["tool_calls"][0]["id"].as_str(), v["tool_calls"][0]["type"].as_str()),
+            (Some("call_1_0"), Some("function"))
+        );
+        let answer = wire(&Said { role: "tool", text: "one".into(), calls: vec![c], ..Default::default() });
+        assert_eq!(answer, json!({"role": "tool", "content": "one", "tool_call_id": "call_1_0"}));
     }
 }

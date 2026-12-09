@@ -1,0 +1,133 @@
+import Foundation
+
+/// A folder being added, or a project's notes being looked at again: what the core found,
+/// shown in a sheet before anything is saved (F7; GUARDRAILS section 7).
+struct Adding: Equatable, Identifiable {
+    let path: String
+    let look: FolderLook
+    /// Choosing the folder again for this missing project.
+    var again: UInt64?
+    /// Looking at this project's notes, rather than adding a folder.
+    var project: UInt64?
+
+    var id: String { path }
+    var name: String { (path as NSString).lastPathComponent }
+    /// Notes can be used only when found and at most 2,000 tokens (GUARDRAILS section 12).
+    var notesUsable: Bool { (look.notes?.tokens ?? .max) <= 2_000 }
+}
+
+/// Projects: add, choose again, notes, rename, remove, and the chats in each (F7).
+extension AppModel {
+    /// A chat's place in the sidebar: its project, or Recents (nil).
+    func chats(in project: UInt64?) -> [ChatSummary] {
+        chats.filter { $0.project == project }
+    }
+
+    func project(_ id: UInt64?) -> ProjectInfo? {
+        projects.first { $0.project == id }
+    }
+
+    /// The folder you chose in the Mac's folder window is looked at first; nothing is saved.
+    func lookAt(_ path: String, again: UInt64? = nil) {
+        ask(.projectAdd(path: path)) { [weak self] r in
+            guard case .project(_, let look) = r else { return }
+            self?.adding = Adding(path: path, look: look, again: again)
+        }
+    }
+
+    /// Add: saved, with its notes only if you chose to use the ones you were shown.
+    func confirmAdd(useNotes: Bool) {
+        guard let a = adding, a.project == nil else { return }
+        let notes = useNotes && a.notesUsable ? a.look.notes?.hash : nil
+        ask(.projectAdd(path: a.path, save: true, notes: notes, again: a.again)) { [weak self] r in
+            guard let self, case .project(let info, _) = r else { return }
+            adding = nil
+            if let info { newChat(in: info.project) }
+            refresh()
+        }
+    }
+
+    /// Shows the project's notes as they are now, before you turn them on.
+    func reviewNotes(_ project: UInt64) {
+        ask(.projectSet(project: project)) { [weak self] r in
+            guard case .project(let info?, let look) = r else { return }
+            self?.adding = Adding(path: info.path, look: look, project: project)
+        }
+    }
+
+    /// Uses the notes you were shown, by their fingerprint, or turns them off.
+    func setNotes(_ project: UInt64, use: Bool) {
+        let hash = use ? adding.flatMap { $0.project == project && $0.notesUsable ? $0.look.notes?.hash : nil } : ""
+        guard let hash else { return }
+        ask(.projectSet(project: project, notes: hash)) { [weak self] _ in
+            if self?.adding?.project == project { self?.adding = nil }
+            self?.refresh()
+        }
+    }
+
+    func renameProject(_ project: UInt64, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        ask(.projectSet(project: project, name: name)) { [weak self] _ in self?.refresh() }
+    }
+
+    /// What removing says first (UI.md section 3).
+    func removeWarning(_ project: UInt64) -> String {
+        let name = self.project(project)?.name ?? "this project"
+        let n = chats(in: project).count
+        let moved =
+            n == 0 ? "It has no chats." : "Its \(n) chat\(n == 1 ? "" : "s") move\(n == 1 ? "s" : "") to Recents."
+        return "This removes \(name) from Localsmith. The folder and its files stay where they are. \(moved)"
+    }
+
+    func removeProject(_ project: UInt64) {
+        ask(.projectRemove(project: project)) { [weak self] _ in
+            if self?.newProject == project { self?.newProject = nil }
+            self?.refresh()
+        }
+    }
+
+    /// `+` on a project: New, in that project. Nothing is saved until you send.
+    func newChat(in project: UInt64?) {
+        screen = .new
+        newProject = project
+        newMode = .manual
+    }
+
+    /// A problem you fix in Settings gets a button there: no llama-server chosen yet (a new
+    /// install's first message says only that).
+    func problemAction() -> String? {
+        problem?.contains("llama-server") == true ? "Choose llama-server…" : nil
+    }
+
+    func fixProblem() {
+        guard problemAction() != nil else { return }
+        settingsTab = .models
+        showSettings?()
+    }
+
+    /// The mode the screen shows: New's choice, or the chat's own. None without a project
+    /// (UI.md section 4: "No project" hides the mode).
+    func shownMode() -> ChatMode? {
+        switch screen {
+        case .new: return newProject == nil ? nil : newMode
+        case .chat(let id):
+            guard let c = chats.first(where: { $0.chat == id }), c.project != nil else { return nil }
+            return c.mode ?? .manual
+        }
+    }
+
+    /// Your click in the mode menu, the only way a mode changes besides a plan card's
+    /// Approve. A chat's change applies from its next step.
+    func choose(mode: ChatMode) {
+        switch screen {
+        case .new: newMode = mode
+        case .chat(let id): ask(.chatSet(chat: id, mode: mode)) { [weak self] _ in self?.refresh() }
+        }
+    }
+
+    /// Links a Recents chat to a project.
+    func moveChat(_ chat: UInt64, to project: UInt64) {
+        ask(.chatSet(chat: chat, project: project)) { [weak self] _ in self?.refresh() }
+    }
+}

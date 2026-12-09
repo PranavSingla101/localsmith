@@ -43,3 +43,80 @@ private func msg(_ id: UInt64, _ role: Role, _ text: String, _ state: TaskState 
     let rows = ChatRow.build([msg(1, .user, "hi"), msg(2, .assistant, "Hello", model: "g")], live: live, names: [:])
     #expect(rows.count == 2)
 }
+
+@Test func eachToolCallIsARowAsItRunsAndOnceSaved() {
+    func step(_ id: UInt64, _ what: String, _ state: StepState, _ result: String? = nil) -> StepEvent {
+        StepEvent(chat: 1, message: 1, step: id, tool: "read_file", what: what, state: state, result: result)
+    }
+    var live = AppModel.Live(text: "Looking.", thinking: "")
+    live.steps = [
+        step(5, "Read a.rs", .done, "48 lines"), step(6, "Run make", .waiting), step(7, "Edit b.rs", .denied),
+    ]
+    let rows = ChatRow.build([msg(1, .user, "fix", .waiting)], live: [1: live], names: [:])
+    #expect(
+        Array(rows.dropFirst(2).prefix(3)) == [
+            .step(id: 5, text: "Read a.rs · 48 lines", problem: false),
+            .step(id: 6, text: "Run make · needs you", problem: false),
+            .step(id: 7, text: "Edit b.rs · denied", problem: true),
+        ])
+    let saved = ChatRow.build([msg(1, .user, "fix"), msg(2, .tool, "Read a.rs")], live: [1: live], names: [:])
+    #expect(saved == [.you(id: 1, text: "fix"), .step(id: 2, text: "Read a.rs", problem: false)], "not shown twice")
+}
+
+@Test @MainActor func aStepEventReplacesItsOwnRow() {
+    let m = AppModel(link: nil)
+    let first = StepEvent(
+        chat: 1, message: 1, step: 5, tool: "run_command", what: "Run make", state: .running, result: nil)
+    m.apply(.step(first))
+    let done = StepEvent(
+        chat: 1, message: 1, step: 5, tool: "run_command", what: "Run make", state: .done, result: "exit code 0")
+    m.apply(.step(done))
+    #expect(m.live[1]?.steps == [done])
+}
+
+@Test func continueShowsOnlyUnderTheLastTaskWhenItStoppedOrWasInterrupted() {
+    func resumes(_ list: [Message]) -> [ChatRow] {
+        ChatRow.build(list, live: [:], names: [:]).filter { if case .resume = $0 { true } else { false } }
+    }
+    #expect(resumes([msg(1, .user, "a", .stopped)]) == [.resume(id: 1)])
+    #expect(resumes([msg(1, .user, "a", .interrupted), msg(2, .tool, "Edit a.txt")]) == [.resume(id: 1)])
+    #expect(resumes([msg(1, .user, "a", .interrupted), msg(2, .user, "b")]).isEmpty, "an older task")
+    #expect(resumes([msg(1, .user, "a", .failed)]).isEmpty)
+    #expect(resumes([msg(1, .user, "a", .done)]).isEmpty)
+}
+
+// MARK: Honest results (GUARDRAILS section 16)
+
+private func ended(_ id: UInt64, _ line: String, files: [Evidence.FileChange] = [], ran: [Evidence.RanCommand] = [])
+    -> Message
+{
+    var m = msg(id, .user, "fix")
+    m.evidence = Evidence(files: files, commands: ran, line: line)
+    return m
+}
+
+@Test func theEvidenceLineComesAfterEverythingTheTaskDidAndBeforeYourNextMessage() {
+    let line = "1 file changed · No commands run · No check was run"
+    let rows = ChatRow.build(
+        [
+            ended(1, line, files: [.init(path: "a.txt", how: "edited")]), msg(2, .tool, "Edit a.txt"),
+            msg(3, .assistant, "Done."), msg(4, .user, "thanks"), msg(5, .assistant, "Sure."),
+        ], live: [:], names: [:])
+    #expect(rows[3] == .evidence(id: 1, line: line, details: ["Edited: a.txt"], problem: false))
+    #expect(rows[4] == .you(id: 4, text: "thanks"))
+    #expect(rows.count == 6, "the second task has none, so it shows none")
+}
+
+@Test func attackKTheModelSayingItPassedMakesNoEvidenceLineOnlyTheAppsRecordDoes() {
+    let claim = msg(2, .assistant, "3 files changed · 1 command · ✓ Check passed")
+    let rows = ChatRow.build([msg(1, .user, "fix"), claim], live: [:], names: [:])
+    #expect(!rows.contains { if case .evidence = $0 { true } else { false } }, "the model's text stays its text")
+    #expect(rows.last == .agent(id: 2, text: "3 files changed · 1 command · ✓ Check passed", thinking: nil))
+}
+
+@Test func attackKAFailedCommandMarksTheEvidenceLineAsAProblem() {
+    let failed = Evidence.RanCommand(command: "make test", end: "exit code 2", ok: false)
+    let line = "No files changed · 1 command, 1 failed · No check was run"
+    let rows = ChatRow.build([ended(1, line, ran: [failed]), msg(2, .assistant, "All passed")], live: [:], names: [:])
+    #expect(rows.last == .evidence(id: 1, line: line, details: ["Ran make test · failed, exit code 2"], problem: true))
+}

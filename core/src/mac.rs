@@ -103,14 +103,55 @@ pub fn mapped(pid: u32, keep: &dyn Fn(&std::path::Path) -> bool) -> Option<u64> 
     found
 }
 
-/// Your programs whose arguments name a file in `dir`, such as Ollama's runner and its model.
-pub fn using(dir: &std::path::Path) -> Vec<u32> {
+/// Every program's number.
+pub fn all_pids() -> Vec<i32> {
     let mut pids = vec![0i32; 8192];
     // SAFETY: the buffer holds 8,192 ids; macOS says how many it wrote.
     let n = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), 8192 * 4) };
     pids.truncate(n.clamp(0, 8192) as usize);
+    pids.retain(|&p| p > 0);
+    pids
+}
+
+/// Your programs whose arguments name a file in `dir`, such as Ollama's runner and its model.
+pub fn using(dir: &std::path::Path) -> Vec<u32> {
     let names = |p| args(p).iter().any(|a| std::path::Path::new(a).starts_with(dir));
-    pids.into_iter().filter(|&p| p > 0 && names(p)).map(|p| p as u32).collect()
+    all_pids().into_iter().filter(|&p| names(p)).map(|p| p as u32).collect()
+}
+
+unsafe extern "C" {
+    // libsandbox, part of macOS's system library; Apple doesn't document it (Stage 0 keeper notes).
+    fn sandbox_check(pid: libc::pid_t, op: *const libc::c_char, kind: libc::c_int, ...) -> libc::c_int;
+    fn setiopolicy_np(kind: libc::c_int, scope: libc::c_int, policy: libc::c_int) -> libc::c_int;
+}
+
+/// One of a command's own programs, by its sandbox marker (Stage 0 keeper, run 5): sandboxed,
+/// may write `marker`, and may not write `beside`. Never this program itself.
+pub fn marked(pid: i32, marker: &std::ffi::CStr, beside: &std::ffi::CStr) -> bool {
+    let (path, quiet, op) = (1, 0x4000_0000, c"file-write-data");
+    // SAFETY: each string ends in a zero byte and outlives the call; the checks only read.
+    pid > 1
+        && pid != std::process::id() as i32
+        && unsafe {
+            sandbox_check(pid, std::ptr::null(), 0) == 1
+                && sandbox_check(pid, op.as_ptr(), path | quiet, marker.as_ptr()) == 0
+                && sandbox_check(pid, op.as_ptr(), path | quiet, beside.as_ptr()) == 1
+        }
+}
+
+/// macOS's own number for a program, which only goes up and is never reused; 0 if unreadable.
+pub fn unique(pid: i32) -> u64 {
+    let mut b = [0u64; 7];
+    // SAFETY: `b` has the 56 bytes of `proc_uniqidentifierinfo` (flavour 17); the size is checked.
+    let n = unsafe { libc::proc_pidinfo(pid, 17, 1, b.as_mut_ptr().cast(), 56) };
+    if n == 56 { b[2] } else { 0 }
+}
+
+/// Stops reads from downloading files kept only in iCloud, for this whole program (Backend 2
+/// section 2): such a read fails instead, and you're asked.
+pub fn no_icloud_downloads() -> bool {
+    // SAFETY: plain numbers: materialising dataless files (3), this process (0), off (1).
+    unsafe { setiopolicy_np(3, 0, 1) == 0 }
 }
 
 /// A program's arguments, the first being its own path. Its environment, which follows, is never read.

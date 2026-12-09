@@ -4,16 +4,24 @@
 
 mod db;
 mod engine;
+mod files;
+mod guard;
 mod http;
 mod keeper;
 mod llama;
 mod mac;
 mod models;
 mod ollama;
+mod paths;
 mod pipe;
+mod project;
 mod prompt;
 mod proto;
+mod queue;
+mod run;
+mod secrets;
 mod task;
+mod tools;
 
 use rustix::fs::{FlockOperation, flock};
 use std::fs::{DirBuilder, File, Permissions};
@@ -36,6 +44,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("keeper") => keeper::main(&args[1..]),
+        Some("run") => run::keeper(&args[1..]),
         Some("load") if args.len() == 2 => run(Some((&args[1], false))),
         Some("load") if args.len() == 3 && args[2] == "--anyway" => run(Some((&args[1], true))),
         Some(other) => {
@@ -50,10 +59,8 @@ fn main() -> ExitCode {
 fn data_dir() -> Result<PathBuf, String> {
     let dir = match std::env::var_os("LOCALSMITH_HOME") {
         Some(d) => PathBuf::from(d),
-        None => {
-            let home = std::env::var_os("HOME").ok_or("HOME isn't set")?;
-            PathBuf::from(home).join("Library/Application Support/Localsmith")
-        }
+        None => PathBuf::from(std::env::var_os("HOME").ok_or("HOME isn't set")?)
+            .join("Library/Application Support/Localsmith"),
     };
     DirBuilder::new().recursive(true).mode(0o700).create(&dir).map_err(|e| e.to_string())?;
     std::fs::set_permissions(&dir, Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
@@ -79,6 +86,9 @@ fn run(load: Option<(&str, bool)>) -> ExitCode {
         Ok(Err(_)) => return stop("already_running", "another Localsmith core is using this data folder", 3),
         Err(e) => return stop("no_lock", &e.to_string(), 4),
     }
+    if !mac::no_icloud_downloads() {
+        return stop("icloud", "can't turn off iCloud downloads", 4);
+    }
     let (db, opened) = match db::Db::open(&dir) {
         Ok(x) => x,
         Err(e) => return stop("database", &e, 4),
@@ -91,6 +101,7 @@ fn run(load: Option<(&str, bool)>) -> ExitCode {
         };
         println!("{}", proto::line(&event).unwrap_or_default());
     }
+    let _ = task::after_crash(&db).map_err(|e| db.log("crash", &format!("the after-crash check failed: {e}")));
     let tidied = llama::tidy();
     if tidied > 0 {
         let _ = db.log("engine", &format!("{tidied} engine folders left by a stopped core removed"));

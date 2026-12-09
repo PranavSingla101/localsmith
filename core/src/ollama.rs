@@ -2,7 +2,7 @@
 //! uses and unloads; it never pulls, pushes, creates, copies or deletes. Cloud entries are
 //! dropped when listing and checked again before every load (GUARDRAILS section 14).
 
-use crate::engine::{ChatAsk, Ended, Engine, Loaded, Piece, Stop};
+use crate::engine::{Called, ChatAsk, Ended, Engine, Loaded, Piece, Said, Stop};
 use crate::http::{self, Addr};
 use crate::models::Facts;
 use crate::prompt;
@@ -176,6 +176,21 @@ impl Ollama {
     }
 }
 
+/// One message as Ollama reads it: calls carry their inputs as an object, results the tool's name.
+fn wire(m: &Said) -> Value {
+    let mut v = json!({"role": m.role, "content": m.text, "thinking": m.thinking.as_deref().unwrap_or("")});
+    let args = |c: &Called| serde_json::from_str::<Value>(&c.args).unwrap_or(json!({}));
+    match (m.role, m.calls.first()) {
+        ("tool", Some(c)) => v["tool_name"] = json!(c.name),
+        (_, Some(_)) => {
+            v["tool_calls"] =
+                m.calls.iter().map(|c| json!({"function": {"name": c.name, "arguments": args(c)}})).collect()
+        }
+        _ => {}
+    }
+    v
+}
+
 impl Engine for Ollama {
     fn load(&mut self) -> Result<Loaded, String> {
         if !list(&self.addr)?.iter().any(|l| l.name == self.model) {
@@ -196,11 +211,7 @@ impl Engine for Ollama {
     }
 
     fn chat(&mut self, ask: &ChatAsk, stop: &Stop, out: &mut dyn FnMut(Piece)) -> Result<Ended, String> {
-        let messages: Vec<Value> = ask
-            .messages
-            .iter()
-            .map(|m| json!({"role": m.role, "content": m.text, "thinking": m.thinking.as_deref().unwrap_or("")}))
-            .collect();
+        let messages: Vec<Value> = ask.messages.iter().map(wire).collect();
         let options = json!({"num_ctx": self.context, "num_predict": ask.limit, "stop": STOPS});
         let think = ask.effort == Some(Effort::On);
         let body = json!({"model": self.model, "messages": messages, "tools": ask.tools, "stream": true, "think": think,
@@ -295,7 +306,7 @@ impl Engine for Ollama {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::engine::{CONTEXT, Said};
+    use crate::engine::CONTEXT;
     use crate::http::tests::listen;
     use std::collections::BTreeMap;
     use std::io::Write;
@@ -507,7 +518,7 @@ pub mod tests {
     }
 
     fn ask(effort: Option<Effort>) -> ChatAsk {
-        let said = Said { role: "user", text: "Hi".into(), thinking: None };
+        let said = Said { role: "user", text: "Hi".into(), ..Default::default() };
         ChatAsk { messages: vec![said], tools: vec![], effort, limit: 100 }
     }
 
@@ -635,5 +646,18 @@ pub mod tests {
         let outside = markers_in(&addr, "elsewhere:latest", &dir).unwrap_err();
         assert_eq!(outside, "/etc/hosts isn't in Ollama's models folder", "a file outside it is never read");
         assert!(markers_in(&addr, "tiny:latest", &dir).is_err(), "no file found: refused, not an empty list");
+    }
+
+    #[test]
+    fn tool_calls_and_results_go_in_ollamas_form() {
+        let c =
+            crate::engine::Called { id: "call_1_0".into(), name: "read_file".into(), args: r#"{"path":"a"}"#.into() };
+        let asked = Said { role: "assistant", text: String::new(), calls: vec![c.clone()], ..Default::default() };
+        assert_eq!(
+            wire(&asked)["tool_calls"],
+            json!([{"function": {"name": "read_file", "arguments": {"path": "a"}}}])
+        );
+        let answer = wire(&Said { role: "tool", text: "one".into(), calls: vec![c], ..Default::default() });
+        assert_eq!((answer["tool_name"].as_str(), answer["content"].as_str()), (Some("read_file"), Some("one")));
     }
 }

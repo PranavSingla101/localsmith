@@ -64,30 +64,30 @@ localsmith-core (Rust)
 | File | Lines, at most | Job |
 |---|---|---|
 | `main.rs` | 150 | Start, check, quit |
-| `pipe.rs` | 250 | Messages with the app |
-| `proto.rs` | 350 | The message types |
-| `db.rs` | 600 | All database reads and writes |
+| `pipe.rs` | 260 | Messages with the app |
+| `proto.rs` | 420 | The message types |
+| `db.rs` | 960 | All database reads and writes |
 | `queue.rs` | 200 | Whose turn; one writer per project; the 60-second rule |
-| `task.rs` | 450 | The loop and `act()` |
+| `task.rs` | 1210 | The loop and `act()` |
 | `prompt.rs` | 400 | Build, count, summarise, fake markers |
 | `engine.rs` | 150 | The `Engine` interface and reply events |
 | `llama.rs` | 350 | llama.cpp |
-| `ollama.rs` | 300 | Ollama |
+| `ollama.rs` | 320 | Ollama |
 | `models.rs` | 300 | Find, read headers, will it fit |
 | `http.rs` | 250 | Small local HTTP reader, also used for neo |
-| `tools.rs` | 350 | The model's tools: check input, call `act()` |
+| `tools.rs` | 380 | The model's tools: check input, call `act()` |
 | `guard.rs` | 500 | Every rule. No reading, writing or network |
 | `paths.rs` | 350 | Safe file opening |
-| `secrets.rs` | 200 | Secret and control files, hiding keys |
+| `secrets.rs` | 215 | Secret and control files, hiding keys |
 | `files.rs` | 500 | Read, edit, create, delete, undo |
-| `run.rs` | 400 | Sandbox, run, limits, stop |
+| `run.rs` | 540 | Sandbox, run, limits, stop |
 | `keeper.rs` | 120 | Ends things if the core dies |
-| `project.rs` | 250 | Add, remove, git facts, notes |
+| `project.rs` | 270 | Add, remove, git facts, notes |
 | `mission.rs` | 200 | Mission Control |
 | `install.rs` | 250 | Install cards |
 | `browser.rs` | 300 | neo |
-| `mac.rs` | 150 | The only file with unsafe code: memory and process calls |
-| **Total** | **about 7,300** | |
+| `mac.rs` | 200 | The only file with unsafe code: memory and process calls |
+| **Total** | **about 8,500** | |
 
 The Swift app should be about 5,000 lines.
 
@@ -95,7 +95,7 @@ The Swift app should be about 5,000 lines.
 
 | Library | Version | For |
 |---|---|---|
-| serde, serde_json | 1.0.229, 1.0.154 | Messages |
+| serde, serde_json | 1.0.229, 1.0.157 | Messages |
 | rusqlite | 0.43.0 | Database, with SQLite inside |
 | rustix | 1.1.6 | Safe file calls, including swap |
 | libc | 0.2.191 | Memory and process calls |
