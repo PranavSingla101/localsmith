@@ -44,6 +44,8 @@ struct Sidebar: View {
     @State private var deleting: ChatSummary?
     @State private var removing: ProjectInfo?
     @State private var renaming: ProjectInfo?
+    @State private var checking: ProjectInfo?
+    @State private var newCheck = ""
     @State private var newName = ""
 
     var body: some View {
@@ -99,6 +101,15 @@ struct Sidebar: View {
             Button("Rename") { if let p = renaming { model.renameProject(p.project, to: newName) } }
             Button("Cancel", role: .cancel) {}
         }
+        .alert("Check command", isPresented: .init(get: { checking != nil }, set: { if !$0 { checking = nil } })) {
+            TextField("make test", text: $newCheck)
+            Button("Save") { if let p = checking { model.setCheck(p.project, to: newCheck) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(
+                "Runs in the sandbox after the agent changes files; failures go back to it, up to 3 tries. Leave it empty for none."
+            )
+        }
         .sheet(item: $model.adding) { a in AddingSheet(model: model, adding: a) }
         .sheet(item: $model.undoing) { u in UndoSheet(model: model, undoing: u) }
     }
@@ -138,6 +149,10 @@ struct Sidebar: View {
         case .on: Button("Stop Using Project Notes") { model.setNotes(p.project, use: false) }
         case .off: Button("Use Project Notes…") { model.reviewNotes(p.project) }.disabled(p.missing)
         case .changed: Button("Project Notes Changed: Review…") { model.reviewNotes(p.project) }.disabled(p.missing)
+        }
+        Divider()
+        Button(p.check.map { "Check Command: \($0)…" } ?? "Set Check Command…") {
+            (newCheck, checking) = (p.check ?? "", p)
         }
         Divider()
         Button("Remove from Localsmith…", role: .destructive) { removing = p }

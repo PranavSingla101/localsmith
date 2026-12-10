@@ -227,7 +227,7 @@ pub fn label(text: &str, source: &str) -> Result<String, String> {
 /// One saved message, in the chat's order, as the database keeps it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
-    /// "you", "agent", "thinking", "tool", "summary" or "divider".
+    /// "you", "agent", "thinking", "tool", "summary", "divider" or "check".
     pub role: String,
     pub text: String,
     /// A tool row's call and result: `{"step", "id", "name", "args", "result"}`.
@@ -258,6 +258,12 @@ pub fn build(app: &str, rows: &[Row], w: &Words) -> Vec<Said> {
             "thinking" if i >= think_from => thinking = Some(text),
             "agent" => out.push(Said { role: "assistant", text, thinking: thinking.take(), ..Default::default() }),
             "tool" => tool(&mut out, &mut group, r, &mut thinking, w),
+            // The check command's result, written by the app (ARCHITECTURE section 9).
+            "check" => {
+                let told = r.output.as_deref().and_then(|o| serde_json::from_str::<Value>(o).ok());
+                let told = told.as_ref().and_then(|t| t["told"].as_str()).unwrap_or("").to_string();
+                out.push(Said { role: "user", text: w.hide(&told), ..Default::default() })
+            }
             _ => {}
         }
     }

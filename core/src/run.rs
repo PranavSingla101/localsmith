@@ -182,6 +182,17 @@ fn walk(root: &Path, extra: &[String], env_on: bool) -> Result<(Files, Vec<Strin
     Ok((files, values))
 }
 
+/// A fingerprint of the project's files (size, date, number), `.git` left out, so a check
+/// result can tell when files changed after it ran (GUARDRAILS section 16).
+pub fn files_state(p: &Project, extra: &[String]) -> Result<String> {
+    let (files, _) = walk(p.root(), extra, false)?;
+    let mut text = String::new();
+    for (name, (size, date, ino)) in files.iter().filter(|(n, _)| n.as_str() != ".git" && !n.starts_with(".git/")) {
+        text += &format!("{name}\0{size}\0{date}\0{ino}\n");
+    }
+    Ok(crate::files::fingerprint(text.as_bytes()))
+}
+
 fn changed(before: &Files, after: &Files) -> Vec<String> {
     let mut names: Vec<String> =
         after.iter().filter(|(n, v)| before.get(*n) != Some(v)).map(|(n, _)| n.clone()).collect();

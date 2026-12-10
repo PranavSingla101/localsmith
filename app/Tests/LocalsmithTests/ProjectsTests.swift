@@ -68,7 +68,7 @@ private func setUp(_ answer: @escaping (Ask) -> Result<Reply, Problem>) -> (Fake
 
 @MainActor @Test func notesOver2000TokensAreNeverApproved() {
     let (core, m) = setUp { a in
-        if case .projectSet(_, nil, nil, nil) = a {
+        if case .projectSet(_, nil, nil, nil, nil) = a {
             return .success(.project(info(7, "shop"), look: look(tokens: 2_001)))
         }
         return .success(.project(nil, look: look(tokens: 2_001)))
@@ -84,7 +84,7 @@ private func setUp(_ answer: @escaping (Ask) -> Result<Reply, Problem>) -> (Fake
 
 @MainActor @Test func notesAreTurnedOnByTheFingerprintYouSawAndOffWithAnEmptyOne() {
     let (core, m) = setUp { a in
-        if case .projectSet(_, nil, nil, nil) = a { return .success(.project(info(7, "shop"), look: look())) }
+        if case .projectSet(_, nil, nil, nil, nil) = a { return .success(.project(info(7, "shop"), look: look())) }
         return .success(.done)
     }
     m.setNotes(7, use: true)
@@ -232,4 +232,12 @@ private func setUp(_ answer: @escaping (Ask) -> Result<Reply, Problem>) -> (Fake
     #expect(m.problemAction() == "Choose llama-server…")
     m.fixProblem()
     #expect(opened == 1 && m.settingsTab == .models)
+}
+
+@MainActor @Test func theCheckCommandIsSentAsTypedAndEmptyTurnsItOff() {
+    let (core, m) = setUp { _ in .success(.project(info(7, "shop"), look: look())) }
+    m.setCheck(7, to: "  make test \n")
+    m.setCheck(7, to: "")
+    #expect(core.asked.contains(.projectSet(project: 7, check: "make test")))
+    #expect(core.asked.contains(.projectSet(project: 7, check: "")))
 }

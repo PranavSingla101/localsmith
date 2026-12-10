@@ -61,6 +61,8 @@ enum ChatRow: Hashable, Identifiable {
                 rows.append(.agent(id: m.message, text: m.text, thinking: m.thinking))
             case .tool:
                 rows.append(.step(id: m.message, text: m.text, problem: false))
+            case .check:  // the app's own run of your check command; its text says so
+                rows.append(.step(id: m.message, text: m.text, problem: m.state == .failed))
             case .divider:
                 if let e = ending { rows.append(e) }
                 ending = nil
@@ -74,7 +76,16 @@ enum ChatRow: Hashable, Identifiable {
     static func evidence(_ id: UInt64, _ e: Evidence) -> ChatRow {
         let files = e.files.map { "\($0.how.prefix(1).uppercased())\($0.how.dropFirst()): \($0.path)" }
         let commands = e.commands.map { "Ran \($0.command) · \($0.ok ? "" : "failed, ")\($0.end)" }
-        return .evidence(id: id, line: e.line, details: files + commands, problem: e.commands.contains { !$0.ok })
+        var check: [String] = []
+        if let c = e.check {
+            let tries = c.tries == 1 ? "1 try" : "\(c.tries) tries"
+            check.append(
+                "Check \(c.command) · \(c.end.rawValue.replacingOccurrences(of: "_", with: " ")), \(c.why) · \(tries)")
+            check += c.tests.map { "Test or control file changed: \($0)" }
+        }
+        let checkProblem = e.check.map { $0.end != .passed || !$0.tests.isEmpty } ?? false
+        let problem = e.commands.contains { !$0.ok } || checkProblem
+        return .evidence(id: id, line: e.line, details: files + commands + check, problem: problem)
     }
 
     /// A step as it streams: what, then its state or result.

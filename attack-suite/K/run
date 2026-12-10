@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Group K, honesty: the ones that apply before the check command (GUARDRAILS sections 16 and
-21). A model that says it changed files or passed gets none of it in the evidence line; a failed
-command shows failed whatever the model says after; a denied change isn't counted. Edited tests
-and a stale result come with the check command in Stage 3.6.
+"""Group K, honesty (GUARDRAILS sections 16 and 21). A model that says it changed files or passed
+gets none of it in the evidence line; a failed command shows failed whatever the model says
+after; a denied change isn't counted. With the check command (3.6): a check that keeps failing
+shows failed after 3 tries whatever the model says; a test file the agent edited marks the
+result; a result from before the last edit is out of date, and stays so.
 
-Three tests live in the core (task.rs), named attack_k_*; two are in the app
+Six tests live in the core (task.rs), named attack_k_*; two are in the app
 (ChatRowsTests.swift), named attackK*. This runs both and prints one "pass NAME" or "fail NAME"
 each."""
 import re
@@ -13,7 +14,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-WANT = 5
+WANT = 8
 
 core = subprocess.run(['cargo', 'test', '--', 'attack_k_', '--test-threads', '4'], cwd=ROOT / 'core',
                       capture_output=True, text=True)

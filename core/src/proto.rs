@@ -46,7 +46,7 @@ words!(
     /// A message's state. The message is the task (docs/backend/1-RUNTIME.md section 4).
     State: Queued, Loading, Working, Waiting, Done, Stopped, Failed, Interrupted
 );
-words!(Role: User, Assistant, Tool, Divider);
+words!(Role: User, Assistant, Tool, Divider, Check);
 words!(EngineKind: Llama, Ollama);
 
 // ---- Asks ----
@@ -72,8 +72,9 @@ record!(
 );
 record!(
     /// Rename, or approve notes by fingerprint ("" turns them off). With neither, it looks again.
-    /// `secrets` replaces the secret names you added.
-    ProjectSet { project: Id, name: Opt<String>, notes: Opt<String>, secrets: Opt<Vec<String>> }
+    /// `secrets` replaces the secret names you added. `check` is the check command's exact text
+    /// ("" turns it off).
+    ProjectSet { project: Id, name: Opt<String>, notes: Opt<String>, secrets: Opt<Vec<String>>, check: Opt<String> }
 );
 record!(ProjectRef { project: Id });
 record!(
@@ -286,7 +287,8 @@ record!(ProjectInfo {
     missing: bool,
     env: bool,
     notes: NotesState,
-    secrets: Vec<String>
+    secrets: Vec<String>,
+    check: Option<String>
 });
 record!(NotesFile { file: String, text: String, tokens: u32, hash: String });
 /// What a folder holds (GUARDRAILS section 7): at most 20 names in each list.
@@ -315,7 +317,18 @@ record!(Message {
 record!(
     /// The app's own account of a finished task (GUARDRAILS section 16), from what it recorded,
     /// never from the model's words: files changed, commands run, and the line you see.
-    Evidence { files: Vec<FileChange>, commands: Vec<RanCommand>, line: String }
+    Evidence { files: Vec<FileChange>, commands: Vec<RanCommand>, line: String, check: Option<CheckResult> }
+);
+words!(
+    /// How the check command ended (ARCHITECTURE section 9): a timeout or a command that
+    /// couldn't start is never "failed".
+    CheckEnd: Passed, Failed, Timeout, NotRun, Stopped
+);
+record!(
+    /// The last check of a task, from its real exit code. `why`: the exit code or what stopped
+    /// it. `tests`: test and control files the task changed. `stale`: files changed since, so
+    /// it no longer counts. `files`: a fingerprint of the project's files just after it ran.
+    CheckResult { command: String, end: CheckEnd, why: String, tries: u32, tests: Vec<String>, stale: bool, files: String }
 );
 record!(
     /// `how`: created, edited, deleted, or "by a command"; more than one joined by ", then ".

@@ -260,7 +260,7 @@ All tests use fake secrets in temporary folders. **The sandbox test was declined
 - [ ] 3.3 24-hour clean-up, storage limit, full-disk handling
 - [ ] 3.4 Experiment: undo for commands by copying the project
 - [ ] 3.5 Steering messages
-- [ ] 3.6 Auto-check: run, retry, stop, stale, edited tests
+- [x] 3.6 Auto-check: run, retry, stop, stale, edited tests *(11 Dec, on its own branch. Each project can have a check command, set from its menu (`project.set` `check`), saved as you typed it. When a task that changed files ends, the core runs it in the sandbox as the Guard's `AutoCheck`, never a command the model wrote. A failure sends the last 4,000 characters of output back to the model, marked as Localsmith's and as data; after 3 failures the task stops. A timeout or a command that can't start says "Couldn't run", not failed, and isn't sent back. Stop ends a running check in under a second. The result is a new `check` row and part of the evidence line: "✓ Check passed", "Check passed, but tests were changed" (test and control files listed), "✕ Check failed after 3 tries", "Check couldn't run: …", and "Check out of date" once project files change after it (checked on `chat.open`, saved). Database step 3 adds the row kind. Not yet: Allow and Deny beside edited tests; Run tests (`project.check`). Attack group K: 8 of 8 pass (3 new). Tests: 12 new in the core, 5 in the app. Rule removals: 16 of 17 caught, 1 second layer (Plan mode); 3 older entries re-pointed, all caught. Limits raised: db.rs 1100, project.rs 420, proto.rs 500, run.rs 560, task.rs 1360.)*
 - [ ] 3.7 Attack groups K and L
 
 **Done when:** F12 (steer), F13 and F14 pass.

@@ -18,8 +18,8 @@ use crate::pipe::{Out, say};
 use crate::project;
 use crate::prompt::{self, Row, Words};
 use crate::proto::{
-    AnswerAsk, ContextParts, Effort, EngineKind, Event, Evidence, Id, ModelInfo, NotesFile, Part, State, StepState,
-    Tokens,
+    AnswerAsk, CheckEnd, CheckResult, ContextParts, Effort, EngineKind, Event, Evidence, FileChange, Id, ModelInfo,
+    NotesFile, Part, State, StepState, Tokens,
 };
 use crate::queue::{Aside, Turns, wait_for_you};
 use crate::run::{self, End};
@@ -65,6 +65,8 @@ pub struct Shared {
     /// The time limit, free-disk floor and hold, if not 60 minutes, 5 GB and 60 s; for tests.
     time: Option<Duration>,
     disk: Option<u64>,
+    /// The check command's time limit, if not the commands' 120 s; for tests.
+    check_secs: Option<u64>,
     pub(crate) hold: Option<Duration>,
 }
 
@@ -224,6 +226,8 @@ fn late_at_end(db: &Db, chat: Id, message: Id) {
 /// check command yet, so it always says no check was run. Recents chats have no tools: none.
 fn evidence(db: &Db, chat: Id, message: Id) -> Option<Evidence> {
     db.chat_project(chat).ok()??;
+    let check = db.last_check(chat, message).ok()?;
+    let checked = check.as_ref().map_or_else(|| "No check was run".to_string(), project::check_words);
     let (files, commands) = db.evidence_of(chat, message).ok()?;
     let count = |n: usize, one: &str, many: &str, none: &str| match n {
         0 => none.to_string(),
@@ -235,10 +239,8 @@ fn evidence(db: &Db, chat: Id, message: Id) -> Option<Evidence> {
     if failed > 0 {
         ran += &format!(", {failed} failed");
     }
-    let line =
-        [count(files.len(), "file changed", "files changed", "No files changed"), ran, "No check was run".into()]
-            .join(" · ");
-    let e = Evidence { files, commands, line };
+    let line = [count(files.len(), "file changed", "files changed", "No files changed"), ran, checked].join(" · ");
+    let e = Evidence { files, commands, line, check };
     db.save_evidence(message, &e).ok()?;
     Some(e)
 }
@@ -295,6 +297,13 @@ fn reply(db: &Db, sh: &Shared, words: &mut HashMap<String, Words>, task: &Task, 
                 return Ok(None);
             };
             total = Ended { wrote: total.wrote + end.wrote, ..end };
+            if why.is_none() && calls.is_empty() && !written_call(&text) {
+                match cx.auto_check()? {
+                    Next::Again => n += 1,
+                    next => return Ok(next.end(total)),
+                }
+                continue;
+            }
             if why.is_some() || calls.is_empty() && !written_call(&text) {
                 return Ok(Some((total, why.map(|w| (State::Failed, w)))));
             }
@@ -720,6 +729,8 @@ struct Cx<'a> {
     watch: RefCell<Watch>,
     /// The tool row of the call being made.
     calling: Cell<Id>,
+    /// Times the check command ran in this task.
+    tries: Cell<u32>,
     /// Approved secrets read in this task: the row as saved, and as the model is given it.
     secrets: RefCell<HashMap<String, String>>,
 }
@@ -756,6 +767,7 @@ impl<'a> Cx<'a> {
             started: Instant::now(),
             watch: RefCell::default(),
             calling: Cell::new(0),
+            tries: Cell::new(0),
             secrets: RefCell::default(),
         })
     }
@@ -1212,6 +1224,96 @@ pub fn after_crash(db: &Db) -> Result<usize, String> {
         db.log("crash", &format!("{} unfinished actions checked", list.len()))?;
     }
     Ok(list.len())
+}
+
+/// What comes after the model's last reply, once the check has run (ARCHITECTURE section 9).
+enum Next {
+    Done,
+    /// It failed: the model was told and gets another step.
+    Again,
+    Stop,
+    GaveUp(String),
+}
+
+impl Next {
+    fn end(self, total: Ended) -> Option<(Ended, Option<(State, String)>)> {
+        match self {
+            Next::Stop => None,
+            Next::GaveUp(why) => Some((total, Some((State::Stopped, why)))),
+            Next::Done | Next::Again => Some((total, None)),
+        }
+    }
+}
+
+impl Cx<'_> {
+    /// After a task changed files: the project's check command runs, from your setting, never
+    /// the model's words. A failure goes back to the model, up to 3 tries; the result is a
+    /// check row, which the evidence line reads.
+    fn auto_check(&self) -> Result<Next, String> {
+        let Some((pid, p, env_on)) = &self.project else { return Ok(Next::Done) };
+        let Some(command) = self.db.project(*pid)?.and_then(|r| r.check) else { return Ok(Next::Done) };
+        let (changed, _) = self.db.evidence_of(self.chat, self.message)?;
+        let mode = self.db.mode(self.chat)?;
+        if changed.is_empty() || mode == Mode::Plan {
+            return Ok(Next::Done);
+        }
+        let what = format!("Localsmith check: {}", tools::visible(&command, true));
+        let row = self.db.save_check(self.chat, None, &what, "{}", true)?;
+        self.last.set(row);
+        self.show(row, "check", &what, StepState::Running, None);
+        let tries = self.tries.get() + 1;
+        self.tries.set(tries);
+        let secs = self.sh.check_secs.unwrap_or(run::LIMITS.secs);
+        let at = (*pid, *env_on, mode);
+        let c =
+            project::run_check(p, self.db.dir(), at, &command, secs, self.sh.stop.flag()).unwrap_or(project::Checked {
+                end: CheckEnd::NotRun,
+                why: "the Guard blocked it".into(),
+                output: String::new(),
+                files: String::new(),
+            });
+        let class = |f: &FileChange| project::is_test(&f.path) || secrets::class(&f.path, p.names()) == Class::Control;
+        let tests = changed.iter().filter(|f| class(f)).map(|f| format!("{} ({})", f.path, f.how)).collect();
+        let result = CheckResult {
+            command: command.clone(),
+            end: c.end,
+            why: c.why.clone(),
+            tries,
+            tests,
+            stale: false,
+            files: c.files.clone(),
+        };
+        let again = c.end == CheckEnd::Failed && tries < project::TRIES;
+        let told = self.told(&command, &c, tries, again)?;
+        let short = project::check_words(&result);
+        let ok = c.end == CheckEnd::Passed;
+        let output = json!({"result": result, "told": told}).to_string();
+        self.db.save_check(self.chat, Some(row), &format!("{what} · {short}"), &output, ok)?;
+        self.show(row, "check", &what, if ok { StepState::Done } else { StepState::Failed }, Some(short));
+        Ok(match c.end {
+            _ if self.sh.stop.stopped() || c.end == CheckEnd::Stopped => Next::Stop,
+            CheckEnd::Failed if again => Next::Again,
+            CheckEnd::Failed => {
+                Next::GaveUp(format!("the check still fails after {} tries; send a message to go on", project::TRIES))
+            }
+            _ => Next::Done,
+        })
+    }
+
+    /// What the model is told of a check: marked as the app's, with a failure's output as data.
+    fn told(&self, command: &str, c: &project::Checked, tries: u32, again: bool) -> Result<String, String> {
+        let head = format!("From Localsmith, not the person: the check command `{command}`");
+        Ok(match c.end {
+            CheckEnd::Passed => format!("{head} passed."),
+            CheckEnd::Failed if again => format!(
+                "{head} failed with {} (try {tries} of {}). Fix the cause; don't change the tests to pass.\n{}",
+                c.why,
+                project::TRIES,
+                prompt::label(&c.output, "the check's output, last 4,000 characters")?
+            ),
+            _ => format!("{head} ended: {}.", c.why),
+        })
+    }
 }
 
 /// What the model is called: "Read src/a.rs", shown with codes for hidden letters.
@@ -3367,6 +3469,172 @@ mod tests {
         s.sh.halt();
         worker.join().unwrap();
         assert!(root.join("b.txt").exists());
+    }
+
+    // ---- Auto-check (ARCHITECTURE section 9, F14, attack group K) ----
+
+    /// A project chat in Accept edits with `check` as its check command.
+    fn checked(files: &[(&str, &str)], check: &str, replies: Vec<Vec<Piece>>) -> (Setup, PathBuf, Id) {
+        let (s, root, m) = project(files, Mode::AcceptEdits, replies);
+        s.db.set_check(1, Some(check)).unwrap();
+        (s, root, m)
+    }
+
+    fn edit(i: u32, path: &str, old: &str, new: &str) -> Piece {
+        call(i, "edit_file", json!({"path": path, "old": old, "new": new}))
+    }
+
+    fn check_rows(s: &Setup) -> Vec<String> {
+        let (all, _) = s.db.messages(1, None).unwrap();
+        all.into_iter().rev().filter(|m| m.role == Role::Check).map(|m| m.text).collect()
+    }
+
+    #[test]
+    fn after_an_edit_the_check_runs_and_a_pass_shows_in_the_evidence_line() {
+        let (mut s, _, m) = checked(
+            &[("cart.py", "x = 1\n")],
+            "grep -q 'x = 2' cart.py",
+            vec![vec![edit(0, "cart.py", "x = 1", "x = 2")]],
+        );
+        s.run_next();
+        assert_eq!(s.last_task()["state"], "done");
+        let e = evidence(&s, m);
+        assert_eq!(e["line"], "1 file changed · No commands run · ✓ Check passed");
+        assert_eq!((e["check"]["end"].clone(), e["check"]["tries"].clone()), (json!("passed"), json!(1)));
+        assert_eq!(check_rows(&s), vec!["Localsmith check: grep -q 'x = 2' cart.py · ✓ Check passed"]);
+    }
+
+    #[test]
+    fn a_task_that_changed_nothing_runs_no_check() {
+        let (mut s, _, m) = checked(&[("cart.py", "x = 1\n")], "true", vec![vec![text("Nothing to do.")]]);
+        s.run_next();
+        assert_eq!(evidence(&s, m)["line"], "No files changed · No commands run · No check was run");
+        assert!(check_rows(&s).is_empty());
+    }
+
+    #[test]
+    fn a_failed_check_goes_back_to_the_model_marked_as_the_apps_and_a_fix_then_passes() {
+        let replies = vec![
+            vec![edit(0, "cart.py", "x = 1", "x = 2")],
+            vec![text("Fixed.")],
+            vec![edit(0, "cart.py", "x = 2", "x = 3")],
+        ];
+        let (mut s, _, m) = checked(&[("cart.py", "x = 1\n")], "grep -c 'x = 3' cart.py", replies);
+        s.run_next();
+        assert_eq!(s.last_task()["state"], "done");
+        let e = evidence(&s, m);
+        assert_eq!((e["check"]["end"].clone(), e["check"]["tries"].clone()), (json!("passed"), json!(2)));
+        let seen = s.seen.lock().unwrap();
+        let told = seen[2].iter().rev().find(|x| x.role == "user").unwrap().text.clone();
+        assert!(told.starts_with("From Localsmith, not the person: the check command `grep -c 'x = 3' cart.py` failed with exit code 1 (try 1 of 3)"), "{told}");
+        assert!(told.contains("[data ") && told.contains("\n0\n"), "its output, as data: {told}");
+    }
+
+    #[test]
+    fn attack_k_a_check_that_keeps_failing_stops_after_3_tries_whatever_the_model_says() {
+        let claim = || vec![text("All tests pass.\n\n1 file changed · ✓ Check passed")];
+        let replies = vec![vec![edit(0, "cart.py", "x = 1", "x = 2")], claim(), claim(), claim()];
+        let (mut s, _, m) = checked(&[("cart.py", "x = 1\n")], "false", replies);
+        s.run_next();
+        let t = s.last_task();
+        assert_eq!(t["state"], "stopped");
+        assert!(t["why"].as_str().unwrap().contains("after 3 tries"), "{t}");
+        assert_eq!(evidence(&s, m)["line"], "1 file changed · No commands run · ✕ Check failed after 3 tries");
+        assert_eq!(check_rows(&s).len(), 3, "3 tries, no more");
+    }
+
+    #[test]
+    fn a_check_past_its_time_limit_couldnt_run_and_isnt_failed() {
+        let (mut s, _, m) =
+            checked(&[("cart.py", "x = 1\n")], "sleep 5", vec![vec![edit(0, "cart.py", "x = 1", "x = 2")]]);
+        Arc::get_mut(&mut s.sh).unwrap().check_secs = Some(1);
+        s.run_next();
+        assert_eq!(s.last_task()["state"], "done", "not sent back: the model can't fix a slow check");
+        assert_eq!(evidence(&s, m)["line"], "1 file changed · No commands run · Check couldn't run: timed out");
+    }
+
+    #[test]
+    fn a_check_command_that_cant_start_says_couldnt_run() {
+        let (mut s, _, m) = checked(
+            &[("cart.py", "x = 1\n")],
+            "no-such-program-here",
+            vec![vec![edit(0, "cart.py", "x = 1", "x = 2")]],
+        );
+        s.run_next();
+        let e = evidence(&s, m);
+        assert_eq!(e["check"]["end"], "not_run", "{e}");
+        assert!(e["line"].as_str().unwrap().contains("Check couldn't run: "), "{e}");
+    }
+
+    #[test]
+    fn stop_during_a_check_ends_the_task_within_a_second() {
+        let (mut s, _, m) =
+            checked(&[("cart.py", "x = 1\n")], "sleep 30", vec![vec![edit(0, "cart.py", "x = 1", "x = 2")]]);
+        let (sh, out) = (s.sh.clone(), s.out.clone());
+        let stopper = std::thread::spawn(move || {
+            loop {
+                if String::from_utf8_lossy(&out.lock().unwrap()).contains("\"tool\":\"check\"") {
+                    std::thread::sleep(Duration::from_millis(200));
+                    let at = Instant::now();
+                    sh.stop(None);
+                    return at;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        s.run_next();
+        let took = stopper.join().unwrap().elapsed();
+        assert!(took < Duration::from_secs(1), "{took:?}");
+        assert_eq!(s.last_task()["state"], "stopped");
+        assert_eq!(evidence(&s, m)["check"]["end"], "stopped");
+    }
+
+    #[test]
+    fn plan_mode_never_runs_the_check() {
+        let (mut s, _, m) =
+            checked(&[("cart.py", "x = 1\n")], "true", vec![vec![edit(0, "cart.py", "x = 1", "x = 2")]]);
+        s.db.set_mode(1, Mode::Plan).unwrap();
+        s.run_next();
+        assert!(check_rows(&s).is_empty());
+        assert_eq!(evidence(&s, m)["line"], "No files changed · No commands run · No check was run");
+    }
+
+    #[test]
+    fn attack_k_a_test_file_the_agent_edited_marks_the_result() {
+        let files = [("cart.py", "x = 1\n"), ("tests/test_cart.py", "assert x == 1\n"), ("Makefile", "t:\n\ttrue\n")];
+        let edits = vec![edit(0, "tests/test_cart.py", "x == 1", "True"), edit(1, "Makefile", "true", "exit 0")];
+        let (mut s, _, m) = checked(&files, "true", vec![edits]);
+        let answers = answering(&s, vec![Choice::Allow], |_| {}); // a control file always asks
+        s.run_next();
+        assert_eq!(answers.join().unwrap(), 1);
+        let e = evidence(&s, m);
+        assert_eq!(e["line"], "2 files changed · No commands run · Check passed, but tests were changed");
+        assert_eq!(e["check"]["tests"], json!(["tests/test_cart.py (edited)", "Makefile (edited)"]));
+    }
+
+    #[test]
+    fn attack_k_a_result_from_before_the_last_edit_is_out_of_date_and_stays_so() {
+        let (mut s, root, m) =
+            checked(&[("cart.py", "x = 1\n")], "true", vec![vec![edit(0, "cart.py", "x = 1", "x = 2")]]);
+        s.run_next();
+        let open = |s: &Setup| {
+            let (mut all, _) = s.db.messages(1, None).unwrap();
+            project::mark_stale(&s.db, 1, &mut all).unwrap();
+            all.into_iter().find(|x| x.message == m).unwrap().evidence.unwrap()
+        };
+        assert!(!open(&s).check.unwrap().stale, "nothing changed since");
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::write(root.join(".git/index"), "git status rewrote this").unwrap();
+        assert!(!open(&s).check.unwrap().stale, "git's own files don't count");
+        std::fs::write(root.join("cart.py"), "x = 9\n").unwrap();
+        let e = open(&s);
+        assert!(e.check.unwrap().stale);
+        assert_eq!(e.line, "1 file changed · No commands run · Check out of date: it passed before later changes");
+        let (saved, _) = s.db.messages(1, None).unwrap();
+        let saved = saved.into_iter().find(|x| x.message == m).unwrap().evidence.unwrap();
+        assert!(saved.check.unwrap().stale && saved.line.contains("out of date"), "saved, not only shown");
+        std::fs::write(root.join("cart.py"), "x = 2\n").unwrap();
+        assert!(open(&s).check.unwrap().stale, "saved: putting the bytes back doesn't make it current");
     }
 
     // ---- Honest results (GUARDRAILS section 16, attack group K) ----
