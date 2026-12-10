@@ -19,6 +19,11 @@
     { "expect": "ok", "line": { "id": 10, "ask": "chat.export", "chat": 12, "path": "/Users/me/Desktop/Rounding bug.md" } },
     { "expect": "ok", "line": { "id": 11, "ask": "task.stop", "message": 310 } },
     { "expect": "ok", "line": { "id": 12, "ask": "task.stop", "all": true } },
+    { "expect": "ok", "line": { "id": 60, "ask": "task.steer", "chat": 12, "text": "Use tabs, not spaces" } },
+    { "expect": "ok", "line": { "id": 61, "ask": "task.steer", "chat": 12, "text": "Use tabs", "steer": 3 } },
+    { "expect": "ok", "line": { "id": 62, "ask": "task.unsteer", "steer": 3 } },
+    { "expect": "bad_fields", "line": { "id": 63, "ask": "task.steer", "chat": 12, "text": "  " } },
+    { "expect": "bad_fields", "line": { "id": 64, "ask": "task.unsteer" } },
     { "expect": "ok", "line": { "id": 13, "ask": "model.list" } },
     { "expect": "ok", "line": { "id": 14, "ask": "model.unload" } },
     { "expect": "ok", "line": { "id": 14, "ask": "memory.watch", "on": false } },
@@ -92,13 +97,15 @@
     { "for": "chat.send", "line": { "id": 4, "ok": { "message": 321 } } },
     { "for": "chat.open", "line": { "id": 5, "ok": { "more": true, "messages": [
       { "message": 321, "role": "user", "text": "And in Swift?", "state": "done", "time": 1796342400, "evidence": { "files": [ { "path": "cart.py", "how": "edited" }, { "path": "build/out.txt", "how": "by a command" } ], "commands": [ { "command": "make test", "end": "exit code 2", "ok": false } ], "line": "2 files changed · 1 command, 1 failed · No check was run" } },
-      { "message": 322, "role": "assistant", "text": "Use `rounded(.toNearestOrEven)`.", "thinking": "They want Swift.", "state": "stopped", "model": "inkling-2-mini", "time": 1796342405 } ] } } },
+      { "message": 322, "role": "assistant", "text": "Use `rounded(.toNearestOrEven)`.", "thinking": "They want Swift.", "state": "stopped", "model": "inkling-2-mini", "time": 1796342405 },
+      { "message": 323, "role": "steer", "text": "Use tabs, not spaces", "state": "done", "time": 1796342406 } ] } } },
     { "for": "model.list", "line": { "id": 13, "ok": { "models": [
       { "model": "inkling-2-mini", "name": "Inkling 2 Mini", "engine": "llama", "size": 12884901888, "context": 32768, "efforts": ["low", "medium", "high"], "loaded": true },
       { "model": "qwen3.6:27b", "name": "Qwen 3.6", "engine": "ollama", "size": 17179869184, "context": 32768, "efforts": ["off", "on"], "loaded": false } ] } } },
     { "for": "settings.get", "line": { "id": 15, "ok": { "settings": { "default_effort": "low", "default_model": "inkling-2-mini" } } } },
     { "for": "log.get", "line": { "id": 17, "ok": { "more": false, "entries": [ { "time": 1796342400, "text": "chat 12: model inkling-2-mini loaded in 12.5 s" } ] } } },
     { "for": "chat.delete", "line": { "id": 9, "ok": {} } },
+    { "for": "task.steer", "line": { "id": 60, "ok": { "steer": 3 } } },
     { "for": "undo.preview", "line": { "id": 48, "ok": { "items": [
       { "path": "src/cart.py", "change": "restore", "conflict": true, "gone": false },
       { "path": "src/tax.py", "change": "remove", "conflict": false, "gone": false },
@@ -123,6 +130,8 @@
     { "line": { "event": "ask", "chat": 12, "message": 322, "approval": "x9P1", "kind": "edit", "fingerprint": "c52d", "shows": { "what": "Edit src/cart.py", "detail": "- total = round(x)\n+ total = round(x, 2)\n", "risk": "a control file: it can make things run", "always": false } } },
     { "line": { "event": "ask", "chat": 12, "message": 322, "approval": "p3R8", "kind": "plan", "fingerprint": "e07a", "shows": { "what": "Approve this plan?", "detail": "1. Fix the rounding in cart.py\n2. Run the tests", "always": false } } },
     { "line": { "event": "ended", "chat": 12, "approval": "k7Q2", "why": "Allowed" } },
+    { "line": { "event": "steer", "chat": 12, "steer": 3, "saved": 333, "state": "done" } },
+    { "line": { "event": "steer", "chat": 12, "steer": 4, "saved": 334, "state": "stopped" } },
     { "line": { "event": "step", "chat": 12, "message": 322, "step": 330, "tool": "read_file", "what": "Read src/cart.py", "state": "done", "result": "48 lines" } },
     { "line": { "event": "step", "chat": 12, "message": 322, "step": 331, "tool": "run_command", "what": "Run make test", "state": "waiting" } }
   ]

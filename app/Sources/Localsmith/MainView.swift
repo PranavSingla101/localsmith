@@ -194,8 +194,10 @@ private struct ChatScreen: View {
             .padding(.horizontal, 16).padding(.vertical, 10)
             Divider()
             ChatList(
-                rows: ChatRow.build(model.messages[chat] ?? [], live: model.live, names: names),
+                rows: ChatRow.build(
+                    model.messages[chat] ?? [], live: model.live, names: names, steers: model.steers[chat] ?? []),
                 resume: { model.resume(chat) },
+                editSteer: { model.editSteer($0, in: chat) }, deleteSteer: { model.deleteSteer($0, in: chat) },
                 undo: summary?.project == nil ? nil : { model.previewUndo(chat: chat, message: $0) })
             VStack(spacing: 6) {
                 if let card = model.approvals[chat] {

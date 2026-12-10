@@ -14,11 +14,11 @@ pub const MAX_LINE: usize = 1 << 20;
 
 pub type Id = u64;
 
-/// The 30 asks in docs/backend/0-MAP.md section 7 that later stages type. Until then they
+/// The asks in docs/backend/0-MAP.md section 7 that later stages type. Until then they
 /// are answered `not_yet`, which is not the same as an ask nobody knows.
-pub const LATER: [&str; 10] = [
-    "mission.get", "chat.summarise", "task.steer", "task.unsteer", "install.check", "project.check", "files.list",
-    "files.read", "files.find", "mission.hide",
+pub const LATER: [&str; 8] = [
+    "mission.get", "chat.summarise", "install.check", "project.check", "files.list", "files.read", "files.find",
+    "mission.hide",
 ];
 
 /// An enum written as lowercase words: `Effort::Low` is `"low"`, `AcceptEdits` is `"accept_edits"`.
@@ -46,7 +46,8 @@ words!(
     /// A message's state. The message is the task (docs/backend/1-RUNTIME.md section 4).
     State: Queued, Loading, Working, Waiting, Done, Stopped, Failed, Interrupted
 );
-words!(Role: User, Assistant, Tool, Divider);
+// `Steer`: a steering message of yours the model has read (F12), not a task of its own.
+words!(Role: User, Assistant, Tool, Divider, Steer);
 words!(EngineKind: Llama, Ollama);
 
 // ---- Asks ----
@@ -108,6 +109,15 @@ record!(
     TaskStop { message: Option<Id>, all: Option<bool> }
 );
 record!(
+    /// Typed while the chat's task works (F12): it waits in memory and is read after the step
+    /// that runs now. With `steer`, it replaces the text of that one while it still waits.
+    TaskSteer { chat: Id, text: String, steer: Option<Id> }
+);
+record!(
+    /// Deletes a steering message that hasn't been read.
+    TaskUnsteer { steer: Id }
+);
+record!(
     /// Settings are text; the core checks each key and value.
     SettingsSet { key: String, value: String }
 );
@@ -160,6 +170,8 @@ asks! {
     "chat.delete" => ChatDelete(ChatRef),
     "chat.export" => ChatExport(ChatExport),
     "task.stop" => TaskStop(TaskStop),
+    "task.steer" => TaskSteer(TaskSteer),
+    "task.unsteer" => TaskUnsteer(TaskUnsteer),
     "model.list" => ModelList(NoFields),
     "model.unload" => ModelUnload(NoFields),
     "memory.watch" => MemoryWatch(MemoryWatch),
@@ -226,6 +238,11 @@ fn check(ask: &Ask) -> Result<(), String> {
         && s.message.is_some() == (s.all == Some(true))
     {
         return Err("task.stop needs a message or \"all\": true, not both".into());
+    }
+    if let Ask::TaskSteer(s) = ask
+        && s.text.trim().is_empty()
+    {
+        return Err("a steering message needs some text".into());
     }
     Ok(())
 }
@@ -375,6 +392,10 @@ pub enum Reply {
         restored: u32,
         skipped: Vec<String>,
     },
+    /// A steering message waiting to be read, by its id in memory.
+    Steered {
+        steer: Id,
+    },
     Done {},
 }
 
@@ -460,6 +481,14 @@ pub enum Event {
         chat: Id,
         approval: String,
         why: String,
+    },
+    /// A steering message stopped waiting. `done`: the model read it, saved as `saved` after the
+    /// step that ran; `stopped`: the task ended first, so it's saved as your message, not run.
+    Steer {
+        chat: Id,
+        steer: Id,
+        saved: Id,
+        state: State,
     },
     /// A tool call, as its row: "Read src/a.rs", its state, and a short result for you.
     Step {
@@ -592,6 +621,7 @@ pub mod tests {
             Reply::Done {} => "chat.delete",
             Reply::Undo { .. } => "undo.preview",
             Reply::Undone { .. } => "undo.apply",
+            Reply::Steered { .. } => "task.steer",
         };
         for s in samples("answers") {
             let a: Answer = serde_json::from_value(s["line"].clone()).unwrap();
@@ -607,7 +637,7 @@ pub mod tests {
             assert_eq!(no_nulls(serde_json::to_value(&e).unwrap()), s["line"]);
             kinds.push(s["line"]["event"].as_str().unwrap().to_string());
         }
-        for k in ["text", "task", "model", "memory", "context", "error"] {
+        for k in ["text", "task", "model", "memory", "context", "error", "steer"] {
             assert!(kinds.iter().any(|x| x == k), "no sample event {k}");
         }
     }

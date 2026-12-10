@@ -232,7 +232,8 @@ impl Db {
             .conn
             .prepare(
                 "SELECT c.id, c.title, c.model, c.effort, c.updated, c.project, c.mode,
-                   (SELECT state FROM messages m WHERE m.chat = c.id AND m.role = 'you' ORDER BY m.id DESC LIMIT 1)
+                   (SELECT state FROM messages m WHERE m.chat = c.id AND m.role = 'you' AND m.state <> 'steer'
+                    ORDER BY m.id DESC LIMIT 1)
                  FROM chats c
                  ORDER BY (SELECT MAX(id) FROM messages m WHERE m.chat = c.id) DESC, c.id DESC",
             )
@@ -308,6 +309,25 @@ impl Db {
         Ok(id)
     }
 
+    /// A steering message (F12), saved as yours so the model and the app see it: `read` after a
+    /// step (state `steer`, never a task), or not read because the task ended first (`stopped`).
+    pub fn save_steer(&self, chat: Id, text: &str, read: bool) -> Result<Id> {
+        let (t, state) = (now(), if read { "steer" } else { "stopped" });
+        let sql = "INSERT INTO messages (chat, role, text, state, created) VALUES (?1, 'you', ?2, ?3, ?4)";
+        self.conn.execute(sql, params![chat, text, state, t]).map_err(err)?;
+        let id = self.conn.last_insert_rowid() as Id;
+        self.conn.execute("UPDATE chats SET updated = ?1 WHERE id = ?2", params![t, chat]).map_err(err)?;
+        Ok(id)
+    }
+
+    /// Whether one of the chat's tasks hasn't finished: only then can you steer it.
+    pub fn chat_busy(&self, chat: Id) -> Result<bool> {
+        self.exists(chat)?;
+        let sql = "SELECT COUNT(*) FROM messages WHERE chat = ?1 AND role = 'you'
+                   AND state IN ('queued', 'loading', 'working', 'waiting')";
+        Ok(self.conn.query_row(sql, [chat], |r| r.get::<_, u32>(0)).map_err(err)? != 0)
+    }
+
     /// Up to 50 of your messages and replies, newest first, older than `before` if given. Undo's
     /// dividers come too; a model switch's don't, since the app draws those with the model's name.
     pub fn messages(&self, chat: Id, before: Option<Id>) -> Result<(Vec<Message>, bool)> {
@@ -330,6 +350,7 @@ impl Db {
             Ok(Message {
                 message: r.get(0)?,
                 role: match role.as_str() {
+                    "you" if state.as_deref() == Some("steer") => Role::Steer,
                     "you" => Role::User,
                     "tool" => Role::Tool,
                     "divider" => Role::Divider,

@@ -145,3 +145,18 @@ private func ended(_ id: UInt64, _ line: String, files: [Evidence.FileChange] = 
     #expect(u.changing.map(\.path) == ["a", "b", "d"])
     #expect(Undoing.line(items[3]) == "Move d to the Trash (the agent made it)")
 }
+
+@Test func steersShowWaitingAtTheEndAndReadOnesInPlace() {
+    var live = AppModel.Live(text: "Ok", thinking: "")
+    live.steps = [StepEvent(chat: 1, message: 1, step: 5, tool: "read_file", what: "Read a", state: .done, result: nil)]
+    live.read = [AppModel.Read(id: 6, text: "tabs", after: 1)]
+    let rows = ChatRow.build(
+        [msg(1, .user, "hi", .working)], live: [1: live], names: [:], steers: [AppModel.Steer(id: 2, text: "later")])
+    #expect(
+        rows.suffix(3) == [
+            .step(id: 5, text: "Read a", problem: false), .steer(id: 6, text: "tabs", waiting: false),
+            .steer(id: 2, text: "later", waiting: true),
+        ])
+    let saved = ChatRow.build([msg(1, .user, "hi"), msg(2, .steer, "tabs")], live: [:], names: [:])
+    #expect(saved.last == .steer(id: 2, text: "tabs", waiting: false), "a read steer is not a task")
+}

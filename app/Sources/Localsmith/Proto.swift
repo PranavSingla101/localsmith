@@ -25,7 +25,8 @@ enum Proto {
 enum Effort: String, Codable, Sendable { case low, medium, high, off, on }
 /// A message's state. The message is the task.
 enum TaskState: String, Codable, Sendable { case queued, loading, working, waiting, done, stopped, failed, interrupted }
-enum Role: String, Codable, Sendable { case user, assistant, tool, divider }
+/// `steer`: a steering message of yours the model read (F12), not a task of its own.
+enum Role: String, Codable, Sendable { case user, assistant, tool, divider, steer }
 enum EngineKind: String, Codable, Sendable { case llama, ollama }
 enum Part: String, Codable, Sendable { case text, thinking }
 enum StepState: String, Codable, Sendable { case waiting, running, done, failed, blocked, denied, cancelled }
@@ -59,6 +60,9 @@ enum Ask: Equatable, Sendable {
     case chatExport(chat: UInt64, path: String)
     case taskStop(message: UInt64)
     case taskStopAll
+    /// Typed while the task works (F12); with `steer`, a new text for one still waiting.
+    case taskSteer(chat: UInt64, text: String, steer: UInt64? = nil)
+    case taskUnsteer(steer: UInt64)
     case modelList
     case modelUnload
     case memoryWatch(on: Bool)
@@ -87,6 +91,8 @@ enum Ask: Equatable, Sendable {
         case .chatDelete: "chat.delete"
         case .chatExport: "chat.export"
         case .taskStop, .taskStopAll: "task.stop"
+        case .taskSteer: "task.steer"
+        case .taskUnsteer: "task.unsteer"
         case .modelList: "model.list"
         case .modelUnload: "model.unload"
         case .memoryWatch: "memory.watch"
@@ -143,6 +149,12 @@ struct Request: Encodable, Equatable, Sendable {
             try c.encode(message, forKey: "message")
         case .taskStopAll:
             try c.encode(true, forKey: "all")
+        case .taskSteer(let chat, let text, let steer):
+            try c.encode(chat, forKey: "chat")
+            try c.encode(text, forKey: "text")
+            try c.encodeIfPresent(steer, forKey: "steer")
+        case .taskUnsteer(let steer):
+            try c.encode(steer, forKey: "steer")
         case .settingsSet(let key, let value):
             try c.encode(key, forKey: "key")
             try c.encode(value, forKey: "value")
@@ -303,6 +315,8 @@ enum Reply: Equatable, Sendable {
     case undo([UndoItem])
     /// The undo's divider (undo to it to undo the undo), and the files left alone.
     case undone(divider: UInt64, restored: UInt32, skipped: [String])
+    /// A steering message waiting to be read, by its id.
+    case steered(steer: UInt64)
     case done
 }
 
@@ -367,6 +381,7 @@ extension Incoming {
         let restored: UInt32
         let skipped: [String]
     }
+    private struct Steered: Decodable { let steer: UInt64 }
     private struct Nothing: Decodable {}
 
     static func reply(_ line: Data, for ask: Ask) throws -> Reply {
@@ -393,8 +408,9 @@ extension Incoming {
         case .undoApply:
             let u = try ok(line, Undone.self)
             return .undone(divider: u.divider, restored: u.restored, skipped: u.skipped)
+        case .taskSteer: return .steered(steer: try ok(line, Steered.self).steer)
         case .chatSet, .chatDelete, .chatExport, .taskStop, .taskStopAll, .modelUnload, .memoryWatch, .settingsSet,
-            .dataDelete, .answer, .projectRemove:
+            .dataDelete, .answer, .projectRemove, .taskUnsteer:
             _ = try ok(line, Nothing.self)
             return .done
         }
@@ -476,6 +492,13 @@ struct StepEvent: Codable, Equatable, Sendable {
     let result: String?
 }
 
+/// A steering message stopped waiting: `done`, read and saved as `saved`; `stopped`, the task
+/// ended first, so it's saved as your message and not run.
+struct SteerEvent: Codable, Equatable, Sendable {
+    let chat, steer, saved: UInt64
+    let state: TaskState
+}
+
 /// What the core tells the app. An event this app doesn't know is kept by name and not shown.
 enum Event: Decodable, Equatable, Sendable {
     case text(TextEvent)
@@ -487,6 +510,7 @@ enum Event: Decodable, Equatable, Sendable {
     case ask(AskEvent)
     case ended(EndedEvent)
     case step(StepEvent)
+    case steer(SteerEvent)
     case unknown(String)
 
     init(from decoder: Decoder) throws {
@@ -501,6 +525,7 @@ enum Event: Decodable, Equatable, Sendable {
         case "ask": self = .ask(try AskEvent(from: decoder))
         case "ended": self = .ended(try EndedEvent(from: decoder))
         case "step": self = .step(try StepEvent(from: decoder))
+        case "steer": self = .steer(try SteerEvent(from: decoder))
         default: self = .unknown(kind)
         }
     }
