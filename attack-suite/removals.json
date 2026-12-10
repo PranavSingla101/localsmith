@@ -717,20 +717,20 @@
  {
   "stage": "2.5a",
   "file": "core/src/task.rs",
-  "old": "self.db.add_copy(self.message, &path, \"edited\", (&prep.before, &after), copy.as_deref())?;",
-  "new": "let _ = copy;"
+  "old": "let r = self.record(&path, \"edited\", fp, copy.as_deref());",
+  "new": "let r: Result<(), String> = { let _ = (fp, &copy); Ok(()) };"
  },
  {
   "stage": "2.5a",
   "file": "core/src/task.rs",
-  "old": "self.db.add_copy(self.message, &path, \"deleted\", (&before, \"\"), copy.as_deref())?;",
-  "new": "let _ = (copy, before);"
+  "old": ".and_then(|_| self.db.add_copy(self.message, &path, \"deleted\", (&before, \"\"), copy.as_deref()));",
+  "new": ".map(|_| { let _ = &before; });"
  },
  {
   "stage": "2.5a",
   "file": "core/src/task.rs",
-  "old": "                }\n                self.changed.set(self.changed.get() + 1);\n                self.db.add_copy(self.message, &path, \"created\"",
-  "new": "                }\n                self.db.add_copy(self.message, &path, \"created\""
+  "old": "                taken_back(r, || files::take_away(p, &path, &after))?;\n                self.changed.set(self.changed.get() + 1);\n",
+  "new": "                taken_back(r, || files::take_away(p, &path, &after))?;\n"
  },
  {
   "stage": "2.5a",
@@ -933,8 +933,8 @@
  {
   "stage": "2.5b",
   "file": "core/src/task.rs",
-  "old": "< sh.disk.unwrap_or(DISK)",
-  "new": "< 0"
+  "old": "< floor(sh) {",
+  "new": "< 0 {"
  },
  {
   "stage": "2.5b",
@@ -2528,5 +2528,82 @@
   "old": "            \"check\" => {",
   "new": "            \"check_\" => {",
   "what": "check row reaches the model"
+ },
+ {
+  "stage": "3.3",
+  "file": "core/src/task.rs",
+  "old": "if over() && (files::clean(self.db, false).is_err() || over()) {",
+  "new": "if false {",
+  "what": "undo storage 2 GB"
+ },
+ {
+  "stage": "3.3",
+  "file": "core/src/task.rs",
+  "old": "let over = || files::undo_size(self.db.dir()) + size > files::UNDO_LIMIT;\n        if over() && (files::clean(self.db, false).is_err() || over()) {",
+  "new": "let over = || files::undo_size(self.db.dir()) + size > files::UNDO_LIMIT;\n        if over() {",
+  "what": "expired copies removed before refusing"
+ },
+ {
+  "stage": "3.3",
+  "file": "core/src/task.rs",
+  "old": "if free < floor(self.sh) {",
+  "new": "if false {",
+  "what": "free disk at a change"
+ },
+ {
+  "stage": "3.3",
+  "file": "core/src/task.rs",
+  "old": "true => Ok(Acted { flow: Flow::Halt(e.clone()), ..acted(StepState::Failed, e) }),",
+  "new": "true => Err(e),",
+  "what": "full disk stops the task"
+ },
+ {
+  "stage": "3.3",
+  "file": "core/src/task.rs",
+  "old": "taken_back(r, || files::take_away(p, &path, &after))?;",
+  "new": "r?;",
+  "what": "unrecorded create taken back"
+ },
+ {
+  "stage": "3.3",
+  "file": "core/src/task.rs",
+  "old": "if let Err(e) = files::clean(db, false) {",
+  "new": "if let Err(e) = Ok::<u32, String>(0) {",
+  "what": "hourly clean-up"
+ },
+ {
+  "stage": "3.3",
+  "file": "core/src/main.rs",
+  "old": "match files::clean(&db, true) {",
+  "new": "match Ok::<u32, String>(0) {",
+  "what": "clean-up at opening"
+ },
+ {
+  "stage": "3.3",
+  "file": "core/src/files.rs",
+  "old": "match std::fs::remove_file(undo.join(chat.to_string()).join(&file)) {",
+  "new": "match Ok::<(), std::io::Error>(()) {",
+  "what": "copies past 24 hours removed"
+ },
+ {
+  "stage": "3.3",
+  "file": "core/src/files.rs",
+  "old": "n += std::fs::remove_dir_all(folder.path()).is_ok() as u32;",
+  "new": "n += 0;",
+  "what": "deleted chats' folders at opening"
+ },
+ {
+  "stage": "3.3",
+  "file": "core/src/files.rs",
+  "old": ".or_else(|e| swap_back(&dir, &temp, &name, after, e))",
+  "new": "",
+  "what": "no undo copy: swapped back"
+ },
+ {
+  "stage": "3.3",
+  "file": "core/src/files.rs",
+  "old": "Some(28 | 69) => format!(\"{FULL}, so {what} wasn't written\"),",
+  "new": "Some(-1) => String::new(),",
+  "what": "full disk said plainly"
  }
 ]

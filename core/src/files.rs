@@ -23,6 +23,10 @@ pub type Result<T> = std::result::Result<T, String>;
 /// The largest file that can be edited, and the most read at once (GUARDRAILS section 7).
 pub const LIMIT: u64 = 2 * 1024 * 1024;
 const TEMP: &str = ".localsmith-";
+/// Undo copies use at most this much (GUARDRAILS section 15).
+pub const UNDO_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
+/// How a full disk is said, so a task can stop and tell you why.
+pub const FULL: &str = "The disk is full";
 
 pub fn fingerprint(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
@@ -117,6 +121,29 @@ type Hook = Option<(u32, Box<dyn Fn()>)>;
 thread_local! {
     pub static CRASH_AT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     pub static DURING: std::cell::RefCell<Hook> = const { std::cell::RefCell::new(None) };
+    /// The disk fills after this many more writes.
+    pub static FULL_AFTER: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+/// A write that failed. A full disk is said plainly.
+fn failed(what: &str, e: std::io::Error) -> String {
+    match e.raw_os_error() {
+        Some(28 | 69) => format!("{FULL}, so {what} wasn't written"), // ENOSPC, EDQUOT
+        _ => format!("Couldn't write {what}: {e}"),
+    }
+}
+
+/// Before each write; in tests, the disk may be full.
+fn room() -> std::io::Result<()> {
+    #[cfg(test)]
+    if FULL_AFTER.with(|f| {
+        let left = f.get();
+        f.set(left.map(|n| n.saturating_sub(1)));
+        left == Some(0)
+    }) {
+        return Err(Errno::NOSPC.into());
+    }
+    Ok(())
 }
 
 pub(crate) fn step(_n: u32) -> Result<()> {
@@ -140,12 +167,12 @@ fn random_name(prefix: &str) -> Result<String> {
 fn write_temp(dir: &OwnedFd, bytes: &[u8], mode: u32) -> Result<(String, File)> {
     let name = random_name(TEMP)?;
     let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let fd = openat(dir, name.as_str(), flags, Mode::from_raw_mode(0o600)).map_err(|e| e.to_string())?;
+    let fd = openat(dir, name.as_str(), flags, Mode::from_raw_mode(0o600)).map_err(|e| failed("a file", e.into()))?;
     let mut f = File::from(fd);
-    let done = f.write_all(bytes).and_then(|_| f.sync_all());
+    let done = room().and_then(|_| f.write_all(bytes)).and_then(|_| f.sync_all());
     if let Err(e) = done {
         let _ = unlinkat(dir, name.as_str(), AtFlags::empty());
-        return Err(format!("Couldn't write the new version: {e}"));
+        return Err(failed("the new version", e));
     }
     rustix::fs::fchmod(&f, Mode::from_raw_mode((mode & 0o7777) as u16)).map_err(|e| e.to_string())?;
     Ok((name, f))
@@ -226,7 +253,7 @@ pub fn edit(auth: Authorized, p: &Project, before: &str, after: &[u8], undo: Und
     }
     step(5)?;
     let copy = match (undo.keep, early) {
-        (true, None) => Some(move_out(&dir, &temp, undo.dir)?),
+        (true, None) => Some(move_out(&dir, &temp, undo.dir).or_else(|e| swap_back(&dir, &temp, &name, after, e))?),
         (_, early) => {
             unlinkat(&dir, temp.as_str(), AtFlags::empty()).map_err(|e| e.to_string())?;
             early
@@ -256,10 +283,24 @@ fn settle(dir: &OwnedFd, name: &str, temp: &str, agents: &[u8]) -> Result<()> {
     Err(format!("{name} kept changing; your newest save is on top"))
 }
 
+/// The undo copy couldn't be kept after the swap, so the old version goes back on top
+/// (GUARDRAILS section 17) and the agent's is removed. Answers why, as an error.
+fn swap_back(dir: &OwnedFd, temp: &str, name: &str, after: &[u8], why: String) -> Result<String> {
+    swap(dir, temp, name)?;
+    let (out, _) = read_at(dir, temp)?;
+    if out != after {
+        swap(dir, temp, name)?; // you saved at that moment: yours stays on top
+    }
+    let _ = unlinkat(dir, temp, AtFlags::empty());
+    rustix::fs::fsync(dir).map_err(|e| e.to_string())?;
+    Err(format!("{why}; the change was swapped back"))
+}
+
 /// Moves the file that came out of the swap into the undo folder, under a random name.
 fn move_out(dir: &OwnedFd, temp: &str, undo: &OwnedFd) -> Result<String> {
     let copy = random_name("")?;
-    renameat(dir, temp, undo, copy.as_str()).map_err(|e| format!("Couldn't keep the undo copy: {e}"))?;
+    room().map_err(|e| failed("the undo copy", e))?;
+    renameat(dir, temp, undo, copy.as_str()).map_err(|e| failed("the undo copy", e.into()))?;
     rustix::fs::fsync(undo).map_err(|e| e.to_string())?;
     Ok(copy)
 }
@@ -476,7 +517,7 @@ pub fn undo_plan(db: &Db, message: Id) -> Result<Plan> {
 
 /// The version a point goes back to, from its copy, checked against what the copy should hold.
 fn kept(undo: &OwnedFd, pt: &Point) -> Result<Vec<u8>> {
-    let name = pt.copy.as_deref().ok_or("There's no copy of it")?;
+    let name = pt.copy.as_deref().ok_or("Its copy is gone (copies are kept 24 hours)")?;
     let (bytes, _) = read_at(undo, name).map_err(|_| "Its copy is gone (copies are kept 24 hours)")?;
     if fingerprint(&bytes) != pt.expect {
         return Err("Its copy changed, so it isn't used".into());
@@ -552,14 +593,56 @@ fn put_back(db: &Db, plan: &Plan, divider: Id, take: &[String]) -> Result<(u32, 
     Ok((done.len() as u32, skipped))
 }
 
-/// Puts back what an undo that failed half-way had already changed, last first.
+/// Puts back what an undo that failed half-way had already changed, last first. Each copy is
+/// moved back rather than written again, so this works on a full disk.
 fn roll_back(p: &Project, undo: &OwnedFd, done: &[Done]) {
     for (path, was, target, copy) in done.iter().rev() {
-        let bytes = copy.as_deref().and_then(|c| read_at(undo, c).ok()).map(|(b, _)| b);
-        if was.is_empty() || bytes.is_some() {
-            let _ = restore(p, path, target, bytes.as_deref(), undo);
+        let _ = match copy {
+            _ if was.is_empty() => take_away(p, path, target),
+            Some(c) => return_copy(p, path, target, c, undo).or_else(|_| {
+                let bytes = read_at(undo, c)?.0;
+                restore(p, path, target, Some(&bytes), undo).map(|_| ())
+            }),
+            None => Ok(()),
+        };
+    }
+}
+
+/// Puts an undo copy back by moving it, so it needs no new space: `rel` must be `now` ("" if
+/// absent), and what it replaces is removed. Fails on another disk, leaving the copy kept.
+pub fn return_copy(p: &Project, rel: &str, now: &str, copy: &str, undo: &OwnedFd) -> Result<()> {
+    let (dir, name, _) = p.open_parent(rel, true)?;
+    let temp = random_name(TEMP)?;
+    renameat(undo, copy, &dir, temp.as_str()).map_err(|e| format!("{rel}: {e}"))?;
+    let put = if now.is_empty() {
+        renameat_with(&dir, temp.as_str(), &dir, name.as_str(), RenameFlags::NOREPLACE)
+            .map_err(|e| format!("{rel}: {e}"))
+    } else {
+        swap(&dir, &temp, &name).and_then(|()| match read_at(&dir, &temp) {
+            Ok((out, _)) if fingerprint(&out) == now => Ok(()),
+            _ => swap(&dir, &temp, &name).and(Err(format!("{rel} changed, so it was left as it was"))),
+        })
+    };
+    match put {
+        Ok(()) => {
+            let _ = unlinkat(&dir, temp.as_str(), AtFlags::empty());
+            rustix::fs::fsync(&dir).map_err(|e| e.to_string())
+        }
+        Err(e) => {
+            let _ = renameat(&dir, temp.as_str(), undo, copy);
+            Err(e)
         }
     }
+}
+
+/// Sends a file that is `now` to the Trash, keeping no copy: it takes back a create.
+pub fn take_away(p: &Project, rel: &str, now: &str) -> Result<()> {
+    let (dir, name, _) = p.open_parent(rel, false)?;
+    let (bytes, st) = read_at(&dir, &name)?;
+    if fingerprint(&bytes) != now {
+        return Err(format!("{rel} changed, so it was left as it was"));
+    }
+    trash_at(p, &dir, &name, &st, rel)
 }
 
 /// Removes a folder an undone create made, if it's empty now.
@@ -595,10 +678,11 @@ pub fn hash_file(mut f: &File) -> Result<String> {
 /// macOS's instant copy, or an ordinary one on another disk.
 fn clone(f: &File, undo: &OwnedFd) -> Result<String> {
     let copy = random_name("")?;
+    room().map_err(|e| failed("the undo copy", e))?;
     match rustix::fs::fclonefileat(f.as_fd(), undo, copy.as_str(), CloneFlags::NOFOLLOW) {
         Ok(()) => Ok(copy),
         Err(Errno::XDEV | Errno::NOTSUP) => copy_bytes(&read_all(f, "copy")?, undo),
-        Err(e) => Err(format!("Couldn't keep the undo copy: {e}")),
+        Err(e) => Err(failed("the undo copy", e.into())),
     }
 }
 
@@ -675,6 +759,49 @@ pub fn undo_folder(data: &Path, chat: i64) -> Result<OwnedFd> {
     rustix::fs::fsetxattr(&top, NO_BACKUP.0, NO_BACKUP.1, rustix::fs::XattrFlags::empty())
         .map_err(|e| format!("Couldn't keep the undo folder out of Time Machine: {e}"))?;
     open(&path)
+}
+
+/// How much the undo folder holds now, in bytes.
+pub fn undo_size(data: &Path) -> u64 {
+    let files = |d: &Path| std::fs::read_dir(d).into_iter().flatten().flatten();
+    files(&data.join("undo"))
+        .flat_map(|chat| files(&chat.path()).collect::<Vec<_>>())
+        .filter_map(|f| f.metadata().ok())
+        .map(|m| m.len())
+        .sum()
+}
+
+/// Clean-up (Backend 2 section 8): each copy past its 24 hours is removed, its record kept so
+/// undo says the copy is gone. `strays` also removes files no record names and folders of
+/// deleted chats: only at opening, before anything else writes there. Answers how many went.
+pub fn clean(db: &Db, strays: bool) -> Result<u32> {
+    let undo = db.dir().join("undo");
+    let mut n = 0;
+    for (row, chat, file) in db.expired_copies(crate::db::now())? {
+        match std::fs::remove_file(undo.join(chat.to_string()).join(&file)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+            _ => n += 1,
+        }
+        db.copy_gone(row)?;
+    }
+    if !strays {
+        return Ok(n);
+    }
+    let (chats, kept) = db.kept_copies()?;
+    for folder in std::fs::read_dir(&undo).into_iter().flatten().flatten() {
+        let name = folder.file_name().to_string_lossy().into_owned();
+        if !name.parse::<Id>().is_ok_and(|c| chats.contains(&c)) {
+            n += std::fs::remove_dir_all(folder.path()).is_ok() as u32;
+            continue;
+        }
+        for f in std::fs::read_dir(folder.path()).into_iter().flatten().flatten() {
+            let key = format!("{name}/{}", f.file_name().to_string_lossy());
+            if !kept.contains(&key) {
+                n += std::fs::remove_file(f.path()).is_ok() as u32;
+            }
+        }
+    }
+    Ok(n)
 }
 
 /// The later checks for a late save (step 15): before the next edit to the file and when the
@@ -921,6 +1048,59 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn attack_l_a_full_disk_mid_edit_leaves_the_old_file_and_nothing_half_written() {
+        for (after, swapped) in [(0, false), (1, true)] {
+            let s = setup();
+            FULL_AFTER.with(|f| f.set(Some(after))); // 0: the new version; 1: the undo copy
+            let e = s.edit("{}", "{ run() }", true).unwrap_err();
+            FULL_AFTER.with(|f| f.set(None));
+            assert!(e.starts_with(FULL), "{e}");
+            assert_eq!(e.ends_with("swapped back"), swapped, "{e}");
+            assert_eq!(std::fs::read_to_string(s.path("src/main.rs")).unwrap(), OLD);
+            assert!(s.temps().is_empty() && s.copies().is_empty(), "nothing half-written");
+        }
+    }
+
+    #[test]
+    fn attack_l_a_copy_goes_back_by_moving_it_even_on_a_full_disk() {
+        let s = setup();
+        let Saved::Done { copy: Some(copy) } = s.edit("{}", "{ run() }", true).unwrap() else { panic!() };
+        FULL_AFTER.with(|f| f.set(Some(0)));
+        let put = return_copy(&s.p, "src/main.rs", &fingerprint(NEW.as_bytes()), &copy, &s.undo);
+        FULL_AFTER.with(|f| f.set(None));
+        put.unwrap();
+        assert_eq!(std::fs::read_to_string(s.path("src/main.rs")).unwrap(), OLD);
+        assert!(s.temps().is_empty() && s.copies().is_empty());
+        std::fs::write(s.path("src/main.rs"), "yours\n").unwrap();
+        assert!(take_away(&s.p, "src/main.rs", &fingerprint(OLD.as_bytes())).is_err(), "your edit is left alone");
+    }
+
+    #[test]
+    fn clean_up_removes_copies_past_24_hours_and_at_opening_strays() {
+        let t = Tmp::new();
+        let db = Db::open(&t.0).unwrap().0;
+        let (_, m) = db.create_chat("hi", None, None).unwrap();
+        let undo = db.dir().join("undo");
+        for f in ["1/old", "1/new", "1/stray", "77/gone"] {
+            std::fs::create_dir_all(undo.join(f).parent().unwrap()).unwrap();
+            std::fs::write(undo.join(f), "x").unwrap();
+        }
+        db.add_copy(m, "a.txt", "edited", ("b", "a"), Some("old")).unwrap();
+        db.add_copy(m, "b.txt", "edited", ("b", "a"), Some("new")).unwrap();
+        db.conn().execute("UPDATE copies SET expires = 1 WHERE file = 'old'", []).unwrap();
+        assert_eq!(undo_size(db.dir()), 4);
+        assert_eq!(clean(&db, false).unwrap(), 1);
+        assert!(!undo.join("1/old").exists() && undo.join("1/new").exists());
+        assert!(undo.join("1/stray").exists() && undo.join("77").exists(), "strays wait for opening");
+        assert!(
+            kept(&undo_folder(db.dir(), 1).unwrap(), &db.checkpoint(m).unwrap()[0]).unwrap_err().contains("24 hours")
+        );
+        assert_eq!(clean(&db, true).unwrap(), 2);
+        assert!(!undo.join("1/stray").exists() && !undo.join("77").exists() && undo.join("1/new").exists());
+        drop(t);
     }
 
     #[test]
