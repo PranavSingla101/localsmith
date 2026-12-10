@@ -62,10 +62,19 @@ pub struct Shared {
     pub(crate) desk: (Mutex<Approvals>, Condvar),
     /// Tasks set aside while they wait for you, and who is changing each project.
     pub(crate) turns: Mutex<Turns>,
+    /// Steering messages not yet read (F12): in memory only, by chat.
+    steers: Mutex<Steers>,
     /// The time limit, free-disk floor and hold, if not 60 minutes, 5 GB and 60 s; for tests.
     time: Option<Duration>,
     disk: Option<u64>,
     pub(crate) hold: Option<Duration>,
+}
+
+/// Steering messages waiting for the end of a step: id, chat and text, oldest first.
+#[derive(Default)]
+struct Steers {
+    last: Id,
+    waiting: Vec<(Id, Id, String)>,
 }
 
 pub(crate) fn hold<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -142,6 +151,66 @@ impl Shared {
         }
     }
 
+    /// A steering message for the chat's unfinished task, or a new text for one still waiting.
+    pub fn steer(&self, db: &Db, chat: Id, text: &str, edit: Option<Id>) -> Result<Id, String> {
+        let mut st = hold(&self.steers);
+        if let Some(id) = edit {
+            let found = st.waiting.iter_mut().find(|w| w.0 == id && w.1 == chat).ok_or(GONE)?;
+            found.2 = text.into();
+            return Ok(id);
+        }
+        if !db.chat_busy(chat)? {
+            return Err("No task is working in this chat; send it as a message".into());
+        }
+        st.last += 1;
+        let id = st.last;
+        st.waiting.push((id, chat, text.into()));
+        Ok(id)
+    }
+
+    /// Deletes a steering message that hasn't been read.
+    pub fn unsteer(&self, id: Id) -> Result<(), String> {
+        let mut st = hold(&self.steers);
+        let before = st.waiting.len();
+        st.waiting.retain(|w| w.0 != id);
+        if st.waiting.len() == before { Err(GONE.into()) } else { Ok(()) }
+    }
+
+    /// Takes the chat's waiting steering messages, or every chat's when `None`.
+    fn take_steers(&self, chat: Option<Id>) -> Vec<(Id, Id, String)> {
+        let mut st = hold(&self.steers);
+        let (taken, kept) = std::mem::take(&mut st.waiting).into_iter().partition(|w| chat.is_none_or(|c| c == w.1));
+        st.waiting = kept;
+        taken
+    }
+
+    /// Whether the chat has steering messages waiting.
+    fn steered(&self, chat: Id) -> bool {
+        hold(&self.steers).waiting.iter().any(|w| w.1 == chat)
+    }
+
+    /// A deleted chat leaves no text behind, here either (F23).
+    pub fn forget_steers(&self, chat: Id) {
+        self.take_steers(Some(chat));
+    }
+
+    /// After Stop: steering messages no running task will read are saved as yours, not run, so
+    /// none is lost. A chat whose task runs now saves its own when it ends.
+    pub fn stopped_steers(&self, db: &Db, message: Option<Id>, out: &Out) -> Result<(), String> {
+        let chat = message.map(|m| db.chat_of(m)).transpose()?;
+        let running = match self.running() {
+            Some((m, _)) => Some(db.chat_of(m)?),
+            None => None,
+        };
+        if chat.is_some() && chat == running {
+            return Ok(());
+        }
+        let taken = self.take_steers(chat);
+        let (kept, rest): (Vec<_>, Vec<_>) = taken.into_iter().partition(|w| Some(w.1) == running);
+        hold(&self.steers).waiting.extend(kept);
+        save_unread(db, rest, out)
+    }
+
     /// Waits until poked; false once it's time to quit.
     fn wait(&self) -> bool {
         let mut w = hold(&self.wake.0);
@@ -151,6 +220,18 @@ impl Shared {
         w.asked = false;
         !w.quit
     }
+}
+
+const GONE: &str = "That steering message was already read, or the task ended";
+
+/// Steering messages the task ended before reading: saved as your messages, stopped, so you
+/// see they weren't read and nothing runs by itself.
+fn save_unread(db: &Db, steers: Vec<(Id, Id, String)>, out: &Out) -> Result<(), String> {
+    for (steer, chat, text) in steers {
+        let saved = db.save_steer(chat, &text, false)?;
+        say(out, Event::Steer { chat, steer, saved, state: State::Stopped });
+    }
+    Ok(())
 }
 
 /// The worker thread: runs queued tasks until `halt`. A task you stopped before it started is skipped.
@@ -187,6 +268,9 @@ fn run(db: &Db, shared: &Shared, words: &mut HashMap<String, Words>, task: Task,
     if now != State::Waiting {
         hold(&shared.turns).ended(message); // set aside, it keeps its project
         late_at_end(db, chat, message);
+        if let Err(e) = save_unread(db, shared.take_steers(Some(chat)), out) {
+            let _ = db.log("steer", &format!("Couldn't save a steering message: {e}"));
+        }
     }
     let evidence = if now == State::Waiting { None } else { evidence(db, chat, message) };
     tell(now, why, tokens, evidence);
@@ -289,12 +373,17 @@ fn reply(db: &Db, sh: &Shared, words: &mut HashMap<String, Words>, task: &Task, 
             if let Some(why) = cx.limit(n) {
                 return Ok(Some((total, Some((State::Stopped, why)))));
             }
+            cx.read_steers()?; // between steps only: never while one streams or acts
             let mut rows = cx.rows()?;
             rows.extend(divider.take()); // saved after your message, but the thinking before it still goes
             let Some((end, why, calls, text)) = one_step(&cx, &mut **e, w, &rows, effort, n)? else {
                 return Ok(None);
             };
             total = Ended { wrote: total.wrote + end.wrote, ..end };
+            if why.is_none() && calls.is_empty() && !written_call(&text) && sh.steered(chat) {
+                n += 1; // the model was done, but you steered: one more step reads it
+                continue;
+            }
             if why.is_some() || calls.is_empty() && !written_call(&text) {
                 return Ok(Some((total, why.map(|w| (State::Failed, w)))));
             }
@@ -803,6 +892,20 @@ impl<'a> Cx<'a> {
             saved.push(Pending { row: self.db.save_tool(self.chat, None, &what, &record)?, id, name, args, what });
         }
         self.run_calls(n, saved)
+    }
+
+    /// Steering messages sent since the last step, saved as yours after it, so this step's
+    /// prompt holds them. None once Stop is pressed: those are saved unread when the task ends.
+    fn read_steers(&self) -> Result<(), String> {
+        if self.sh.stop.stopped() {
+            return Ok(());
+        }
+        for (steer, chat, text) in self.sh.take_steers(Some(self.chat)) {
+            let saved = self.db.save_steer(chat, &text, true)?;
+            self.last.set(saved);
+            say(self.out, Event::Steer { chat, steer, saved, state: State::Done });
+        }
+        Ok(())
     }
 
     /// The chat so far, with this task's approved secrets put back for the model.
@@ -1485,6 +1588,143 @@ mod tests {
         assert_eq!(told, ["stopped", "stopped"], "it stopped at the first step");
         assert!(s.seen.lock().unwrap().is_empty(), "the model was never asked");
         assert!(s.db.next_task().unwrap().is_none());
+    }
+
+    /// A project chat whose model streams slowly; `replies` step by step, then "Done.".
+    fn slow_project(replies: Vec<Vec<Piece>>) -> Setup {
+        let s = setup(vec![text("Done.")], 30, 32_768);
+        let root = s._t.0.join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.txt"), "one\n").unwrap();
+        s.send("Fix it");
+        s.db.link_project(1, &root);
+        s.replies.lock().unwrap().extend(replies);
+        s
+    }
+
+    /// Steers once the model has been asked `after` times, while that step streams.
+    fn steer_during(s: &Setup, after: usize, text: &'static str) -> std::thread::JoinHandle<Id> {
+        let (sh, seen, db) = (s.sh.clone(), s.seen.clone(), s.db.another().unwrap());
+        std::thread::spawn(move || {
+            while seen.lock().unwrap().len() < after {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            sh.steer(&db, 1, text, None).unwrap()
+        })
+    }
+
+    fn told(s: &Setup, step: usize, words: &str) -> bool {
+        s.seen.lock().unwrap()[step - 1].iter().any(|m| m.role == "user" && m.text.contains(words))
+    }
+
+    #[test]
+    fn f12_a_steer_is_read_after_the_step_never_in_the_middle_of_one() {
+        let list = call(0, "list_files", json!({"path": "."}));
+        let mut s = slow_project(vec![vec![text("Look"), text("ing."), list]]);
+        let steered = steer_during(&s, 1, "Use tabs, not spaces");
+        s.run_next();
+        let steer = steered.join().unwrap();
+        assert!(!told(&s, 1, "Use tabs"), "not in the step that was streaming");
+        assert!(told(&s, 2, "Use tabs"), "but in the next one");
+        let e = s.events().into_iter().find(|e| e["event"] == "steer").unwrap();
+        assert_eq!((e["steer"].as_u64(), e["state"].as_str()), (Some(steer), Some("done")));
+        let shown = s.db.messages(1, None).unwrap().0;
+        let saved = shown.iter().find(|m| m.text == "Use tabs, not spaces").unwrap();
+        assert_eq!((saved.role, saved.message), (Role::Steer, e["saved"].as_u64().unwrap()));
+        let tool = shown.iter().find(|m| m.role == Role::Tool).unwrap();
+        assert!(tool.message < saved.message, "saved after the step's own rows");
+        assert_eq!(s.last_task()["state"], "done");
+        assert_eq!(s.db.chats().unwrap()[0].state, State::Done, "a steer is never the chat's task");
+        assert!(s.sh.unsteer(steer).is_err(), "read: it can't be deleted");
+    }
+
+    #[test]
+    fn f12_a_steer_sent_in_the_last_step_gets_one_more_step() {
+        let mut s = slow_project(vec![vec![text("All"), text(" done.")]]);
+        let steered = steer_during(&s, 1, "Also add a test");
+        s.run_next();
+        steered.join().unwrap();
+        assert_eq!(s.seen.lock().unwrap().len(), 2, "one more step");
+        assert!(told(&s, 2, "Also add a test"));
+        assert_eq!(s.last_task()["state"], "done");
+    }
+
+    #[test]
+    fn f12_a_steer_waits_and_can_be_edited_or_deleted_until_read() {
+        let s = slow_project(vec![]);
+        let a = s.sh.steer(&s.db, 1, "first", None).unwrap();
+        let b = s.sh.steer(&s.db, 1, "second", None).unwrap();
+        assert_eq!(s.sh.steer(&s.db, 1, "first, edited", Some(a)).unwrap(), a);
+        s.sh.unsteer(b).unwrap();
+        assert!(s.sh.unsteer(b).is_err(), "deleted once");
+        assert!(s.sh.steer(&s.db, 1, "x", Some(b)).is_err(), "a deleted one can't be edited");
+        assert_eq!(s.sh.take_steers(Some(1)), vec![(a, 1, "first, edited".to_string())]);
+    }
+
+    #[test]
+    fn f12_no_steer_without_a_task_working_in_the_chat() {
+        let mut s = setup(vec![text("Hi.")], 0, 8192);
+        s.send("hi");
+        s.run_next();
+        assert!(s.sh.steer(&s.db, 1, "late", None).is_err());
+        assert!(s.sh.take_steers(None).is_empty());
+    }
+
+    #[test]
+    fn f12_a_steer_the_task_never_read_is_saved_stopped_not_lost_and_not_run() {
+        let mut s = setup(vec![text("Hi.")], 0, 8192);
+        let m = s.send("hi");
+        s.sh.stop.stop();
+        let task = s.db.next_task().unwrap().unwrap();
+        s.sh.steer(&s.db, 1, "Wait, use Swift", None).unwrap();
+        s.db.stop(Some(m)).unwrap();
+        let out: Out = s.out.clone();
+        run(&s.db, &s.sh, &mut s.words, task, &out);
+        assert!(s.seen.lock().unwrap().is_empty(), "the model never saw it");
+        let shown = s.db.messages(1, None).unwrap().0;
+        let kept = shown.iter().find(|m| m.text == "Wait, use Swift").unwrap();
+        assert_eq!((kept.role, kept.state), (Role::User, State::Stopped));
+        let e = s.events().into_iter().find(|e| e["event"] == "steer").unwrap();
+        assert_eq!(e["state"], "stopped");
+        assert!(s.db.next_task().unwrap().is_none(), "nothing runs by itself");
+    }
+
+    #[test]
+    fn f12_stop_saves_the_steers_of_a_task_not_running() {
+        let s = setup(vec![text("Hi.")], 0, 8192);
+        let m = s.send("hi");
+        s.sh.steer(&s.db, 1, "queued steer", None).unwrap();
+        s.db.stop(Some(m)).unwrap();
+        let out: Out = s.out.clone();
+        s.sh.stopped_steers(&s.db, Some(m), &out).unwrap();
+        assert!(s.sh.take_steers(None).is_empty());
+        assert!(s.db.messages(1, None).unwrap().0.iter().any(|x| x.text == "queued steer"));
+    }
+
+    #[test]
+    fn f12_after_stop_no_steer_is_read_and_a_read_one_is_never_the_chats_state() {
+        let s = setup(vec![text("Hi.")], 0, 8192);
+        s.send("hi");
+        let task = s.db.next_task().unwrap().unwrap();
+        let out: Out = s.out.clone();
+        let cx = Cx::open(&s.db, &s.sh, &out, &task).unwrap();
+        s.sh.steer(&s.db, 1, "kept", None).unwrap();
+        s.sh.stop.stop();
+        cx.read_steers().unwrap();
+        assert_eq!(s.sh.take_steers(None).len(), 1, "left for the end of the task");
+        s.sh.stop.reset();
+        s.sh.steer(&s.db, 1, "read", None).unwrap();
+        cx.read_steers().unwrap();
+        assert_eq!(s.db.chats().unwrap()[0].state, State::Queued, "the task's state, not the steer's");
+    }
+
+    #[test]
+    fn f23_a_deleted_chat_leaves_no_steer_in_memory() {
+        let s = setup(vec![text("Hi.")], 0, 8192);
+        s.send("hi");
+        s.sh.steer(&s.db, 1, "secret plan", None).unwrap();
+        s.sh.forget_steers(1);
+        assert!(s.sh.take_steers(None).is_empty());
     }
 
     #[test]

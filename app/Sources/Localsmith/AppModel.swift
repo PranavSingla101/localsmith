@@ -24,6 +24,21 @@ final class AppModel {
         var thinking = ""
         /// Tool calls so far, in order; a step's later event replaces its row.
         var steps: [StepEvent] = []
+        /// Steering messages the model read, each after the steps shown when it was.
+        var read: [Read] = []
+    }
+
+    /// A steering message read during a task, placed after `after` steps.
+    struct Read: Equatable {
+        let id: UInt64
+        let text: String
+        let after: Int
+    }
+
+    /// A steering message waiting for the end of the step (F12), by its id in the core.
+    struct Steer: Equatable {
+        let id: UInt64
+        var text: String
     }
 
     private(set) var chats: [ChatSummary] = []
@@ -41,6 +56,9 @@ final class AppModel {
     private(set) var messages: [UInt64: [Message]] = [:]
     private(set) var more: [UInt64: Bool] = [:]
     private(set) var live: [UInt64: Live] = [:]
+    /// Each chat's steering messages not yet read, and the one being edited in the box.
+    private(set) var steers: [UInt64: [Steer]] = [:]
+    private(set) var editing: [UInt64: UInt64] = [:]
     /// Each screen keeps its own unsent text (UI.md section 7).
     var drafts: [Screen: String] = [:]
     private(set) var problem: String?
@@ -131,6 +149,9 @@ final class AppModel {
                 self?.refresh()
                 self?.open(.chat(chat))
             }
+        case .chat(let chat) where approvals[chat] == nil && activeTask(in: chat) != nil:
+            drafts[place] = text  // kept until the core takes it
+            steer(text, in: chat)
         case .chat(let chat):
             approvals[chat] = nil  // the core denies it: a message never counts as approval
             ask(.chatSend(chat: chat, text: text)) { [weak self] r in
@@ -169,6 +190,37 @@ final class AppModel {
             guard case .sent = r else { return }
             self?.refresh()
             self?.open(.chat(chat))
+        }
+    }
+
+    /// Typing while the task works steers it: "Will be read after this step" (UI.md section 7).
+    private func steer(_ text: String, in chat: UInt64) {
+        let edit = editing[chat]
+        ask(.taskSteer(chat: chat, text: text, steer: edit)) { [weak self] r in
+            guard let self, case .steered(let id) = r else { return }
+            drafts[.chat(chat)] = nil
+            editing[chat] = nil
+            var list = steers[chat] ?? []
+            if let i = list.firstIndex(where: { $0.id == id }) {
+                list[i].text = text
+            } else {
+                list.append(Steer(id: id, text: text))
+            }
+            steers[chat] = list
+        }
+    }
+
+    /// Edit puts a waiting steering message back in the box; sending replaces it.
+    func editSteer(_ id: UInt64, in chat: UInt64) {
+        guard let s = steers[chat]?.first(where: { $0.id == id }) else { return }
+        editing[chat] = id
+        drafts[.chat(chat)] = s.text
+    }
+
+    func deleteSteer(_ id: UInt64, in chat: UInt64) {
+        ask(.taskUnsteer(steer: id)) { [weak self] _ in
+            self?.steers[chat]?.removeAll { $0.id == id }
+            if self?.editing[chat] == id { self?.editing[chat] = nil }
         }
     }
 
@@ -217,6 +269,15 @@ final class AppModel {
             var l = live[s.message] ?? Live()
             if let i = l.steps.firstIndex(where: { $0.step == s.step }) { l.steps[i] = s } else { l.steps.append(s) }
             live[s.message] = l
+        case .steer(let e):
+            let text = steers[e.chat]?.first { $0.id == e.steer }?.text
+            steers[e.chat]?.removeAll { $0.id == e.steer }
+            if editing[e.chat] == e.steer { editing[e.chat] = nil }  // too late to edit: sent anew
+            if e.state == .done, let text, let task = activeTask(in: e.chat) {
+                var l = live[task] ?? Live()
+                l.read.append(Read(id: e.saved, text: text, after: l.steps.count))
+                live[task] = l
+            }
         case .model, .ended, .unknown:
             break
         }

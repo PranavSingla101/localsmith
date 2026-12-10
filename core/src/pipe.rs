@@ -168,7 +168,12 @@ fn handle(db: &Db, ask: Ask, sh: &Shared, out: &Out) -> Result<Reply, String> {
         Ask::ChatSet(a) => set_chat(db, a)?,
         Ask::Answer(a) if sh.answer(&a) => Reply::Done {},
         Ask::Answer(_) => return Err("No approval waits with that id".into()),
-        Ask::ChatDelete(a) => done(db.delete_chat(a.chat))?,
+        Ask::ChatDelete(a) => {
+            sh.forget_steers(a.chat);
+            done(db.delete_chat(a.chat))?
+        }
+        Ask::TaskSteer(a) => Reply::Steered { steer: sh.steer(db, a.chat, &a.text, a.steer)? },
+        Ask::TaskUnsteer(a) => done(sh.unsteer(a.steer))?,
         Ask::ChatExport(a) => {
             if !Path::new(&a.path).is_absolute() {
                 return Err("export needs a full path".into());
@@ -176,13 +181,7 @@ fn handle(db: &Db, ask: Ask, sh: &Shared, out: &Out) -> Result<Reply, String> {
             std::fs::write(&a.path, db.export(a.chat)?).map_err(|e| e.to_string())?;
             done(db.log("export", &format!("chat {} exported", a.chat)))?
         }
-        Ask::TaskStop(a) => {
-            db.stop(a.message)?; // first, so a task about to start sees it
-            for (chat, approval) in sh.stop(a.message) {
-                say(out, Event::Ended { chat, approval, why: "Stopped".into() }); // a task set aside
-            }
-            Reply::Done {}
-        }
+        Ask::TaskStop(a) => stop_task(db, a.message, sh, out)?,
         Ask::SettingsGet(_) => Reply::Settings { settings: db.settings()?.into_iter().collect() },
         Ask::SettingsSet(a) if a.key == "engine_program" => {
             let p = Path::new(&a.value);
@@ -206,6 +205,15 @@ fn handle(db: &Db, ask: Ask, sh: &Shared, out: &Out) -> Result<Reply, String> {
         a @ (Ask::UndoPreview(_) | Ask::UndoApply(_)) => crate::files::handle(db, &sh.turns, a)?,
         Ask::DataDelete(_) | Ask::ModelList(_) | Ask::ModelUnload(_) => return Err("handled by serve".into()),
     })
+}
+
+fn stop_task(db: &Db, message: Option<proto::Id>, sh: &Shared, out: &Out) -> Result<Reply, String> {
+    db.stop(message)?; // first, so a task about to start sees it
+    for (chat, approval) in sh.stop(message) {
+        say(out, Event::Ended { chat, approval, why: "Stopped".into() }); // a task set aside
+    }
+    sh.stopped_steers(db, message, out)?; // none is lost: saved as yours, not run
+    Ok(Reply::Done {})
 }
 
 fn done(r: Result<(), String>) -> Result<Reply, String> {

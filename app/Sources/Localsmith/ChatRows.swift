@@ -4,6 +4,8 @@ import Foundation
 /// streaming in. Kept apart from the views so it can be tested.
 enum ChatRow: Hashable, Identifiable {
     case you(id: UInt64, text: String)
+    /// A steering message (F12): waiting to be read, with edit and delete, or read.
+    case steer(id: UInt64, text: String, waiting: Bool)
     case agent(id: UInt64, text: String, thinking: String?)
     /// Switching models and undoing leave a divider. An undo's can be undone (`undo`).
     case divider(id: UInt64, text: String, undo: Bool = false)
@@ -20,6 +22,7 @@ enum ChatRow: Hashable, Identifiable {
     var id: String {
         switch self {
         case .you(let id, _): "y\(id)"
+        case .steer(let id, _, let waiting): waiting ? "w\(id)" : "y\(id)"
         case .agent(let id, _, _): "a\(id)"
         case .divider(let id, _, _): "d\(id)"
         case .state(let id, _, _): "s\(id)"
@@ -29,7 +32,9 @@ enum ChatRow: Hashable, Identifiable {
         }
     }
 
-    static func build(_ messages: [Message], live: [UInt64: AppModel.Live], names: [String: String]) -> [ChatRow] {
+    static func build(
+        _ messages: [Message], live: [UInt64: AppModel.Live], names: [String: String], steers: [AppModel.Steer] = []
+    ) -> [ChatRow] {
         var rows: [ChatRow] = []
         var lastModel: String?
         let lastTask = messages.lastIndex { $0.role == .user }
@@ -43,7 +48,13 @@ enum ChatRow: Hashable, Identifiable {
                 let answered = messages.indices.contains(i + 1) && messages[i + 1].role != .user
                 if let l = live[m.message], !answered {
                     rows.append(.agent(id: m.message, text: l.text, thinking: l.thinking.isEmpty ? nil : l.thinking))
-                    rows += l.steps.map(step)
+                    for (n, s) in l.steps.enumerated() {
+                        rows += l.read.filter { $0.after == n }.map { .steer(id: $0.id, text: $0.text, waiting: false) }
+                        rows.append(step(s))
+                    }
+                    rows += l.read.filter { $0.after >= l.steps.count }.map {
+                        .steer(id: $0.id, text: $0.text, waiting: false)
+                    }
                 }
                 if let s = state(m.state, live: live[m.message]) {
                     rows.append(.state(id: m.message, text: s.0, problem: s.1))
@@ -59,6 +70,8 @@ enum ChatRow: Hashable, Identifiable {
                     lastModel = model
                 }
                 rows.append(.agent(id: m.message, text: m.text, thinking: m.thinking))
+            case .steer:
+                rows.append(.steer(id: m.message, text: m.text, waiting: false))
             case .tool:
                 rows.append(.step(id: m.message, text: m.text, problem: false))
             case .divider:
@@ -68,7 +81,7 @@ enum ChatRow: Hashable, Identifiable {
             }
         }
         if let e = ending { rows.append(e) }
-        return rows
+        return rows + steers.map { .steer(id: $0.id, text: $0.text, waiting: true) }
     }
 
     static func evidence(_ id: UInt64, _ e: Evidence) -> ChatRow {

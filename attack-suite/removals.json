@@ -831,7 +831,7 @@
  {
   "stage": "2.5a",
   "file": "app/Sources/Localsmith/ChatRows.swift",
-  "old": "                    rows += l.steps.map(step)\n",
+  "old": "                        rows.append(step(s))\n",
   "new": ""
  },
  {
@@ -1671,8 +1671,8 @@
  {
   "stage": "2.7",
   "file": "core/src/task.rs",
-  "old": "calls.is_empty() && !written_call(&text)",
-  "new": "calls.is_empty()",
+  "old": "|| calls.is_empty() && !written_call(&text)",
+  "new": "|| calls.is_empty()",
   "what": "a call written as text ends the task"
  },
  {
@@ -2283,5 +2283,131 @@
   "old": "items.filter { !$0.gone && (!$0.conflict || take.contains($0.path)) }",
   "new": "items.filter { !$0.gone }",
   "what": "undo: the sheet counts conflicts only when ticked"
+ },
+ {
+  "stage": "3.5",
+  "file": "core/src/task.rs",
+  "old": "            cx.read_steers()?; // between steps only: never while one streams or acts\n",
+  "new": "",
+  "what": "steer: read before each step's prompt"
+ },
+ {
+  "stage": "3.5",
+  "file": "core/src/task.rs",
+  "old": "        if self.sh.stop.stopped() {\n            return Ok(());\n        }\n        for (steer",
+  "new": "        for (steer",
+  "what": "steer: none read once Stop is pressed"
+ },
+ {
+  "stage": "3.5",
+  "file": "core/src/task.rs",
+  "old": "            self.last.set(saved);\n",
+  "new": "",
+  "what": "steer: the read steer is in the prompt"
+ },
+ {
+  "stage": "3.5",
+  "file": "core/src/task.rs",
+  "old": "&& sh.steered(chat) {",
+  "new": "&& false {",
+  "what": "steer: one more step for a steer sent in the last"
+ },
+ {
+  "stage": "3.5",
+  "file": "core/src/task.rs",
+  "old": "        if let Err(e) = save_unread(db, shared.take_steers(Some(chat)), out) {",
+  "new": "        if let Err(e) = save_unread(db, vec![], out) {",
+  "what": "steer: unread ones saved when the task ends"
+ },
+ {
+  "stage": "3.5",
+  "file": "core/src/task.rs",
+  "old": "        if !db.chat_busy(chat)? {",
+  "new": "        if false {",
+  "what": "steer: only while a task works"
+ },
+ {
+  "stage": "3.5",
+  "file": "core/src/task.rs",
+  "old": "        st.waiting.retain(|w| w.0 != id);\n",
+  "new": "",
+  "what": "steer: delete removes it"
+ },
+ {
+  "stage": "3.5",
+  "file": "core/src/task.rs",
+  "old": "            found.2 = text.into();\n",
+  "new": "",
+  "what": "steer: edit replaces the text"
+ },
+ {
+  "stage": "3.5",
+  "file": "core/src/task.rs",
+  "old": "    pub fn forget_steers(&self, chat: Id) {\n        self.take_steers(Some(chat));",
+  "new": "    pub fn forget_steers(&self, chat: Id) {\n        let _ = chat;",
+  "what": "steer: a deleted chat's are dropped"
+ },
+ {
+  "stage": "3.5",
+  "file": "core/src/task.rs",
+  "old": "        let taken = self.take_steers(chat);",
+  "new": "        let taken: Vec<(Id, Id, String)> = vec![];",
+  "what": "steer: Stop saves those no task will read"
+ },
+ {
+  "stage": "3.5",
+  "file": "core/src/db.rs",
+  "old": "let (t, state) = (now(), if read { \"steer\" } else { \"stopped\" });",
+  "new": "let (t, state) = (now(), if read { \"steer\" } else { \"queued\" });",
+  "what": "steer: an unread one never runs by itself"
+ },
+ {
+  "stage": "3.5",
+  "file": "core/src/db.rs",
+  "old": " AND m.state <> 'steer'\n",
+  "new": "\n",
+  "what": "steer: never the chat's state"
+ },
+ {
+  "stage": "3.5",
+  "file": "core/src/db.rs",
+  "old": "                    \"you\" if state.as_deref() == Some(\"steer\") => Role::Steer,\n",
+  "new": "",
+  "what": "steer: shown as a steer, not a task"
+ },
+ {
+  "stage": "3.5",
+  "file": "core/src/proto.rs",
+  "old": "    if let Ask::TaskSteer(s) = ask\n        && s.text.trim().is_empty()",
+  "new": "    if let Ask::TaskSteer(s) = ask\n        && s.text.is_empty() && false",
+  "what": "steer: blank text refused"
+ },
+ {
+  "stage": "3.5",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "        case .chat(let chat) where approvals[chat] == nil && activeTask(in: chat) != nil:",
+  "new": "        case .chat(let chat) where false:",
+  "what": "app: typing while it works steers"
+ },
+ {
+  "stage": "3.5",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "        case .chat(let chat) where approvals[chat] == nil && activeTask(in: chat) != nil:",
+  "new": "        case .chat(let chat) where activeTask(in: chat) != nil:",
+  "what": "app: a waiting approval still gets a message"
+ },
+ {
+  "stage": "3.5",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "            steers[e.chat]?.removeAll { $0.id == e.steer }\n",
+  "new": "",
+  "what": "app: a read steer stops waiting"
+ },
+ {
+  "stage": "3.5",
+  "file": "app/Sources/Localsmith/ChatRows.swift",
+  "old": "        return rows + steers.map { .steer(id: $0.id, text: $0.text, waiting: true) }",
+  "new": "        return rows",
+  "what": "app: waiting steers are shown"
  }
 ]

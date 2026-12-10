@@ -16,7 +16,7 @@ struct MessageBox: View {
                 .textFieldStyle(.plain).lineLimit(1...8).focused($focused)
                 .onKeyPress(.return, phases: .down) { press in
                     if press.modifiers.contains(.shift) { return .ignored }
-                    if stop == nil { model.send() }
+                    model.send()  // while a task works, this steers it (F12)
                     return .handled
                 }
                 .accessibilityLabel("Message")
