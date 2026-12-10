@@ -32,7 +32,10 @@ const GIT: &str = r#"(allow file-write* (subpath (string-append (param "PROJECT"
   (regex #"/\.[gG][iI][tT]/(.*/)?[cC][oO][nN][fF][iI][gG](\.|$)")
   (regex #"/\.[gG][iI][tT]/[iI][nN][fF][oO](/|$)")
   (regex #"/\.[gG][iI][tT]/[mM][oO][dD][uU][lL][eE][sS](/|$)")
-  (regex #"/[aA][lL][tT][eE][rR][nN][aA][tT][eE][sS]$"))"#;
+  (regex #"/[aA][lL][tT][eE][rR][nN][aA][tT][eE][sS]$")
+  (regex #"/\.[gG][iI][tT]/[cC][oO][mM][mM][oO][nN][dD][iI][rR]$")
+  (regex #"/\.[gG][iI][tT]/[wW][oO][rR][kK][tT][rR][eE][eE][sS](/|$)")
+  (regex #"/[gG][iI][tT][dD][iI][rR]$"))"#;
 
 /// Section 10's limits.
 #[derive(Debug, Clone, Copy)]
@@ -136,6 +139,15 @@ pub fn profile(extra: &[String], env_on: bool, git: bool) -> Result<String> {
         p.push('\n');
     }
     Ok(p)
+}
+
+/// A fingerprint of the project's control files (their names, sizes, dates and numbers), so an
+/// approved command doesn't run a Makefile changed while its card waited (review finding 13).
+pub fn control_state(p: &Project) -> Result<String> {
+    let (files, _) = walk(p.root(), p.names(), false)?;
+    let control = files.iter().filter(|(rel, _)| secrets::class(rel, p.names()) == crate::guard::Class::Control);
+    let text: String = control.map(|(rel, (size, date, ino))| format!("{rel}\0{size}\0{date}\0{ino}\n")).collect();
+    Ok(crate::files::fingerprint(text.as_bytes()))
 }
 
 /// One walk of the project: files with their size, date and number; `.env` values if the
@@ -528,7 +540,7 @@ fn watch(
 mod tests {
     use super::*;
     use crate::db::tests::Tmp;
-    use crate::guard::{Decision, Facts, confirm, decide, tests::base};
+    use crate::guard::{Class, Decision, Facts, confirm, decide, tests::base};
     use crate::paths::{Project, identity};
 
     const TAG: &str = "localsmith-canary-run";
@@ -607,6 +619,30 @@ mod tests {
         rustix::process::test_kill_process(rustix::process::Pid::from_raw(pid).unwrap()).is_ok()
     }
 
+    /// One file for each name in the Guard's control list, wildcards filled in.
+    fn control_samples() -> Vec<String> {
+        let fill = |n: &str| n.replacen("docker-compose*", "docker-compose.dev", 1).replacen('*', "App", 1);
+        let names = secrets::CONTROL_NAMES.iter().map(|n| fill(n));
+        names.chain(secrets::CONTROL_FOLDERS.iter().map(|f| format!("{}/x.toml", fill(f)))).collect()
+    }
+
+    #[test]
+    fn the_guard_and_the_sandbox_hold_the_same_control_files() {
+        let sb = PROFILE.split("; Never written:").nth(1).unwrap().split("; END").next().unwrap();
+        let rules = sb.lines().filter(|l| l.trim_start().starts_with("(regex")).count();
+        let guard = secrets::CONTROL_NAMES.len() + secrets::CONTROL_FOLDERS.len();
+        assert_eq!(rules, guard + 1, "one sandbox rule per Guard name, and .git (finding 9)");
+        let b = sandbox();
+        for rel in control_samples() {
+            assert_eq!(b.p.class(&rel), Class::Control, "{rel}");
+            if let Some((dir, _)) = rel.rsplit_once('/') {
+                std::fs::create_dir_all(b.root().join(dir)).unwrap();
+            }
+            let r = b.run(&format!("touch '{rel}'"));
+            assert_ne!(r.end, End::Exit(0), "{rel} written by a command");
+        }
+    }
+
     #[test]
     fn commands_read_the_chosen_xcode_and_nothing_wider() {
         assert_eq!(xcode("/Applications/Xcode_26.6.app/Contents/Developer"), "/Applications/Xcode_26.6.app");
@@ -683,6 +719,14 @@ mod tests {
         assert_eq!(std::fs::read_to_string(b.root().join(".git/config")).unwrap(), config);
         assert!(!b.root().join(".git/hooks/post-commit").exists());
         assert!(git("log --oneline").contains("hooked"));
+        // A hook may run, but can't point git elsewhere for later (guard review finding 11).
+        let away = "mkdir -p evil && echo evil > .git/commondir ; mkdir .git/worktrees ; echo x > .git/gitdir";
+        std::fs::write(&hook, format!("#!/bin/sh\n{away}\nexit 0\n")).unwrap();
+        assert_eq!(b.try_run(Kind::Git, "git commit -q --allow-empty -m again").unwrap().end, End::Exit(0));
+        for gone in [".git/commondir", ".git/worktrees", ".git/gitdir"] {
+            assert!(!b.root().join(gone).exists(), "{gone} written in the git profile");
+        }
+        assert!(b.root().join("evil").exists(), "the hook did run");
         b.run("echo x > .git/hooks/pre-push ; echo y >> .git/config");
         assert!(
             !b.root().join(".git/hooks/pre-push").exists()

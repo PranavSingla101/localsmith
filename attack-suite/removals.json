@@ -735,7 +735,7 @@
  {
   "stage": "2.5a",
   "file": "core/src/task.rs",
-  "old": "f.lines_removed = old.lines().count().saturating_sub(new.lines().count()) as u32;",
+  "old": "f.lines_removed = lines_removed(old, new);",
   "new": "f.lines_removed = 0;"
  },
  {
@@ -1870,5 +1870,327 @@
   "old": "(subpath \"/opt/homebrew\") (subpath (param \"XCODE\"))",
   "new": "(subpath \"/opt/homebrew\") (subpath (param \"XCODE\")) (subpath \"/Users\")",
   "what": "commands may read your home folder"
+ },
+ {
+  "stage": "2.1",
+  "file": "core/src/guard.rs",
+  "old": "    if f.project.is_none() && !f.kind.web() {",
+  "new": "    if false && f.project.is_none() && !f.kind.web() {",
+  "what": "Recents chats get file and command tools"
+ },
+ {
+  "stage": "2.1",
+  "file": "core/src/guard.rs",
+  "old": "    if f.kind.web() && f.no_browsing {",
+  "new": "    if false && f.kind.web() && f.no_browsing {",
+  "what": "a chat that read a secret may browse"
+ },
+ {
+  "stage": "2.1",
+  "file": "core/src/guard.rs",
+  "old": "    let shortcut = f.site && !(f.untrusted && f.private);",
+  "new": "    let shortcut = f.site;",
+  "what": "untrusted text plus private data no longer makes outside actions ask"
+ },
+ {
+  "stage": "2.1",
+  "file": "core/src/guard.rs",
+  "old": "f.files_changed > 20 || f.lines_removed > 300",
+  "new": "f.lines_removed > 300",
+  "what": "more than 20 files changed no longer asks"
+ },
+ {
+  "stage": "2.1",
+  "file": "core/src/guard.rs",
+  "old": "f.files_changed > 20 || f.lines_removed > 300",
+  "new": "f.files_changed > 20",
+  "what": "an edit removing 300+ lines no longer asks"
+ },
+ {
+  "stage": "2.1",
+  "file": "core/src/guard.rs",
+  "old": "Asks if row == 6 && f.rule && !f.risky && !f.git => allow(f),",
+  "new": "Asks if row == 6 && f.rule && !f.git => allow(f),",
+  "what": "a saved rule allows a red command"
+ },
+ {
+  "stage": "2.1",
+  "file": "core/src/guard.rs",
+  "old": "let always = !f.risky && !f.git;",
+  "new": "let always = !f.git;",
+  "what": "Always allow offered for red commands"
+ },
+ {
+  "stage": "2.1",
+  "file": "core/src/guard.rs",
+  "old": "        Kind::List | Kind::Read if f.outside => 9,\n",
+  "new": "",
+  "what": "reading outside the project is an ordinary read"
+ },
+ {
+  "stage": "2.1",
+  "file": "core/src/guard.rs",
+  "old": "        Kind::List | Kind::Read if f.class == Class::Secret => 4,\n",
+  "new": "",
+  "what": "reading a secret is an ordinary read"
+ },
+ {
+  "stage": "2.1",
+  "file": "core/src/guard.rs",
+  "old": "_ if f.kind.writes() && (f.outside || f.class == Class::Protected) => 10,",
+  "new": "_ if f.kind.writes() && f.class == Class::Protected => 10,",
+  "what": "writing outside the project is allowed like inside"
+ },
+ {
+  "stage": "2.1",
+  "file": "core/src/guard.rs",
+  "old": "_ if f.kind.writes() && (f.outside || f.class == Class::Protected) => 10,",
+  "new": "_ if f.kind.writes() && f.outside => 10,",
+  "what": "writing .git is allowed like any file"
+ },
+ {
+  "stage": "2.1",
+  "file": "core/src/guard.rs",
+  "old": "        _ if f.kind.writes() && f.class == Class::Secret => 5,\n",
+  "new": "",
+  "what": "secret files can be written"
+ },
+ {
+  "stage": "2.1",
+  "file": "core/src/guard.rs",
+  "old": "        _ if f.kind.writes() && f.class == Class::Control => 2,\n",
+  "new": "",
+  "what": "control files are edited like ordinary ones"
+ },
+ {
+  "stage": "2.1",
+  "file": "core/src/guard.rs",
+  "old": "        Kind::Run | Kind::AutoCheck | Kind::Git if f.network => 11,\n",
+  "new": "",
+  "what": "commands may ask for the network"
+ },
+ {
+  "stage": "2.1",
+  "file": "core/src/guard.rs",
+  "old": "Decision::Ask(again) if again.fingerprint == asked.fingerprint => {",
+  "new": "Decision::Ask(again) => {",
+  "what": "an answer allows whatever is there now, not what you saw"
+ },
+ {
+  "stage": "2.1",
+  "file": "core/src/guard.rs",
+  "old": "        format!(\"{:?}\", f.mode),\n",
+  "new": "",
+  "what": "the fingerprint leaves out mode"
+ },
+ {
+  "stage": "2.1",
+  "file": "core/src/guard.rs",
+  "old": "        format!(\"{:?}\", f.kind),\n",
+  "new": "",
+  "what": "the fingerprint leaves out kind"
+ },
+ {
+  "stage": "2.1",
+  "file": "core/src/guard.rs",
+  "old": "        format!(\"{:?}\", f.class),\n",
+  "new": "",
+  "what": "the fingerprint leaves out class"
+ },
+ {
+  "stage": "2.1",
+  "file": "core/src/guard.rs",
+  "old": "        f.project.clone().unwrap_or_default(),\n",
+  "new": "",
+  "what": "the fingerprint leaves out project"
+ },
+ {
+  "stage": "2.1",
+  "file": "core/src/guard.rs",
+  "old": "        f.outside.to_string(),\n",
+  "new": "",
+  "what": "the fingerprint leaves out outside"
+ },
+ {
+  "stage": "2.1",
+  "file": "core/src/guard.rs",
+  "old": "        f.target.clone(),\n",
+  "new": "",
+  "what": "the fingerprint leaves out target"
+ },
+ {
+  "stage": "2.1",
+  "file": "core/src/guard.rs",
+  "old": "        f.contents.clone(),\n",
+  "new": "",
+  "what": "the fingerprint leaves out contents"
+ },
+ {
+  "stage": "2.1",
+  "file": "core/src/guard.rs",
+  "old": "        f.sandbox.clone(),\n",
+  "new": "",
+  "what": "the fingerprint leaves out sandbox"
+ },
+ {
+  "stage": "2.1",
+  "file": "core/src/guard.rs",
+  "old": "        f.network.to_string(),\n",
+  "new": "",
+  "what": "the fingerprint leaves out network"
+ },
+ {
+  "stage": "2.1",
+  "file": "core/src/guard.rs",
+  "old": "        h.update((field.len() as u64).to_be_bytes());\n",
+  "new": "",
+  "what": "fingerprint fields run together with no lengths"
+ },
+ {
+  "stage": "2.1",
+  "file": "core/src/guard.rs",
+  "old": "            Mode::Plan => ask(f, false, \"Approve this plan?\"),",
+  "new": "            Mode::Plan => allow(f),",
+  "what": "a plan goes ahead without your approval"
+ },
+ {
+  "stage": "2.7",
+  "file": "core/src/task.rs",
+  "old": "                f.lines_removed = lines_removed(old, new);",
+  "new": "                f.lines_removed = old.lines().count().saturating_sub(new.lines().count()) as u32;",
+  "what": "finding 8: the 300-line rule counts net lines"
+ },
+ {
+  "stage": "2.7",
+  "file": "core/src/secrets.rs",
+  "old": "parts.iter().any(|f| any(SECRET_FOLDERS, f))",
+  "new": "folders.iter().any(|f| any(SECRET_FOLDERS, f))",
+  "what": "finding 10: listing .ssh needs no card"
+ },
+ {
+  "stage": "2.7",
+  "file": "core/src/tools.rs",
+  "old": "        (\"git\", Some(\"restore\")) => Some(\"throws away changes\"),\n",
+  "new": "",
+  "what": "finding 12: git restore is not red"
+ },
+ {
+  "stage": "2.7",
+  "file": "core/src/tools.rs",
+  "old": "        (\"git\", Some(\"rm\")) => Some(\"deletes files\"),\n",
+  "new": "",
+  "what": "finding 12: git rm is not red"
+ },
+ {
+  "stage": "2.7",
+  "file": "core/src/task.rs",
+  "old": "                f.git = r.programs.iter().any(|p| p == \"git\");",
+  "new": "                f.git = false;",
+  "what": "finding 12: git commands offer Always allow"
+ },
+ {
+  "stage": "2.7",
+  "file": "core/src/guard.rs",
+  "old": "Asks if row == 6 && f.rule && !f.risky && !f.git => allow(f),",
+  "new": "Asks if row == 6 && f.rule && !f.risky => allow(f),",
+  "what": "finding 12: an old git rule still allows"
+ },
+ {
+  "stage": "2.7",
+  "file": "core/src/command.sb",
+  "old": "  (regex #\"/\\.[mM][cC][pP]\\.[jJ][sS][oO][nN]$\")\n",
+  "new": "",
+  "what": "finding 9: the sandbox lets commands write .mcp.json"
+ },
+ {
+  "stage": "2.7",
+  "file": "core/src/secrets.rs",
+  "old": "    \"tox.ini\",\n",
+  "new": "",
+  "what": "finding 9: the Guard treats tox.ini as ordinary"
+ },
+ {
+  "stage": "2.7",
+  "file": "core/src/secrets.rs",
+  "old": "    \"gnumakefile\",\n",
+  "new": "",
+  "what": "finding 9: the Guard treats GNUmakefile as ordinary"
+ },
+ {
+  "stage": "2.7",
+  "file": "core/src/run.rs",
+  "old": "  (regex #\"/\\.[gG][iI][tT]/[cC][oO][mM][mM][oO][nN][dD][iI][rR]$\")\n",
+  "new": "",
+  "what": "finding 11: git may write .git/commondir"
+ },
+ {
+  "stage": "2.7",
+  "file": "core/src/run.rs",
+  "old": "  (regex #\"/\\.[gG][iI][tT]/[wW][oO][rR][kK][tT][rR][eE][eE][sS](/|$)\")\n",
+  "new": "",
+  "what": "finding 11: git may write .git/worktrees"
+ },
+ {
+  "stage": "2.7",
+  "file": "core/src/task.rs",
+  "old": "Project::open_saved(&path, &saved)?.named(names)",
+  "new": "Project::open_saved(&path, &saved)?.named(vec![])",
+  "what": "finding 4: file tools ignore names you add"
+ },
+ {
+  "stage": "2.7",
+  "file": "core/src/task.rs",
+  "old": "run::profile(p.names(), *env_on, r.git)",
+  "new": "run::profile(&[], *env_on, r.git)",
+  "what": "finding 4: commands ignore names you add"
+ },
+ {
+  "stage": "2.7",
+  "file": "core/src/task.rs",
+  "old": "        let extra = p.names().to_vec();",
+  "new": "        let extra: Vec<String> = vec![];",
+  "what": "finding 4: the sandbox run ignores names you add"
+ },
+ {
+  "stage": "2.7",
+  "file": "core/src/task.rs",
+  "old": "            self.db.set_rules(*pid, &[])?;\n",
+  "new": "",
+  "what": "finding 5: editing a control file keeps saved rules"
+ },
+ {
+  "stage": "2.7",
+  "file": "core/src/task.rs",
+  "old": "                f.contents = run::control_state(p)?;\n",
+  "new": "",
+  "what": "finding 13: a command approval ignores its control files"
+ },
+ {
+  "stage": "2.7",
+  "file": "core/src/files.rs",
+  "old": "    trash(&folder.join(&name))?;",
+  "new": "    trash(&p.root().join(&rel))?;",
+  "what": "finding 6: delete trashes the path read again"
+ },
+ {
+  "stage": "2.7",
+  "file": "core/src/task.rs",
+  "old": "if (t.class, t.outside) != (auth.facts().class, auth.facts().outside) {",
+  "new": "if false {",
+  "what": "finding 6: a read opened again is not compared"
+ },
+ {
+  "stage": "2.7",
+  "file": "core/src/task.rs",
+  "old": "            None => Err(format!(\"Read {path} before editing it\")),",
+  "new": "            None => Ok(()),",
+  "what": "finding 7: an unread file can be edited"
+ },
+ {
+  "stage": "2.7",
+  "file": "core/src/task.rs",
+  "old": "            Some(seen) if seen != now =>",
+  "new": "            Some(_) if false =>",
+  "what": "finding 7: a file changed since it was read can be edited"
  }
 ]

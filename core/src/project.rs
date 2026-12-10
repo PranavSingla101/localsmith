@@ -143,7 +143,8 @@ fn info(row: crate::db::ProjectRow) -> ProjectInfo {
         (Some(n), Some(h)) if &n.hash == h && n.tokens <= NOTES_MAX => NotesState::On,
         (Some(_), Some(_)) => NotesState::Changed,
     };
-    ProjectInfo { project: row.id, name: row.name, path: row.path, missing: opened.is_none(), env: row.env, notes }
+    let (missing, secrets) = (opened.is_none(), row.secrets);
+    ProjectInfo { project: row.id, name: row.name, path: row.path, missing, env: row.env, notes, secrets }
 }
 
 /// `project.add`, `project.set` and `project.remove`.
@@ -247,6 +248,10 @@ pub fn set(db: &Db, a: &ProjectSet) -> Result<Reply, String> {
         Some(h) if found.notes.as_ref().is_some_and(|n| n.hash == h && n.tokens <= NOTES_MAX) => Some(Some(h)),
         Some(_) => return Err("The notes changed after you saw them, or are over 2,000 tokens; look again".into()),
     };
+    if let Some(names) = &a.secrets {
+        crate::run::profile(names, false, false)?; // each must make a sandbox rule
+        db.set_secrets(a.project, names)?;
+    }
     db.set_project(a.project, a.name.as_deref().map(str::trim), notes)?;
     let row = db.project(a.project)?.ok_or("the project is gone")?;
     Ok(Reply::Project { project: Some(info(row)), look: Box::new(found) })
@@ -407,7 +412,8 @@ mod tests {
         };
         assert!(usable(&db, Some(info.project)).is_ok() && usable(&db, None).is_ok());
         assert!(usable(&db, Some(99)).is_err());
-        let rename = |n: &str| set(&db, &ProjectSet { project: info.project, name: Some(n.into()), notes: None });
+        let rename =
+            |n: &str| set(&db, &ProjectSet { project: info.project, name: Some(n.into()), notes: None, secrets: None });
         assert!(rename("  ").is_err() && rename(&"x".repeat(101)).is_err());
         rename(" Orders ").unwrap();
         assert_eq!(list(&db).unwrap()[0].name, "Orders");
@@ -432,7 +438,15 @@ mod tests {
         assert_eq!(info.notes, NotesState::On);
         std::fs::write(root.join("AGENTS.md"), "Use spaces.").unwrap();
         assert_eq!(list(&db).unwrap()[0].notes, NotesState::Changed);
-        let set_notes = |h: &str| ProjectSet { project: info.project, name: None, notes: Some(h.into()) };
+        let named =
+            |n: Vec<String>| set(&db, &ProjectSet { project: info.project, name: None, notes: None, secrets: Some(n) });
+        assert!(named(vec!["a/b".into()]).is_err(), "a name can't hold a folder");
+        assert!(named(vec!["".into()]).is_err());
+        let Reply::Project { project: Some(shown), .. } = named(vec!["prod.json".into()]).unwrap() else { panic!() };
+        assert_eq!(shown.secrets, ["prod.json"]);
+        named(vec![]).unwrap();
+        let set_notes =
+            |h: &str| ProjectSet { project: info.project, name: None, notes: Some(h.into()), secrets: None };
         assert!(set(&db, &set_notes(&hash)).is_err(), "the old approval doesn't fit the new text");
         let Reply::Project { look, .. } = set(&db, &set_notes("")).unwrap() else { panic!() };
         assert_eq!(list(&db).unwrap()[0].notes, NotesState::Off);

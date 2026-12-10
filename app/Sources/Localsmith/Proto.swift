@@ -70,7 +70,7 @@ enum Ask: Equatable, Sendable {
     /// A folder you chose: looked at, or saved with `save`; `notes` approves the notes you saw.
     case projectAdd(path: String, save: Bool? = nil, notes: String? = nil, again: UInt64? = nil)
     /// Rename, or approve notes ("" turns them off). With neither, the core looks again.
-    case projectSet(project: UInt64, name: String? = nil, notes: String? = nil)
+    case projectSet(project: UInt64, name: String? = nil, notes: String? = nil, secrets: [String]? = nil)
     case projectRemove(project: UInt64)
 
     var name: String {
@@ -153,10 +153,11 @@ struct Request: Encodable, Equatable, Sendable {
             try c.encodeIfPresent(save, forKey: "save")
             try c.encodeIfPresent(notes, forKey: "notes")
             try c.encodeIfPresent(again, forKey: "again")
-        case .projectSet(let project, let name, let notes):
+        case .projectSet(let project, let name, let notes, let secrets):
             try c.encode(project, forKey: "project")
             try c.encodeIfPresent(name, forKey: "name")
             try c.encodeIfPresent(notes, forKey: "notes")
+            try c.encodeIfPresent(secrets, forKey: "secrets")
         case .projectRemove(let project):
             try c.encode(project, forKey: "project")
         }
@@ -206,6 +207,8 @@ struct ProjectInfo: Codable, Equatable, Sendable {
     /// The folder at its path isn't the one you added: moved, renamed or replaced.
     let missing, env: Bool
     let notes: NotesState
+    /// Secret names you added (GUARDRAILS section 8).
+    var secrets: [String] = []
 }
 
 struct NotesFile: Codable, Equatable, Sendable {

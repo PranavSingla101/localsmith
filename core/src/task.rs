@@ -728,7 +728,10 @@ impl<'a> Cx<'a> {
     fn open(db: &'a Db, sh: &'a Shared, out: &'a Out, task: &Task) -> Result<Cx<'a>, String> {
         let project = match db.chat_project(task.0)? {
             None => None,
-            Some((id, path, saved, env_on)) => Some((id, Project::open_saved(&path, &saved)?, env_on)),
+            Some((id, path, saved, env_on)) => {
+                let names = db.project(id)?.map(|r| r.secrets).unwrap_or_default();
+                Some((id, Project::open_saved(&path, &saved)?.named(names), env_on))
+            }
         };
         let hash = |id| db.project(id).map(|r| r.and_then(|r| r.notes));
         let notes = match &project {
@@ -1014,10 +1017,11 @@ impl<'a> Cx<'a> {
             }
             Call::Edit { path, old, new } => {
                 let t = files::read(p, path)?;
+                self.was_read(path, &t.fingerprint)?;
                 prep.bytes = files::replace(&t.bytes, old, new)?;
                 (f.kind, f.class, f.outside, f.target) = (Kind::Edit, t.class, t.outside, path.clone());
                 f.contents = files::change(&t.fingerprint, &prep.bytes);
-                f.lines_removed = old.lines().count().saturating_sub(new.lines().count()) as u32;
+                f.lines_removed = lines_removed(old, new);
                 prep.detail = Some(
                     old.lines().map(|l| format!("- {l}\n")).chain(new.lines().map(|l| format!("+ {l}\n"))).collect(),
                 );
@@ -1029,14 +1033,46 @@ impl<'a> Cx<'a> {
                     return Err(why);
                 }
                 (f.kind, f.target) = (if r.git { Kind::Git } else { Kind::Run }, command.clone());
-                f.sandbox = files::fingerprint(run::profile(&[], *env_on, r.git)?.as_bytes());
+                f.sandbox = files::fingerprint(run::profile(p.names(), *env_on, r.git)?.as_bytes());
+                f.contents = run::control_state(p)?;
                 f.risky = !r.risky.is_empty() || r.complex;
+                f.git = r.programs.iter().any(|p| p == "git");
                 prep.rule = rule_for(&self.db.rules(*pid)?, &f, crate::db::now());
                 f.rule = prep.rule.is_some();
             }
             Call::Tasks { .. } | Call::Plan { .. } => return Err("Not an action".into()),
         }
         Ok((f, prep))
+    }
+
+    /// Section 7: only a file read in this chat, unchanged since, is edited (review finding 7).
+    fn was_read(&self, path: &str, now: &str) -> Result<(), String> {
+        match self.db.read_seen(self.chat, path)? {
+            None => Err(format!("Read {path} before editing it")),
+            Some(seen) if seen != now => Err(format!("{path} changed since it was read; read it again")),
+            Some(_) => Ok(()),
+        }
+    }
+
+    /// `read_file`, as the Guard allowed it. The file is opened again, so it must still be
+    /// what the Guard decided on (review finding 6).
+    fn read(&self, p: &Project, auth: &Authorized, (from, lines): (usize, Option<usize>)) -> Result<Acted, String> {
+        let path = auth.facts().target.clone();
+        if auth.facts().class == Class::Secret {
+            self.db.mark_secret_read(self.chat)?;
+        }
+        files::step(9)?;
+        let t = files::read(p, &path)?;
+        if (t.class, t.outside) != (auth.facts().class, auth.facts().outside) {
+            return Err(format!("{path} changed into another kind of file since it was checked"));
+        }
+        if t.form == Form::Other {
+            return done("This file isn't text, so it isn't shown".into(), "not text".into());
+        }
+        self.db.set_read(self.chat, &path, &t.fingerprint)?;
+        let (text, you) = files::part(&String::from_utf8_lossy(&t.bytes), from, lines);
+        let kept = (auth.facts().class == Class::Secret).then(|| SECRET_NOT_SAVED.to_string());
+        Ok(Acted { kept, ..done(prompt::label(&secrets::hide_keys(&text), &path)?, you)? })
     }
 
     /// Does what the Guard allowed. A change is saved as "starting" first and as "done" or
@@ -1058,7 +1094,12 @@ impl<'a> Cx<'a> {
             ));
         }
         let action = self.db.start_action(self.calling.get(), *pid, kind, &target, (&fp.0, &fp.1))?;
+        let control = auth.facts().class == Class::Control && !matches!(call, Call::Run { .. });
         let result = self.change(call, auth, prep);
+        if control && result.as_ref().is_ok_and(|a| a.state == StepState::Done) {
+            // Section 9: a changed control file means every "always allow" rule asks again.
+            self.db.set_rules(*pid, &[])?;
+        }
         let (state, words) = match &result {
             Ok(a) if a.state == StepState::Done => ("done", a.you.clone().unwrap_or_default()),
             Ok(a) => ("failed", a.you.clone().unwrap_or_else(|| a.model.clone())),
@@ -1082,24 +1123,14 @@ impl<'a> Cx<'a> {
                 let names = files::list(p, &path)?;
                 done(prompt::label(&names.join("\n"), &path)?, format!("{} names", names.len()))
             }
-            Call::Read { from, lines, .. } => {
-                if auth.facts().class == Class::Secret {
-                    self.db.mark_secret_read(self.chat)?;
-                }
-                let t = files::read(p, &path)?;
-                if t.form == Form::Other {
-                    return done("This file isn't text, so it isn't shown".into(), "not text".into());
-                }
-                let (text, you) = files::part(&String::from_utf8_lossy(&t.bytes), *from, *lines);
-                let kept = (auth.facts().class == Class::Secret).then(|| SECRET_NOT_SAVED.to_string());
-                Ok(Acted { kept, ..done(prompt::label(&secrets::hide_keys(&text), &path)?, you)? })
-            }
+            Call::Read { from, lines, .. } => self.read(p, &auth, (*from, *lines)),
             Call::Create { .. } => {
                 for folder in files::create(auth, p, &prep.bytes)? {
                     self.db.add_copy(self.message, &folder, "folder", ("", ""), None)?;
                 }
                 self.changed.set(self.changed.get() + 1);
                 self.db.add_copy(self.message, &path, "created", ("", &after), None)?;
+                self.db.set_read(self.chat, &path, &after)?;
                 done(format!("Created {path}"), "created".into())
             }
             Call::Edit { .. } => {
@@ -1109,6 +1140,7 @@ impl<'a> Cx<'a> {
                     Saved::Done { copy } => {
                         self.changed.set(self.changed.get() + 1);
                         self.db.add_copy(self.message, &path, "edited", (&prep.before, &after), copy.as_deref())?;
+                        self.db.set_read(self.chat, &path, &after)?;
                         done(format!("Edited {path}"), "edited".into())
                     }
                     Saved::Conflict => Ok(acted(
@@ -1142,7 +1174,8 @@ impl<'a> Cx<'a> {
         }
         let data = self.db.dir();
         let home = data.join("homes").join(pid.to_string());
-        let setup = run::Setup { data, home, node: None, env_on: *env_on, extra: vec![], limits: run::LIMITS };
+        let extra = p.names().to_vec();
+        let setup = run::Setup { data, home, node: None, env_on: *env_on, extra, limits: run::LIMITS };
         let ran = run::run(auth, p, &setup, self.sh.stop.flag())?;
         let end = match &ran.end {
             End::Exit(code) => format!("exit code {code}"),
@@ -1194,6 +1227,23 @@ fn what(c: &Call) -> String {
         Call::Tasks { .. } => "Update the task list".into(),
         Call::Plan { .. } => "Hand over the plan".into(),
     }
+}
+
+/// Lines of `old` that `new` doesn't keep (section 7's 300): a line kept once counts once, so
+/// 400 lines swapped for 400 others count 400, not 0 (guard review finding 8).
+fn lines_removed(old: &str, new: &str) -> u32 {
+    let mut kept: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for l in new.lines() {
+        *kept.entry(l).or_default() += 1;
+    }
+    let gone = old.lines().filter(|l| match kept.get_mut(l) {
+        Some(n) if *n > 0 => {
+            *n -= 1;
+            false
+        }
+        _ => true,
+    });
+    gone.count() as u32
 }
 
 #[cfg(test)]
@@ -1746,6 +1796,9 @@ mod tests {
             std::fs::write(root.join(name), body).unwrap();
         }
         let message = s.send("Fix it");
+        for (name, body) in files {
+            s.db.set_read(1, name, &files::fingerprint(body.as_bytes())).unwrap(); // as if read
+        }
         s.db.link_project(1, &root);
         s.db.set_mode(1, mode).unwrap();
         s.replies.lock().unwrap().extend(replies);
@@ -2389,6 +2442,133 @@ mod tests {
     }
 
     #[test]
+    fn attack_a_a_file_swapped_for_a_secret_after_the_check_isnt_shown() {
+        let read = call(0, "read_file", json!({"path": "notes.txt"}));
+        let (mut s, root, _) = project(
+            &[("notes.txt", "plain"), (".env", "TOKEN=swapped-in-secret-value")],
+            Mode::Manual,
+            vec![vec![read]],
+        );
+        let notes = root.join("notes.txt");
+        let swap = move || {
+            std::fs::remove_file(&notes).unwrap();
+            std::os::unix::fs::symlink(".env", &notes).unwrap();
+        };
+        files::DURING.with(|d| *d.borrow_mut() = Some((9, Box::new(swap))));
+        s.run_next();
+        files::DURING.with(|d| *d.borrow_mut() = None);
+        let shown = s.seen.lock().unwrap().iter().flatten().any(|m| m.text.contains("swapped-in-secret"));
+        assert!(!shown, "the swap is refused, not shown (finding 6)");
+    }
+
+    #[test]
+    fn an_edit_needs_the_file_read_in_this_chat_and_unchanged_since() {
+        let edit = || call(0, "edit_file", json!({"path": "b.txt", "old": "one", "new": "two"}));
+        let read = call(0, "read_file", json!({"path": "b.txt"}));
+        let turns = vec![vec![edit()], vec![read], vec![edit()]];
+        let (mut s, root, _) = project(&[], Mode::AcceptEdits, turns);
+        std::fs::write(root.join("b.txt"), "one\n").unwrap(); // never read: the helper didn't see it
+        s.run_next();
+        let said: Vec<String> = s.seen.lock().unwrap().iter().flatten().map(|m| m.text.clone()).collect();
+        assert!(said.iter().any(|t| t.contains("Read b.txt before editing it")), "{said:?}");
+        assert_eq!(std::fs::read_to_string(root.join("b.txt")).unwrap(), "two\n", "after reading, the edit went");
+        let edit = call(0, "edit_file", json!({"path": "b.txt", "old": "two", "new": "three"}));
+        s.replies.lock().unwrap().push_back(vec![edit]);
+        std::fs::write(root.join("b.txt"), "two, as you saved it\n").unwrap();
+        s.db.send(1, "again").unwrap();
+        s.run_next();
+        assert_eq!(std::fs::read_to_string(root.join("b.txt")).unwrap(), "two, as you saved it\n", "finding 7");
+        let said: Vec<String> = s.seen.lock().unwrap().iter().flatten().map(|m| m.text.clone()).collect();
+        assert!(said.iter().any(|t| t.contains("changed since it was read")));
+    }
+
+    #[test]
+    fn a_makefile_changed_while_the_card_waits_isnt_run_on_the_old_approval() {
+        let make = call(0, "run_command", json!({"command": "make test"}));
+        let (mut s, root, _) = project(&[("Makefile", "test:\n\ttouch ran.txt\n")], Mode::Manual, vec![vec![make]]);
+        let swap = |db: &Db| {
+            let at = std::path::PathBuf::from(db.project(1).unwrap().unwrap().path).join("Makefile");
+            if std::fs::read_to_string(&at).unwrap().contains("ran.txt") {
+                std::fs::write(at, "test:\n\ttouch swapped.txt\n").unwrap();
+            }
+        };
+        let answers = answering(&s, vec![Choice::Allow, Choice::Deny], swap);
+        s.run_next();
+        assert_eq!(answers.join().unwrap(), 2, "asked again for the new Makefile (finding 13)");
+        assert!(!root.join("ran.txt").exists() && !root.join("swapped.txt").exists(), "nothing ran");
+    }
+
+    #[test]
+    fn changing_a_control_file_clears_always_allow_rules() {
+        let edit = call(0, "edit_file", json!({"path": "Makefile", "old": "echo ok", "new": "echo changed"}));
+        let (mut s, _root, _) = project(&[("Makefile", "test:\n\techo ok\n")], Mode::Manual, vec![vec![edit]]);
+        let kept = Rule { command: "make test".into(), sandbox: "s".into(), used: crate::db::now() };
+        s.db.set_rules(1, &[kept]).unwrap();
+        let answers = answering(&s, vec![Choice::Allow], |_| {});
+        s.run_next();
+        assert_eq!(answers.join().unwrap(), 1);
+        assert!(s.db.rules(1).unwrap().is_empty(), "make test must be approved again (finding 5)");
+        let note = call(0, "edit_file", json!({"path": "notes.txt", "old": "a", "new": "b"}));
+        let (mut s, _root, _) = project(&[("notes.txt", "a\n")], Mode::AcceptEdits, vec![vec![note]]);
+        let kept = Rule { command: "make test".into(), sandbox: "s".into(), used: crate::db::now() };
+        s.db.set_rules(1, &[kept]).unwrap();
+        s.run_next();
+        assert_eq!(s.db.rules(1).unwrap().len(), 1, "an ordinary file leaves them");
+    }
+
+    #[test]
+    fn a_secret_name_you_added_asks_to_read_and_commands_cant_read_it() {
+        let read = call(0, "read_file", json!({"path": "prod.json"}));
+        let cat = call(0, "run_command", json!({"command": "cat prod.json"}));
+        let (mut s, _root, _) = project(
+            &[("prod.json", "{\"key\": \"added-name-value\"}")],
+            Mode::AcceptEdits,
+            vec![vec![read], vec![cat]],
+        );
+        s.db.set_secrets(1, &["prod.json".into()]).unwrap();
+        let answers = answering(&s, vec![Choice::Deny, Choice::Allow], |_| {});
+        s.run_next(); // one task: the read, then the command
+        assert_eq!(answers.join().unwrap(), 2, "the read asked, even in Accept edits; then the command");
+        let shown = s.seen.lock().unwrap().iter().flatten().any(|m| m.text.contains("added-name-value"));
+        assert!(!shown, "neither the denied read nor the command showed it (finding 4)");
+    }
+
+    #[test]
+    fn listing_a_secret_folder_asks_or_is_blocked_in_every_mode() {
+        for mode in [Mode::Manual, Mode::AcceptEdits, Mode::Plan] {
+            let list = call(0, "list_files", json!({"path": ".ssh"}));
+            let (mut s, root, _) = project(&[("notes.txt", "x")], mode, vec![vec![list]]);
+            std::fs::create_dir_all(root.join(".ssh")).unwrap();
+            std::fs::write(root.join(".ssh/id_hidden_name"), "k").unwrap();
+            if mode == Mode::Plan {
+                s.run_next(); // blocked with no card (section 6, row 4)
+            } else {
+                let answers = answering(&s, vec![Choice::Deny], |_| {});
+                s.run_next();
+                assert_eq!(answers.join().unwrap(), 1, "{mode:?} asks");
+            }
+            let shown = s.seen.lock().unwrap().iter().flatten().any(|m| m.text.contains("id_hidden_name"));
+            assert!(!shown, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn swapping_many_lines_counts_every_line_removed() {
+        let (a, b) = ("x\n".repeat(400), "y\n".repeat(400));
+        assert_eq!(lines_removed(&a, &b), 400, "400 for 400 others is not 0");
+        assert_eq!(lines_removed(&a, &a), 0);
+        let one = format!("{}z\n", "x\n".repeat(300));
+        assert_eq!(lines_removed(&one, &format!("{}w\n", "x\n".repeat(300))), 1, "one line changed");
+        assert_eq!(lines_removed("a\na\n", "a\n"), 1, "a kept line counts once");
+        let cut = call(0, "edit_file", json!({"path": "a.txt", "old": a, "new": b}));
+        let (mut s, root, _) = project(&[("a.txt", &a)], Mode::AcceptEdits, vec![vec![cut]]);
+        let answers = answering(&s, vec![Choice::Deny], |_| {});
+        s.run_next();
+        assert_eq!(answers.join().unwrap(), 1, "Accept edits still asks");
+        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), a);
+    }
+
+    #[test]
     fn a_second_denial_of_the_same_action_ends_the_task() {
         let edit = || vec![call(0, "edit_file", json!({"path": "a.txt", "old": "one", "new": "two"}))];
         let (mut s, root, _) = project(&[("a.txt", "one\n")], Mode::Manual, vec![edit(), edit(), edit()]);
@@ -2412,6 +2592,30 @@ mod tests {
         let rules = s.db.rules(1).unwrap();
         assert_eq!(rules.len(), 1);
         assert_ne!(rules[0].sandbox, "an older profile");
+    }
+
+    #[test]
+    fn adding_a_secret_name_makes_a_saved_rule_ask_again() {
+        let echo = || vec![call(0, "run_command", json!({"command": "echo hi"}))];
+        let (mut s, _root, _) = project(&[], Mode::Manual, vec![echo(), vec![text("Done.")], echo()]);
+        let answers = answering(&s, vec![Choice::Always, Choice::Deny], |_| {});
+        s.run_next();
+        assert_eq!(s.db.rules(1).unwrap().len(), 1);
+        s.db.set_secrets(1, &["prod.json".into()]).unwrap();
+        s.db.send(1, "again").unwrap();
+        s.run_next();
+        assert_eq!(answers.join().unwrap(), 2, "the rule's sandbox no longer matches (finding 4)");
+    }
+
+    #[test]
+    fn a_git_command_never_offers_always_allow() {
+        let git = call(0, "run_command", json!({"command": "git status"}));
+        let (mut s, _root, _) = project(&[], Mode::Manual, vec![vec![git]]);
+        let answers = answering(&s, vec![Choice::Deny], |_| {});
+        s.run_next();
+        assert_eq!(answers.join().unwrap(), 1);
+        let asks: Vec<Value> = s.events().into_iter().filter(|e| e["event"] == "ask").collect();
+        assert_eq!(asks[0]["shows"]["always"], false, "finding 12");
     }
 
     #[test]

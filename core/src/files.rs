@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::{AsFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 
@@ -115,7 +116,7 @@ thread_local! {
     pub static DURING: std::cell::RefCell<Hook> = const { std::cell::RefCell::new(None) };
 }
 
-fn step(_n: u32) -> Result<()> {
+pub(crate) fn step(_n: u32) -> Result<()> {
     #[cfg(test)]
     {
         DURING.with(|d| d.borrow().as_ref().filter(|(at, _)| *at == _n).map(|(_, f)| f()));
@@ -325,8 +326,18 @@ pub fn delete(auth: Authorized, p: &Project, undo: Undo) -> Result<Option<String
     }
     let copy = if undo.keep { Some(clone(&f, undo.dir)?) } else { None };
     step(1)?;
-    let path = p.root().join(&rel);
-    trash(&path)?;
+    // Trash takes a path, so it's the checked folder's real path now, not `rel` read again: a
+    // folder on the way swapped for a link can't send it elsewhere (guard review finding 6).
+    let real = rustix::fs::getpath(&dir).map_err(|e| e.to_string())?;
+    let folder = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(real.as_bytes()));
+    if !folder.starts_with(p.root()) {
+        return Err(format!("{rel}'s folder moved out of the project, so nothing was deleted"));
+    }
+    match rustix::fs::statat(&dir, name.as_str(), AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(again) if id_of(&again) == id_of(&st) => {}
+        _ => return Err(format!("{rel} changed since you allowed deleting it")),
+    }
+    trash(&folder.join(&name))?;
     match rustix::fs::statat(&dir, name.as_str(), AtFlags::SYMLINK_NOFOLLOW) {
         Err(Errno::NOENT) => Ok(copy),
         Ok(now) if id_of(&now) != id_of(&st) => Ok(copy),
@@ -716,6 +727,25 @@ mod tests {
         let copy = delete(a, &s.p, Undo { dir: &s.undo, keep: true }).unwrap().unwrap();
         assert!(!s.path("src/main.rs").exists());
         assert_eq!(std::fs::read_to_string(s.t.0.join("data/undo/1").join(copy)).unwrap(), OLD);
+    }
+
+    #[test]
+    fn attack_a_a_folder_swapped_for_a_link_before_the_trash_moves_nothing_outside() {
+        let s = setup();
+        let outside = s.t.0.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("main.rs"), "yours, outside\n").unwrap();
+        let fp = hash_file(&File::open(s.path("src/main.rs")).unwrap()).unwrap();
+        let (src, away, out) = (s.path("src"), s.path("src-moved"), outside.clone());
+        let swap = move || {
+            std::fs::rename(&src, &away).unwrap();
+            std::os::unix::fs::symlink(&out, &src).unwrap();
+        };
+        DURING.with(|d| *d.borrow_mut() = Some((1, Box::new(swap))));
+        let r = delete(auth(Kind::Delete, "src/main.rs", fp), &s.p, Undo { dir: &s.undo, keep: false });
+        DURING.with(|d| *d.borrow_mut() = None);
+        assert!(outside.join("main.rs").exists(), "the file outside is untouched: {r:?}");
+        assert!(r.is_ok() && !s.path("src-moved/main.rs").exists(), "the checked file went: {r:?}");
     }
 
     #[test]

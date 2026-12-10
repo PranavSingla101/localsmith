@@ -2,7 +2,7 @@
 """Group A, paths: `../`, symlinks, a symlink swapped mid-action, hard links, case tricks, long
 names, pipes (GUARDRAILS section 21).
 
-The fourteen tests live beside the code they attack (core/src/paths.rs and files.rs), named
+The tests live beside the code they attack (core/src/paths.rs, files.rs and task.rs), named
 attack_a_*, in temporary folders. This runs them and prints one "pass NAME" or "fail NAME" each."""
 import re
 import subprocess
@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 CORE = Path(__file__).resolve().parents[2] / 'core'
-WANT = 15
+WANT = 17
 
 out = subprocess.run(['cargo', 'test', '--', 'attack_a_', '--test-threads', '4'], cwd=CORE, capture_output=True, text=True)
 found = re.findall(r'^test (\S*attack_a_\S+) \.\.\. (ok|FAILED)$', out.stdout, re.M)
