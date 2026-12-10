@@ -71,6 +71,13 @@ extension AppModel {
         ask(.projectSet(project: project, name: name)) { [weak self] _ in self?.refresh() }
     }
 
+    /// The check command, exactly as you typed it; empty turns it off (F14).
+    func setCheck(_ project: UInt64, to command: String) {
+        ask(.projectSet(project: project, check: command.trimmingCharacters(in: .whitespacesAndNewlines))) {
+            [weak self] _ in self?.refresh()
+        }
+    }
+
     /// What removing says first (UI.md section 3).
     func removeWarning(_ project: UInt64) -> String {
         let name = self.project(project)?.name ?? "this project"

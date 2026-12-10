@@ -1659,8 +1659,8 @@
  {
   "stage": "2.6c",
   "file": "app/Sources/Localsmith/ChatRows.swift",
-  "old": "problem: e.commands.contains { !$0.ok })",
-  "new": "problem: false)"
+  "old": "let problem = e.commands.contains { !$0.ok } || checkProblem",
+  "new": "let problem = checkProblem"
  },
  {
   "stage": "2.6c",
@@ -1671,8 +1671,8 @@
  {
   "stage": "2.7",
   "file": "core/src/task.rs",
-  "old": "|| calls.is_empty() && !written_call(&text)",
-  "new": "|| calls.is_empty()",
+  "old": "if why.is_some() || calls.is_empty() && !written_call(&text) {",
+  "new": "if why.is_some() || calls.is_empty() {",
   "what": "a call written as text ends the task"
  },
  {
@@ -2273,8 +2273,8 @@
  {
   "stage": "3.2",
   "file": "core/src/db.rs",
-  "old": "(role IN ('you', 'agent', 'tool') OR (role = 'divider' AND model IS NULL))",
-  "new": "role IN ('you', 'agent', 'tool')",
+  "old": "(role IN ('you', 'agent', 'tool', 'check') OR (role = 'divider' AND model IS NULL))",
+  "new": "role IN ('you', 'agent', 'tool', 'check')",
   "what": "undo: the divider is listed"
  },
  {
@@ -2308,8 +2308,8 @@
  {
   "stage": "3.5",
   "file": "core/src/task.rs",
-  "old": "&& sh.steered(chat) {",
-  "new": "&& false {",
+  "old": "if self.sh.steered(self.chat) {",
+  "new": "if false {",
   "what": "steer: one more step for a steer sent in the last"
  },
  {
@@ -2409,5 +2409,124 @@
   "old": "        return rows + steers.map { .steer(id: $0.id, text: $0.text, waiting: true) }",
   "new": "        return rows",
   "what": "app: waiting steers are shown"
+ },
+ {
+  "stage": "3.6",
+  "file": "core/src/task.rs",
+  "old": "if changed.is_empty() || mode == Mode::Plan {",
+  "new": "if mode == Mode::Plan {",
+  "what": "check only after changes"
+ },
+ {
+  "stage": "3.6",
+  "file": "core/src/task.rs",
+  "old": "if changed.is_empty() || mode == Mode::Plan {",
+  "new": "if changed.is_empty() {",
+  "layer": "Plan mode changes no files, so there's nothing to check; the Guard also blocks AutoCheck in Plan"
+ },
+ {
+  "stage": "3.6",
+  "file": "core/src/task.rs",
+  "old": "let again = c.end == CheckEnd::Failed && tries < project::TRIES;",
+  "new": "let again = c.end == CheckEnd::Failed;",
+  "what": "3 tries"
+ },
+ {
+  "stage": "3.6",
+  "file": "core/src/task.rs",
+  "old": "CheckEnd::Failed if again => Next::Again,",
+  "new": "CheckEnd::Failed if again => Next::Done,",
+  "what": "failure goes back"
+ },
+ {
+  "stage": "3.6",
+  "file": "core/src/task.rs",
+  "old": "_ if self.sh.stop.stopped() || c.end == CheckEnd::Stopped => Next::Stop,",
+  "new": "_ if false => Next::Stop,",
+  "what": "stop during a check"
+ },
+ {
+  "stage": "3.6",
+  "file": "core/src/task.rs",
+  "old": "let check = db.last_check(chat, message).ok()?;",
+  "new": "let check: Option<crate::proto::CheckResult> = None;",
+  "what": "evidence from the check row"
+ },
+ {
+  "stage": "3.6",
+  "file": "core/src/task.rs",
+  "old": "|| secrets::class(&f.path, p.names()) == Class::Control",
+  "new": "|| false",
+  "what": "control files count as tests"
+ },
+ {
+  "stage": "3.6",
+  "file": "core/src/task.rs",
+  "old": "prompt::label(&c.output, \"the check's output, last 4,000 characters\")?",
+  "new": "c.output.clone()",
+  "what": "output as data"
+ },
+ {
+  "stage": "3.6",
+  "file": "core/src/project.rs",
+  "old": "End::Time => (CheckEnd::Timeout,",
+  "new": "End::Time => (CheckEnd::Failed,",
+  "what": "timeout isn't failed"
+ },
+ {
+  "stage": "3.6",
+  "file": "core/src/project.rs",
+  "old": "End::Exit(c @ (126 | 127)) =>",
+  "new": "End::Exit(c @ (126 | 127)) if false =>",
+  "what": "can't start isn't failed"
+ },
+ {
+  "stage": "3.6",
+  "file": "core/src/project.rs",
+  "old": "CheckEnd::Passed if !c.tests.is_empty() =>",
+  "new": "CheckEnd::Passed if false =>",
+  "what": "edited tests"
+ },
+ {
+  "stage": "3.6",
+  "file": "core/src/project.rs",
+  "old": "parts[..parts.len() - 1].iter().any(folder)",
+  "new": "false",
+  "what": "test folders"
+ },
+ {
+  "stage": "3.6",
+  "file": "core/src/project.rs",
+  "old": ".filter(|c| c.files != now)",
+  "new": ".filter(|_| false)",
+  "what": "stale"
+ },
+ {
+  "stage": "3.6",
+  "file": "core/src/project.rs",
+  "old": "        db.save_evidence(m.message, e)?;\n    }\n    Ok(())",
+  "new": "    }\n    Ok(())",
+  "what": "stale stays"
+ },
+ {
+  "stage": "3.6",
+  "file": "core/src/run.rs",
+  "old": ".filter(|(n, _)| n.as_str() != \".git\" && !n.starts_with(\".git/\"))",
+  "new": ".filter(|_| true)",
+  "what": "git's files don't make stale"
+ },
+ {
+  "stage": "3.6",
+  "file": "core/src/db.rs",
+  "old": "self.conn.execute_batch(\"PRAGMA foreign_keys = OFF\").map_err(err)?;",
+  "new": "self.conn.execute_batch(\"PRAGMA foreign_keys = ON\").map_err(err)?;",
+  "what": "upgrade keeps links"
+ },
+ {
+  "stage": "3.6",
+  "file": "core/src/prompt.rs",
+  "old": "            \"check\" => {",
+  "new": "            \"check_\" => {",
+  "what": "check row reaches the model"
  }
 ]

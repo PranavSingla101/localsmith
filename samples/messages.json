@@ -42,6 +42,7 @@
     { "expect": "ok", "line": { "id": 25, "ask": "project.set", "project": 3, "name": "Orders" } },
     { "expect": "ok", "line": { "id": 26, "ask": "project.set", "project": 3, "notes": "" } },
     { "expect": "ok", "line": { "id": 26, "ask": "project.set", "project": 3, "secrets": ["prod.json", "*.vault"] } },
+    { "expect": "ok", "line": { "id": 27, "ask": "project.set", "project": 3, "check": "make test" } },
     { "expect": "ok", "line": { "id": 27, "ask": "project.remove", "project": 3 } },
     { "expect": "bad_fields", "line": { "id": 28, "ask": "project.set", "project": 3, "env": true } },
     { "expect": "not_yet", "line": { "id": 29, "ask": "project.check", "project": 3 } },
@@ -82,7 +83,7 @@
     { "for": "chat.list", "line": { "id": 1, "ok": { "chats": [
       { "chat": 12, "title": "Rounding bug", "model": "inkling-2-mini", "effort": "low", "state": "done", "updated": 1796342400, "mode": "manual" },
       { "chat": 13, "title": "New chat", "model": "qwen3.6:27b", "state": "working", "updated": 1796342460, "project": 3, "mode": "accept_edits" } ],
-      "projects": [ { "project": 3, "name": "orderledger", "path": "/Users/me/Code/orderledger", "missing": false, "env": false, "notes": "on", "secrets": [] },
+      "projects": [ { "project": 3, "name": "orderledger", "path": "/Users/me/Code/orderledger", "missing": false, "env": false, "notes": "on", "secrets": [], "check": "make test" },
         { "project": 4, "name": "old", "path": "/Users/me/old", "missing": true, "env": true, "notes": "changed", "secrets": [] } ] } } },
     { "for": "chat.list", "line": { "id": 1, "ok": { "chats": [], "projects": [] } } },
     { "for": "project.add", "line": { "id": 22, "ok": { "look": {
@@ -97,6 +98,7 @@
     { "for": "chat.send", "line": { "id": 4, "ok": { "message": 321 } } },
     { "for": "chat.open", "line": { "id": 5, "ok": { "more": true, "messages": [
       { "message": 321, "role": "user", "text": "And in Swift?", "state": "done", "time": 1796342400, "evidence": { "files": [ { "path": "cart.py", "how": "edited" }, { "path": "build/out.txt", "how": "by a command" } ], "commands": [ { "command": "make test", "end": "exit code 2", "ok": false } ], "line": "2 files changed · 1 command, 1 failed · No check was run" } },
+      { "message": 324, "role": "check", "text": "Localsmith check: make test · ✕ Check failed", "state": "failed", "time": 1796342404 },
       { "message": 322, "role": "assistant", "text": "Use `rounded(.toNearestOrEven)`.", "thinking": "They want Swift.", "state": "stopped", "model": "inkling-2-mini", "time": 1796342405 },
       { "message": 323, "role": "steer", "text": "Use tabs, not spaces", "state": "done", "time": 1796342406 } ] } } },
     { "for": "model.list", "line": { "id": 13, "ok": { "models": [
@@ -119,6 +121,7 @@
     { "line": { "event": "task", "chat": 12, "message": 322, "state": "working" } },
     { "line": { "event": "task", "chat": 12, "message": 322, "state": "done", "why": "end of reply", "tokens": { "read": 9120, "reused": 8800, "written": 412 } } },
     { "line": { "event": "task", "chat": 12, "message": 324, "state": "done", "evidence": { "files": [], "commands": [], "line": "No files changed · No commands run · No check was run" } } },
+    { "line": { "event": "task", "chat": 12, "message": 325, "state": "done", "evidence": { "files": [ { "path": "tests/test_cart.py", "how": "edited" } ], "commands": [], "line": "1 file changed · No commands run · Check passed, but tests were changed", "check": { "command": "make test", "end": "passed", "why": "exit code 0", "tries": 2, "tests": ["tests/test_cart.py (edited)"], "stale": false, "files": "9f2c" } } } },
     { "line": { "event": "task", "chat": 12, "message": 323, "state": "stopped", "why": "reply limit: 4,096 tokens" } },
     { "line": { "event": "model", "model": "inkling-2-mini", "state": "loading", "percent": 40 } },
     { "line": { "event": "model", "model": "inkling-2-mini", "state": "ready" } },

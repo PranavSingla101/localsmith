@@ -3,7 +3,9 @@
 
 use crate::guard::{Mode, RULE_SECS, Rule};
 use crate::prompt::Row;
-use crate::proto::{ChatSummary, Effort, Evidence, FileChange, Id, LogEntry, Message, RanCommand, Role, State, Tokens};
+use crate::proto::{
+    ChatSummary, CheckResult, Effort, Evidence, FileChange, Id, LogEntry, Message, RanCommand, Role, State, Tokens,
+};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -35,6 +37,8 @@ pub struct ProjectRow {
     pub notes: Option<String>,
     /// Secret names you added (GUARDRAILS section 8).
     pub secrets: Vec<String>,
+    /// The check command you set, as you typed it (ARCHITECTURE section 9).
+    pub check: Option<String>,
 }
 
 /// Each step upgrades by one version; `PRAGMA user_version` counts the steps done.
@@ -64,6 +68,18 @@ CREATE INDEX log_by_time ON log(time);
     r#"
 ALTER TABLE projects ADD COLUMN secrets TEXT NOT NULL DEFAULT '[]';
 ALTER TABLE chats ADD COLUMN reads TEXT NOT NULL DEFAULT '{}';
+"#,
+    // A check row: the check command's result, from the app (3.6). SQLite can't change a
+    // CHECK, so the table is made again, with foreign keys off (`run_steps`).
+    r#"
+CREATE TABLE messages_new (id INTEGER PRIMARY KEY, chat INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK (role IN ('you', 'agent', 'thinking', 'tool', 'summary', 'divider', 'check')),
+  text TEXT NOT NULL, output TEXT, tokens TEXT, state TEXT, model TEXT, evidence TEXT, created INTEGER NOT NULL);
+INSERT INTO messages_new (id, chat, role, text, output, tokens, state, model, evidence, created)
+  SELECT id, chat, role, text, output, tokens, state, model, evidence, created FROM messages;
+DROP TABLE messages;
+ALTER TABLE messages_new RENAME TO messages;
+CREATE INDEX messages_by_chat ON messages(chat, id);
 "#,
 ];
 
@@ -156,13 +172,20 @@ impl Db {
         Ok((have > 0).then_some(have))
     }
 
+    /// Foreign keys are off while the steps run, so a table made again keeps the rows that
+    /// point at it; `check` then looks for any broken link.
     fn run_steps(&mut self, steps: &[&str], want: u32) -> Result<()> {
-        let tx = self.conn.transaction().map_err(err)?;
-        for step in steps {
-            tx.execute_batch(step).map_err(err)?;
-        }
-        tx.pragma_update(None, "user_version", want).map_err(err)?;
-        tx.commit().map_err(err)
+        self.conn.execute_batch("PRAGMA foreign_keys = OFF").map_err(err)?;
+        let done = (|| {
+            let tx = self.conn.transaction().map_err(err)?;
+            for step in steps {
+                tx.execute_batch(step).map_err(err)?;
+            }
+            tx.pragma_update(None, "user_version", want).map_err(err)?;
+            tx.commit().map_err(err)
+        })();
+        self.conn.execute_batch("PRAGMA foreign_keys = ON").map_err(err)?;
+        done
     }
 
     fn check(&self) -> Result<()> {
@@ -340,7 +363,7 @@ impl Db {
                       AND t.id > (SELECT IFNULL(MAX(p.id), 0) FROM messages p
                                   WHERE p.chat = m.chat AND p.role <> 'thinking' AND p.id < m.id)
                     ORDER BY t.id DESC LIMIT 1), evidence
-                 FROM messages m WHERE chat = ?1 AND id < ?2 AND (role IN ('you', 'agent', 'tool') OR (role = 'divider' AND model IS NULL))
+                 FROM messages m WHERE chat = ?1 AND id < ?2 AND (role IN ('you', 'agent', 'tool', 'check') OR (role = 'divider' AND model IS NULL))
                  ORDER BY id DESC LIMIT ?3",
             )
             .map_err(err)?;
@@ -354,6 +377,7 @@ impl Db {
                     "you" => Role::User,
                     "tool" => Role::Tool,
                     "divider" => Role::Divider,
+                    "check" => Role::Check,
                     _ => Role::Assistant,
                 },
                 text: r.get(2)?,
@@ -493,6 +517,29 @@ impl Db {
         Ok(self.conn.last_insert_rowid() as Id)
     }
 
+    /// The result of a task's last check, from its check row. A chat runs one task at a time.
+    pub fn last_check(&self, chat: Id, task: Id) -> Result<Option<CheckResult>> {
+        let sql = "SELECT output FROM messages WHERE chat = ?1 AND id > ?2 AND role = 'check' ORDER BY id DESC LIMIT 1";
+        let out: Option<Option<String>> =
+            self.conn.query_row(sql, params![chat, task], |r| r.get(0)).optional().map_err(err)?;
+        let v: Option<serde_json::Value> = out.flatten().and_then(|o| serde_json::from_str(&o).ok());
+        Ok(v.and_then(|v| serde_json::from_value(v["result"].clone()).ok()))
+    }
+
+    /// Saves a check row: the line you see, its result, and whether it passed (its state).
+    pub fn save_check(&self, chat: Id, row: Option<Id>, text: &str, output: &str, ok: bool) -> Result<Id> {
+        let state = if ok { "done" } else { "failed" };
+        if let Some(id) = row {
+            let sql = "UPDATE messages SET text = ?2, output = ?3, state = ?4 WHERE id = ?1 AND role = 'check'";
+            self.conn.execute(sql, params![id, text, output, state]).map_err(err)?;
+            return Ok(id);
+        }
+        let sql =
+            "INSERT INTO messages (chat, role, text, output, state, created) VALUES (?1, 'check', ?2, ?3, ?4, ?5)";
+        self.conn.execute(sql, params![chat, text, output, state, now()]).map_err(err)?;
+        Ok(self.conn.last_insert_rowid() as Id)
+    }
+
     /// The chat's project: its id, folder, saved identity, and the `.env` switch.
     pub fn chat_project(&self, chat: Id) -> Result<Option<(Id, String, String, bool)>> {
         let sql =
@@ -506,8 +553,7 @@ impl Db {
 
     /// Every project, oldest first.
     pub fn projects(&self) -> Result<Vec<ProjectRow>> {
-        let sql =
-            "SELECT id, name, path, IFNULL(file_id, ''), env_on != 0, notes_hash, secrets FROM projects ORDER BY id";
+        let sql = "SELECT id, name, path, IFNULL(file_id, ''), env_on != 0, notes_hash, secrets, check_cmd FROM projects ORDER BY id";
         let mut q = self.conn.prepare(sql).map_err(err)?;
         let row = |r: &rusqlite::Row| {
             Ok(ProjectRow {
@@ -518,6 +564,7 @@ impl Db {
                 env: r.get(4)?,
                 notes: r.get(5)?,
                 secrets: serde_json::from_str(&r.get::<_, String>(6)?).unwrap_or_default(),
+                check: r.get(7)?,
             })
         };
         q.query_map([], row).map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)
@@ -562,6 +609,12 @@ impl Db {
         let text = serde_json::to_string(names).map_err(err)?;
         self.conn.execute("UPDATE projects SET secrets = ?2 WHERE id = ?1", params![id, text]).map_err(err)?;
         self.log("project", &format!("project {id}: {} secret names added", names.len()))
+    }
+
+    /// Saves the check command you typed, or none.
+    pub fn set_check(&self, id: Id, command: Option<&str>) -> Result<()> {
+        self.conn.execute("UPDATE projects SET check_cmd = ?2 WHERE id = ?1", params![id, command]).map_err(err)?;
+        self.log("project", &format!("project {id}: check command {}", if command.is_some() { "set" } else { "off" }))
     }
 
     /// Deletes the project's row and its saved rules; its chats move to Recents. Refused while
@@ -1239,6 +1292,24 @@ pub mod tests {
         let (msgs, _) = db.messages(1, None).unwrap();
         assert_eq!(msgs.iter().map(|m| m.state).collect::<Vec<_>>(), [State::Done, State::Interrupted]);
         assert_eq!(db.log_page(None).unwrap().0[0].text, "1 unfinished tasks marked interrupted");
+    }
+
+    #[test]
+    fn upgrading_to_check_rows_keeps_every_message_and_its_links() {
+        let t = Tmp::new();
+        let (db, _) = Db::open_with(&t.0, &STEPS[..2]).unwrap();
+        let (chat, m) = db.create_chat("hi", Some("fake"), None).unwrap();
+        db.add_copy(m, "a.txt", "edited", ("x", "y"), None).unwrap();
+        assert!(db.save_check(chat, None, "c", "{}", true).is_err(), "no check rows before");
+        drop(db);
+        let (db, opened) = Db::open(&t.0).unwrap();
+        assert_eq!(opened.upgraded_from, Some(2));
+        assert!(db.has_copy(m, "a.txt").unwrap(), "the copy still points at its message");
+        db.save_check(chat, None, "Localsmith check: true · ✓ Check passed", "{}", true).unwrap();
+        assert_eq!(db.messages(chat, None).unwrap().0[0].role, Role::Check);
+        db.delete_chat(chat).unwrap();
+        let left: i64 = db.conn.query_row("SELECT COUNT(*) FROM copies", [], |r| r.get(0)).unwrap();
+        assert_eq!(left, 0, "deleting still cascades");
     }
 
     #[test]

@@ -160,3 +160,57 @@ private func ended(_ id: UInt64, _ line: String, files: [Evidence.FileChange] = 
     let saved = ChatRow.build([msg(1, .user, "hi"), msg(2, .steer, "tabs")], live: [:], names: [:])
     #expect(saved.last == .steer(id: 2, text: "tabs", waiting: false), "a read steer is not a task")
 }
+
+// MARK: Auto-check (F14)
+
+private func checkedTask(_ end: Evidence.Check.End, tests: [String] = [], stale: Bool = false, line: String) -> Message
+{
+    var m = msg(1, .user, "fix")
+    let check = Evidence.Check(
+        command: "make test", end: end, why: "exit code 0", tries: 2, tests: tests, stale: stale, files: "9f2c")
+    m.evidence = Evidence(files: [.init(path: "a.py", how: "edited")], commands: [], line: line, check: check)
+    return m
+}
+
+@Test func aCheckRowIsAStepFromTheAppRedWhenItFailed() {
+    let rows = ChatRow.build(
+        [msg(1, .user, "fix"), msg(2, .check, "Localsmith check: make test · ✕ Check failed", .failed)],
+        live: [:], names: [:])
+    #expect(rows.last == .step(id: 2, text: "Localsmith check: make test · ✕ Check failed", problem: true))
+}
+
+@Test func aPassedCheckShowsItsTriesAndIsNoProblem() {
+    let line = "1 file changed · No commands run · ✓ Check passed"
+    let rows = ChatRow.build([checkedTask(.passed, line: line)], live: [:], names: [:])
+    let details = ["Edited: a.py", "Check make test · passed, exit code 0 · 2 tries"]
+    #expect(rows.last == .evidence(id: 1, line: line, details: details, problem: false))
+}
+
+@Test func editedTestsMarkAPassedCheckAndListTheFiles() {
+    let line = "1 file changed · No commands run · Check passed, but tests were changed"
+    let rows = ChatRow.build([checkedTask(.passed, tests: ["tests/t.py (edited)"], line: line)], live: [:], names: [:])
+    guard case .evidence(_, let shown, let details, let problem) = rows.last else {
+        Issue.record()
+        return
+    }
+    #expect(shown == line && problem)
+    #expect(details.last == "Test or control file changed: tests/t.py (edited)")
+}
+
+@Test func aStaleOrFailedCheckIsNeverShownAsAPass() {
+    for end in [Evidence.Check.End.failed, .timeout, .notRun, .stopped] {
+        let rows = ChatRow.build([checkedTask(end, line: "x")], live: [:], names: [:])
+        guard case .evidence(_, _, _, let problem) = rows.last else {
+            Issue.record()
+            return
+        }
+        #expect(problem, "\(end)")
+    }
+    let stale = "1 file changed · No commands run · Check out of date: it passed before later changes"
+    let rows = ChatRow.build([checkedTask(.passed, stale: true, line: stale)], live: [:], names: [:])
+    guard case .evidence(_, let shown, _, _) = rows.last else {
+        Issue.record()
+        return
+    }
+    #expect(shown == stale && !shown.contains("✓"))
+}

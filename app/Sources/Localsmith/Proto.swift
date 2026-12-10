@@ -26,7 +26,7 @@ enum Effort: String, Codable, Sendable { case low, medium, high, off, on }
 /// A message's state. The message is the task.
 enum TaskState: String, Codable, Sendable { case queued, loading, working, waiting, done, stopped, failed, interrupted }
 /// `steer`: a steering message of yours the model read (F12), not a task of its own.
-enum Role: String, Codable, Sendable { case user, assistant, tool, divider, steer }
+enum Role: String, Codable, Sendable { case user, assistant, tool, divider, steer, check }
 enum EngineKind: String, Codable, Sendable { case llama, ollama }
 enum Part: String, Codable, Sendable { case text, thinking }
 enum StepState: String, Codable, Sendable { case waiting, running, done, failed, blocked, denied, cancelled }
@@ -74,7 +74,8 @@ enum Ask: Equatable, Sendable {
     /// A folder you chose: looked at, or saved with `save`; `notes` approves the notes you saw.
     case projectAdd(path: String, save: Bool? = nil, notes: String? = nil, again: UInt64? = nil)
     /// Rename, or approve notes ("" turns them off). With neither, the core looks again.
-    case projectSet(project: UInt64, name: String? = nil, notes: String? = nil, secrets: [String]? = nil)
+    case projectSet(
+        project: UInt64, name: String? = nil, notes: String? = nil, secrets: [String]? = nil, check: String? = nil)
     case projectRemove(project: UInt64)
     /// "Undo to here" on one of your messages, or on an undo's divider to undo the undo.
     case undoPreview(message: UInt64)
@@ -171,8 +172,9 @@ struct Request: Encodable, Equatable, Sendable {
             try c.encodeIfPresent(save, forKey: "save")
             try c.encodeIfPresent(notes, forKey: "notes")
             try c.encodeIfPresent(again, forKey: "again")
-        case .projectSet(let project, let name, let notes, let secrets):
+        case .projectSet(let project, let name, let notes, let secrets, let check):
             try c.encode(project, forKey: "project")
+            try c.encodeIfPresent(check, forKey: "check")
             try c.encodeIfPresent(name, forKey: "name")
             try c.encodeIfPresent(notes, forKey: "notes")
             try c.encodeIfPresent(secrets, forKey: "secrets")
@@ -232,6 +234,8 @@ struct ProjectInfo: Codable, Equatable, Sendable {
     let notes: NotesState
     /// Secret names you added (GUARDRAILS section 8).
     var secrets: [String] = []
+    /// The check command you set (ARCHITECTURE section 9), run after a task's edits.
+    var check: String? = nil
 }
 
 struct NotesFile: Codable, Equatable, Sendable {
@@ -271,9 +275,26 @@ struct Evidence: Codable, Equatable, Sendable {
         let command, end: String
         let ok: Bool
     }
+    /// The task's last check, from its real exit code (F14). `tests`: test and control files
+    /// the task changed. `stale`: files changed since it ran.
+    struct Check: Codable, Equatable, Sendable {
+        enum End: String, Codable, Sendable {
+            case passed, failed, timeout
+            case notRun = "not_run"
+            case stopped
+        }
+        let command: String
+        let end: End
+        let why: String
+        let tries: UInt32
+        let tests: [String]
+        let stale: Bool
+        let files: String
+    }
     let files: [FileChange]
     let commands: [RanCommand]
     let line: String
+    var check: Check? = nil
 }
 
 struct ModelInfo: Codable, Equatable, Sendable {

@@ -20,6 +20,7 @@ The soak passed on 7 Dec.
 
 | Item | State | Notes |
 |---|---|---|
+| 3.6 Auto-check | Built, 11 Dec | Check command per project, run after a task's edits, failures back to the model up to 3 tries; passed, failed, timed out, couldn't run, stopped, edited tests and out of date all shown. K 8 of 8. 16 of 17 removals caught, 1 second layer. Allow and Deny for edited tests, and Run tests, not yet. Not tried by hand in the app |
 | Secret names in Settings | Built, 10 Dec | Safety tab: per project, the secret names, a field to add one, Remove; the whole list goes to `project.set`, a refusal shows the core's words there. 4 app tests. Not yet tried by hand in the app |
 | 3.2 Preview, conflicts, restore, undo the undo | Built, 10 Dec | `undo.preview` and `undo.apply`, the Undo to here button, preview sheet and Undo the undo divider. F13's 1,000-round check passes. 16 of 16 rule removals caught. Not yet tried by hand in the app |
 | 3.5 Steering messages | Built, 10 Dec | `task.steer` and `task.unsteer`, read only between steps, saved as your message; unread ones saved stopped when the task ends. 20 of 20 rule removals caught. Not yet tried by hand in the app |

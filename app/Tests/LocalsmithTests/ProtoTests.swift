@@ -56,7 +56,8 @@ private func ask(_ f: [String: Any]) -> Ask? {
         return .projectAdd(path: s("path")!, save: f["save"] as? Bool, notes: s("notes"), again: n("again"))
     case "project.set":
         return .projectSet(
-            project: n("project")!, name: s("name"), notes: s("notes"), secrets: f["secrets"] as? [String])
+            project: n("project")!, name: s("name"), notes: s("notes"), secrets: f["secrets"] as? [String],
+            check: s("check"))
     case "project.remove": return .projectRemove(project: n("project")!)
     case "undo.preview": return .undoPreview(message: n("message")!)
     case "undo.apply": return .undoApply(message: n("message")!, take: f["take"] as! [String])

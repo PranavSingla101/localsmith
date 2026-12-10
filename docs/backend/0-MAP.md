@@ -65,10 +65,10 @@ localsmith-core (Rust)
 |---|---|---|
 | `main.rs` | 150 | Start, check, quit |
 | `pipe.rs` | 270 | Messages with the app |
-| `proto.rs` | 520 | The message types |
-| `db.rs` | 1080 | All database reads and writes |
+| `proto.rs` | 530 | The message types |
+| `db.rs` | 1120 | All database reads and writes |
 | `queue.rs` | 200 | Whose turn; one writer per project; the 60-second rule |
-| `task.rs` | 1370 | The loop and `act()` |
+| `task.rs` | 1470 | The loop and `act()` |
 | `prompt.rs` | 400 | Build, count, summarise, fake markers |
 | `engine.rs` | 150 | The `Engine` interface and reply events |
 | `llama.rs` | 350 | llama.cpp |
@@ -80,9 +80,9 @@ localsmith-core (Rust)
 | `paths.rs` | 350 | Safe file opening |
 | `secrets.rs` | 235 | Secret and control files, hiding keys |
 | `files.rs` | 720 | Read, edit, create, delete, undo |
-| `run.rs` | 540 | Sandbox, run, limits, stop |
+| `run.rs` | 560 | Sandbox, run, limits, stop |
 | `keeper.rs` | 120 | Ends things if the core dies |
-| `project.rs` | 270 | Add, remove, git facts, notes |
+| `project.rs` | 420 | Add, remove, git facts, notes |
 | `mission.rs` | 200 | Mission Control |
 | `install.rs` | 250 | Install cards |
 | `browser.rs` | 300 | neo |

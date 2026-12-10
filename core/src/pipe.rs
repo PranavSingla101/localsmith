@@ -162,7 +162,8 @@ fn handle(db: &Db, ask: Ask, sh: &Shared, out: &Out) -> Result<Reply, String> {
             Reply::Sent { message }
         }
         Ask::ChatOpen(a) => {
-            let (messages, more) = db.messages(a.chat, a.before)?;
+            let (mut messages, more) = db.messages(a.chat, a.before)?;
+            crate::project::mark_stale(db, a.chat, &mut messages)?;
             Reply::Messages { messages, more }
         }
         Ask::ChatSet(a) => set_chat(db, a)?,

@@ -13,7 +13,7 @@ private final class Core: Asking {
             let p = ProjectInfo(
                 project: 7, name: "shop", path: "/x/shop", missing: false, env: false, notes: .off, secrets: secrets)
             done(.success(.chats([], projects: [p])))
-        case .projectSet(_, _, _, let list?):
+        case .projectSet(_, _, _, let list?, _):
             if let bad = list.first(where: { $0.contains("/") }) {
                 done(.failure(Problem(code: "bad_ask", text: "\"\(bad)\" can't be a secret name")))
             } else {

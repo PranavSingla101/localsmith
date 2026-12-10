@@ -5,11 +5,16 @@
 use crate::db::Db;
 use crate::files;
 use crate::guard::Class;
+use crate::guard::{self, Decision, Facts, Kind, Mode};
 use crate::paths::{self, Project};
-use crate::proto::{Ask, Id, Look, NotesFile, NotesState, ProjectAdd, ProjectInfo, ProjectSet, Reply};
+use crate::proto::{
+    Ask, CheckEnd, CheckResult, Id, Look, Message, NotesFile, NotesState, ProjectAdd, ProjectInfo, ProjectSet, Reply,
+};
+use crate::run::{self, End};
 use crate::secrets::{self, fold};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 
 /// The files read as project notes, the first found at the top of the project.
 pub const NOTES: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
@@ -144,7 +149,16 @@ fn info(row: crate::db::ProjectRow) -> ProjectInfo {
         (Some(_), Some(_)) => NotesState::Changed,
     };
     let (missing, secrets) = (opened.is_none(), row.secrets);
-    ProjectInfo { project: row.id, name: row.name, path: row.path, missing, env: row.env, notes, secrets }
+    ProjectInfo {
+        project: row.id,
+        name: row.name,
+        path: row.path,
+        missing,
+        env: row.env,
+        notes,
+        secrets,
+        check: row.check,
+    }
 }
 
 /// `project.add`, `project.set` and `project.remove`.
@@ -252,9 +266,146 @@ pub fn set(db: &Db, a: &ProjectSet) -> Result<Reply, String> {
         crate::run::profile(names, false, false)?; // each must make a sandbox rule
         db.set_secrets(a.project, names)?;
     }
+    if let Some(c) = &a.check {
+        set_check(db, a.project, c)?;
+    }
     db.set_project(a.project, a.name.as_deref().map(str::trim), notes)?;
     let row = db.project(a.project)?.ok_or("the project is gone")?;
     Ok(Reply::Project { project: Some(info(row)), look: Box::new(found) })
+}
+
+// ---- The check command (ARCHITECTURE section 9, F14) ----
+
+/// Tries a check command may get in a task: after the last failure the task stops.
+pub const TRIES: u32 = 3;
+/// Output from a failed check sent to the model, in characters.
+pub const TOLD: usize = 4000;
+
+/// Saves the exact text you typed, or none for "". It must be a command that could run (an install is refused there).
+fn set_check(db: &Db, project: Id, text: &str) -> Result<(), String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return db.set_check(project, None);
+    }
+    let r = crate::tools::read_command(text);
+    if let Some(why) = r.refused {
+        return Err(why);
+    }
+    if text.chars().count() > 500 {
+        return Err("A check command has at most 500 characters".into());
+    }
+    db.set_check(project, Some(text))
+}
+
+/// Test files, by name: in a test folder, or named as one is in common languages.
+pub fn is_test(path: &str) -> bool {
+    let parts: Vec<&str> = path.split('/').collect();
+    let name = parts.last().copied().unwrap_or("");
+    let folder =
+        |d: &&str| ["test", "tests", "spec", "specs", "__tests__", "testdata"].contains(&d.to_lowercase().as_str());
+    let stem = name.split('.').next().unwrap_or("");
+    let low = name.to_lowercase();
+    parts[..parts.len() - 1].iter().any(folder)
+        || low.starts_with("test_")
+        || low == "conftest.py"
+        || low.contains(".test.")
+        || low.contains(".spec.")
+        || ["_test", "_spec", "-test", "Test", "Tests", "Spec"].iter().any(|e| stem.ends_with(e))
+}
+
+/// What one run of the check came to, and the end of its output for the model.
+pub struct Checked {
+    pub end: CheckEnd,
+    pub why: String,
+    pub output: String,
+    pub files: String,
+}
+
+/// Runs the check command you set, in the sandbox under the rules of approved commands, as the
+/// Guard's `AutoCheck`. None if the Guard blocks it (Plan mode). Never a command the model wrote.
+pub fn run_check(
+    p: &Project,
+    data: &Path,
+    at: (Id, bool, Mode),
+    command: &str,
+    secs: u64,
+    stop: &AtomicBool,
+) -> Option<Checked> {
+    let (project, env_on, mode) = at;
+    let profile = run::profile(p.names(), env_on, false).ok()?;
+    let f = Facts {
+        mode,
+        kind: Kind::AutoCheck,
+        project: Some(p.root().display().to_string()),
+        target: command.into(),
+        sandbox: files::fingerprint(profile.as_bytes()),
+        contents: run::control_state(p).unwrap_or_default(),
+        ..Default::default()
+    };
+    let Decision::Allow(auth) = guard::decide(f) else { return None };
+    let home = data.join("homes").join(project.to_string());
+    let limits = run::Limits { secs, ..run::LIMITS };
+    let setup = run::Setup { data, home, node: None, env_on, extra: p.names().to_vec(), limits };
+    let ran = run::run(auth, p, &setup, stop);
+    let files = run::files_state(p, p.names()).unwrap_or_default();
+    let ran = match ran {
+        Ok(r) => r,
+        Err(why) => return Some(Checked { end: CheckEnd::NotRun, why, output: String::new(), files }),
+    };
+    let (end, why) = match ran.end {
+        End::Exit(0) => (CheckEnd::Passed, "exit code 0".to_string()),
+        End::Exit(c @ (126 | 127)) => (CheckEnd::NotRun, format!("it couldn't start (exit code {c})")),
+        End::Exit(c) => (CheckEnd::Failed, format!("exit code {c}")),
+        End::Time => (CheckEnd::Timeout, format!("it took over {secs} s")),
+        End::Stopped => (CheckEnd::Stopped, "you stopped it".into()),
+        other => (CheckEnd::NotRun, format!("it reached the {other:?} limit")),
+    };
+    let chars: Vec<char> = ran.shown.chars().collect();
+    let output = chars[chars.len().saturating_sub(TOLD)..].iter().collect();
+    Some(Checked { end, why, output, files })
+}
+
+/// The check's part of the evidence line: only from its real result.
+pub fn check_words(c: &CheckResult) -> String {
+    let was = match c.end {
+        CheckEnd::Passed => "passed",
+        CheckEnd::Failed => "failed",
+        CheckEnd::Timeout => "timed out",
+        CheckEnd::NotRun => "couldn't run",
+        CheckEnd::Stopped => "was stopped",
+    };
+    match c.end {
+        _ if c.stale => format!("Check out of date: it {was} before later changes"),
+        CheckEnd::Passed if !c.tests.is_empty() => "Check passed, but tests were changed".into(),
+        CheckEnd::Passed => "✓ Check passed".into(),
+        CheckEnd::Failed if c.tries >= TRIES => format!("✕ Check failed after {TRIES} tries"),
+        CheckEnd::Failed => "✕ Check failed".into(),
+        CheckEnd::Timeout => "Check couldn't run: timed out".into(),
+        CheckEnd::NotRun => format!("Check couldn't run: {}", c.why),
+        CheckEnd::Stopped => "Check stopped".into(),
+    }
+}
+
+/// `chat.open`: a check result whose project files changed since it ran is out of date, and
+/// stays so (GUARDRAILS section 16). The project is looked at once, only if a result could change.
+pub fn mark_stale(db: &Db, chat: Id, messages: &mut [Message]) -> Result<(), String> {
+    let fresh = |m: &Message| m.evidence.as_ref().and_then(|e| e.check.as_ref()).is_some_and(|c| !c.stale);
+    if !messages.iter().any(fresh) {
+        return Ok(());
+    }
+    let Some((pid, path, saved, _)) = db.chat_project(chat)? else { return Ok(()) };
+    let names = db.project(pid)?.map(|r| r.secrets).unwrap_or_default();
+    let Ok(p) = Project::open_saved(&path, &saved) else { return Ok(()) };
+    let now = run::files_state(&p.named(names.clone()), &names)?;
+    for m in messages.iter_mut().filter(|m| fresh(m)) {
+        let Some(e) = m.evidence.as_mut() else { continue };
+        let Some(c) = e.check.as_mut().filter(|c| c.files != now) else { continue };
+        let old = check_words(c);
+        c.stale = true;
+        e.line = e.line.replace(&old, &check_words(c));
+        db.save_evidence(m.message, e)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -412,8 +563,12 @@ mod tests {
         };
         assert!(usable(&db, Some(info.project)).is_ok() && usable(&db, None).is_ok());
         assert!(usable(&db, Some(99)).is_err());
-        let rename =
-            |n: &str| set(&db, &ProjectSet { project: info.project, name: Some(n.into()), notes: None, secrets: None });
+        let rename = |n: &str| {
+            set(
+                &db,
+                &ProjectSet { project: info.project, name: Some(n.into()), notes: None, secrets: None, check: None },
+            )
+        };
         assert!(rename("  ").is_err() && rename(&"x".repeat(101)).is_err());
         rename(" Orders ").unwrap();
         assert_eq!(list(&db).unwrap()[0].name, "Orders");
@@ -438,15 +593,21 @@ mod tests {
         assert_eq!(info.notes, NotesState::On);
         std::fs::write(root.join("AGENTS.md"), "Use spaces.").unwrap();
         assert_eq!(list(&db).unwrap()[0].notes, NotesState::Changed);
-        let named =
-            |n: Vec<String>| set(&db, &ProjectSet { project: info.project, name: None, notes: None, secrets: Some(n) });
+        let named = |n: Vec<String>| {
+            set(&db, &ProjectSet { project: info.project, name: None, notes: None, secrets: Some(n), check: None })
+        };
         assert!(named(vec!["a/b".into()]).is_err(), "a name can't hold a folder");
         assert!(named(vec!["".into()]).is_err());
         let Reply::Project { project: Some(shown), .. } = named(vec!["prod.json".into()]).unwrap() else { panic!() };
         assert_eq!(shown.secrets, ["prod.json"]);
         named(vec![]).unwrap();
-        let set_notes =
-            |h: &str| ProjectSet { project: info.project, name: None, notes: Some(h.into()), secrets: None };
+        let set_notes = |h: &str| ProjectSet {
+            project: info.project,
+            name: None,
+            notes: Some(h.into()),
+            secrets: None,
+            check: None,
+        };
         assert!(set(&db, &set_notes(&hash)).is_err(), "the old approval doesn't fit the new text");
         let Reply::Project { look, .. } = set(&db, &set_notes("")).unwrap() else { panic!() };
         assert_eq!(list(&db).unwrap()[0].notes, NotesState::Off);
@@ -463,5 +624,44 @@ mod tests {
             !now[0].missing && now.len() == 1 && now[0].notes == NotesState::Off,
             "chosen again; notes need approving"
         );
+    }
+
+    #[test]
+    fn the_check_command_is_saved_as_typed_cleared_by_empty_and_never_an_install() {
+        let (t, db) = fresh_db();
+        let root = t.0.join("shop");
+        std::fs::create_dir_all(&root).unwrap();
+        let Reply::Project { project: Some(info), .. } =
+            add(&db, &add_ask(&root, true, None), &t.0.join("home")).unwrap()
+        else {
+            panic!()
+        };
+        let ask = |c: &str| ProjectSet {
+            project: info.project,
+            name: None,
+            notes: None,
+            secrets: None,
+            check: Some(c.into()),
+        };
+        let Reply::Project { project: Some(now), .. } = set(&db, &ask("  make test ")).unwrap() else { panic!() };
+        assert_eq!(now.check.as_deref(), Some("make test"));
+        assert!(set(&db, &ask("npm install left-pad")).is_err(), "an install is a card, not a check");
+        assert!(set(&db, &ask(&"x".repeat(501))).is_err());
+        assert_eq!(db.project(info.project).unwrap().unwrap().check.as_deref(), Some("make test"), "kept");
+        set(&db, &ask("")).unwrap();
+        assert_eq!(db.project(info.project).unwrap().unwrap().check, None);
+    }
+
+    #[test]
+    fn test_files_are_known_by_folder_and_name() {
+        for yes in [
+            "tests/a.py", "src/test/Main.java", "test_cart.py", "cart_test.go", "cart.test.ts", "a.spec.js",
+            "CartTests.swift", "CartTest.java", "conftest.py", "app/__tests__/x.js",
+        ] {
+            assert!(is_test(yes), "{yes}");
+        }
+        for no in ["cart.py", "latest.py", "src/contest.rs", "attestation.md"] {
+            assert!(!is_test(no), "{no}");
+        }
     }
 }
