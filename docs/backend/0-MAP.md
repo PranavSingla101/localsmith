@@ -65,10 +65,10 @@ localsmith-core (Rust)
 |---|---|---|
 | `main.rs` | 150 | Start, check, quit |
 | `pipe.rs` | 260 | Messages with the app |
-| `proto.rs` | 420 | The message types |
-| `db.rs` | 960 | All database reads and writes |
+| `proto.rs` | 440 | The message types |
+| `db.rs` | 1000 | All database reads and writes |
 | `queue.rs` | 200 | Whose turn; one writer per project; the 60-second rule |
-| `task.rs` | 1210 | The loop and `act()` |
+| `task.rs` | 1270 | The loop and `act()` |
 | `prompt.rs` | 400 | Build, count, summarise, fake markers |
 | `engine.rs` | 150 | The `Engine` interface and reply events |
 | `llama.rs` | 350 | llama.cpp |
@@ -78,7 +78,7 @@ localsmith-core (Rust)
 | `tools.rs` | 380 | The model's tools: check input, call `act()` |
 | `guard.rs` | 500 | Every rule. No reading, writing or network |
 | `paths.rs` | 350 | Safe file opening |
-| `secrets.rs` | 215 | Secret and control files, hiding keys |
+| `secrets.rs` | 235 | Secret and control files, hiding keys |
 | `files.rs` | 500 | Read, edit, create, delete, undo |
 | `run.rs` | 540 | Sandbox, run, limits, stop |
 | `keeper.rs` | 120 | Ends things if the core dies |

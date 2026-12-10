@@ -134,6 +134,15 @@ impl Project {
         &self.root
     }
 
+    /// The same project with the secret names you added (guard review finding 4).
+    pub fn named(self, extra: Vec<String>) -> Project {
+        Project { extra, ..self }
+    }
+
+    pub fn names(&self) -> &[String] {
+        &self.extra
+    }
+
     /// A folder in the project to list; "." or "" is the project itself. No links on the way.
     pub fn open_dir(&self, rel: &str) -> Result<OwnedFd> {
         let rel = rel.trim_end_matches('/');

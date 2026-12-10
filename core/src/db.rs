@@ -5,6 +5,7 @@ use crate::guard::{Mode, RULE_SECS, Rule};
 use crate::prompt::Row;
 use crate::proto::{ChatSummary, Effort, Evidence, FileChange, Id, LogEntry, Message, RanCommand, Role, State, Tokens};
 use rusqlite::{Connection, OptionalExtension, params};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -32,10 +33,13 @@ pub struct ProjectRow {
     pub file_id: String,
     pub env: bool,
     pub notes: Option<String>,
+    /// Secret names you added (GUARDRAILS section 8).
+    pub secrets: Vec<String>,
 }
 
 /// Each step upgrades by one version; `PRAGMA user_version` counts the steps done.
-pub const STEPS: &[&str] = &[r#"
+pub const STEPS: &[&str] = &[
+    r#"
 CREATE TABLE projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL, file_id TEXT,
   check_cmd TEXT, notes_hash TEXT, env_on INTEGER NOT NULL DEFAULT 0, rules TEXT NOT NULL DEFAULT '[]', opened INTEGER);
 CREATE TABLE chats (id INTEGER PRIMARY KEY, project INTEGER REFERENCES projects(id) ON DELETE CASCADE,
@@ -56,7 +60,12 @@ CREATE TABLE models (key TEXT PRIMARY KEY, engine TEXT NOT NULL, file TEXT NOT N
 CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE log (time INTEGER NOT NULL, kind TEXT NOT NULL, summary TEXT NOT NULL);
 CREATE INDEX log_by_time ON log(time);
-"#];
+"#,
+    r#"
+ALTER TABLE projects ADD COLUMN secrets TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE chats ADD COLUMN reads TEXT NOT NULL DEFAULT '{}';
+"#,
+];
 
 const DB: &str = "localsmith.db";
 const BACKUP: &str = "backup.db";
@@ -473,7 +482,8 @@ impl Db {
 
     /// Every project, oldest first.
     pub fn projects(&self) -> Result<Vec<ProjectRow>> {
-        let sql = "SELECT id, name, path, IFNULL(file_id, ''), env_on != 0, notes_hash FROM projects ORDER BY id";
+        let sql =
+            "SELECT id, name, path, IFNULL(file_id, ''), env_on != 0, notes_hash, secrets FROM projects ORDER BY id";
         let mut q = self.conn.prepare(sql).map_err(err)?;
         let row = |r: &rusqlite::Row| {
             Ok(ProjectRow {
@@ -483,6 +493,7 @@ impl Db {
                 file_id: r.get(3)?,
                 env: r.get(4)?,
                 notes: r.get(5)?,
+                secrets: serde_json::from_str(&r.get::<_, String>(6)?).unwrap_or_default(),
             })
         };
         q.query_map([], row).map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)
@@ -519,6 +530,14 @@ impl Db {
             self.log("project", &format!("project {id}: notes {}", if n.is_some() { "approved" } else { "off" }))?;
         }
         Ok(())
+    }
+
+    /// Saves the secret names you added. Commands' rules change with them, so saved "always
+    /// allow" rules no longer match and ask again.
+    pub fn set_secrets(&self, id: Id, names: &[String]) -> Result<()> {
+        let text = serde_json::to_string(names).map_err(err)?;
+        self.conn.execute("UPDATE projects SET secrets = ?2 WHERE id = ?1", params![id, text]).map_err(err)?;
+        self.log("project", &format!("project {id}: {} secret names added", names.len()))
     }
 
     /// Deletes the project's row and its saved rules; its chats move to Recents. Refused while
@@ -689,6 +708,19 @@ impl Db {
     }
 
     /// The chat read a secret, so it can never browse again.
+    /// The fingerprint of `path` as this chat last read, created or edited it (section 7).
+    pub fn read_seen(&self, chat: Id, path: &str) -> Result<Option<String>> {
+        let text: String =
+            self.conn.query_row("SELECT reads FROM chats WHERE id = ?1", [chat], |r| r.get(0)).map_err(err)?;
+        let seen: BTreeMap<String, String> = serde_json::from_str(&text).map_err(err)?;
+        Ok(seen.get(path.trim_start_matches("./")).cloned())
+    }
+
+    pub fn set_read(&self, chat: Id, path: &str, fingerprint: &str) -> Result<()> {
+        let sql = "UPDATE chats SET reads = json_set(reads, '$.' || json_quote(?2), ?3) WHERE id = ?1";
+        self.conn.execute(sql, params![chat, path.trim_start_matches("./"), fingerprint]).map(|_| ()).map_err(err)
+    }
+
     pub fn mark_secret_read(&self, chat: Id) -> Result<()> {
         self.conn.execute("UPDATE chats SET read_secret = 1, browser = 0 WHERE id = ?1", [chat]).map_err(err)?;
         Ok(())
@@ -1141,10 +1173,12 @@ pub mod tests {
         let (db, _) = Db::open(&t.0).unwrap();
         db.create_chat("keep me", None, None).unwrap();
         drop(db);
-        let good = [STEPS[0], "ALTER TABLE chats ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;"];
-        let bad = [STEPS[0], "ALTER TABLE chats ADD COLUMN x INTEGER;", "ALTER TABLE nowhere ADD COLUMN y INTEGER;"];
+        let n = STEPS.len();
+        let good = [STEPS, &["ALTER TABLE chats ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;"]].concat();
+        let bad =
+            [STEPS, &["ALTER TABLE chats ADD COLUMN x INTEGER;", "ALTER TABLE nowhere ADD COLUMN y INTEGER;"]].concat();
         let e = Db::open_with(&t.0, &bad).err().unwrap();
-        assert!(e.contains("upgrade from version 1 failed"), "{e}");
+        assert!(e.contains(&format!("upgrade from version {n} failed")), "{e}");
         let (db, opened) = Db::open(&t.0).unwrap();
         assert_eq!((opened.upgraded_from, db.chats().unwrap()[0].title.as_str()), (None, "keep me"));
         let cols: i64 = db
@@ -1154,7 +1188,7 @@ pub mod tests {
         assert_eq!(cols, 0, "the half-done upgrade was put back");
         drop(db);
         let (db, opened) = Db::open_with(&t.0, &good).unwrap();
-        assert_eq!(opened.upgraded_from, Some(1));
+        assert_eq!(opened.upgraded_from, Some(n as u32));
         assert!(t.0.join(BACKUP).exists());
         assert_eq!(db.chats().unwrap()[0].title, "keep me");
         drop(db);

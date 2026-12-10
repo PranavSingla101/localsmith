@@ -15,7 +15,11 @@ const TOOLS: &[(&str, &str, &[&str])] = &[
         &["path", "from?", "lines?"],
     ),
     ("create_file", "Makes a new file holding `text`; never overwrites", &["path", "text"]),
-    ("edit_file", "Replaces the exact text `old`, found once in the file, with `new`", &["path", "old", "new"]),
+    (
+        "edit_file",
+        "Replaces the exact text `old`, found once in a file you have read, with `new`",
+        &["path", "old", "new"],
+    ),
     ("delete_file", "Moves one file to the Trash", &["path"]),
     ("run_command", "Runs one command line in the project's sandbox, with no network", &["command"]),
     ("update_tasks", "Replaces the task list beside the chat: a list of {\"text\", \"done\"}", &["tasks"]),
@@ -274,7 +278,9 @@ fn risky_words(prog: &str, rest: &[String], sub: Option<&str>, risky: &mut Vec<&
         ("rm" | "rmdir" | "unlink" | "shred" | "srm", _) => Some("deletes files"),
         ("git", Some("reset")) => Some("git reset"),
         ("git", Some("clean")) => Some("git clean"),
-        ("git", Some("checkout" | "restore" | "stash")) if rest.iter().any(|w| w == "--" || w == "." || w == "-f") => {
+        ("git", Some("restore")) => Some("throws away changes"),
+        ("git", Some("rm")) => Some("deletes files"),
+        ("git", Some("checkout" | "stash")) if rest.iter().any(|w| w == "--" || w == "." || w == "-f") => {
             Some("throws away changes")
         }
         ("find", _) if rest.iter().any(|w| w == "-delete" || w == "-exec" || w == "-execdir") => Some("find -delete"),
@@ -482,6 +488,8 @@ mod tests {
             ("echo x > src/main.rs", "overwrites a file with >"),
             ("cat a 2> errors.txt", "overwrites a file with >"),
             ("git checkout -- .", "throws away changes"),
+            ("git restore src/x.rs", "throws away changes"),
+            ("git rm x", "deletes files"),
         ] {
             assert!(read_command(cmd).risky.contains(&word), "{cmd}");
         }

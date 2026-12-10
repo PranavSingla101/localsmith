@@ -68,7 +68,9 @@ private func setUp(_ answer: @escaping (Ask) -> Result<Reply, Problem>) -> (Fake
 
 @MainActor @Test func notesOver2000TokensAreNeverApproved() {
     let (core, m) = setUp { a in
-        if case .projectSet(_, nil, nil) = a { return .success(.project(info(7, "shop"), look: look(tokens: 2_001))) }
+        if case .projectSet(_, nil, nil, nil) = a {
+            return .success(.project(info(7, "shop"), look: look(tokens: 2_001)))
+        }
         return .success(.project(nil, look: look(tokens: 2_001)))
     }
     m.lookAt("/x/shop")
@@ -82,7 +84,7 @@ private func setUp(_ answer: @escaping (Ask) -> Result<Reply, Problem>) -> (Fake
 
 @MainActor @Test func notesAreTurnedOnByTheFingerprintYouSawAndOffWithAnEmptyOne() {
     let (core, m) = setUp { a in
-        if case .projectSet(_, nil, nil) = a { return .success(.project(info(7, "shop"), look: look())) }
+        if case .projectSet(_, nil, nil, nil) = a { return .success(.project(info(7, "shop"), look: look())) }
         return .success(.done)
     }
     m.setNotes(7, use: true)

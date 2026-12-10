@@ -88,6 +88,8 @@ pub struct Facts {
     pub risky: bool,
     /// A saved "always allow" rule matches this exact command, project and sandbox.
     pub rule: bool,
+    /// The command runs git, which never gets "always allow" (section 11; review finding 12).
+    pub git: bool,
     /// You approved this site for this chat, typed this address, or it's a same-site link.
     pub site: bool,
     /// This chat may not browse: it read a secret, or its project lets commands read `.env`.
@@ -284,9 +286,9 @@ pub fn decide(f: Facts) -> Decision {
         }
         Yes | Runs => allow(f),
         Blocked => Decision::Block(blocked_why(row)),
-        Asks if row == 6 && f.rule && !f.risky => allow(f),
+        Asks if row == 6 && f.rule && !f.risky && !f.git => allow(f),
         Asks if row == 6 => {
-            let always = !f.risky;
+            let always = !f.risky && !f.git;
             ask(f, always, "Run this command?")
         }
         AsksOncePerSite if shortcut => allow(f),
@@ -512,6 +514,7 @@ pub mod tests {
             network: false,
             risky: false,
             rule: false,
+            git: false,
             site: false,
             no_browsing: false,
             untrusted: false,
@@ -718,7 +721,9 @@ pub mod tests {
         assert_eq!(decide_in(Mode::Manual, &Facts { rule: true, network: true, ..run.clone() }), "block");
         let offered = |f: Facts| matches!(decide(f), Decision::Ask(a) if a.always);
         assert!(offered(run.clone()));
-        assert!(!offered(Facts { risky: true, ..run }));
+        assert!(!offered(Facts { risky: true, ..run.clone() }));
+        assert!(!offered(Facts { git: true, ..run.clone() }), "never for git (finding 12)");
+        assert_eq!(decide_in(Mode::Manual, &Facts { rule: true, git: true, ..run.clone() }), "ask", "an old git rule");
         for (i, f) in samples().into_iter().enumerate().filter(|(i, _)| *i != 6) {
             assert!(!offered(Facts { rule: true, ..f.clone() }), "row {i} offers always allow");
             for mode in Mode::ALL {

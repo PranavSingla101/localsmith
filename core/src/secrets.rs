@@ -48,8 +48,20 @@ const SECRET_NAMES: &[&str] = &[
 const SECRET_FOLDERS: &[&str] = &[".ssh", ".aws", ".gnupg", ".kube"];
 const SAMPLES: &[&str] = &[".example", ".sample", ".template"];
 
-const CONTROL_NAMES: &[&str] = &[
+pub(crate) const CONTROL_NAMES: &[&str] = &[
     "makefile",
+    "gnumakefile",
+    "setup.cfg",
+    ".zshenv",
+    ".bashrc",
+    ".bash_profile",
+    ".profile",
+    ".mcp.json",
+    ".cursorrules",
+    ".yarnrc.yml",
+    ".pnpmfile.cjs",
+    "tox.ini",
+    "noxfile.py",
     "justfile",
     "package.json",
     "pyproject.toml",
@@ -72,7 +84,8 @@ const CONTROL_NAMES: &[&str] = &[
     ".gitmodules",
     ".gitignore",
 ];
-const CONTROL_FOLDERS: &[&str] = &[".github", ".husky", ".vscode", ".idea", "*.xcodeproj", ".claude", ".cursor"];
+pub(crate) const CONTROL_FOLDERS: &[&str] =
+    &[".github", ".husky", ".vscode", ".idea", "*.xcodeproj", ".claude", ".cursor", ".cargo"];
 
 /// `.env` or `.env.something`, but not a sample (section 8).
 pub fn is_env(name: &str) -> bool {
@@ -96,7 +109,8 @@ pub fn class(rel: &str, extra: &[String]) -> Class {
     let sample = SAMPLES.iter().any(|s| name.ends_with(s));
     let secret_name = is_env(name) || (!sample && any(SECRET_NAMES, name));
     let added = extra.iter().any(|p| glob(&fold(p), name));
-    if secret_name || added || folders.iter().any(|f| any(SECRET_FOLDERS, f)) {
+    // The folder itself too, so listing `.ssh` asks (guard review finding 10).
+    if secret_name || added || parts.iter().any(|f| any(SECRET_FOLDERS, f)) {
         return Class::Secret;
     }
     if any(CONTROL_NAMES, name) || folders.iter().any(|f| any(CONTROL_FOLDERS, f)) {
@@ -345,6 +359,9 @@ mod tests {
             ".gnupg/x",
             ".kube/config",
             ".ssh/run.sh",
+            ".ssh",
+            "deploy/.aws",
+            ".gnupg/",
         ] {
             assert_eq!(c(rel), Secret, "{rel}");
         }

@@ -1,4 +1,4 @@
-; Localsmith command sandbox: Stage 0 draft 7 (stage0/sandbox/profile.sb), unchanged since 26 Nov. run.rs adds lines for names you add, the .env switch and git.
+; Localsmith command sandbox: Stage 0 draft 7 (stage0/sandbox/profile.sb), unchanged since 26 Nov except the control files added 10 Dec. run.rs adds lines for names you add, the .env switch and git.
 ; Everything is refused unless a line below allows it. Later lines win.
 (version 1)
 (deny default)
@@ -116,5 +116,13 @@
   (regex #"/\.[cC][uU][rR][sS][oO][rR](/|$)")
   (regex #"\.[xX][cC][oO][dD][eE][pP][rR][oO][jJ](/|$)")
   (regex #"\.[sS][hH]$")
-  (regex #"/[dD][oO][cC][kK][eE][rR]-[cC][oO][mM][pP][oO][sS][eE][^/]*\.[yY][aA]?[mM][lL]$"))
+  (regex #"/[dD][oO][cC][kK][eE][rR]-[cC][oO][mM][pP][oO][sS][eE][^/]*\.[yY][aA]?[mM][lL]$")
+  ; Added 10 Dec (guard review finding 9); the Guard's list in secrets.rs holds the same names
+  (regex #"/\.[mM][cC][pP]\.[jJ][sS][oO][nN]$")
+  (regex #"/\.[cC][uU][rR][sS][oO][rR][rR][uU][lL][eE][sS]$")
+  (regex #"/\.[yY][aA][rR][nN][rR][cC]\.[yY][mM][lL]$")
+  (regex #"/\.[pP][nN][pP][mM][fF][iI][lL][eE]\.[cC][jJ][sS]$")
+  (regex #"/[tT][oO][xX]\.[iI][nN][iI]$")
+  (regex #"/[nN][oO][xX][fF][iI][lL][eE]\.[pP][yY]$")
+  (regex #"/\.[cC][aA][rR][gG][oO](/|$)"))
 ; END made by make_profile.py

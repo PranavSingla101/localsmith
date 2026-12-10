@@ -72,7 +72,8 @@ record!(
 );
 record!(
     /// Rename, or approve notes by fingerprint ("" turns them off). With neither, it looks again.
-    ProjectSet { project: Id, name: Opt<String>, notes: Opt<String> }
+    /// `secrets` replaces the secret names you added.
+    ProjectSet { project: Id, name: Opt<String>, notes: Opt<String>, secrets: Opt<Vec<String>> }
 );
 record!(ProjectRef { project: Id });
 // Your answer, naming the approval and the exact action you saw: anything else is a Deny or nothing.
@@ -258,7 +259,15 @@ words!(
     /// A project's notes: none found, found but not approved, in use, or changed since you approved them.
     NotesState: Absent, Off, On, Changed
 );
-record!(ProjectInfo { project: Id, name: String, path: String, missing: bool, env: bool, notes: NotesState });
+record!(ProjectInfo {
+    project: Id,
+    name: String,
+    path: String,
+    missing: bool,
+    env: bool,
+    notes: NotesState,
+    secrets: Vec<String>
+});
 record!(NotesFile { file: String, text: String, tokens: u32, hash: String });
 /// What a folder holds (GUARDRAILS section 7): at most 20 names in each list.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

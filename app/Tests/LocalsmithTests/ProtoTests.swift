@@ -52,7 +52,9 @@ private func ask(_ f: [String: Any]) -> Ask? {
     case "data.delete": return .dataDelete
     case "project.add":
         return .projectAdd(path: s("path")!, save: f["save"] as? Bool, notes: s("notes"), again: n("again"))
-    case "project.set": return .projectSet(project: n("project")!, name: s("name"), notes: s("notes"))
+    case "project.set":
+        return .projectSet(
+            project: n("project")!, name: s("name"), notes: s("notes"), secrets: f["secrets"] as? [String])
     case "project.remove": return .projectRemove(project: n("project")!)
     case "answer":
         return .answer(approval: s("approval")!, fingerprint: s("fingerprint")!, say: Choice(rawValue: s("say")!)!)
