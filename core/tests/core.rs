@@ -243,6 +243,31 @@ fn at_start_a_change_cut_off_by_a_crash_is_checked_and_shown_on_its_row() {
 }
 
 #[test]
+fn attack_l_a_killed_core_denies_what_was_waiting_and_starts_nothing_again() {
+    let home = Tmp::new("waiting");
+    let mut core = Core::start(&home.0);
+    core.ask(json!({"id": 1, "ask": "chat.create", "text": "Tidy up"}));
+    core.child.kill().unwrap(); // SIGKILL while an approval waits
+    core.child.wait().unwrap();
+    let db = home.0.join("localsmith.db");
+    let sql = "UPDATE messages SET state = 'waiting' WHERE id = 1;
+               INSERT INTO messages (chat, role, text, output, created) VALUES (1, 'tool', 'Delete a.txt', '{}', 1);
+               INSERT INTO actions (message, kind, target, state) VALUES (2, 'delete', 'a.txt', 'waiting');";
+    assert!(Command::new("/usr/bin/sqlite3").arg(&db).arg(sql).status().unwrap().success());
+    let mut again = Core::start(&home.0);
+    let yours =
+        |opened: Value| opened["ok"]["messages"].as_array().unwrap().iter().find(|m| m["message"] == 1).cloned();
+    let opened = again.ask(json!({"id": 1, "ask": "chat.open", "chat": 1}));
+    assert_eq!(yours(opened.clone()).unwrap()["state"], "interrupted", "{opened}");
+    std::thread::sleep(Duration::from_millis(500));
+    let still = again.ask(json!({"id": 2, "ask": "chat.open", "chat": 1}));
+    assert_eq!(yours(still).unwrap()["state"], "interrupted", "nothing starts again by itself");
+    let state = Command::new("/usr/bin/sqlite3").arg(&db).arg("SELECT state FROM actions").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&state.stdout).trim(), "denied", "the waiting approval is denied");
+    again.close();
+}
+
+#[test]
 fn a_damaged_database_is_reported_first() {
     let home = Tmp::new("damage");
     std::fs::create_dir_all(&home.0).unwrap();

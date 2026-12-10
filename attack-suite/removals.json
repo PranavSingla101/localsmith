@@ -975,7 +975,7 @@
  {
   "stage": "2.5b",
   "file": "core/src/task.rs",
-  "old": "let file = [\"create\", \"edit\", \"delete\"].contains(&u.kind.as_str());",
+  "old": "let file = [\"create\", \"edit\", \"delete\", \"undo\"].contains(&u.kind.as_str());",
   "new": "let file = true;"
  },
  {
@@ -993,7 +993,7 @@
  {
   "stage": "2.5b",
   "file": "core/src/db.rs",
-  "old": "WHERE id = ?1 AND role = 'tool'\";",
+  "old": "WHERE id = ?1 AND role IN ('tool', 'divider')\";",
   "new": "WHERE 0\";"
  },
  {
@@ -2605,5 +2605,61 @@
   "old": "Some(28 | 69) => format!(\"{FULL}, so {what} wasn't written\"),",
   "new": "Some(-1) => String::new(),",
   "what": "full disk said plainly"
+ },
+ {
+  "stage": "3.7",
+  "file": "core/src/task.rs",
+  "old": "let file = [\"create\", \"edit\", \"delete\", \"undo\"].contains(&u.kind.as_str());",
+  "new": "let file = [\"create\", \"edit\", \"delete\"].contains(&u.kind.as_str());",
+  "what": "a file an undo was putting back isn't checked after a crash"
+ },
+ {
+  "stage": "3.7",
+  "file": "core/src/files.rs",
+  "old": "let action = db.start_action(divider, plan.project, \"undo\", &pt.path, (&was, &target))?;",
+  "new": "let action = { let _ = &target; 0 };",
+  "what": "an undo's files aren't recorded before they change"
+ },
+ {
+  "stage": "3.7",
+  "file": "core/src/task.rs",
+  "old": "if why.starts_with(DIED) { State::Interrupted } else { State::Failed }",
+  "new": "if false { State::Interrupted } else { State::Failed }",
+  "what": "an engine that died mid-reply fails the task"
+ },
+ {
+  "stage": "3.7",
+  "file": "core/src/task.rs",
+  "old": "Err(e) if !s.parts[0].0.is_empty() || !s.calls.is_empty() =>",
+  "new": "Err(e) if false =>",
+  "what": "what a dying engine wrote isn't treated as kept"
+ },
+ {
+  "stage": "3.7",
+  "file": "core/src/task.rs",
+  "old": "    if state == State::Interrupted {\n",
+  "new": "    if false {\n",
+  "what": "a dead engine stays loaded"
+ },
+ {
+  "stage": "3.7",
+  "file": "core/src/task.rs",
+  "old": "evidence(db, chat, message); // from the records",
+  "new": "let _ = (chat, message); // from the records",
+  "what": "a crash-interrupted task gets no evidence line"
+ },
+ {
+  "stage": "3.7",
+  "file": "core/src/db.rs",
+  "old": "            if !files.iter().any(|f| f.path == path) {",
+  "new": "            if false {",
+  "what": "a change found done after a crash isn't in the evidence"
+ },
+ {
+  "stage": "3.7",
+  "file": "core/src/task.rs",
+  "old": "        hold(&self.wake.0).quit = true;\n        self.stop(None);\n",
+  "new": "        hold(&self.wake.0).quit = true;\n",
+  "what": "the app going away leaves a running command running"
  }
 ]

@@ -276,6 +276,9 @@ fn run(db: &Db, shared: &Shared, words: &mut HashMap<String, Words>, task: Task,
         Err(why) => (State::Failed, Some(why), None),
     };
     let now = db.set_state(message, state, tokens.as_ref()).unwrap_or(state);
+    if state == State::Interrupted {
+        let _ = hold(&shared.slot).unload(&mut |e| say(out, e)); // the engine died; Continue loads it again
+    }
     let why = why.filter(|_| now == state && state != State::Waiting); // not when you stopped it first
     if now != State::Waiting {
         hold(&shared.turns).ended(message); // set aside, it keeps its project
@@ -419,7 +422,7 @@ fn reply(db: &Db, sh: &Shared, words: &mut HashMap<String, Words>, task: &Task, 
                 continue;
             }
             if why.is_some() || calls.is_empty() && !written_call(&text) {
-                return Ok(Some((total, why.map(|w| (State::Failed, w)))));
+                return Ok(Some((total, why.map(cut_short))));
             }
             let (flow, said) = if calls.is_empty() { cx.written(n)? } else { cx.calls(n, calls)? };
             (flow, [said, vec![text]].concat())
@@ -480,8 +483,20 @@ fn one_step(
             let cut = (end.why == "length").then(|| format!("the reply reached {REPLY} tokens, so it was cut"));
             Ok(Some((end, cut.or(s.why.clone()), std::mem::take(&mut s.calls), s.parts[0].0.clone())))
         }
+        Err(e) if !s.parts[0].0.is_empty() || !s.calls.is_empty() => {
+            Ok(Some((Ended::default(), Some(format!("{DIED}: {e}")), vec![], s.parts[0].0.clone())))
+        }
         Err(e) => Err(e),
     }
+}
+
+/// Why, when the engine stopped part-way through a reply (Backend 1 section 14): the text so
+/// far is kept and the task is interrupted, not failed; Continue loads the model again.
+const DIED: &str = "the model engine stopped mid-reply; what it wrote is kept";
+
+/// A reply cut short: interrupted if the engine died, else failed.
+fn cut_short(why: String) -> (State, String) {
+    (if why.starts_with(DIED) { State::Interrupted } else { State::Failed }, why)
 }
 
 /// `None` if you stopped it; else how it ended, and, if cut short, its state and why.
@@ -1393,7 +1408,7 @@ impl<'a> Cx<'a> {
 pub fn after_crash(db: &Db) -> Result<usize, String> {
     let list = db.unfinished()?;
     for u in &list {
-        let file = ["create", "edit", "delete"].contains(&u.kind.as_str());
+        let file = ["create", "edit", "delete", "undo"].contains(&u.kind.as_str());
         let p = u.project.as_ref().filter(|_| file).and_then(|(path, saved)| Project::open_saved(path, saved).ok());
         let (state, note) = match p.and_then(|p| files::now(&p, &u.target)) {
             Some(now) if now == u.fp.1 => ("happened", "it happened"),
@@ -1401,10 +1416,18 @@ pub fn after_crash(db: &Db) -> Result<usize, String> {
             Some(_) => ("changed", "the file was then changed by something else"),
             None => ("unknown", "it may have happened"),
         };
-        db.settle(u, state, note)?;
+        let undo = match state {
+            "happened" => format!("{} was put back", u.target),
+            "not_happened" => format!("{} wasn't put back", u.target),
+            _ => format!("{}: {note}", u.target),
+        };
+        db.settle(u, state, if u.kind == "undo" { &undo } else { note })?;
     }
     if !list.is_empty() {
         db.log("crash", &format!("{} unfinished actions checked", list.len()))?;
+    }
+    for (chat, message) in db.interrupted_unproven()? {
+        evidence(db, chat, message); // from the records, as for any task that ends
     }
     Ok(list.len())
 }
@@ -3514,6 +3537,135 @@ mod tests {
         let task = s.last_task();
         assert_eq!(task["state"], "stopped");
         assert!(task["why"].as_str().unwrap().starts_with(files::FULL), "{task}");
+    }
+
+    /// Runs the next task, killing the core at `step` as a crash would: no error path runs.
+    /// Then the core starts again on the same data folder, as after a crash.
+    fn killed_at(s: &mut Setup, step: u32, nth: u32) -> Db {
+        let seen = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = seen.clone();
+        files::DURING.with(|d| {
+            *d.borrow_mut() = Some((
+                step,
+                Box::new(move || {
+                    count.set(count.get() + 1);
+                    if count.get() == nth {
+                        panic!("killed");
+                    }
+                }),
+            ))
+        });
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.run_next()));
+        files::DURING.with(|d| *d.borrow_mut() = None);
+        assert!(r.is_err(), "killed at step {step}");
+        let (db, opened) = Db::open(s.db.dir()).unwrap();
+        assert_eq!(opened.interrupted, 1, "step {step}");
+        after_crash(&db).unwrap();
+        db
+    }
+
+    #[test]
+    fn attack_l_a_core_killed_at_each_step_of_an_edit_leaves_a_whole_file_and_says_truly_what_happened() {
+        for step in [1, 2, 3, 4, 5, 6, 10] {
+            let (mut s, root, message) = project(&[("a.txt", "one\n")], Mode::AcceptEdits, vec![edit_a()]);
+            let db = killed_at(&mut s, step, 1);
+            let now = std::fs::read_to_string(root.join("a.txt")).unwrap();
+            assert_eq!(now, if step >= 4 { "two\n" } else { "one\n" }, "step {step}: whole, old or new");
+            let rows = db.rows(1, message + 10).unwrap();
+            let tool = rows.iter().find(|r| r.role == "tool").unwrap();
+            let said = if step >= 4 { "it happened" } else { "it didn't happen" };
+            assert!(tool.text.ends_with(&format!(" · the core stopped: {said}")), "step {step}: {}", tool.text);
+            assert_eq!(db.next_task().unwrap(), None, "step {step}: nothing starts again by itself");
+            assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), now, "step {step}: nothing redone");
+        }
+    }
+
+    #[test]
+    fn attack_l_a_task_a_crash_cut_off_gets_its_evidence_line_from_the_records() {
+        // Killed after the edit but before its undo copy was recorded: the records still show it.
+        let (mut s, _, message) = project(&[("a.txt", "one\n")], Mode::AcceptEdits, vec![edit_a()]);
+        let db = killed_at(&mut s, 10, 1);
+        let (msgs, _) = db.messages(1, None).unwrap();
+        let task = msgs.iter().find(|m| m.message == message).unwrap();
+        assert_eq!(task.state, State::Interrupted);
+        let e = task.evidence.as_ref().expect("an evidence line after the crash");
+        assert_eq!(e.line, "1 file changed · No commands run · No check was run");
+        assert_eq!(e.files[0].how, "edited as the core stopped");
+    }
+
+    #[test]
+    fn attack_l_a_core_killed_mid_undo_leaves_each_file_whole_and_says_which_were_put_back() {
+        let (mut s, root, message) = three_changes();
+        let db2 = s.db.another().unwrap();
+        let sh = s.sh.clone();
+        // The undo runs where `killed_at` runs a task: the second file's restore is where it dies.
+        s.db.conn().execute("UPDATE messages SET state = 'done'", []).unwrap();
+        let undo = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let seen = std::rc::Rc::new(std::cell::Cell::new(0));
+            let count = seen.clone();
+            files::DURING.with(|d| {
+                *d.borrow_mut() = Some((
+                    7,
+                    Box::new(move || {
+                        count.set(count.get() + 1);
+                        if count.get() == 2 {
+                            panic!("killed");
+                        }
+                    }),
+                ))
+            });
+            files::undo_apply(&db2, &sh.turns, message, &[])
+        }));
+        files::DURING.with(|d| *d.borrow_mut() = None);
+        assert!(undo.is_err());
+        let (db, _) = Db::open(s.db.dir()).unwrap();
+        assert_eq!(after_crash(&db).unwrap(), 1, "the file it died on is checked");
+        let rows = db.rows(1, message + 100).unwrap();
+        let divider = rows.iter().rev().find(|r| r.role == "divider").unwrap();
+        assert!(divider.text.starts_with("Undid to here · the core stopped: "), "{}", divider.text);
+        assert!(divider.text.ends_with("wasn't put back"), "it died before the swap: {}", divider.text);
+        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "one\n", "the first was put back whole");
+        for f in ["src/new/n.txt", "b.txt"] {
+            let p = root.join(f);
+            assert!(!p.exists() || std::fs::read(&p).is_ok(), "{f} whole");
+        }
+        let _ = &mut s;
+    }
+
+    #[test]
+    fn attack_l_an_engine_that_dies_mid_reply_keeps_what_it_wrote_and_the_task_is_interrupted() {
+        let mut s = setup(vec![text("Half "), text("an answer"), text(" never sent")], 0, 32_768);
+        let message = s.send("go");
+        crate::engine::tests::DIE_AFTER.with(|d| d.set(Some(2)));
+        s.run_next();
+        crate::engine::tests::DIE_AFTER.with(|d| d.set(None));
+        let end = s.last_task();
+        assert_eq!(end["state"], "interrupted", "{end}");
+        assert!(end["why"].as_str().unwrap().starts_with(DIED), "{end}");
+        assert!(s.saved(message).contains(&("agent".into(), "Half an answer".into())), "{:?}", s.saved(message));
+        assert_eq!(hold(&s.sh.slot).loaded(), None, "unloaded, so Continue loads it again");
+    }
+
+    #[test]
+    fn attack_l_the_app_going_away_ends_a_running_command_and_the_core_quickly() {
+        let sleep = vec![call(0, "run_command", json!({"command": "sleep 30"}))];
+        let (s, _, message) = project(&[], Mode::Manual, vec![sleep]);
+        let answers = answering(&s, vec![Choice::Allow], |_| {});
+        let (sh, out, db): (_, Out, _) = (s.sh.clone(), s.out.clone(), s.db.another().unwrap());
+        let worker = std::thread::spawn(move || worker(&db, &sh, &out));
+        s.sh.poke();
+        let t = Instant::now();
+        while !String::from_utf8(s.out.lock().unwrap().clone()).unwrap().contains(r#""state":"running""#) {
+            assert!(t.elapsed() < Duration::from_secs(10), "the command started");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        let gone = Instant::now();
+        s.sh.halt(); // what the pipe does when the app's end closes
+        worker.join().unwrap();
+        answers.join().unwrap();
+        assert!(gone.elapsed() < Duration::from_secs(3), "ended {:?} after the app went", gone.elapsed());
+        assert_eq!(s.state_of(message), State::Stopped);
     }
 
     #[test]

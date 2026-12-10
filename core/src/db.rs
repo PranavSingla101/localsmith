@@ -999,6 +999,22 @@ impl Db {
             }
             commands.push(RanCommand { command, end, ok: state == "done" });
         }
+        // A change the core stopped during, found done at the next start, though its undo copy
+        // was never recorded.
+        let sql = "SELECT a.target, a.kind FROM actions a JOIN messages t ON t.id = a.message WHERE t.chat = ?1
+                   AND t.id > ?2 AND t.role = 'tool' AND a.state = 'happened' AND a.kind != 'command' ORDER BY a.id";
+        let mut q = self.conn.prepare(sql).map_err(err)?;
+        for r in q.query_map(params![chat, task], |r| Ok((r.get(0)?, r.get::<_, String>(1)?))).map_err(err)? {
+            let (path, kind): (String, String) = r.map_err(err)?;
+            if !files.iter().any(|f| f.path == path) {
+                let done = match kind.as_str() {
+                    "create" => "created",
+                    "delete" => "deleted",
+                    _ => "edited",
+                };
+                files.push(FileChange { path, how: format!("{done} as the core stopped") });
+            }
+        }
         Ok((files, commands))
     }
 
@@ -1007,6 +1023,14 @@ impl Db {
         let json = serde_json::to_string(e).map_err(|e| e.to_string())?;
         let sql = "UPDATE messages SET evidence = ?2 WHERE id = ?1 AND role = 'you'";
         self.conn.execute(sql, params![task, json]).map(|_| ()).map_err(err)
+    }
+
+    /// Tasks a crash interrupted that have no evidence line yet: (chat, message).
+    pub fn interrupted_unproven(&self) -> Result<Vec<(Id, Id)>> {
+        let sql = "SELECT chat, id FROM messages WHERE role = 'you' AND state = 'interrupted' AND evidence IS NULL";
+        let mut q = self.conn.prepare(sql).map_err(err)?;
+        let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(err)
     }
 
     /// Changes saved as "starting" that never ended, because the core stopped.
@@ -1033,7 +1057,7 @@ impl Db {
     pub fn settle(&self, u: &Unfinished, state: &str, note: &str) -> Result<()> {
         self.end_action(u.action, state, note, &[])?;
         let sql = "UPDATE messages SET text = text || ' · the core stopped: ' || ?2,
-                   output = json_set(output, '$.result', ?3) WHERE id = ?1 AND role = 'tool'";
+                   output = json_set(output, '$.result', ?3) WHERE id = ?1 AND role IN ('tool', 'divider')";
         let result = format!("The core stopped during this call, and {note}. Check before doing it again.");
         self.conn.execute(sql, params![u.row, note, result]).map(|_| ()).map_err(err)
     }
