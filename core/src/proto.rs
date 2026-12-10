@@ -16,9 +16,9 @@ pub type Id = u64;
 
 /// The 30 asks in docs/backend/0-MAP.md section 7 that later stages type. Until then they
 /// are answered `not_yet`, which is not the same as an ask nobody knows.
-pub const LATER: [&str; 12] = [
+pub const LATER: [&str; 10] = [
     "mission.get", "chat.summarise", "task.steer", "task.unsteer", "install.check", "project.check", "files.list",
-    "files.read", "files.find", "undo.preview", "undo.apply", "mission.hide",
+    "files.read", "files.find", "mission.hide",
 ];
 
 /// An enum written as lowercase words: `Effort::Low` is `"low"`, `AcceptEdits` is `"accept_edits"`.
@@ -46,7 +46,7 @@ words!(
     /// A message's state. The message is the task (docs/backend/1-RUNTIME.md section 4).
     State: Queued, Loading, Working, Waiting, Done, Stopped, Failed, Interrupted
 );
-words!(Role: User, Assistant, Tool);
+words!(Role: User, Assistant, Tool, Divider);
 words!(EngineKind: Llama, Ollama);
 
 // ---- Asks ----
@@ -76,6 +76,24 @@ record!(
     ProjectSet { project: Id, name: Opt<String>, notes: Opt<String>, secrets: Opt<Vec<String>> }
 );
 record!(ProjectRef { project: Id });
+record!(
+    /// "Undo to here" on one of your messages, or on an undo's divider to undo the undo.
+    UndoPreview { message: Id }
+);
+record!(
+    /// Undo to here. `take` lists files you edited since that you chose to restore anyway.
+    UndoApply { message: Id, take: Vec<String> }
+);
+words!(
+    /// What undo does to a file: its old version back, to the Trash (the agent made it), or
+    /// made again (the agent deleted it).
+    UndoChange: Restore, Remove, Recreate
+);
+record!(
+    /// One file undo would change. `conflict`: you edited it since, so it's left alone unless
+    /// you choose it. `gone`: its copy is past 24 hours, so it can't be restored.
+    UndoItem { path: String, change: UndoChange, conflict: bool, gone: bool }
+);
 // Your answer, naming the approval and the exact action you saw: anything else is a Deny or nothing.
 // A plan card's answers are Manual or AcceptEdits (approve, and go on in that mode) or Deny (keep planning).
 words!(Choice: Allow, Always, Deny, Manual, AcceptEdits);
@@ -153,6 +171,8 @@ asks! {
     "project.add" => ProjectAdd(ProjectAdd),
     "project.set" => ProjectSet(ProjectSet),
     "project.remove" => ProjectRemove(ProjectRef),
+    "undo.preview" => UndoPreview(UndoPreview),
+    "undo.apply" => UndoApply(UndoApply),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -317,14 +337,44 @@ record!(LogEntry { time: u64, text: String });
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum Reply {
-    Chats { chats: Vec<ChatSummary>, projects: Vec<ProjectInfo> },
-    Project { project: Option<ProjectInfo>, look: Box<Look> },
-    Created { chat: Id, message: Id },
-    Sent { message: Id },
-    Messages { messages: Vec<Message>, more: bool },
-    Models { models: Vec<ModelInfo> },
-    Settings { settings: BTreeMap<String, String> },
-    Log { entries: Vec<LogEntry>, more: bool },
+    Chats {
+        chats: Vec<ChatSummary>,
+        projects: Vec<ProjectInfo>,
+    },
+    Project {
+        project: Option<ProjectInfo>,
+        look: Box<Look>,
+    },
+    Created {
+        chat: Id,
+        message: Id,
+    },
+    Sent {
+        message: Id,
+    },
+    Messages {
+        messages: Vec<Message>,
+        more: bool,
+    },
+    Models {
+        models: Vec<ModelInfo>,
+    },
+    Settings {
+        settings: BTreeMap<String, String>,
+    },
+    Log {
+        entries: Vec<LogEntry>,
+        more: bool,
+    },
+    Undo {
+        items: Vec<UndoItem>,
+    },
+    /// The undo's divider (undo to it to undo the undo), and the files left alone.
+    Undone {
+        divider: Id,
+        restored: u32,
+        skipped: Vec<String>,
+    },
     Done {},
 }
 
@@ -540,6 +590,8 @@ pub mod tests {
             Reply::Settings { .. } => "settings.get",
             Reply::Log { .. } => "log.get",
             Reply::Done {} => "chat.delete",
+            Reply::Undo { .. } => "undo.preview",
+            Reply::Undone { .. } => "undo.apply",
         };
         for s in samples("answers") {
             let a: Answer = serde_json::from_value(s["line"].clone()).unwrap();

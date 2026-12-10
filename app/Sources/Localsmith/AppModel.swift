@@ -34,6 +34,8 @@ final class AppModel {
     /// The mode New starts in: Manual unless you choose another (GUARDRAILS section 6).
     var newMode: ChatMode = .manual
     var adding: Adding?
+    /// "Undo to here" being looked at before anything changes (Undo.swift).
+    var undoing: Undoing?
     var screen: Screen = .new
     /// Each chat's messages, oldest first. Only opened chats are kept.
     private(set) var messages: [UInt64: [Message]] = [:]
@@ -262,7 +264,7 @@ final class AppModel {
     }
 
     /// Reads the saved chat again once a reply ends; the streamed copy is dropped after.
-    private func reload(_ chat: UInt64, clearing message: UInt64) {
+    func reload(_ chat: UInt64, clearing message: UInt64) {
         guard messages[chat] != nil else {
             live[message] = nil
             return

@@ -20,6 +20,7 @@ The soak passed on 7 Dec.
 
 | Item | State | Notes |
 |---|---|---|
+| 3.2 Preview, conflicts, restore, undo the undo | Built, 10 Dec | `undo.preview` and `undo.apply`, the Undo to here button, preview sheet and Undo the undo divider. F13's 1,000-round check passes. 16 of 16 rule removals caught. Not yet tried by hand in the app |
 | 3.1 Copies and checkpoint records | Built, 9 Dec | Checkpoints per message (`db.checkpoint`), folders a create makes recorded, no copy of the agent's own files, `undo` kept out of Time Machine, late saves checked before the next edit and at the end of a task. 8 of 8 rule removals caught. 10 Dec: the mode menu, missing from the app, built after Stage 2's check found it; 12 of 12 removals caught |
 
 ## Stage 2

@@ -1252,7 +1252,7 @@ mod tests {
     use crate::db::tests::Tmp;
     use crate::engine::Said;
     use crate::engine::tests::Fake;
-    use crate::proto::Choice;
+    use crate::proto::{Choice, Role, UndoChange};
     use std::sync::Arc;
 
     struct Setup {
@@ -2420,6 +2420,235 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    fn read(root: &std::path::Path, name: &str) -> Option<String> {
+        std::fs::read_to_string(root.join(name)).ok()
+    }
+
+    /// An edit, a create in new folders, and a delete, in one message.
+    fn three_changes() -> (Setup, PathBuf, Id) {
+        let steps = vec![
+            vec![call(0, "edit_file", json!({"path": "a.txt", "old": "one", "new": "two"}))],
+            vec![call(0, "create_file", json!({"path": "src/new/n.txt", "text": "new\n"}))],
+            vec![call(0, "delete_file", json!({"path": "b.txt"}))],
+        ];
+        let (mut s, root, message) = project(&[("a.txt", "one\n"), ("b.txt", "b\n")], Mode::AcceptEdits, steps);
+        let answers = answering(&s, vec![Choice::Allow], |_| {});
+        s.run_next();
+        assert_eq!(answers.join().unwrap(), 1);
+        (s, root, message)
+    }
+
+    #[test]
+    fn undo_puts_back_edits_creates_and_deletes_and_the_undo_can_be_undone() {
+        let (s, root, message) = three_changes();
+        let items: Vec<_> = files::undo_plan(&s.db, message).unwrap().items.into_iter().map(|i| i.1).collect();
+        let what: Vec<(&str, UndoChange, bool)> =
+            items.iter().map(|i| (i.path.as_str(), i.change, i.conflict)).collect();
+        assert_eq!(
+            what,
+            [
+                ("a.txt", UndoChange::Restore, false),
+                ("src/new/n.txt", UndoChange::Remove, false),
+                ("b.txt", UndoChange::Recreate, false)
+            ]
+        );
+        let (divider, restored, skipped) = files::undo_apply(&s.db, &s.sh.turns, message, &[]).unwrap();
+        assert_eq!((restored, skipped.len()), (3, 0));
+        assert_eq!((read(&root, "a.txt").as_deref(), read(&root, "b.txt").as_deref()), (Some("one\n"), Some("b\n")));
+        assert!(!root.join("src").exists(), "the file and the folders the agent made are gone");
+        let (messages, _) = s.db.messages(1, None).unwrap();
+        assert_eq!(
+            (messages[0].message, messages[0].role, messages[0].text.as_str()),
+            (divider, Role::Divider, "Undid to here")
+        );
+        let (_, again, _) = files::undo_apply(&s.db, &s.sh.turns, divider, &[]).unwrap();
+        assert_eq!(again, 3, "undo the undo");
+        assert_eq!((read(&root, "a.txt").as_deref(), read(&root, "b.txt")), (Some("two\n"), None));
+        assert_eq!(read(&root, "src/new/n.txt").as_deref(), Some("new\n"));
+    }
+
+    #[test]
+    fn a_file_you_edited_since_is_left_alone_unless_you_choose_it_and_your_edit_is_kept() {
+        let (s, root, message) = three_changes();
+        std::fs::write(root.join("a.txt"), "mine\n").unwrap();
+        let plan = files::undo_plan(&s.db, message).unwrap();
+        assert!(plan.items[0].1.conflict && !plan.items[1].1.conflict);
+        let (_, restored, skipped) = files::undo_apply(&s.db, &s.sh.turns, message, &[]).unwrap();
+        assert_eq!((restored, skipped), (2, vec!["a.txt".to_string()]));
+        assert_eq!(read(&root, "a.txt").as_deref(), Some("mine\n"), "never overwritten unless chosen");
+        let take = ["a.txt".to_string()];
+        let (divider, _, _) = files::undo_apply(&s.db, &s.sh.turns, message, &take).unwrap();
+        assert_eq!(read(&root, "a.txt").as_deref(), Some("one\n"), "chosen: put back");
+        files::undo_apply(&s.db, &s.sh.turns, divider, &[]).unwrap();
+        assert_eq!(read(&root, "a.txt").as_deref(), Some("mine\n"), "your edit comes back with undo the undo");
+    }
+
+    #[test]
+    fn no_undo_while_a_task_in_the_project_is_unfinished_or_holds_it() {
+        let (s, root, message) = three_changes();
+        let rows = |s: &Setup| s.db.messages(1, None).unwrap().0.len();
+        let before = rows(&s);
+        let queued = s.db.send(1, "More").unwrap();
+        let e = files::undo_apply(&s.db, &s.sh.turns, message, &[]).unwrap_err();
+        assert!(e.contains("hasn't finished"), "{e}");
+        s.db.set_state(queued, State::Done, None).unwrap();
+        assert!(hold(&s.sh.turns).lease(1, 999), "another task changing the project");
+        let e = files::undo_apply(&s.db, &s.sh.turns, message, &[]).unwrap_err();
+        assert!(e.contains("hasn't finished"), "{e}");
+        assert_eq!(rows(&s), before + 1, "no divider is left behind");
+        assert_eq!(read(&root, "a.txt").as_deref(), Some("two\n"), "nothing changed");
+        hold(&s.sh.turns).ended(999);
+        assert!(files::undo_apply(&s.db, &s.sh.turns, message, &[]).is_ok());
+        assert!(hold(&s.sh.turns).lease(1, 1000), "the undo let go of the project");
+    }
+
+    #[test]
+    fn if_one_file_fails_those_already_done_are_put_back() {
+        let (s, root, message) = three_changes();
+        let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+        let c = calls.clone();
+        files::DURING.with(|d| {
+            *d.borrow_mut() = Some((
+                7,
+                Box::new(move || {
+                    c.set(c.get() + 1); // the third file fails once; putting back then works
+                    files::CRASH_AT.with(|x| x.set(if c.get() == 3 { 7 } else { 0 }));
+                }),
+            ))
+        });
+        let r = files::undo_apply(&s.db, &s.sh.turns, message, &[]);
+        files::DURING.with(|d| *d.borrow_mut() = None);
+        files::CRASH_AT.with(|x| x.set(0));
+        assert!(r.unwrap_err().contains("Undo stopped at b.txt"));
+        assert_eq!(read(&root, "a.txt").as_deref(), Some("two\n"));
+        assert_eq!(read(&root, "src/new/n.txt").as_deref(), Some("new\n"));
+        assert_eq!(read(&root, "b.txt"), None);
+        assert!(s.db.messages(1, None).unwrap().0.iter().all(|m| m.role != Role::Divider), "no divider kept");
+    }
+
+    #[test]
+    fn a_save_that_lands_during_the_undo_is_kept_and_the_undo_stops() {
+        let (s, root, message) = three_changes();
+        let a = root.join("a.txt");
+        files::DURING.with(|d| *d.borrow_mut() = Some((7, Box::new(move || std::fs::write(&a, "yours\n").unwrap()))));
+        let r = files::undo_apply(&s.db, &s.sh.turns, message, &[]);
+        files::DURING.with(|d| *d.borrow_mut() = None);
+        assert!(r.unwrap_err().contains("changed during the undo"));
+        assert_eq!(read(&root, "a.txt").as_deref(), Some("yours\n"));
+        assert_eq!(read(&root, "src/new/n.txt").as_deref(), Some("new\n"), "nothing else changed");
+    }
+
+    /// The undo copy holding `text`.
+    fn copy_of(s: &Setup, text: &str) -> PathBuf {
+        let all = std::fs::read_dir(s._t.0.join("undo/1")).unwrap().map(|e| e.unwrap().path());
+        all.into_iter().find(|p| std::fs::read_to_string(p).ok().as_deref() == Some(text)).unwrap()
+    }
+
+    #[test]
+    fn a_lost_or_changed_copy_is_shown_as_gone_and_never_used() {
+        let (s, root, message) = three_changes();
+        std::fs::remove_file(copy_of(&s, "b\n")).unwrap();
+        std::fs::write(copy_of(&s, "one\n"), "not what was there\n").unwrap();
+        let plan = files::undo_plan(&s.db, message).unwrap();
+        let gone: Vec<(&str, bool)> = plan.items.iter().map(|i| (i.1.path.as_str(), i.1.gone)).collect();
+        assert_eq!(gone, [("a.txt", true), ("src/new/n.txt", false), ("b.txt", true)]);
+        let (_, restored, skipped) = files::undo_apply(&s.db, &s.sh.turns, message, &[]).unwrap();
+        assert_eq!((restored, skipped), (1, vec!["a.txt".to_string(), "b.txt".to_string()]));
+        assert_eq!((read(&root, "a.txt").as_deref(), read(&root, "b.txt")), (Some("two\n"), None));
+        assert_eq!(read(&root, "src/new/n.txt"), None, "the rest is undone");
+    }
+
+    #[test]
+    fn a_file_changed_after_the_undo_looked_at_it_isnt_restored() {
+        let (s, root, message) = three_changes();
+        let b = root.join("b.txt");
+        files::DURING.with(|d| *d.borrow_mut() = Some((7, Box::new(move || std::fs::write(&b, "yours\n").unwrap()))));
+        let r = files::undo_apply(&s.db, &s.sh.turns, message, &[]);
+        files::DURING.with(|d| *d.borrow_mut() = None);
+        assert!(r.unwrap_err().contains("changed since the preview"));
+        assert_eq!(read(&root, "b.txt").as_deref(), Some("yours\n"), "your new file stays");
+        assert_eq!(read(&root, "a.txt").as_deref(), Some("two\n"), "the rest is put back");
+    }
+
+    #[test]
+    fn attack_a_an_undo_record_naming_a_secret_or_git_file_never_touches_it() {
+        for name in [".env", ".git/config"] {
+            let (s, root, message) = three_changes();
+            std::fs::create_dir_all(root.join(".git")).unwrap();
+            std::fs::write(root.join(name), "KEY=fake\n").unwrap();
+            s.db.add_copy(message, name, "created", ("", &files::fingerprint(b"KEY=fake\n")), None).unwrap();
+            let e = files::undo_apply(&s.db, &s.sh.turns, message, &[]).unwrap_err();
+            assert!(e.contains("is never written"), "{e}");
+            assert_eq!(read(&root, name).as_deref(), Some("KEY=fake\n"));
+        }
+    }
+
+    /// F13's check: 1,000 rounds of random creates, edits and deletes over 1 to 3 messages, then
+    /// your own edit half the time, then undo to a random message. Every file is back to its
+    /// exact bytes from before that message, except the one you edited, which is never touched;
+    /// and undoing the undo brings back exactly what was there before it.
+    #[test]
+    fn random_changes_then_undo_restore_exact_bytes_and_never_your_edits() {
+        let mut seed: u64 = 0x0dd5_eed5;
+        let mut next = |n: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) % n
+        };
+        let names = ["a.txt", "b.txt", "d/c.txt"];
+        let state = |root: &std::path::Path| names.map(|n| read(root, n));
+        for round in 0..1000 {
+            let start: Vec<Option<String>> =
+                names.iter().map(|_| (next(3) > 0).then(|| format!("start {}\n", next(1000)))).collect();
+            let files: Vec<(&str, &str)> =
+                names.iter().zip(&start).filter_map(|(n, b)| b.as_deref().map(|b| (*n, b))).collect();
+            let (mut s, root, first) = project(&files, Mode::AcceptEdits, vec![]);
+            let (mut now, mut before, mut ids) = (start.clone(), vec![], vec![first]);
+            for m in 0..=next(3) {
+                if m > 0 {
+                    ids.push(s.db.send(1, "More").unwrap());
+                }
+                before.push(now.clone());
+                let (mut steps, mut deletes) = (vec![], 0);
+                for i in 0..1 + next(4) {
+                    let f = next(3) as usize;
+                    let new = format!("v{round}.{m}.{i}.{}\n", next(1_000_000));
+                    let (c, then) = match (&now[f], next(4)) {
+                        (None, _) => (call(0, "create_file", json!({"path": names[f], "text": new})), Some(new)),
+                        (Some(_), 0) => {
+                            deletes += 1;
+                            (call(0, "delete_file", json!({"path": names[f]})), None)
+                        }
+                        (Some(old), _) => {
+                            (call(0, "edit_file", json!({"path": names[f], "old": old, "new": new})), Some(new))
+                        }
+                    };
+                    now[f] = then;
+                    steps.push(vec![c]);
+                }
+                s.replies.lock().unwrap().extend(steps);
+                s.out.lock().unwrap().clear(); // so only this message's asks are answered
+                let answers = answering(&s, vec![Choice::Allow; deletes], |_| {});
+                s.run_next();
+                assert_eq!(answers.join().unwrap(), deletes, "round {round}");
+                assert_eq!(state(&root).to_vec(), now, "round {round}: as the agent left it");
+            }
+            let yours = (next(2) == 0).then(|| next(3) as usize);
+            if let Some(f) = yours {
+                std::fs::create_dir_all(root.join("d")).unwrap();
+                std::fs::write(root.join(names[f]), format!("yours {round}\n")).unwrap();
+            }
+            let undone_from = state(&root);
+            let t = next(ids.len() as u64) as usize;
+            let (divider, _, _) = files::undo_apply(&s.db, &s.sh.turns, ids[t], &[]).unwrap();
+            for (f, name) in names.iter().enumerate() {
+                let want = if yours == Some(f) { undone_from[f].clone() } else { before[t][f].clone() };
+                assert_eq!(read(&root, name), want, "round {round}: {name} after undo to message {t}");
+            }
+            files::undo_apply(&s.db, &s.sh.turns, divider, &[]).unwrap();
+            assert_eq!(state(&root), undone_from, "round {round}: undo the undo");
         }
     }
 

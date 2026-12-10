@@ -5,8 +5,8 @@ import Foundation
 enum ChatRow: Hashable, Identifiable {
     case you(id: UInt64, text: String)
     case agent(id: UInt64, text: String, thinking: String?)
-    /// Switching models leaves a divider.
-    case divider(id: UInt64, text: String)
+    /// Switching models and undoing leave a divider. An undo's can be undone (`undo`).
+    case divider(id: UInt64, text: String, undo: Bool = false)
     /// A tool call: "Read src/a.rs · 48 lines".
     case step(id: UInt64, text: String, problem: Bool)
     /// What a task is doing now: "Waiting for the model", "Loading", "Writing", or why it ended.
@@ -21,7 +21,7 @@ enum ChatRow: Hashable, Identifiable {
         switch self {
         case .you(let id, _): "y\(id)"
         case .agent(let id, _, _): "a\(id)"
-        case .divider(let id, _): "d\(id)"
+        case .divider(let id, _, _): "d\(id)"
         case .state(let id, _, _): "s\(id)"
         case .step(let id, _, _): "t\(id)"
         case .resume(let id): "r\(id)"
@@ -61,6 +61,10 @@ enum ChatRow: Hashable, Identifiable {
                 rows.append(.agent(id: m.message, text: m.text, thinking: m.thinking))
             case .tool:
                 rows.append(.step(id: m.message, text: m.text, problem: false))
+            case .divider:
+                if let e = ending { rows.append(e) }
+                ending = nil
+                rows.append(.divider(id: m.message, text: m.text, undo: true))
             }
         }
         if let e = ending { rows.append(e) }

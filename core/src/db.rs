@@ -308,7 +308,8 @@ impl Db {
         Ok(id)
     }
 
-    /// Up to 50 of your messages and replies, newest first, older than `before` if given.
+    /// Up to 50 of your messages and replies, newest first, older than `before` if given. Undo's
+    /// dividers come too; a model switch's don't, since the app draws those with the model's name.
     pub fn messages(&self, chat: Id, before: Option<Id>) -> Result<(Vec<Message>, bool)> {
         self.exists(chat)?;
         let mut q = self
@@ -319,7 +320,8 @@ impl Db {
                       AND t.id > (SELECT IFNULL(MAX(p.id), 0) FROM messages p
                                   WHERE p.chat = m.chat AND p.role <> 'thinking' AND p.id < m.id)
                     ORDER BY t.id DESC LIMIT 1), evidence
-                 FROM messages m WHERE chat = ?1 AND id < ?2 AND role IN ('you', 'agent', 'tool') ORDER BY id DESC LIMIT ?3",
+                 FROM messages m WHERE chat = ?1 AND id < ?2 AND (role IN ('you', 'agent', 'tool') OR (role = 'divider' AND model IS NULL))
+                 ORDER BY id DESC LIMIT ?3",
             )
             .map_err(err)?;
         let rows = q.query_map(params![chat, before.unwrap_or(i64::MAX as u64), PAGE + 1], |r| {
@@ -330,6 +332,7 @@ impl Db {
                 role: match role.as_str() {
                     "you" => Role::User,
                     "tool" => Role::Tool,
+                    "divider" => Role::Divider,
                     _ => Role::Assistant,
                 },
                 text: r.get(2)?,
@@ -544,9 +547,7 @@ impl Db {
     /// one of its tasks is unfinished. Returns how many chats moved.
     pub fn remove_project(&self, id: Id) -> Result<u32> {
         let tx = self.conn.unchecked_transaction().map_err(err)?;
-        let busy = "SELECT COUNT(*) FROM messages m JOIN chats c ON c.id = m.chat WHERE c.project = ?1
-                    AND m.role = 'you' AND m.state IN ('queued', 'loading', 'working', 'waiting')";
-        if tx.query_row(busy, [id], |r| r.get::<_, u32>(0)).map_err(err)? > 0 {
+        if self.project_busy(id)? {
             return Err("A task in this project hasn't finished; stop it first".into());
         }
         let moved = tx.execute("UPDATE chats SET project = NULL WHERE project = ?1", [id]).map_err(err)? as u32;
@@ -555,6 +556,13 @@ impl Db {
         }
         tx.commit().map_err(err)?;
         Ok(moved)
+    }
+
+    /// Whether a task in the project hasn't finished.
+    pub fn project_busy(&self, id: Id) -> Result<bool> {
+        let busy = "SELECT COUNT(*) FROM messages m JOIN chats c ON c.id = m.chat WHERE c.project = ?1
+                    AND m.role = 'you' AND m.state IN ('queued', 'loading', 'working', 'waiting')";
+        Ok(self.conn.query_row(busy, [id], |r| r.get::<_, u32>(0)).map_err(err)? > 0)
     }
 
     /// Links a Recents chat to a project. Not while one of its tasks is unfinished.
@@ -768,6 +776,51 @@ impl Db {
             }
         }
         Ok(points)
+    }
+
+    /// Every file and folder changed from `message` on, in this chat (undo to here, Backend 2
+    /// section 8): how it was before the first change, from that change's record, and the
+    /// last version the agent (or an undo) left. A message's own copies may be gone after 24 hours.
+    pub fn undo_points(&self, chat: Id, message: Id) -> Result<Vec<Point>> {
+        let sql = "SELECT DISTINCT c.message FROM copies c JOIN messages m ON m.id = c.message
+                   WHERE m.chat = ?1 AND c.message >= ?2 ORDER BY c.message";
+        let mut q = self.conn.prepare(sql).map_err(err)?;
+        let ids: Vec<Id> = q
+            .query_map(params![chat, message], |r| r.get(0))
+            .map_err(err)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(err)?;
+        let mut all: Vec<Point> = vec![];
+        for id in ids {
+            for p in self.checkpoint(id)? {
+                match all.iter_mut().find(|a| a.path == p.path) {
+                    Some(a) => a.after = p.after,
+                    None => all.push(p),
+                }
+            }
+        }
+        Ok(all)
+    }
+
+    /// A line in the chat between messages, such as "Undid to here". Its row.
+    pub fn add_divider(&self, chat: Id, text: &str) -> Result<Id> {
+        let sql = "INSERT INTO messages (chat, role, text, state, created) VALUES (?1, 'divider', ?2, 'done', ?3)";
+        self.conn.execute(sql, params![chat, text, now()]).map_err(err)?;
+        Ok(self.conn.last_insert_rowid() as Id)
+    }
+
+    pub fn delete_message(&self, message: Id) -> Result<()> {
+        self.conn.execute("DELETE FROM messages WHERE id = ?1", [message]).map(|_| ()).map_err(err)
+    }
+
+    /// The chat a message is in.
+    pub fn chat_of(&self, message: Id) -> Result<Id> {
+        let sql = "SELECT chat FROM messages WHERE id = ?1";
+        self.conn
+            .query_row(sql, [message], |r| r.get(0))
+            .optional()
+            .map_err(err)?
+            .ok_or_else(|| "no such message".into())
     }
 
     // ---- Modes, approvals and "always allow" (GUARDRAILS sections 6 and 11) ----

@@ -203,6 +203,7 @@ fn handle(db: &Db, ask: Ask, sh: &Shared, out: &Out) -> Result<Reply, String> {
             Reply::Log { entries, more }
         }
         a @ (Ask::ProjectAdd(_) | Ask::ProjectSet(_) | Ask::ProjectRemove(_)) => project::handle(db, a)?,
+        a @ (Ask::UndoPreview(_) | Ask::UndoApply(_)) => crate::files::handle(db, &sh.turns, a)?,
         Ask::DataDelete(_) | Ask::ModelList(_) | Ask::ModelUnload(_) => return Err("handled by serve".into()),
     })
 }

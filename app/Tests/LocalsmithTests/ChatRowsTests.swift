@@ -120,3 +120,28 @@ private func ended(_ id: UInt64, _ line: String, files: [Evidence.FileChange] = 
     let rows = ChatRow.build([ended(1, line, ran: [failed]), msg(2, .assistant, "All passed")], live: [:], names: [:])
     #expect(rows.last == .evidence(id: 1, line: line, details: ["Ran make test · failed, exit code 2"], problem: true))
 }
+
+@Test func anUndoLeavesADividerThatCanBeUndoneAfterTheEvidenceLine() {
+    let evidence = Evidence(files: [], commands: [], line: "1 file changed")
+    var you = msg(1, .user, "a")
+    you.evidence = evidence
+    let rows = ChatRow.build(
+        [you, msg(2, .assistant, "b", model: "i"), msg(3, .divider, "Undid to here"), msg(4, .user, "c")],
+        live: [:], names: [:])
+    #expect(rows.map(\.id) == ["y1", "a2", "e1", "d3", "y4"])
+    #expect(rows[3] == .divider(id: 3, text: "Undid to here", undo: true))
+}
+
+@Test func undoChangesEveryFileButConflictsYouDidntTickAndLostCopies() {
+    let items = [
+        UndoItem(path: "a", change: .restore, conflict: false, gone: false),
+        UndoItem(path: "b", change: .restore, conflict: true, gone: false),
+        UndoItem(path: "c", change: .recreate, conflict: false, gone: true),
+        UndoItem(path: "d", change: .remove, conflict: false, gone: false),
+    ]
+    var u = Undoing(chat: 1, message: 2, items: items)
+    #expect(u.changing.map(\.path) == ["a", "d"])
+    u.take.insert("b")
+    #expect(u.changing.map(\.path) == ["a", "b", "d"])
+    #expect(Undoing.line(items[3]) == "Move d to the Trash (the agent made it)")
+}

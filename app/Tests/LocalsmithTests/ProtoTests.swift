@@ -56,6 +56,8 @@ private func ask(_ f: [String: Any]) -> Ask? {
         return .projectSet(
             project: n("project")!, name: s("name"), notes: s("notes"), secrets: f["secrets"] as? [String])
     case "project.remove": return .projectRemove(project: n("project")!)
+    case "undo.preview": return .undoPreview(message: n("message")!)
+    case "undo.apply": return .undoApply(message: n("message")!, take: f["take"] as! [String])
     case "answer":
         return .answer(approval: s("approval")!, fingerprint: s("fingerprint")!, say: Choice(rawValue: s("say")!)!)
     default: return nil
@@ -70,7 +72,7 @@ private func anyAsk(_ name: String) -> Ask {
         .memoryWatch(on: true),
         .settingsGet, .settingsSet(key: "", value: ""), .logGet(), .dataDelete,
         .answer(approval: "", fingerprint: "", say: .deny), .projectAdd(path: ""), .projectSet(project: 0),
-        .projectRemove(project: 0),
+        .projectRemove(project: 0), .undoPreview(message: 0), .undoApply(message: 0, take: []),
     ]
     return all.first { $0.name == name }!
 }
@@ -86,6 +88,9 @@ private func replyJSON(_ r: Reply) -> Any {
     case .models(let m): ["models": json(m)]
     case .settings(let s): ["settings": s]
     case .log(let l, let more): ["entries": json(l), "more": more]
+    case .undo(let items): ["items": json(items)]
+    case .undone(let divider, let restored, let skipped):
+        ["divider": divider, "restored": restored, "skipped": skipped]
     case .done: [String: Any]()
     }
 }
@@ -120,7 +125,7 @@ private func eventJSON(_ e: Event) -> Any {
         #expect(same(back, line), "\(line)")
         names.insert(request.ask.name)
     }
-    #expect(names.count == 19, "every ask so far has a sample")
+    #expect(names.count == 21, "every ask so far has a sample")
 }
 
 @Test func sampleAnswersReadAsTheirAsk() throws {

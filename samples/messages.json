@@ -40,6 +40,9 @@
     { "expect": "ok", "line": { "id": 27, "ask": "project.remove", "project": 3 } },
     { "expect": "bad_fields", "line": { "id": 28, "ask": "project.set", "project": 3, "env": true } },
     { "expect": "not_yet", "line": { "id": 29, "ask": "project.check", "project": 3 } },
+    { "expect": "ok", "line": { "id": 48, "ask": "undo.preview", "message": 310 } },
+    { "expect": "ok", "line": { "id": 49, "ask": "undo.apply", "message": 310, "take": ["src/cart.py"] } },
+    { "expect": "bad_fields", "line": { "id": 50, "ask": "undo.apply", "message": 310 } },
 
     { "expect": "unknown_ask", "line": { "id": 30, "ask": "chat.approve_all" } },
     { "expect": "unknown_ask", "line": { "id": 31, "ask": "run" } },
@@ -96,6 +99,11 @@
     { "for": "settings.get", "line": { "id": 15, "ok": { "settings": { "default_effort": "low", "default_model": "inkling-2-mini" } } } },
     { "for": "log.get", "line": { "id": 17, "ok": { "more": false, "entries": [ { "time": 1796342400, "text": "chat 12: model inkling-2-mini loaded in 12.5 s" } ] } } },
     { "for": "chat.delete", "line": { "id": 9, "ok": {} } },
+    { "for": "undo.preview", "line": { "id": 48, "ok": { "items": [
+      { "path": "src/cart.py", "change": "restore", "conflict": true, "gone": false },
+      { "path": "src/tax.py", "change": "remove", "conflict": false, "gone": false },
+      { "path": "old.txt", "change": "recreate", "conflict": false, "gone": true } ] } } },
+    { "for": "undo.apply", "line": { "id": 49, "ok": { "divider": 340, "restored": 2, "skipped": ["old.txt"] } } },
     { "for": "chat.list", "line": { "id": 30, "err": { "code": "unknown_ask", "text": "no ask named \"chat.approve_all\"" } } }
   ],
   "events": [

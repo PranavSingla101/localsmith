@@ -1332,8 +1332,8 @@
  {
   "stage": "2.6a",
   "file": "core/src/db.rs",
-  "old": ".map_err(err)? > 0 {\n            return Err(\"A task in this project",
-  "new": ".map_err(err)? > 999 {\n            return Err(\"A task in this project",
+  "old": ".map_err(err)? > 0)\n    }",
+  "new": ".map_err(err)? > 999)\n    }",
   "what": "remove: not while a task runs"
  },
  {
@@ -1653,8 +1653,8 @@
  {
   "stage": "2.6c",
   "file": "app/Sources/Localsmith/ChatRows.swift",
-  "old": "                if let e = ending { rows.append(e) }\n",
-  "new": ""
+  "old": "                if let e = ending { rows.append(e) }\n                ending = m.evidence",
+  "new": "                ending = m.evidence"
  },
  {
   "stage": "2.6c",
@@ -2168,8 +2168,8 @@
  {
   "stage": "2.7",
   "file": "core/src/files.rs",
-  "old": "    trash(&folder.join(&name))?;",
-  "new": "    trash(&p.root().join(&rel))?;",
+  "old": "    trash(&folder.join(name))",
+  "new": "    trash(&p.root().join(rel))",
   "what": "finding 6: delete trashes the path read again"
  },
  {
@@ -2192,5 +2192,96 @@
   "old": "            Some(seen) if seen != now =>",
   "new": "            Some(_) if false =>",
   "what": "finding 7: a file changed since it was read can be edited"
+ },
+ {
+  "stage": "3.2",
+  "file": "core/src/files.rs",
+  "old": "let conflict = seen != pt.after;",
+  "new": "let conflict = false;",
+  "what": "undo: your edits since are conflicts"
+ },
+ {
+  "stage": "3.2",
+  "file": "core/src/files.rs",
+  "old": "if item.gone || (item.conflict && !take.contains(&pt.path)) {",
+  "new": "if item.gone {",
+  "what": "undo: conflicts are left alone unless chosen"
+ },
+ {
+  "stage": "3.2",
+  "file": "core/src/files.rs",
+  "old": "if db.project_busy(plan.project)? {",
+  "new": "if false {",
+  "what": "undo: not while a task in the project is unfinished"
+ },
+ {
+  "stage": "3.2",
+  "file": "core/src/files.rs",
+  "old": "let r = if lock(turns) {",
+  "new": "let r = if true {",
+  "what": "undo: holds the project"
+ },
+ {
+  "stage": "3.2",
+  "file": "core/src/files.rs",
+  "old": "                roll_back(&plan.p, &undo, &done);\n",
+  "new": "",
+  "what": "undo: a failure puts back the files done"
+ },
+ {
+  "stage": "3.2",
+  "file": "core/src/files.rs",
+  "old": "if here.as_ref().map_or(String::new(), |(b, _)| fingerprint(b)) != now {",
+  "new": "if false {",
+  "what": "undo: a file is only restored if it is as checked"
+ },
+ {
+  "stage": "3.2",
+  "file": "core/src/files.rs",
+  "old": "if fingerprint(&read_at(&dir, &temp)?.0) != now {",
+  "new": "if false {",
+  "what": "undo: a save during the undo is kept"
+ },
+ {
+  "stage": "3.2",
+  "file": "core/src/files.rs",
+  "old": "if !matches!(p.class(rel), Class::Normal | Class::Control) {",
+  "new": "if false {",
+  "what": "undo: secret and .git files are never written"
+ },
+ {
+  "stage": "3.2",
+  "file": "core/src/files.rs",
+  "old": "let gone = !pt.before.is_empty() && kept(&undo, &pt).is_err();",
+  "new": "let gone = false;",
+  "what": "undo: a lost copy is shown as gone"
+ },
+ {
+  "stage": "3.2",
+  "file": "core/src/files.rs",
+  "old": "    if fingerprint(&bytes) != pt.expect {",
+  "new": "    if false {",
+  "what": "undo: a changed copy is not used"
+ },
+ {
+  "stage": "3.2",
+  "file": "core/src/files.rs",
+  "old": "    for f in plan.folders.iter().rev() {\n        remove_folder(&plan.p, &f.path);\n    }\n",
+  "new": "",
+  "what": "undo: folders the agent made go"
+ },
+ {
+  "stage": "3.2",
+  "file": "core/src/db.rs",
+  "old": "(role IN ('you', 'agent', 'tool') OR (role = 'divider' AND model IS NULL))",
+  "new": "role IN ('you', 'agent', 'tool')",
+  "what": "undo: the divider is listed"
+ },
+ {
+  "stage": "3.2",
+  "file": "app/Sources/Localsmith/Undo.swift",
+  "old": "items.filter { !$0.gone && (!$0.conflict || take.contains($0.path)) }",
+  "new": "items.filter { !$0.gone }",
+  "what": "undo: the sheet counts conflicts only when ticked"
  }
 ]

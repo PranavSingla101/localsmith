@@ -25,7 +25,7 @@ enum Proto {
 enum Effort: String, Codable, Sendable { case low, medium, high, off, on }
 /// A message's state. The message is the task.
 enum TaskState: String, Codable, Sendable { case queued, loading, working, waiting, done, stopped, failed, interrupted }
-enum Role: String, Codable, Sendable { case user, assistant, tool }
+enum Role: String, Codable, Sendable { case user, assistant, tool, divider }
 enum EngineKind: String, Codable, Sendable { case llama, ollama }
 enum Part: String, Codable, Sendable { case text, thinking }
 enum StepState: String, Codable, Sendable { case waiting, running, done, failed, blocked, denied, cancelled }
@@ -72,6 +72,10 @@ enum Ask: Equatable, Sendable {
     /// Rename, or approve notes ("" turns them off). With neither, the core looks again.
     case projectSet(project: UInt64, name: String? = nil, notes: String? = nil, secrets: [String]? = nil)
     case projectRemove(project: UInt64)
+    /// "Undo to here" on one of your messages, or on an undo's divider to undo the undo.
+    case undoPreview(message: UInt64)
+    /// `take`: files you edited since that you chose to restore anyway.
+    case undoApply(message: UInt64, take: [String])
 
     var name: String {
         switch self {
@@ -94,6 +98,8 @@ enum Ask: Equatable, Sendable {
         case .projectAdd: "project.add"
         case .projectSet: "project.set"
         case .projectRemove: "project.remove"
+        case .undoPreview: "undo.preview"
+        case .undoApply: "undo.apply"
         }
     }
 }
@@ -160,6 +166,11 @@ struct Request: Encodable, Equatable, Sendable {
             try c.encodeIfPresent(secrets, forKey: "secrets")
         case .projectRemove(let project):
             try c.encode(project, forKey: "project")
+        case .undoPreview(let message):
+            try c.encode(message, forKey: "message")
+        case .undoApply(let message, let take):
+            try c.encode(message, forKey: "message")
+            try c.encode(take, forKey: "take")
         }
     }
 
@@ -263,6 +274,17 @@ struct ModelInfo: Codable, Equatable, Sendable {
     let loaded: Bool
 }
 
+enum UndoChange: String, Codable, Sendable { case restore, remove, recreate }
+
+/// One file undo would change. `conflict`: you edited it since. `gone`: its copy is past 24 hours.
+struct UndoItem: Codable, Equatable, Sendable, Identifiable {
+    let path: String
+    let change: UndoChange
+    let conflict: Bool
+    let gone: Bool
+    var id: String { path }
+}
+
 struct LogEntry: Codable, Equatable, Sendable {
     let time: UInt64
     let text: String
@@ -278,6 +300,9 @@ enum Reply: Equatable, Sendable {
     case models([ModelInfo])
     case settings([String: String])
     case log([LogEntry], more: Bool)
+    case undo([UndoItem])
+    /// The undo's divider (undo to it to undo the undo), and the files left alone.
+    case undone(divider: UInt64, restored: UInt32, skipped: [String])
     case done
 }
 
@@ -336,6 +361,12 @@ extension Incoming {
         let entries: [LogEntry]
         let more: Bool
     }
+    private struct Undo: Decodable { let items: [UndoItem] }
+    private struct Undone: Decodable {
+        let divider: UInt64
+        let restored: UInt32
+        let skipped: [String]
+    }
     private struct Nothing: Decodable {}
 
     static func reply(_ line: Data, for ask: Ask) throws -> Reply {
@@ -358,6 +389,10 @@ extension Incoming {
         case .logGet:
             let l = try ok(line, Log.self)
             return .log(l.entries, more: l.more)
+        case .undoPreview: return .undo(try ok(line, Undo.self).items)
+        case .undoApply:
+            let u = try ok(line, Undone.self)
+            return .undone(divider: u.divider, restored: u.restored, skipped: u.skipped)
         case .chatSet, .chatDelete, .chatExport, .taskStop, .taskStopAll, .modelUnload, .memoryWatch, .settingsSet,
             .dataDelete, .answer, .projectRemove:
             _ = try ok(line, Nothing.self)

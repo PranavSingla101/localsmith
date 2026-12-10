@@ -64,9 +64,9 @@ localsmith-core (Rust)
 | File | Lines, at most | Job |
 |---|---|---|
 | `main.rs` | 150 | Start, check, quit |
-| `pipe.rs` | 260 | Messages with the app |
-| `proto.rs` | 440 | The message types |
-| `db.rs` | 1000 | All database reads and writes |
+| `pipe.rs` | 270 | Messages with the app |
+| `proto.rs` | 480 | The message types |
+| `db.rs` | 1040 | All database reads and writes |
 | `queue.rs` | 200 | Whose turn; one writer per project; the 60-second rule |
 | `task.rs` | 1270 | The loop and `act()` |
 | `prompt.rs` | 400 | Build, count, summarise, fake markers |
@@ -79,7 +79,7 @@ localsmith-core (Rust)
 | `guard.rs` | 500 | Every rule. No reading, writing or network |
 | `paths.rs` | 350 | Safe file opening |
 | `secrets.rs` | 235 | Secret and control files, hiding keys |
-| `files.rs` | 500 | Read, edit, create, delete, undo |
+| `files.rs` | 720 | Read, edit, create, delete, undo |
 | `run.rs` | 540 | Sandbox, run, limits, stop |
 | `keeper.rs` | 120 | Ends things if the core dies |
 | `project.rs` | 270 | Add, remove, git facts, notes |

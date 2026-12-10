@@ -3,8 +3,11 @@
 //! undo copy. Every change takes an `Authorized` from the Guard, and checks it names this exact
 //! change.
 
+use crate::db::{Db, Point};
 use crate::guard::{Authorized, Class, Kind};
 use crate::paths::{Project, id_of, open_in};
+use crate::proto::{Ask, Id, Reply, UndoChange, UndoItem};
+use crate::queue::Turns;
 use rustix::fs::{AtFlags, CloneFlags, Mode, OFlags, RenameFlags, fstat, openat, renameat, renameat_with, unlinkat};
 use rustix::io::Errno;
 use sha2::{Digest, Sha256};
@@ -269,11 +272,18 @@ fn copy_bytes(old: &[u8], undo: &OwnedFd) -> Result<String> {
     Ok(copy)
 }
 
+/// How long an editor gets to finish a save into the old file. Tests write theirs from a hook,
+/// so they don't wait 0.1 s an edit.
+#[cfg(not(test))]
+const LATE: std::time::Duration = std::time::Duration::from_millis(100);
+#[cfg(test)]
+const LATE: std::time::Duration = std::time::Duration::from_millis(1);
+
 /// An editor that had the old file open may write to it after the swap. If the undo copy
 /// changed, that save is put back on top (step 15). Called after 0.1 s here; the task calls it
 /// again before the next edit and when it ends.
 pub fn late(dir: &OwnedFd, name: &str, undo: &OwnedFd, copy: &str, old: &[u8], after: &[u8]) -> Result<bool> {
-    std::thread::sleep(std::time::Duration::from_millis(100));
+    std::thread::sleep(LATE);
     let (now, _) = read_at(undo, copy)?;
     if now == old {
         return Ok(false);
@@ -326,22 +336,236 @@ pub fn delete(auth: Authorized, p: &Project, undo: Undo) -> Result<Option<String
     }
     let copy = if undo.keep { Some(clone(&f, undo.dir)?) } else { None };
     step(1)?;
-    // Trash takes a path, so it's the checked folder's real path now, not `rel` read again: a
-    // folder on the way swapped for a link can't send it elsewhere (guard review finding 6).
-    let real = rustix::fs::getpath(&dir).map_err(|e| e.to_string())?;
-    let folder = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(real.as_bytes()));
-    if !folder.starts_with(p.root()) {
-        return Err(format!("{rel}'s folder moved out of the project, so nothing was deleted"));
-    }
-    match rustix::fs::statat(&dir, name.as_str(), AtFlags::SYMLINK_NOFOLLOW) {
-        Ok(again) if id_of(&again) == id_of(&st) => {}
-        _ => return Err(format!("{rel} changed since you allowed deleting it")),
-    }
-    trash(&folder.join(&name))?;
+    trash_at(p, &dir, &name, &st, &rel)?;
     match rustix::fs::statat(&dir, name.as_str(), AtFlags::SYMLINK_NOFOLLOW) {
         Err(Errno::NOENT) => Ok(copy),
         Ok(now) if id_of(&now) != id_of(&st) => Ok(copy),
         _ => Err(format!("{rel} is still there; the Trash didn't take it")),
+    }
+}
+
+/// Trash takes a path, so it's the checked folder's real path now, not `rel` read again: a
+/// folder on the way swapped for a link can't send it elsewhere (guard review finding 6).
+fn trash_at(p: &Project, dir: &OwnedFd, name: &str, st: &rustix::fs::Stat, rel: &str) -> Result<()> {
+    let real = rustix::fs::getpath(dir).map_err(|e| e.to_string())?;
+    let folder = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(real.as_bytes()));
+    if !folder.starts_with(p.root()) {
+        return Err(format!("{rel}'s folder moved out of the project, so nothing was deleted"));
+    }
+    match rustix::fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(again) if id_of(&again) == id_of(st) => {}
+        _ => return Err(format!("{rel} changed since it was checked")),
+    }
+    trash(&folder.join(name))
+}
+
+/// Puts one file back for undo (Backend 2 section 8): `to` its bytes, or `None` to send it to
+/// the Trash. It must be `now` at this moment ("" if absent), or it's left alone. Its current
+/// version is kept in `undo` first, so the undo can be undone: that copy's name is answered,
+/// with any folders made on the way. Secret files and `.git` are never written.
+pub fn restore(p: &Project, rel: &str, now: &str, to: Option<&[u8]>, undo: &OwnedFd) -> Result<Put> {
+    if !matches!(p.class(rel), Class::Normal | Class::Control) {
+        return Err(format!("{rel} is never written"));
+    }
+    let (dir, name, made) = p.open_parent(rel, to.is_some())?;
+    let here = match rustix::fs::statat(&dir, name.as_str(), AtFlags::SYMLINK_NOFOLLOW) {
+        Err(Errno::NOENT) => None,
+        Err(e) => return Err(format!("{rel}: {e}")),
+        Ok(_) => Some(read_at(&dir, &name)?),
+    };
+    if here.as_ref().map_or(String::new(), |(b, _)| fingerprint(b)) != now {
+        return Err(format!("{rel} changed since the preview"));
+    }
+    if here.as_ref().is_some_and(|(_, st)| st.st_nlink > 1) {
+        return Err(format!("{rel} has a second name (a hard link), so it can't be written"));
+    }
+    let mut kept = None;
+    step(7)?;
+    match (to, &here) {
+        (Some(bytes), Some((_, st))) => {
+            let (temp, _) = write_temp(&dir, bytes, st.st_mode as u32)?;
+            swap(&dir, &temp, &name).inspect_err(|_| {
+                let _ = unlinkat(&dir, temp.as_str(), AtFlags::empty());
+            })?;
+            // What came out is kept, so a save that landed after the check isn't lost.
+            if fingerprint(&read_at(&dir, &temp)?.0) != now {
+                swap(&dir, &temp, &name)?;
+                let _ = unlinkat(&dir, temp.as_str(), AtFlags::empty());
+                return Err(format!("{rel} changed during the undo, so it was left as it was"));
+            }
+            kept = Some(move_out(&dir, &temp, undo)?);
+        }
+        (Some(bytes), None) => {
+            let (temp, _) = write_temp(&dir, bytes, 0o644)?;
+            renameat_with(&dir, temp.as_str(), &dir, name.as_str(), RenameFlags::NOREPLACE).map_err(|e| {
+                let _ = unlinkat(&dir, temp.as_str(), AtFlags::empty());
+                format!("{rel}: {e}")
+            })?;
+        }
+        (None, Some((b, st))) => {
+            kept = Some(copy_bytes(b, undo)?);
+            trash_at(p, &dir, &name, st, rel)?
+        }
+        (None, None) => {}
+    }
+    rustix::fs::fsync(&dir).map_err(|e| e.to_string())?;
+    Ok(Put { kept, made })
+}
+
+/// What `restore` did: the copy of the version it replaced, and folders it made.
+#[derive(Debug, Default)]
+pub struct Put {
+    pub kept: Option<String>,
+    pub made: Vec<String>,
+}
+
+/// `undo.preview` and `undo.apply`.
+pub fn handle(db: &Db, turns: &std::sync::Mutex<Turns>, ask: Ask) -> Result<Reply> {
+    match ask {
+        Ask::UndoPreview(a) => {
+            Ok(Reply::Undo { items: undo_plan(db, a.message)?.items.into_iter().map(|i| i.1).collect() })
+        }
+        Ask::UndoApply(a) => {
+            let (divider, restored, skipped) = undo_apply(db, turns, a.message, &a.take)?;
+            Ok(Reply::Undone { divider, restored, skipped })
+        }
+        _ => Err("not an undo".into()),
+    }
+}
+
+/// What "Undo to here" on a message would do, in its chat's project (Backend 2 section 8).
+pub struct Plan {
+    chat: Id,
+    project: Id,
+    p: Project,
+    /// Each file's record, what undo does to it, and its fingerprint when this plan was made
+    /// ("" if absent): a file that changes after that isn't restored.
+    pub items: Vec<(Point, UndoItem, String)>,
+    folders: Vec<Point>,
+}
+
+/// `undo.preview`: each file changed from `message` on, what undo does to it, and whether you
+/// edited it since (it's then left alone unless you choose it).
+pub fn undo_plan(db: &Db, message: Id) -> Result<Plan> {
+    let chat = db.chat_of(message)?;
+    let (project, path, saved, _) = db.chat_project(chat)?.ok_or("Only a chat in a project has undo")?;
+    let names = db.project(project)?.map(|r| r.secrets).unwrap_or_default();
+    let p = Project::open_saved(&path, &saved)?.named(names);
+    let undo = undo_folder(db.dir(), chat as i64)?;
+    let (mut items, mut folders) = (vec![], vec![]);
+    for pt in db.undo_points(chat, message)? {
+        if pt.op == "folder" {
+            folders.push(pt);
+            continue;
+        }
+        if pt.before == pt.after {
+            continue; // made and removed again, or put back as it was
+        }
+        let change = match (pt.before.is_empty(), pt.after.is_empty()) {
+            (true, _) => UndoChange::Remove,
+            (_, true) => UndoChange::Recreate,
+            _ => UndoChange::Restore,
+        };
+        let seen = now(&p, &pt.path).ok_or_else(|| format!("{} can't be read now", pt.path))?;
+        let conflict = seen != pt.after;
+        let gone = !pt.before.is_empty() && kept(&undo, &pt).is_err();
+        items.push((pt.clone(), UndoItem { path: pt.path, change, conflict, gone }, seen));
+    }
+    Ok(Plan { chat, project, p, items, folders })
+}
+
+/// The version a point goes back to, from its copy, checked against what the copy should hold.
+fn kept(undo: &OwnedFd, pt: &Point) -> Result<Vec<u8>> {
+    let name = pt.copy.as_deref().ok_or("There's no copy of it")?;
+    let (bytes, _) = read_at(undo, name).map_err(|_| "Its copy is gone (copies are kept 24 hours)")?;
+    if fingerprint(&bytes) != pt.expect {
+        return Err("Its copy changed, so it isn't used".into());
+    }
+    Ok(bytes)
+}
+
+/// `undo.apply`. Not while a task in the project is unfinished, and no task starts until it
+/// ends. The current versions are saved under a divider first, so undoing to the divider
+/// undoes the undo. If one file fails, those done are put back and nothing is kept. Answers the
+/// divider, how many files went back, and those left alone.
+pub fn undo_apply(
+    db: &Db,
+    turns: &std::sync::Mutex<Turns>,
+    message: Id,
+    take: &[String],
+) -> Result<(Id, u32, Vec<String>)> {
+    let plan = undo_plan(db, message)?;
+    let busy = "A task in this project hasn't finished; stop it first";
+    if db.project_busy(plan.project)? {
+        return Err(busy.into());
+    }
+    let divider = db.add_divider(plan.chat, "Undid to here")?;
+    let lock = |t: &std::sync::Mutex<Turns>| t.lock().unwrap_or_else(|e| e.into_inner()).lease(plan.project, divider);
+    let r = if lock(turns) { put_back(db, &plan, divider, take) } else { Err(busy.into()) };
+    turns.lock().unwrap_or_else(|e| e.into_inner()).ended(divider);
+    r.inspect_err(|_| {
+        let _ = db.delete_message(divider);
+    })
+    .map(|(n, skipped)| (divider, n, skipped))
+}
+
+/// One undone change: path, how it was before the undo and after, and the copy of before.
+type Done = (String, String, String, Option<String>);
+
+fn put_back(db: &Db, plan: &Plan, divider: Id, take: &[String]) -> Result<(u32, Vec<String>)> {
+    let undo = undo_folder(db.dir(), plan.chat as i64)?;
+    let (mut done, mut skipped): (Vec<Done>, Vec<String>) = (vec![], vec![]);
+    for (pt, item, seen) in &plan.items {
+        if item.gone || (item.conflict && !take.contains(&pt.path)) {
+            skipped.push(pt.path.clone());
+            continue;
+        }
+        let step = || -> Result<Done> {
+            let to = if pt.before.is_empty() { None } else { Some(kept(&undo, pt)?) };
+            let was = seen.clone();
+            let put = restore(&plan.p, &pt.path, &was, to.as_deref(), &undo)?;
+            let target = to.as_deref().map(fingerprint).unwrap_or_default();
+            for folder in &put.made {
+                db.add_copy(divider, folder, "folder", ("", ""), None)?;
+            }
+            let op = if was.is_empty() {
+                "created"
+            } else if target.is_empty() {
+                "deleted"
+            } else {
+                "edited"
+            };
+            db.add_copy(divider, &pt.path, op, (&was, &target), put.kept.as_deref())?;
+            Ok((pt.path.clone(), was, target, put.kept))
+        };
+        match step() {
+            Ok(d) => done.push(d),
+            Err(e) => {
+                roll_back(&plan.p, &undo, &done);
+                return Err(format!("Undo stopped at {}: {e}. The files already done were put back", pt.path));
+            }
+        }
+    }
+    for f in plan.folders.iter().rev() {
+        remove_folder(&plan.p, &f.path);
+    }
+    Ok((done.len() as u32, skipped))
+}
+
+/// Puts back what an undo that failed half-way had already changed, last first.
+fn roll_back(p: &Project, undo: &OwnedFd, done: &[Done]) {
+    for (path, was, target, copy) in done.iter().rev() {
+        let bytes = copy.as_deref().and_then(|c| read_at(undo, c).ok()).map(|(b, _)| b);
+        if was.is_empty() || bytes.is_some() {
+            let _ = restore(p, path, target, bytes.as_deref(), undo);
+        }
+    }
+}
+
+/// Removes a folder an undone create made, if it's empty now.
+pub fn remove_folder(p: &Project, rel: &str) {
+    if let Ok((dir, name, _)) = p.open_parent(rel, false) {
+        let _ = unlinkat(&dir, name.as_str(), AtFlags::REMOVEDIR);
     }
 }
 

@@ -100,6 +100,7 @@ struct Sidebar: View {
             Button("Cancel", role: .cancel) {}
         }
         .sheet(item: $model.adding) { a in AddingSheet(model: model, adding: a) }
+        .sheet(item: $model.undoing) { u in UndoSheet(model: model, undoing: u) }
     }
 
     private func chatRow(_ c: ChatSummary) -> some View {
@@ -192,9 +193,10 @@ private struct ChatScreen: View {
             }
             .padding(.horizontal, 16).padding(.vertical, 10)
             Divider()
-            ChatList(rows: ChatRow.build(model.messages[chat] ?? [], live: model.live, names: names)) {
-                model.resume(chat)
-            }
+            ChatList(
+                rows: ChatRow.build(model.messages[chat] ?? [], live: model.live, names: names),
+                resume: { model.resume(chat) },
+                undo: summary?.project == nil ? nil : { model.previewUndo(chat: chat, message: $0) })
             VStack(spacing: 6) {
                 if let card = model.approvals[chat] {
                     ApprovalPanel(model: model, chat: chat, card: card)

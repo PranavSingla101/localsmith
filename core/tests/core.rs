@@ -134,7 +134,6 @@ fn a_recents_chat_cannot_list_read_or_change_files() {
         json!({"ask": "files.read", "path": path}),
         json!({"ask": "files.find", "text": "pelican"}),
         json!({"ask": "project.add", "path": path}),
-        json!({"ask": "undo.apply", "chat": 1}),
     ];
     for (i, mut a) in asks.into_iter().enumerate() {
         a["id"] = json!(i + 1);
@@ -147,6 +146,13 @@ fn a_recents_chat_cannot_list_read_or_change_files() {
     let chat = made["ok"]["chat"].clone();
     let opened = core.ask(json!({"id": 10, "ask": "chat.open", "chat": chat}));
     assert!(!opened.to_string().contains("the pelican key"));
+    let message = made["ok"]["message"].clone();
+    for (id, a) in [(11, json!({"ask": "undo.preview"})), (12, json!({"ask": "undo.apply", "take": [path]}))] {
+        let mut a = a;
+        (a["id"], a["message"]) = (json!(id), message.clone());
+        let r = core.ask(a);
+        assert_eq!(r["err"]["text"], "Only a chat in a project has undo", "{r}");
+    }
     assert_eq!(core.close().0, 0);
     assert_eq!(std::fs::read_to_string(&secret).unwrap(), "the pelican key", "unchanged and still there");
 }
