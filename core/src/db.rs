@@ -809,6 +809,31 @@ impl Db {
         Ok(self.conn.last_insert_rowid() as Id)
     }
 
+    /// Undo copies past their 24 hours at `at` (Backend 2 section 8): row, chat and file name.
+    pub fn expired_copies(&self, at: u64) -> Result<Vec<(Id, Id, String)>> {
+        let sql = "SELECT c.id, m.chat, c.file FROM copies c JOIN messages m ON m.id = c.message
+                   WHERE c.file IS NOT NULL AND c.expires <= ?1";
+        let mut q = self.conn.prepare(sql).map_err(err)?;
+        let rows = q.query_map([at], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(err)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(err)
+    }
+
+    /// The copy's file was removed: its record stays, so undo says the copy is gone.
+    pub fn copy_gone(&self, row: Id) -> Result<()> {
+        self.conn.execute("UPDATE copies SET file = NULL WHERE id = ?1", [row]).map(|_| ()).map_err(err)
+    }
+
+    /// Every chat, and the undo copy files records still name, as "chat/file".
+    pub fn kept_copies(&self) -> Result<(Vec<Id>, Vec<String>)> {
+        let mut q = self.conn.prepare("SELECT id FROM chats").map_err(err)?;
+        let chats = q.query_map([], |r| r.get(0)).map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)?;
+        let sql = "SELECT m.chat || '/' || c.file FROM copies c JOIN messages m ON m.id = c.message
+                   WHERE c.file IS NOT NULL";
+        let mut q = self.conn.prepare(sql).map_err(err)?;
+        let files = q.query_map([], |r| r.get(0)).map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)?;
+        Ok((chats, files))
+    }
+
     pub fn delete_message(&self, message: Id) -> Result<()> {
         self.conn.execute("DELETE FROM messages WHERE id = ?1", [message]).map(|_| ()).map_err(err)
     }

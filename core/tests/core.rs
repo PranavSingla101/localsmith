@@ -536,3 +536,14 @@ fn a_chat_moves_into_a_project_and_none_starts_in_a_missing_one() {
     assert!(refused["err"]["text"].as_str().unwrap().contains("missing"), "{refused}");
     assert_eq!(core.close().0, 0);
 }
+
+#[test]
+fn at_opening_undo_copies_no_chat_or_record_names_are_removed() {
+    let home = Tmp::new("tidy");
+    std::fs::create_dir_all(home.0.join("undo/42")).unwrap();
+    std::fs::write(home.0.join("undo/42/left"), "old text").unwrap();
+    let mut core = Core::start(&home.0);
+    core.ask(json!({"id": 1, "ask": "chat.list"}));
+    core.close();
+    assert!(!home.0.join("undo/42").exists(), "chat 42 doesn't exist");
+}

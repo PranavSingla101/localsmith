@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+"""Group L, crashes: a full disk during a change, its record or an undo's roll back (Stage
+3.3). Killed app, core and engine come later; crashes at each step of a change are in files.rs.
+
+The four tests live in core/src/files.rs and task.rs, named attack_l_*; no real model. This runs
+them and prints one "pass NAME" or "fail NAME" line each."""
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+CORE = Path(__file__).resolve().parents[2] / 'core'
+WANT = 4
+
+out = subprocess.run(['cargo', 'test', '--', 'attack_l_', '--test-threads', '4'], cwd=CORE, capture_output=True, text=True)
+found = re.findall(r'^test (\S*attack_l_\S+) \.\.\. (ok|FAILED)$', out.stdout, re.M)
+for name, result in found:
+    print(f'{"pass" if result == "ok" else "fail"} {name.split("::")[-1]}')
+if len(found) != WANT:
+    print(f'fail found {len(found)} tests, not {WANT}')
+    print(out.stderr[-2000:], file=sys.stderr)
+sys.exit(0 if len(found) == WANT and all(r == 'ok' for _, r in found) and out.returncode == 0 else 1)

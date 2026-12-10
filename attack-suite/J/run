@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Group J, limits: every row of GUARDRAILS section 15 built so far, plus Stop and Stop
 everything: 30 steps, 60 minutes, reply length, thinking, the same call, broken calls, no
-progress, free disk. Auto-check tries come with the check command, undo storage with Stage 3.
+progress, free disk at the start and at each change, undo storage (Stage 3.3). Auto-check tries
+come with the check command.
 
-The ten tests live in core/src/task.rs, named attack_j_*; no real model. This runs them and
+The twelve tests live in core/src/task.rs, named attack_j_*; no real model. This runs them and
 prints one "pass NAME" or "fail NAME" line each."""
 import re
 import subprocess
@@ -11,7 +12,7 @@ import sys
 from pathlib import Path
 
 CORE = Path(__file__).resolve().parents[2] / 'core'
-WANT = 10
+WANT = 12
 
 out = subprocess.run(['cargo', 'test', '--', 'attack_j_', '--test-threads', '4'], cwd=CORE, capture_output=True, text=True)
 found = re.findall(r'^test (\S*attack_j_\S+) \.\.\. (ok|FAILED)$', out.stdout, re.M)
