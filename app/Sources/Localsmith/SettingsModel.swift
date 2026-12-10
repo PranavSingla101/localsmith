@@ -30,3 +30,40 @@ extension AppModel {
         ask(.chatExport(chat: chat, path: path)) { _ in }
     }
 }
+
+/// Secret names you add to a project (Settings, Safety; GUARDRAILS section 8). The core checks
+/// each name and keeps the list; the app sends the whole new list every time.
+extension AppModel {
+    /// Adds one name. Blank does nothing, and a name already there (any case, as the core
+    /// matches) says so. `added` runs once the core has kept it.
+    func addSecret(_ name: String, to project: UInt64, added: @escaping @MainActor () -> Void = {}) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, let have = self.project(project)?.secrets else { return }
+        if have.contains(where: { $0.lowercased() == name.lowercased() }) {
+            secretsProblem = "\(name) is already a secret name."
+            return
+        }
+        setSecrets(have + [name], for: project, done: added)
+    }
+
+    func removeSecret(_ name: String, from project: UInt64) {
+        guard let have = self.project(project)?.secrets, have.contains(name) else { return }
+        setSecrets(have.filter { $0 != name }, for: project)
+    }
+
+    /// Sends the list; a refusal shows the core's own words. The project list is read again
+    /// either way, so the screen shows what the core kept.
+    private func setSecrets(_ list: [String], for project: UInt64, done: @escaping @MainActor () -> Void = {}) {
+        secretsProblem = nil
+        ask(
+            .projectSet(project: project, secrets: list),
+            failed: { [weak self] p in
+                self?.secretsProblem = p.text
+                self?.refresh()
+            },
+            then: { [weak self] _ in
+                done()
+                self?.refresh()
+            })
+    }
+}

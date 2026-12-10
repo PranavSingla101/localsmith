@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Settings (`⌘,`, UI.md section 14): General, Models and Data in Stage 1.
+/// Settings (`⌘,`, UI.md section 14): General, Models, Safety (secret names so far) and Data.
 struct SettingsView: View {
     @Bindable var model: AppModel
 
@@ -9,6 +9,7 @@ struct SettingsView: View {
         TabView(selection: $model.settingsTab) {
             General().tabItem { Label("General", systemImage: "gearshape") }.tag(SettingsTab.general)
             Models(model: model).tabItem { Label("Models", systemImage: "cpu") }.tag(SettingsTab.models)
+            Safety(model: model).tabItem { Label("Safety", systemImage: "lock.shield") }.tag(SettingsTab.safety)
             DataTab(model: model).tabItem { Label("Data", systemImage: "externaldrive") }.tag(SettingsTab.data)
         }
         .frame(width: 560, height: 420)
@@ -16,7 +17,7 @@ struct SettingsView: View {
     }
 }
 
-enum SettingsTab: Hashable { case general, models, data }
+enum SettingsTab: Hashable { case general, models, safety, data }
 
 /// The app's own look: Mac, dark or light (REQUIREMENTS D23).
 enum Theme: String, CaseIterable {
@@ -97,6 +98,62 @@ private struct Models: View {
         panel.canChooseDirectories = false
         panel.treatsFilePackagesAsDirectories = true
         if panel.runModal() == .OK, let url = panel.url { model.set("engine_program", url.path) }
+    }
+}
+
+/// Secret names, per project: files the model may never read or change (GUARDRAILS section 8).
+private struct Safety: View {
+    @Bindable var model: AppModel
+    @State private var chosen: UInt64?
+    @State private var name = ""
+
+    var body: some View {
+        Form {
+            Section("Secret names") {
+                Text(
+                    "Files with these names stay closed to the model, like .env. A * matches any part of a name, as in *.vault."
+                )
+                .font(.callout).foregroundStyle(Color(Look.quiet))
+                if model.projects.isEmpty {
+                    Text("Add a project first.").foregroundStyle(Color(Look.quiet))
+                } else {
+                    Picker("Project", selection: $chosen) {
+                        ForEach(model.projects, id: \.project) { Text($0.name).tag(Optional($0.project)) }
+                    }
+                    if let p = chosen.flatMap(model.project) { names(p) }
+                }
+                if let why = model.secretsProblem {
+                    Text(why).foregroundStyle(Color(Look.red)).textSelection(.enabled)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear { model.secretsProblem = nil }
+        .onChange(of: model.projects.map(\.project), initial: true) { _, ids in
+            if chosen.map(ids.contains) != true { chosen = ids.first }
+        }
+    }
+
+    @ViewBuilder private func names(_ p: ProjectInfo) -> some View {
+        if p.secrets.isEmpty { Text("None added.").foregroundStyle(Color(Look.quiet)) }
+        ForEach(p.secrets, id: \.self) { s in
+            HStack {
+                Text(s).font(.system(.body, design: .monospaced))
+                Spacer()
+                Button("Remove") { model.removeSecret(s, from: p.project) }
+                    .accessibilityLabel("Remove \(s)")
+            }
+        }
+        HStack {
+            TextField("Name", text: $name, prompt: Text("prod.json")).onSubmit(add)
+                .accessibilityLabel("New secret name")
+            Button("Add", action: add).disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+        }
+    }
+
+    private func add() {
+        guard let p = chosen else { return }
+        model.addSecret(name, to: p) { name = "" }
     }
 }
 
