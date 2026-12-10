@@ -111,7 +111,7 @@ extension AppModel {
         memoryWatched = true
         let held = starting
         starting = []
-        for (a, then) in held { ask(a, then: then) }
+        for (a, failed, then) in held { ask(a, failed: failed, then: then) }
         tellMemoryWatch()
     }
 

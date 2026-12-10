@@ -47,6 +47,8 @@ final class AppModel {
     /// The Settings tab shown, and how to open the Settings window (set by the app).
     var settingsTab: SettingsTab = .general
     var showSettings: (() -> Void)?
+    /// Why the last secret-name change was refused, shown in Settings' Safety tab.
+    var secretsProblem: String?
     var status = "Starting…"
     /// The models this Mac has, and the core's settings, for the model menu.
     var models: [ModelInfo] = []
@@ -63,7 +65,7 @@ final class AppModel {
     var coreRunning = false
     /// Whether the core has run since the app opened, and the asks waiting for its first start.
     var coreRan = false
-    var starting: [(Ask, @MainActor (Reply) -> Void)] = []
+    var starting: [(Ask, (@MainActor (Problem) -> Void)?, @MainActor (Reply) -> Void)] = []
     private(set) var context: [UInt64: ContextEvent] = [:]
     /// The approval waiting in each chat, at most one; and the clock, which tests set.
     private(set) var approvals: [UInt64: Approval] = [:]
@@ -279,9 +281,12 @@ final class AppModel {
 
     /// Asks made while the core is first starting, such as the model menu's list, are held and
     /// sent once it runs; asking then put up "The core isn't running" (7 Dec).
-    func ask(_ a: Ask, then: @escaping @MainActor (Reply) -> Void) {
+    /// `failed`, if given, takes a refusal instead of the window-wide problem line.
+    func ask(
+        _ a: Ask, failed: (@MainActor (Problem) -> Void)? = nil, then: @escaping @MainActor (Reply) -> Void
+    ) {
         if !coreRunning, !coreRan, starting.count < 100 {
-            starting.append((a, then))
+            starting.append((a, failed, then))
             return
         }
         guard let link, coreRunning else {
@@ -292,7 +297,8 @@ final class AppModel {
             MainActor.assumeIsolated {
                 switch result {
                 case .success(let reply): then(reply)
-                case .failure(let p): self.problem = p.text
+                case .failure(let p):
+                    if let failed { failed(p) } else { self.problem = p.text }
                 }
             }
         }
