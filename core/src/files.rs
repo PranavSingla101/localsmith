@@ -655,6 +655,20 @@ pub fn remove_folder(p: &Project, rel: &str) {
     }
 }
 
+/// A copy of a file as it is now, kept in the undo folder before something other than an edit
+/// changes it (an install's manifest and lock file): the copy's name and the file's
+/// fingerprint; `None` if there's no such file. A file that can't be read refuses.
+pub fn keep_copy(p: &Project, rel: &str, undo: &OwnedFd) -> Result<Option<(String, String)>> {
+    match now(p, rel).as_deref() {
+        Some("") => return Ok(None),
+        None => return Err(format!("{rel} can't be read, so it can't be kept for undo")),
+        Some(_) => {}
+    }
+    let (dir, name, _) = p.open_parent(rel, false)?;
+    let (bytes, _) = read_at(&dir, &name)?;
+    Ok(Some((copy_bytes(&bytes, undo)?, fingerprint(&bytes))))
+}
+
 /// A file's fingerprint now, "" if it's gone, `None` if that can't be told (after a crash).
 pub fn now(p: &Project, rel: &str) -> Option<String> {
     match p.open_read(rel) {

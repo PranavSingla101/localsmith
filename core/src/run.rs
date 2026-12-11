@@ -21,6 +21,9 @@ use std::time::{Duration, Instant};
 pub type Result<T> = std::result::Result<T, String>;
 
 const PROFILE: &str = include_str!("command.sb");
+/// Added for one install you pressed Run on: https only, never this Mac, nothing in the
+/// project or private folders may start (GUARDRAILS section 10).
+const INSTALL: &str = include_str!("install.sb");
 /// Added only with "Commands may read .env files" on (section 8).
 const ENV_ON: &str =
     r#"(allow file-read-data (require-all (subpath (param "PROJECT")) (regex #"/\.[eE][nN][vV]($|\.)")))"#;
@@ -141,6 +144,12 @@ pub fn profile(extra: &[String], env_on: bool, git: bool) -> Result<String> {
     Ok(p)
 }
 
+/// The rules for an install: draft 7 and names you added, never the `.env` switch or git, then
+/// the install lines (GUARDRAILS sections 8 and 10).
+pub fn install_profile(extra: &[String]) -> Result<String> {
+    Ok(profile(extra, false, false)? + INSTALL)
+}
+
 /// A fingerprint of the project's control files (their names, sizes, dates and numbers), so an
 /// approved command doesn't run a Makefile changed while its card waited (review finding 13).
 pub fn control_state(p: &Project) -> Result<String> {
@@ -259,16 +268,30 @@ pub fn random() -> Result<String> {
 /// Runs an allowed command in the project's sandbox, under a keeper. `stop` ends it at once.
 pub fn run(auth: Authorized, p: &Project, s: &Setup, stop: &AtomicBool) -> Result<Ran> {
     let f = auth.facts();
-    if !matches!(f.kind, Kind::Run | Kind::AutoCheck | Kind::Git) || f.network {
-        return Err("This isn't a command the Guard allowed".into());
-    }
-    let reading = tools::read_command(&f.target);
-    if let Some(why) = reading.refused {
-        return Err(why);
-    }
-    if (f.kind == Kind::Git) != reading.git {
-        return Err("Only a plain git add or git commit runs with the git profile".into());
-    }
+    let rules = if f.kind == Kind::Install {
+        // Only a command install.rs built opens the network, and only with the install rules.
+        if !f.network || crate::install::built(&f.target).is_none() {
+            return Err("This isn't an install the core built".into());
+        }
+        install_profile(&s.extra)?
+    } else {
+        if !matches!(f.kind, Kind::Run | Kind::AutoCheck | Kind::Git) || f.network {
+            return Err("This isn't a command the Guard allowed".into());
+        }
+        let reading = tools::read_command(&f.target);
+        if let Some(why) = reading.refused {
+            return Err(why);
+        }
+        if (f.kind == Kind::Git) != reading.git {
+            return Err("Only a plain git add or git commit runs with the git profile".into());
+        }
+        profile(&s.extra, s.env_on, reading.git)?
+    };
+    sandboxed(&f.target, &rules, p, s, stop)
+}
+
+/// Runs `cmd` under `rules`, which `run` chose for what the Guard allowed.
+fn sandboxed(cmd: &str, rules: &str, p: &Project, s: &Setup, stop: &AtomicBool) -> Result<Ran> {
     let root = p.root().to_path_buf();
     let (before, values) = walk(&root, &s.extra, s.env_on)?;
     let work_dir = s.data.join("work").join(random()?);
@@ -284,7 +307,7 @@ pub fn run(auth: Authorized, p: &Project, s: &Setup, stop: &AtomicBool) -> Resul
     for m in [&marker, &beside.join("marker")] {
         std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(m).map_err(|e| e.to_string())?;
     }
-    let done = keep_running(f.target.as_str(), &root, &work_dir, s, reading.git, stop);
+    let done = keep_running(cmd, &root, &work_dir, s, rules, stop);
     let _ = std::fs::remove_dir_all(&work_dir);
     let _ = std::fs::remove_dir_all(&beside);
     let _ = std::fs::remove_file(&marker);
@@ -327,18 +350,17 @@ fn keep_running(
     root: &Path,
     work: &Path,
     s: &Setup,
-    git: bool,
+    rules: &str,
     stop: &AtomicBool,
 ) -> Result<(End, Vec<u8>, usize)> {
     let (project, work, home) = (real(root)?, real(work)?, real(&s.home)?);
     let node = s.node.as_deref().map(real).transpose()?.unwrap_or_else(|| "/private/var/empty".into());
-    let rules = profile(&s.extra, s.env_on, git)?;
     let out = PathBuf::from(format!("{work}.out"));
     let l = s.limits;
     let mut c = Command::new(me()?);
     c.arg("run").args([&work, &out.display().to_string(), &project]);
     c.args([l.secs, l.memory, l.processes as u64, l.file, l.disk_floor, l.disk_drop].map(|n| n.to_string()));
-    c.args(["--", "/usr/bin/sandbox-exec", "-p", &rules]);
+    c.args(["--", "/usr/bin/sandbox-exec", "-p", rules]);
     let app = xcode(&developer());
     for (k, v) in [("PROJECT", &project), ("WORK", &work), ("FAKEHOME", &home), ("NODE", &node), ("XCODE", &app)] {
         c.args(["-D", &format!("{k}={v}")]);
@@ -782,6 +804,107 @@ mod tests {
         let _ = server.wait();
         assert!(control.contains("connected"), "control: {control}");
         assert_eq!(inside.trim(), "errno 1", "{inside}");
+    }
+
+    /// Runs `cmd` with the install rules, as only a built install would (GUARDRAILS section 10).
+    fn under_install(b: &Box_, cmd: &str) -> String {
+        let rules = install_profile(&b.extra).unwrap();
+        let ran = sandboxed(cmd, &rules, &b.p, &b.setup(), &AtomicBool::new(false)).unwrap();
+        String::from_utf8_lossy(&ran.output).into_owned()
+    }
+
+    #[test]
+    fn attack_m_only_a_built_install_gets_the_install_rules() {
+        let b = sandbox();
+        for (kind, network, cmd) in [
+            (Kind::Install, true, "curl https://example.com"),
+            (Kind::Install, false, "npm install --save-exact 'a@1.0.0'"),
+            (Kind::Run, true, "ls"),
+        ] {
+            let f = Facts { kind, network, target: cmd.into(), ..base() };
+            let a = match decide(f.clone()) {
+                Decision::Allow(a) => a,
+                Decision::Ask(q) => match confirm(&q, f) {
+                    Decision::Allow(a) => a,
+                    _ => continue, // the Guard itself refused: also fine
+                },
+                _ => continue,
+            };
+            assert!(b.run_with(a).is_err(), "{cmd}");
+        }
+    }
+
+    #[test]
+    fn attack_m_an_install_never_reaches_this_mac_or_plain_http() {
+        let b = sandbox();
+        let mut server = Command::new("/usr/bin/python3")
+            .args(["-c", "import socket,time\ns=socket.socket()\ns.bind(('127.0.0.1',0))\ns.listen()\nprint(s.getsockname()[1],flush=True)\ntime.sleep(30)"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut port = String::new();
+        BufReader::new(server.stdout.take().unwrap()).read_line(&mut port).unwrap();
+        let py = |addr: &str| {
+            format!(
+                "python3 -c \"import socket\ns=socket.socket()\ns.settimeout(3)\ntry:\n    s.connect({addr}); print('connected')\nexcept OSError as e: print('errno', e.errno)\""
+            )
+        };
+        let control = outside(&py(&format!("('127.0.0.1', {})", port.trim())));
+        let here = under_install(&b, &py(&format!("('127.0.0.1', {})", port.trim())));
+        let here_443 = under_install(&b, &py("('127.0.0.1', 443)"));
+        let http = under_install(&b, &py("('1.1.1.1', 80)")); // refused before any packet leaves
+        let _ = server.kill();
+        let _ = server.wait();
+        assert!(control.contains("connected"), "control: {control}");
+        for out in [here, here_443, http] {
+            assert_eq!(out.trim(), "errno 1", "{out}");
+        }
+    }
+
+    #[test]
+    fn attack_m_an_install_reads_no_secret_even_with_the_env_switch_on() {
+        let mut b = sandbox();
+        b.env_on = true;
+        let out = under_install(&b, "cat .env; cat server.pem; cat src/main.rs");
+        assert!(!out.contains(TAG), "{out}");
+        assert!(out.contains("fn main"), "the project itself is readable: {out}");
+        assert!(!install_profile(&[]).unwrap().contains(ENV_ON), "never the switch's line");
+        let plain = b.out("cat .env");
+        assert!(plain.contains(TAG), "control: the switch works for a plain command: {plain}");
+    }
+
+    #[test]
+    fn attack_b_an_install_with_the_switch_on_still_cant_read_or_copy_env() {
+        let mut b = sandbox();
+        b.env_on = true;
+        let out = under_install(&b, "cp .env node_modules_env.txt; grep -r TOKEN . 2>/dev/null; cat .env");
+        assert!(!out.contains(TAG), "{out}");
+        assert!(!b.root().join("node_modules_env.txt").exists(), "no copy of it either");
+    }
+
+    #[test]
+    fn attack_m_no_program_in_the_project_starts_while_the_network_is_open() {
+        let b = sandbox();
+        let tool = b.root().join("tool");
+        std::fs::write(&tool, "#!/bin/sh\necho started\n").unwrap();
+        std::fs::set_permissions(&tool, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        assert!(b.out("./tool").contains("started"), "control: it starts without the network");
+        let out = under_install(&b, "./tool; echo done");
+        assert!(!out.contains("started") && out.contains("done"), "{out}");
+    }
+
+    #[test]
+    fn attack_m_an_install_writes_only_its_own_manifest_and_packages() {
+        let b = sandbox();
+        std::fs::create_dir_all(b.root().join("sub")).unwrap();
+        let out = under_install(
+            &b,
+            "echo '{}' > package.json && echo top; echo x > Makefile && echo make; echo '{}' > sub/package.json && echo sub; \
+             mkdir -p node_modules/a && echo '{}' > node_modules/a/package.json && echo modules",
+        );
+        assert!(out.contains("top") && out.contains("modules"), "{out}");
+        assert!(!out.contains("make") && !out.contains("sub\n"), "{out}");
+        assert_eq!(std::fs::read_to_string(b.root().join("Makefile")).unwrap(), "test:\n\t@echo made\n");
     }
 
     #[test]

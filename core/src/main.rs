@@ -7,6 +7,7 @@ mod engine;
 mod files;
 mod guard;
 mod http;
+mod install;
 mod keeper;
 mod llama;
 mod mac;

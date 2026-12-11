@@ -202,7 +202,7 @@ class Removals(unittest.TestCase):
     def test_a_second_layer_says_why(self):
         import json
         layers = [e for e in json.loads((ROOT / 'attack-suite/removals.json').read_text()) if 'layer' in e]
-        self.assertEqual(len(layers), 12)  # 3.6 adds Plan mode's check; 4.4 the Files panel's name check
+        self.assertEqual(len(layers), 12)  # 3.6 Plan mode's check; 4.4 the Files panel's name check
         self.assertTrue(all(len(e['layer']) > 10 for e in layers))
 
 

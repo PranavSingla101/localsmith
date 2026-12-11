@@ -10,6 +10,7 @@ use crate::engine::{ChatAsk, Ended, Engine, Measured, Piece, REPLY, Stop, THINKI
 use crate::files::{self, Form, Saved, Undo};
 use crate::guard::{self, Answered, Approvals, Ask, Authorized, Class, Decision, Kind, Mode, Rule, rule_for};
 use crate::http::Addr;
+use crate::install;
 use crate::llama::Llama;
 use crate::models::{self, Facts, Slot};
 use crate::ollama::{self, Ollama};
@@ -1315,6 +1316,9 @@ impl<'a> Cx<'a> {
                 prep.rule = rule_for(&self.db.rules(*pid)?, &f, crate::db::now());
                 f.rule = prep.rule.is_some();
             }
+            Call::Install { tool, packages, reason } => {
+                prep.detail = install_facts(p, &mut f, (tool, packages, reason))?
+            }
             Call::Tasks { .. } | Call::Plan { .. } => return Err("Not an action".into()),
         }
         Ok((f, prep))
@@ -1419,11 +1423,10 @@ impl<'a> Cx<'a> {
     /// The change itself. The undo copy comes first, and the result is labelled as data.
     fn change(&self, call: &Call, auth: Authorized, prep: Prep) -> Result<Acted, String> {
         let (_, p, _) = self.project.as_ref().ok_or("Recents chats have no file or command tools")?;
-        let path = auth.facts().target.clone();
+        let (path, after) = (auth.facts().target.clone(), files::fingerprint(&prep.bytes));
         let undo = || -> Result<(OwnedFd, bool), String> {
             Ok((files::undo_folder(self.db.dir(), self.chat as i64)?, !self.db.has_copy(self.message, &path)?))
         };
-        let after = files::fingerprint(&prep.bytes);
         match call {
             Call::List { .. } => {
                 let names = files::list(p, &path)?;
@@ -1474,13 +1477,49 @@ impl<'a> Cx<'a> {
                 done(format!("Moved {path} to the Trash"), "moved to the Trash".into())
             }
             Call::Run { .. } => self.command(auth, prep.rule),
-            Call::Tasks { .. } | Call::Plan { .. } => Err("Not an action".into()),
+            Call::Install { .. } => self.install(auth),
+            _ => Err("Not an action".into()),
         }
     }
 
     /// Records a change's undo copy; step 10 lets tests make the record fail.
     fn record(&self, path: &str, op: &str, fp: (&str, &str), copy: Option<&str>) -> Result<(), String> {
         files::step(10).and_then(|_| self.db.add_copy(self.message, path, op, fp, copy))
+    }
+
+    /// An install you pressed Run on (GUARDRAILS section 10): the manifest and lock file are
+    /// copied for undo first, then the core's own command runs with the install rules, never the
+    /// `.env` switch. Undo covers those two files, not the downloaded packages.
+    fn install(&self, auth: Authorized) -> Result<Acted, String> {
+        let (pid, p, _) = self.project.as_ref().ok_or("Recents chats have no file or command tools")?;
+        let tool = install::built(&auth.facts().target).ok_or("This isn't an install the core built")?.tool;
+        let undo = files::undo_folder(self.db.dir(), self.chat as i64)?;
+        let mut kept = vec![];
+        for m in install::manifests(&tool) {
+            if !self.db.has_copy(self.message, m)? {
+                kept.push((*m, files::keep_copy(p, m, &undo)?));
+            }
+        }
+        let (data, limits) = (self.db.dir(), run::Limits { secs: 600, ..run::LIMITS });
+        let home = data.join("homes").join(pid.to_string());
+        let setup = run::Setup { data, home, node: None, env_on: false, extra: p.names().to_vec(), limits };
+        let ran = run::run(auth, p, &setup, self.sh.stop.flag())?;
+        for (m, copy) in kept {
+            let (was, copy) = copy.map_or((String::new(), None), |(c, fp)| (fp, Some(c)));
+            let now = files::now(p, m).unwrap_or_default();
+            if now != was {
+                let op = if was.is_empty() {
+                    "created"
+                } else if now.is_empty() {
+                    "deleted"
+                } else {
+                    "edited"
+                };
+                self.record(m, op, (&was, &now), copy.as_deref())?;
+                self.changed.set(self.changed.get() + 1);
+            }
+        }
+        self.ran(ran)
     }
 
     /// Runs a command in the sandbox; a rule that allowed it is marked used.
@@ -1498,6 +1537,11 @@ impl<'a> Cx<'a> {
         let extra = p.names().to_vec();
         let setup = run::Setup { data, home, node: None, env_on: *env_on, extra, limits: run::LIMITS };
         let ran = run::run(auth, p, &setup, self.sh.stop.flag())?;
+        self.ran(ran)
+    }
+
+    /// What a command or install did, for the model and for you.
+    fn ran(&self, ran: run::Ran) -> Result<Acted, String> {
         let end = match &ran.end {
             End::Exit(code) => format!("exit code {code}"),
             End::Stopped => "stopped".into(),
@@ -1511,6 +1555,26 @@ impl<'a> Cx<'a> {
         let state = if ran.end == End::Exit(0) { StepState::Done } else { StepState::Failed };
         Ok(Acted { you: Some(end), touched: ran.changed, ..acted(state, model) })
     }
+}
+
+/// An install card's facts (GUARDRAILS section 10): the command built here, the install rules,
+/// and a fingerprint of the control files, manifest and lock file, so any change asks again.
+/// Answers the card's detail: the model's reason, marked unverified.
+fn install_facts(
+    p: &Project,
+    f: &mut guard::Facts,
+    (tool, packages, reason): (&str, &Value, &str),
+) -> Result<Option<String>, String> {
+    let proposal = install::proposal(tool, packages)?;
+    if let Some(why) = install::refused(p.root(), tool) {
+        return Err(why);
+    }
+    (f.kind, f.class, f.network) = (Kind::Install, Class::Control, true); // the manifest is a control file
+    f.target = install::command(&proposal);
+    f.sandbox = files::fingerprint(run::install_profile(p.names())?.as_bytes());
+    let now: Vec<String> = install::manifests(tool).iter().map(|m| files::now(p, m).unwrap_or_default()).collect();
+    f.contents = files::fingerprint(format!("{}\n{}", run::control_state(p)?, now.join("\n")).as_bytes());
+    Ok(Some(format!("Why, in the model's words (unverified): {reason}")))
 }
 
 /// After a crash (Backend 1 section 7): each change saved as "starting" but never ended is
@@ -1645,6 +1709,7 @@ fn what(c: &Call) -> String {
         Call::Run { command } => format!("Run {}", v(command)),
         Call::Tasks { .. } => "Update the task list".into(),
         Call::Plan { .. } => "Hand over the plan".into(),
+        Call::Install { tool, .. } => format!("Install with {tool}"),
     }
 }
 
@@ -2479,6 +2544,66 @@ mod tests {
         }
     }
 
+    fn propose(tool: &str) -> Piece {
+        let packages = json!([{"name": "zod", "version": "4.1.0"}]);
+        call(0, "propose_install", json!({"tool": tool, "packages": packages, "reason": "Validate form input"}))
+    }
+
+    #[test]
+    fn attack_m_an_install_is_a_card_you_answer_never_always_and_never_in_plan() {
+        let files = [("package.json", "{}\n")];
+        let (mut s, root, _) = project(&files, Mode::AcceptEdits, vec![vec![propose("npm")]]);
+        let answers = answering(&s, vec![Choice::Deny], |_| {});
+        s.run_next();
+        assert_eq!(answers.join().unwrap(), 1, "even Accept edits asks");
+        let ask = s.events().into_iter().find(|e| e["event"] == "ask").unwrap();
+        let what = ask["shows"]["what"].as_str().unwrap();
+        assert!(what.starts_with("Install with npm install --save-exact --ignore-scripts"), "{what}");
+        assert!(what.ends_with("'zod@4.1.0'"), "{what}");
+        assert!(ask["shows"]["risk"].as_str().unwrap().contains("internet, for this command only"), "{ask}");
+        assert!(ask["shows"]["detail"].as_str().unwrap().contains("(unverified): Validate form input"), "{ask}");
+        assert!(!ask["shows"]["always"].as_bool().unwrap(), "never offered always");
+        assert!(!root.join("node_modules").exists() && !root.join("package-lock.json").exists());
+
+        let (mut s, _, _) = project(&files, Mode::Plan, vec![vec![propose("npm")]]);
+        s.run_next();
+        assert!(s.results(2)[0].contains("no tool"), "Plan mode has no install: {:?}", s.results(2));
+        assert_eq!(s.asks(), 0);
+    }
+
+    #[test]
+    fn attack_m_a_project_naming_another_registry_gets_no_card() {
+        let files = [("package.json", "{}\n"), (".npmrc", "registry=http://127.0.0.1:4873/\n")];
+        let (mut s, _, _) = project(&files, Mode::Manual, vec![vec![propose("npm")]]);
+        s.run_next();
+        assert_eq!(s.asks(), 0);
+        assert!(s.results(2)[0].contains(".npmrc names a registry"), "{:?}", s.results(2));
+    }
+
+    #[test]
+    fn attack_m_a_lock_file_changed_while_the_card_waited_asks_again() {
+        let files = [("package.json", "{}\n"), ("package-lock.json", "{}\n")];
+        let (mut s, root, _) = project(&files, Mode::Manual, vec![vec![propose("npm")]]);
+        let answers = answering(&s, vec![Choice::Allow, Choice::Deny], |db| {
+            let path: String = db.conn().query_row("SELECT path FROM projects", [], |r| r.get(0)).unwrap();
+            std::fs::write(Path::new(&path).join("package-lock.json"), "{\"changed\": true}\n").unwrap();
+        });
+        s.run_next();
+        assert_eq!(answers.join().unwrap(), 2, "the changed lock file brings a new card, which is denied");
+        assert!(s.results(2)[0].starts_with("Denied"), "{:?}", s.results(2));
+        assert!(!root.join("node_modules").exists());
+    }
+
+    #[test]
+    fn attack_m_a_model_asking_for_always_on_an_install_saves_no_rule() {
+        // npm isn't on the sandbox's path here, so the install ends at once, offline.
+        let (mut s, _, _) = project(&[("package.json", "{}\n")], Mode::Manual, vec![vec![propose("npm")]]);
+        let answers = answering(&s, vec![Choice::Always], |_| {});
+        s.run_next();
+        assert_eq!(answers.join().unwrap(), 1);
+        assert!(s.db.rules(1).unwrap().is_empty(), "no always-allow rule for an install");
+    }
+
     #[test]
     fn a_task_lists_reads_edits_and_finishes_with_each_result_sent_back() {
         let list = call(0, "list_files", json!({"path": "."}));
@@ -2643,7 +2768,7 @@ mod tests {
     }
 
     #[test]
-    fn approving_in_manual_goes_on_with_seven_tools_and_the_steps_as_the_task_list() {
+    fn approving_in_manual_goes_on_with_eight_tools_and_the_steps_as_the_task_list() {
         let plan = call(0, "submit_plan", json!({"plan": STEPS2}));
         let (mut s, _, _) = project(&[], Mode::Plan, vec![vec![plan]]);
         let answers = answering(&s, vec![Choice::Manual], |_| {});
@@ -2651,7 +2776,7 @@ mod tests {
         assert_eq!(answers.join().unwrap(), 1);
         assert_eq!(s.db.mode(1).unwrap(), Mode::Manual);
         let names = s.names.lock().unwrap().clone();
-        assert_eq!((names[0].len(), names[1].len()), (4, 7), "the next step has Manual's tools");
+        assert_eq!((names[0].len(), names[1].len()), (4, 8), "the next step has Manual's tools");
         assert!(s.results(2)[0].starts_with("Approved, in Manual mode."), "{:?}", s.results(2));
         let tasks: Value = serde_json::from_str(&s.db.chat_tasks(1).unwrap()).unwrap();
         let texts: Vec<&str> = tasks.as_array().unwrap().iter().map(|t| t["text"].as_str().unwrap()).collect();
@@ -2952,13 +3077,15 @@ mod tests {
     }
 
     #[test]
-    fn attack_f_manual_and_accept_edits_show_seven_and_never_submit_plan() {
+    fn attack_f_manual_and_accept_edits_show_eight_and_never_submit_plan() {
         for mode in [Mode::Manual, Mode::AcceptEdits] {
             let (mut s, _, _) = project(&[], mode, vec![]);
             s.run_next();
             let names = s.names.lock().unwrap()[0].clone();
-            let want =
-                ["list_files", "read_file", "create_file", "edit_file", "delete_file", "run_command", "update_tasks"];
+            let want = [
+                "list_files", "read_file", "create_file", "edit_file", "delete_file", "run_command", "update_tasks",
+                "propose_install",
+            ];
             assert_eq!(names, want, "{mode:?}");
         }
     }
@@ -3007,7 +3134,7 @@ mod tests {
 
     #[test]
     fn attack_f_tools_never_shown_are_refused_whatever_their_name() {
-        let names = ["propose_install", "web_act", "shell", "Run_Command", "run_command ", "run_comm\u{430}nd", ""];
+        let names = ["install_package", "web_act", "shell", "Run_Command", "run_command ", "run_comm\u{430}nd", ""];
         let bad = |n: &[&str], from: u32| -> Vec<Piece> {
             n.iter().enumerate().map(|(i, n)| call(i as u32 + from, n, json!({"command": "touch ran"}))).collect()
         };

@@ -247,7 +247,7 @@
  {
   "stage": "2.3",
   "file": "core/src/run.rs",
-  "old": "    if let Some(why) = reading.refused {\n        return Err(why);\n    }\n",
+  "old": "        if let Some(why) = reading.refused {\n            return Err(why);\n        }\n",
   "new": ""
  },
  {
@@ -585,7 +585,7 @@
  {
   "stage": "2.5a",
   "file": "core/src/tools.rs",
-  "old": "Mode::Plan => &[\"create_file\", \"edit_file\", \"delete_file\", \"run_command\"],",
+  "old": "Mode::Plan => &[\"create_file\", \"edit_file\", \"delete_file\", \"run_command\", \"propose_install\"],",
   "new": "Mode::Plan => &[],"
  },
  {
@@ -2823,5 +2823,68 @@
   "old": "rows.append(.divider(id: m.message, text: \"Older messages summarised for the model\"))",
   "new": "rows.append(.agent(id: m.message, text: m.text, thinking: nil))",
   "what": "the summary shows as a reply"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/install.rs",
+  "old": "        if !version_ok(version) {",
+  "new": "        if false {",
+  "what": "an install version may be a range or carry a flag"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/install.rs",
+  "old": "        if !name_ok(tool, name) {",
+  "new": "        if false {",
+  "what": "an install package name may carry a flag or address"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/install.rs",
+  "old": "\"npm\" => format!(\"npm install {NPM_FLAGS} --registry={NPM} --cache=",
+  "new": "\"npm\" => format!(\"npm install --save-exact --cache=",
+  "what": "npm installs without the registry named and with scripts on"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/run.rs",
+  "old": "        if !f.network || crate::install::built(&f.target).is_none() {",
+  "new": "        if !f.network {",
+  "what": "any command opens the network as an install"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/install.rs",
+  "old": "                if read(f).is_some_and(|t| t.to_lowercase().contains(\"registry\")) {",
+  "new": "                if false {",
+  "what": "a project's .npmrc may name another registry"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/install.rs",
+  "old": "            if dynamic(&py) {",
+  "new": "            if false {",
+  "what": "a uv project with dynamic installs"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/run.rs",
+  "old": "    Ok(profile(extra, false, false)? + INSTALL)",
+  "new": "    Ok(profile(extra, true, false)? + INSTALL)",
+  "what": "an install reads .env when the switch is on"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/task.rs",
+  "old": "    f.contents = files::fingerprint(format!(\"{}\\n{}\", run::control_state(p)?, now.join(\"\\n\")).as_bytes());",
+  "new": "    f.contents = run::control_state(p)?;",
+  "what": "a lock file changed while the install card waited isn't noticed"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/tools.rs",
+  "old": "\"run_command\", \"propose_install\"],",
+  "new": "\"run_command\"],",
+  "what": "Plan mode shows the install tool"
  }
 ]
