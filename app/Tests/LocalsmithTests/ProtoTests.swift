@@ -32,8 +32,10 @@ private func ask(_ f: [String: Any]) -> Ask? {
     case "chat.create":
         let mode = s("mode").flatMap(ChatMode.init(rawValue:))
         return .chatCreate(
-            text: s("text")!, model: s("model"), effort: e("effort"), project: n("project"), mode: mode)
-    case "chat.send": return .chatSend(chat: n("chat")!, text: s("text")!)
+            text: s("text")!, model: s("model"), effort: e("effort"), project: n("project"), mode: mode,
+            files: files(f))
+    case "chat.send": return .chatSend(chat: n("chat")!, text: s("text")!, files: files(f))
+    case "files.find": return .filesFind(project: n("project")!, text: s("text")!)
     case "chat.open": return .chatOpen(chat: n("chat")!, before: n("before"))
     case "chat.set":
         let mode = s("mode").flatMap(ChatMode.init(rawValue:))
@@ -67,6 +69,14 @@ private func ask(_ f: [String: Any]) -> Ask? {
     }
 }
 
+private func files(_ f: [String: Any]) -> [Attach]? {
+    (f["files"] as? [[String: Any]])?.map {
+        Attach(
+            path: $0["path"] as! String, from: ($0["from"] as? NSNumber)?.uint32Value,
+            to: ($0["to"] as? NSNumber)?.uint32Value)
+    }
+}
+
 /// Any ask with the given name, to say what an answer was for.
 private func anyAsk(_ name: String) -> Ask {
     let all: [Ask] = [
@@ -76,7 +86,7 @@ private func anyAsk(_ name: String) -> Ask {
         .settingsGet, .settingsSet(key: "", value: ""), .logGet(), .dataDelete,
         .answer(approval: "", fingerprint: "", say: .deny), .projectAdd(path: ""), .projectSet(project: 0),
         .projectRemove(project: 0), .undoPreview(message: 0), .undoApply(message: 0, take: []),
-        .taskSteer(chat: 0, text: ""), .taskUnsteer(steer: 0),
+        .taskSteer(chat: 0, text: ""), .taskUnsteer(steer: 0), .filesFind(project: 0, text: ""),
     ]
     return all.first { $0.name == name }!
 }
@@ -96,6 +106,7 @@ private func replyJSON(_ r: Reply) -> Any {
     case .undone(let divider, let restored, let skipped):
         ["divider": divider, "restored": restored, "skipped": skipped]
     case .steered(let steer): ["steer": steer]
+    case .found(let f): ["files": json(f)]
     case .done: [String: Any]()
     }
 }
@@ -131,7 +142,7 @@ private func eventJSON(_ e: Event) -> Any {
         #expect(same(back, line), "\(line)")
         names.insert(request.ask.name)
     }
-    #expect(names.count == 23, "every ask so far has a sample")
+    #expect(names.count == 24, "every ask so far has a sample")
 }
 
 @Test func sampleAnswersReadAsTheirAsk() throws {

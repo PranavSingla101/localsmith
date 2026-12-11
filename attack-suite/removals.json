@@ -447,7 +447,7 @@
  {
   "stage": "2.4",
   "file": "core/src/pipe.rs",
-  "old": "            sh.deny_chat(a.chat); // a message never counts as approval\n",
+  "old": "    sh.deny_chat(a.chat); // a message never counts as approval\n",
   "new": ""
  },
  {
@@ -1143,8 +1143,8 @@
  {
   "stage": "2.5c",
   "file": "core/src/task.rs",
-  "old": "let mut pending = cx.pending()?;",
-  "new": "let mut pending: Option<(u32, Vec<Pending>)> = None;"
+  "old": "let mut pending = cx.pending()?.map_or_else(|| cx.attached(), |p| Ok(Some(p)))?;",
+  "new": "let mut pending = cx.attached()?;"
  },
  {
   "stage": "2.5c",
@@ -1430,8 +1430,8 @@
  {
   "stage": "2.6a",
   "file": "app/Sources/Localsmith/AppModel.swift",
-  "old": "effort: newEffort, project: newProject, mode: mode)",
-  "new": "effort: newEffort, mode: mode)",
+  "old": "effort: newEffort, project: newProject, mode: mode, files: files)",
+  "new": "effort: newEffort, mode: mode, files: files)",
   "what": "send in the project"
  },
  {
@@ -2661,5 +2661,33 @@
   "old": "        hold(&self.wake.0).quit = true;\n        self.stop(None);\n",
   "new": "        hold(&self.wake.0).quit = true;\n",
   "what": "the app going away leaves a running command running"
+ },
+ {
+  "stage": "4.1",
+  "file": "core/src/task.rs",
+  "old": "cx.pending()?.map_or_else(|| cx.attached(), |p| Ok(Some(p)))?",
+  "new": "cx.pending()?",
+  "what": "attached files are never read"
+ },
+ {
+  "stage": "4.1",
+  "file": "core/src/pipe.rs",
+  "old": "        Some(_) if !in_project => Err(\"Files can be attached only in a project's chat\".into()),\n",
+  "new": "",
+  "what": "a Recents chat takes attached files"
+ },
+ {
+  "stage": "4.1",
+  "file": "core/src/paths.rs",
+  "old": "            .filter_entry(|e| e.file_name() != \".git\")\n",
+  "new": "",
+  "what": "the @ picker offers .git"
+ },
+ {
+  "stage": "4.1",
+  "file": "core/src/paths.rs",
+  "old": "            let secret = self.class(&rel) == Class::Secret;\n",
+  "new": "            let secret = false;\n",
+  "what": "the @ picker doesn't mark a secret"
  }
 ]

@@ -16,10 +16,8 @@ pub type Id = u64;
 
 /// The asks in docs/backend/0-MAP.md section 7 that later stages type. Until then they
 /// are answered `not_yet`, which is not the same as an ask nobody knows.
-pub const LATER: [&str; 8] = [
-    "mission.get", "chat.summarise", "install.check", "project.check", "files.list", "files.read", "files.find",
-    "mission.hide",
-];
+pub const LATER: [&str; 7] =
+    ["mission.get", "chat.summarise", "install.check", "project.check", "files.list", "files.read", "mission.hide"];
 
 /// An enum written as lowercase words: `Effort::Low` is `"low"`, `AcceptEdits` is `"accept_edits"`.
 macro_rules! words {
@@ -53,8 +51,33 @@ words!(EngineKind: Llama, Ollama);
 // ---- Asks ----
 
 record!(NoFields {});
-record!(ChatCreate { text: String, model: Option<String>, effort: Option<Effort>, project: Option<Id>, mode: Option<ChatMode> });
-record!(ChatSend { chat: Id, text: String });
+record!(
+    /// `files`: what you attached with `@` or by dropping (F15), in a project chat only.
+    ChatCreate {
+        text: String,
+        model: Option<String>,
+        effort: Option<Effort>,
+        project: Option<Id>,
+        mode: Option<ChatMode>,
+        files: Option<Vec<Attach>>,
+    }
+);
+record!(ChatSend { chat: Id, text: String, files: Option<Vec<Attach>> });
+record!(
+    /// A file or folder you attached, by its path in the project. `from` and `to` are the lines
+    /// of `@cart.py:20-60`, counted from 1; a folder gives only its names.
+    Attach { path: String, from: Option<usize>, to: Option<usize> }
+);
+/// At most this many files go with one message.
+pub const ATTACH_MOST: usize = 20;
+record!(
+    /// The `@` picker: names in the project matching `text`, recent first, ignored ones left out.
+    FilesFind { project: Id, text: String }
+);
+record!(
+    /// One name `@` found. `secret`: attaching it asks first; `size` is in bytes.
+    Found { path: String, folder: bool, secret: bool, size: u64 }
+);
 record!(
     /// 50 messages at a time, the newest first, older than `before` if given.
     ChatOpen { chat: Id, before: Option<Id> }
@@ -186,6 +209,7 @@ asks! {
     "project.remove" => ProjectRemove(ProjectRef),
     "undo.preview" => UndoPreview(UndoPreview),
     "undo.apply" => UndoApply(UndoApply),
+    "files.find" => FilesFind(FilesFind),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -244,6 +268,28 @@ fn check(ask: &Ask) -> Result<(), String> {
         && s.text.trim().is_empty()
     {
         return Err("a steering message needs some text".into());
+    }
+    match ask {
+        Ask::ChatSend(ChatSend { files: Some(f), .. }) | Ask::ChatCreate(ChatCreate { files: Some(f), .. }) => {
+            attached(f)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Attachments: at most 20, each a path with lines counted from 1, `to` never before `from`.
+fn attached(files: &[Attach]) -> Result<(), String> {
+    if files.len() > ATTACH_MOST {
+        return Err(format!("at most {ATTACH_MOST} files go with one message"));
+    }
+    for a in files {
+        match (a.from, a.to) {
+            _ if a.path.trim().is_empty() => return Err("an attached file needs a path".into()),
+            (Some(0), _) => return Err("lines are counted from 1".into()),
+            (None, Some(_)) => return Err("\"to\" needs \"from\"".into()),
+            (Some(f), Some(t)) if t < f => return Err(format!("{}: line {t} comes before {f}", a.path)),
+            _ => {}
+        }
     }
     Ok(())
 }
@@ -408,6 +454,9 @@ pub enum Reply {
     /// A steering message waiting to be read, by its id in memory.
     Steered {
         steer: Id,
+    },
+    Found {
+        files: Vec<Found>,
     },
     Done {},
 }
@@ -635,6 +684,7 @@ pub mod tests {
             Reply::Undo { .. } => "undo.preview",
             Reply::Undone { .. } => "undo.apply",
             Reply::Steered { .. } => "task.steer",
+            Reply::Found { .. } => "files.find",
         };
         for s in samples("answers") {
             let a: Answer = serde_json::from_value(s["line"].clone()).unwrap();
@@ -668,9 +718,9 @@ pub mod tests {
     fn size_limit_is_exact_both_ways() {
         assert_eq!(code(&decode(&send_of_len(MAX_LINE))), "ok");
         assert_eq!(code(&decode(&send_of_len(MAX_LINE + 1))), "too_big");
-        let ask = |n| Request { id: 1, ask: Ask::ChatSend(ChatSend { chat: 1, text: "a".repeat(n) }) };
+        let ask = |n| Request { id: 1, ask: Ask::ChatSend(ChatSend { chat: 1, text: "a".repeat(n), files: None }) };
         // The text length that makes the line exactly MAX_LINE.
-        let fits = MAX_LINE - br#"{"id":1,"ask":"chat.send","chat":1,"text":""}"#.len();
+        let fits = MAX_LINE - br#"{"id":1,"ask":"chat.send","chat":1,"text":"","files":null}"#.len();
         assert_eq!(encode_request(&ask(fits)).unwrap().len(), MAX_LINE);
         assert_eq!(encode_request(&ask(fits + 1)).unwrap_err().code, "too_big");
     }

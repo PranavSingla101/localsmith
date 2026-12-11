@@ -14,7 +14,15 @@ The soak passed on 7 Dec.
 
 **Stage 2, agent and guardrails**, started 7 Dec on `stage-2`, branched from `stage-1` at your choice; `stage-1` merges into `main` once its checks are done.
 
+**Stage 4, coding comfort**, started 11 Dec on `stage-4`, branched from `stage-3` (not committed).
+
 **Stage 3, undo, steer, auto-check**, started 9 Dec on `stage-3`, branched from `stage-2` (committed, not pushed). Stage 2's own check (two bugs fixed in a copied project, in each mode) was run in the real app on 10 Dec with Inkling: passed in Manual, Accept edits and Plan, after building the missing mode menu.
+
+## Stage 4
+
+| Item | State | Notes |
+|---|---|---|
+| 4.1 `@file`, line ranges, folders, drag and drop | Built, 11 Dec | `files.find` (ranked, `.gitignore`d files and `.git` left out, secrets marked), attachments on `chat.send` and `chat.create` in project chats only, read at task start as Guard-checked calls; the app's `@` picker, tags, `:20-60`, part or all over about 4k tokens, drop from the project. 10,000 files: 24.5 ms (debug build). B 17 of 18; 7 of 7 rule removals caught. Not yet tried by hand in the app |
 
 ## Stage 3
 
@@ -78,7 +86,7 @@ From the [Stage 0 report](../stage0/REPORT.md):
 | Tests (`make test`, 8 Dec) | Rust 309 pass, 4 skipped (need a real model); Swift 69; scripts 25; all pass |
 | Attack suite | 126 of 180 written (A 14, B 16, C 18, D 14, E 14, F 20, G 10, I 10, J 10), all pass |
 | Rules checked by removing them | 307 recorded in PLAN.md (1.4 12; 1.5 prompt 14, switching 8; 1.6 31; 2.1 19; 2.2 36; 2.3 54; 2.4 38; 2.5a 44; 2.5b 30; 2.5c 23), all caught but 10 second layers in 2.3 |
-| Rust libraries | 7 of 9 added |
+| Rust libraries | 8 of 9 added (`ignore` in 4.1) |
 | App size (3 Dec) | Swift program 572 KB, core 3.0 MB (SQLite inside) |
 | Core start to first answer | 3.2 ms median, release build |
 | Model list, this Mac | 7 models (1 llama.cpp, 6 Ollama), the cloud entry dropped |

@@ -61,6 +61,11 @@ final class AppModel {
     private(set) var editing: [UInt64: UInt64] = [:]
     /// Each screen keeps its own unsent text (UI.md section 7).
     var drafts: [Screen: String] = [:]
+    /// What each screen's message will carry, shown as tags above the box (F15); the `@`
+    /// picker's answers; and a big file waiting for "part or all" (Mention.swift).
+    var attached: [Screen: [Attach]] = [:]
+    var found: [Found] = []
+    var choosing: Found?
     private(set) var problem: String?
     /// The Settings tab shown, and how to open the Settings window (set by the app).
     var settingsTab: SettingsTab = .general
@@ -137,10 +142,14 @@ final class AppModel {
         let text = (drafts[place] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         drafts[place] = nil
+        let files = attached.removeValue(forKey: place).flatMap { $0.isEmpty ? nil : $0 }
+        (found, choosing) = ([], nil)
         switch place {
         case .new:
             let mode = newProject == nil || newMode == .manual ? nil : newMode
-            ask(.chatCreate(text: text, model: newModel, effort: newEffort, project: newProject, mode: mode)) {
+            let new = Ask.chatCreate(
+                text: text, model: newModel, effort: newEffort, project: newProject, mode: mode, files: files)
+            ask(new) {
                 [weak self] r in
                 guard case .created(let chat, _) = r else { return }
                 self?.newModel = nil
@@ -151,10 +160,11 @@ final class AppModel {
             }
         case .chat(let chat) where approvals[chat] == nil && activeTask(in: chat) != nil:
             drafts[place] = text  // kept until the core takes it
+            attached[place] = files  // and what you attached, for the message after the task
             steer(text, in: chat)
         case .chat(let chat):
             approvals[chat] = nil  // the core denies it: a message never counts as approval
-            ask(.chatSend(chat: chat, text: text)) { [weak self] r in
+            ask(.chatSend(chat: chat, text: text, files: files)) { [weak self] r in
                 guard case .sent = r else { return }
                 self?.refresh()
                 self?.open(.chat(chat))
@@ -307,6 +317,7 @@ final class AppModel {
     /// After deleting everything: nothing is kept on screen either.
     func forgetAll() {
         (chats, messages, more, live, context, drafts, log) = ([], [:], [:], [:], [:], [:], [])
+        (attached, found, choosing) = ([:], [], nil)
         (projects, newProject, adding) = ([], nil, nil)
         screen = .new
     }

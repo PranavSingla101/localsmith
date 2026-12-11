@@ -46,12 +46,16 @@ enum Choice: String, Codable, Sendable {
 
 // MARK: Asks
 
-/// The asks so far. The other 12 in the backend map come in later stages.
+/// The asks so far. The others in the backend map come in later stages.
 enum Ask: Equatable, Sendable {
     case chatList
     case chatCreate(
-        text: String, model: String? = nil, effort: Effort? = nil, project: UInt64? = nil, mode: ChatMode? = nil)
-    case chatSend(chat: UInt64, text: String)
+        text: String, model: String? = nil, effort: Effort? = nil, project: UInt64? = nil, mode: ChatMode? = nil,
+        files: [Attach]? = nil)
+    /// `files`: what you attached with `@` or by dropping (F15), in a project's chat only.
+    case chatSend(chat: UInt64, text: String, files: [Attach]? = nil)
+    /// The `@` picker: names in the project holding `text`'s letters in order.
+    case filesFind(project: UInt64, text: String)
     case chatOpen(chat: UInt64, before: UInt64? = nil)
     case chatSet(
         chat: UInt64, title: String? = nil, model: String? = nil, effort: Effort? = nil, mode: ChatMode? = nil,
@@ -87,6 +91,7 @@ enum Ask: Equatable, Sendable {
         case .chatList: "chat.list"
         case .chatCreate: "chat.create"
         case .chatSend: "chat.send"
+        case .filesFind: "files.find"
         case .chatOpen: "chat.open"
         case .chatSet: "chat.set"
         case .chatDelete: "chat.delete"
@@ -122,14 +127,19 @@ struct Request: Encodable, Equatable, Sendable {
         switch ask {
         case .chatList, .modelList, .modelUnload, .settingsGet, .dataDelete:
             break
-        case .chatCreate(let text, let model, let effort, let project, let mode):
+        case .chatCreate(let text, let model, let effort, let project, let mode, let files):
             try c.encode(text, forKey: "text")
             try c.encodeIfPresent(model, forKey: "model")
             try c.encodeIfPresent(effort, forKey: "effort")
             try c.encodeIfPresent(project, forKey: "project")
             try c.encodeIfPresent(mode, forKey: "mode")
-        case .chatSend(let chat, let text):
+            try c.encodeIfPresent(files, forKey: "files")
+        case .chatSend(let chat, let text, let files):
             try c.encode(chat, forKey: "chat")
+            try c.encode(text, forKey: "text")
+            try c.encodeIfPresent(files, forKey: "files")
+        case .filesFind(let project, let text):
+            try c.encode(project, forKey: "project")
             try c.encode(text, forKey: "text")
         case .chatOpen(let chat, let before):
             try c.encode(chat, forKey: "chat")
@@ -225,6 +235,21 @@ struct ChatSummary: Codable, Equatable, Sendable {
 
 /// A project's notes: none found, not approved, in use, or changed since you approved them.
 enum NotesState: String, Codable, Sendable { case absent, off, on, changed }
+
+/// A file or folder you attached, by its path in the project; `from` and `to` are the lines of
+/// `@cart.py:20-60`, counted from 1. A folder gives only its names.
+struct Attach: Codable, Hashable, Sendable {
+    let path: String
+    var from: UInt32? = nil
+    var to: UInt32? = nil
+}
+
+/// One answer in the `@` picker. `size` is in bytes; `secret` files ask before they're read.
+struct Found: Codable, Equatable, Sendable {
+    let path: String
+    let folder, secret: Bool
+    let size: UInt64
+}
 
 struct ProjectInfo: Codable, Equatable, Sendable {
     let project: UInt64
@@ -338,6 +363,7 @@ enum Reply: Equatable, Sendable {
     case undone(divider: UInt64, restored: UInt32, skipped: [String])
     /// A steering message waiting to be read, by its id.
     case steered(steer: UInt64)
+    case found([Found])
     case done
 }
 
@@ -403,6 +429,7 @@ extension Incoming {
         let skipped: [String]
     }
     private struct Steered: Decodable { let steer: UInt64 }
+    private struct FoundFiles: Decodable { let files: [Found] }
     private struct Nothing: Decodable {}
 
     static func reply(_ line: Data, for ask: Ask) throws -> Reply {
@@ -430,6 +457,7 @@ extension Incoming {
             let u = try ok(line, Undone.self)
             return .undone(divider: u.divider, restored: u.restored, skipped: u.skipped)
         case .taskSteer: return .steered(steer: try ok(line, Steered.self).steer)
+        case .filesFind: return .found(try ok(line, FoundFiles.self).files)
         case .chatSet, .chatDelete, .chatExport, .taskStop, .taskStopAll, .modelUnload, .memoryWatch, .settingsSet,
             .dataDelete, .answer, .projectRemove, .taskUnsteer:
             _ = try ok(line, Nothing.self)

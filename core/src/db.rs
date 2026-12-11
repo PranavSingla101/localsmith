@@ -287,10 +287,21 @@ impl Db {
     /// The same, in a project (`+` on a project), and in the mode you chose (Manual if none),
     /// saved before the message is queued. The caller refuses a missing project; the database
     /// refuses an unknown one.
+    #[cfg(test)]
     pub fn create_chat_in(
         &self,
         project: Option<Id>,
         text: &str,
+        how: (Option<&str>, Option<Effort>, Option<Mode>),
+    ) -> Result<(Id, Id)> {
+        self.create_chat_with(project, (text, None), how)
+    }
+
+    /// A new chat, its first message saved with what you attached (`attached`, as JSON).
+    pub fn create_chat_with(
+        &self,
+        project: Option<Id>,
+        (text, attached): (&str, Option<&str>),
         how: (Option<&str>, Option<Effort>, Option<Mode>),
     ) -> Result<(Id, Id)> {
         let (model, effort, mode) = how;
@@ -312,21 +323,24 @@ impl Db {
             )
             .map_err(err)?;
         let chat = self.conn.last_insert_rowid() as Id;
-        let message = self.send(chat, text)?;
+        let message = self.send_with(chat, text, attached)?;
         self.log("chat", &format!("chat {chat} created with {model}"))?;
         Ok((chat, message))
     }
 
     /// Saves your message, marked queued: the message is the task.
+    #[cfg(test)]
     pub fn send(&self, chat: Id, text: &str) -> Result<Id> {
+        self.send_with(chat, text, None)
+    }
+
+    /// Your message with what you attached, as JSON, kept in its `output` until its task reads them.
+    pub fn send_with(&self, chat: Id, text: &str, attached: Option<&str>) -> Result<Id> {
         self.exists(chat)?;
         let t = now();
-        self.conn
-            .execute(
-                "INSERT INTO messages (chat, role, text, state, created) VALUES (?1, 'you', ?2, 'queued', ?3)",
-                params![chat, text, t],
-            )
-            .map_err(err)?;
+        let sql =
+            "INSERT INTO messages (chat, role, text, output, state, created) VALUES (?1, 'you', ?2, ?3, 'queued', ?4)";
+        self.conn.execute(sql, params![chat, text, attached, t]).map_err(err)?;
         let id = self.conn.last_insert_rowid() as Id;
         self.conn.execute("UPDATE chats SET updated = ?1 WHERE id = ?2", params![t, chat]).map_err(err)?;
         Ok(id)
@@ -453,6 +467,16 @@ impl Db {
             .map_err(err)?
             .collect::<rusqlite::Result<_>>()
             .map_err(err)
+    }
+
+    /// What you attached to a message, as JSON: given once, as its task starts, then cleared.
+    pub fn take_attached(&self, message: Id) -> Result<Option<String>> {
+        let sql = "SELECT output FROM messages WHERE id = ?1 AND role = 'you'";
+        let got: Option<Option<String>> = self.conn.query_row(sql, [message], |r| r.get(0)).optional().map_err(err)?;
+        self.conn
+            .execute("UPDATE messages SET output = NULL WHERE id = ?1 AND role = 'you'", [message])
+            .map_err(err)?;
+        Ok(got.flatten())
     }
 
     /// A task's calls saved but not yet answered, set aside while it waited: row, line, record.

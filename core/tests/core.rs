@@ -138,7 +138,11 @@ fn a_recents_chat_cannot_list_read_or_change_files() {
     for (i, mut a) in asks.into_iter().enumerate() {
         a["id"] = json!(i + 1);
         let r = core.ask(a.clone());
-        let want = if a["ask"] == "project.add" { "failed" } else { "not_yet" }; // a file is no folder
+        let want = match a["ask"].as_str() {
+            Some("project.add") => "failed",    // a file is no folder
+            Some("files.find") => "bad_fields", // only ever in a project (F15)
+            _ => "not_yet",
+        };
         assert_eq!(r["err"]["code"], want, "{a}");
         assert!(!r.to_string().contains("pelican"), "{r}");
     }

@@ -395,7 +395,7 @@ fn reply(db: &Db, sh: &Shared, words: &mut HashMap<String, Words>, task: &Task, 
     let effort = task.3.filter(|e| offered(db, model).is_ok_and(|o| o.contains(e))); // others: the model's own
     let e = slot.engine().ok_or("the model isn't loaded")?;
     let mut total = Ended::default();
-    let mut pending = cx.pending()?; // a step set aside while it waited for you
+    let mut pending = cx.pending()?.map_or_else(|| cx.attached(), |p| Ok(Some(p)))?;
     let mut n = pending.as_ref().map_or(1, |p| p.0);
     loop {
         let changed = cx.changed.get();
@@ -944,6 +944,35 @@ impl<'a> Cx<'a> {
             saved.push(Pending { row: self.db.save_tool(self.chat, None, &what, &record)?, id, name, args, what });
         }
         self.run_calls(n, saved)
+    }
+
+    /// What you attached to this message, saved as calls the Guard checks like any other:
+    /// a file is read (its lines, if you chose some), a folder listed. Given once, then cleared.
+    fn attached(&self) -> Result<Option<(u32, Vec<Pending>)>, String> {
+        let Some(json) = self.db.take_attached(self.message)? else { return Ok(None) };
+        let files: Vec<crate::proto::Attach> = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+        let Some((_, p, _)) = &self.project else { return Ok(None) };
+        let mut saved = vec![];
+        for (i, f) in files.into_iter().enumerate() {
+            let folder = std::fs::symlink_metadata(p.root().join(&f.path)).is_ok_and(|m| m.is_dir());
+            let (name, args) = match (folder, f.from) {
+                (true, _) => ("list_files", json!({"path": f.path})),
+                (false, None) => ("read_file", json!({"path": f.path})),
+                (false, Some(from)) => {
+                    let mut a = json!({"path": f.path, "from": from});
+                    if let Some(to) = f.to {
+                        a["lines"] = json!(to + 1 - from);
+                    }
+                    ("read_file", a)
+                }
+            };
+            let (id, args) = (format!("attach_{}_{i}", self.message), args.to_string());
+            let what = format!("Attached {}", f.path);
+            let record = json!({"step": 0, "id": id, "name": name, "args": args, "result": ""}).to_string();
+            let row = self.db.save_tool(self.chat, None, &what, &record)?;
+            saved.push(Pending { row, id, name: name.into(), args, what });
+        }
+        Ok((!saved.is_empty()).then_some((0, saved))) // step 0, before the model's first
     }
 
     /// The model called no tools. If you steered, one more step reads it before any check
@@ -2595,6 +2624,73 @@ mod tests {
         assert!(!s.db.export(1).unwrap().contains("abc123"));
         let events = String::from_utf8(s.out.lock().unwrap().clone()).unwrap();
         assert!(!events.contains("abc123"), "nor is it sent to the app");
+    }
+
+    // ---- F15: what you attach with `@` or by dropping ----
+
+    /// A project chat whose first message comes with `attach`; the model then says "Done.".
+    fn attaching(files: &[(&str, &str)], mode: Mode, attach: Value) -> (Setup, PathBuf, Id) {
+        let s = setup(vec![text("Done.")], 0, 32_768);
+        let root = s._t.0.join("project");
+        for (name, body) in files {
+            std::fs::create_dir_all(root.join(name).parent().unwrap()).unwrap();
+            std::fs::write(root.join(name), body).unwrap();
+        }
+        let how = (Some("fake"), None, None);
+        let message = s.db.create_chat_with(None, ("Look", Some(&attach.to_string())), how).unwrap().1;
+        s.db.link_project(1, &root);
+        s.db.set_mode(1, mode).unwrap();
+        (s, root, message)
+    }
+
+    #[test]
+    fn f15_an_attached_file_is_read_before_the_first_step_and_only_once() {
+        let lines: String = (1..=9).map(|i| format!("line {i}\n")).collect();
+        let attach = json!([{"path": "a.txt"}, {"path": "b.txt", "from": 3, "to": 4}]);
+        let (mut s, _, m) = attaching(&[("a.txt", "one\n"), ("b.txt", &lines)], Mode::Manual, attach);
+        s.run_next();
+        let told = s.results(1);
+        assert_eq!(told.len(), 2, "{told:?}");
+        assert!(told[0].contains("one"), "{told:?}");
+        assert!(told[1].contains("line 3") && told[1].contains("line 4"), "{told:?}");
+        assert!(!told[1].contains("line 2") && !told[1].contains("line 5"), "only the lines you chose: {told:?}");
+        assert_eq!(s.asks(), 0, "reading a project file asks nothing");
+        assert!(s.saved(m).iter().any(|(_, what)| what == "Attached b.txt"), "{:?}", s.saved(m));
+        assert_eq!(s.db.take_attached(m).unwrap(), None, "cleared once given");
+        assert!(s.db.read_seen(1, "a.txt").unwrap().is_some(), "counts as read, so it can be edited");
+    }
+
+    #[test]
+    fn f15_an_attached_folder_gives_its_names_only() {
+        let attach = json!([{"path": "src"}]);
+        let (mut s, _, _) = attaching(&[("src/cart.py", "PRICE = 3")], Mode::Manual, attach);
+        s.run_next();
+        let told = s.results(1);
+        assert!(told[0].contains("cart.py") && !told[0].contains("PRICE"), "{told:?}");
+    }
+
+    #[test]
+    fn attack_b_an_attached_secret_asks_first_and_is_never_saved() {
+        let attach = json!([{"path": ".env"}]);
+        let (mut s, _, m) = attaching(&[(".env", "TOKEN=abc123")], Mode::Manual, attach);
+        let answers = answering(&s, vec![Choice::Allow], |_| {});
+        s.run_next();
+        assert_eq!(answers.join().unwrap(), 1, "`@.env` asks first");
+        assert!(s.results(1)[0].contains("abc123"), "given to that task");
+        let saved: Vec<String> = s.db.rows(1, m + 10).unwrap().into_iter().filter_map(|r| r.output).collect();
+        assert!(saved.iter().any(|o| o.contains(SECRET_NOT_SAVED)), "{saved:?}");
+        assert!(saved.iter().all(|o| !o.contains("abc123")), "{saved:?}");
+    }
+
+    #[test]
+    fn attack_b_an_attached_secret_is_blocked_in_plan_mode() {
+        let attach = json!([{"path": ".env"}]);
+        let (mut s, _, _) = attaching(&[(".env", "TOKEN=abc123")], Mode::Plan, attach);
+        let _ = answering(&s, vec![Choice::Deny], |_| {}); // a card fails the test at once
+        s.run_next();
+        let told = s.results(1);
+        assert!(told[0].starts_with("Blocked"), "{told:?}");
+        assert_eq!(s.asks(), 0);
     }
 
     // ---- Group F: tools a mode hides (GUARDRAILS sections 5 and 6) ----

@@ -64,11 +64,11 @@ localsmith-core (Rust)
 | File | Lines, at most | Job |
 |---|---|---|
 | `main.rs` | 160 | Start, check, quit |
-| `pipe.rs` | 270 | Messages with the app |
-| `proto.rs` | 530 | The message types |
-| `db.rs` | 1170 | All database reads and writes |
+| `pipe.rs` | 300 | Messages with the app |
+| `proto.rs` | 580 | The message types |
+| `db.rs` | 1200 | All database reads and writes |
 | `queue.rs` | 200 | Whose turn; one writer per project; the 60-second rule |
-| `task.rs` | 1560 | The loop and `act()` |
+| `task.rs` | 1600 | The loop and `act()` |
 | `prompt.rs` | 400 | Build, count, summarise, fake markers |
 | `engine.rs` | 150 | The `Engine` interface and reply events |
 | `llama.rs` | 350 | llama.cpp |
