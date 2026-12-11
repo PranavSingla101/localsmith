@@ -250,6 +250,7 @@ private struct ChatScreen: View {
                 if let card = model.approvals[chat] {
                     ApprovalPanel(model: model, chat: chat, card: card)
                 }
+                SummaryOffer(model: model, chat: chat)
                 MessageBox(model: model, prompt: "Reply", stop: model.activeTask(in: chat))
                 HStack {
                     ModeMenu(model: model)

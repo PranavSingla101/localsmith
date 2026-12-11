@@ -86,6 +86,7 @@ struct RamCard: View {
 /// The context ring beside the model menu (UI.md section 9). Click for the parts.
 struct ContextRing: View {
     let facts: RingFacts
+    var summarise: (() -> Void)?
     @State private var open = false
 
     var body: some View {
@@ -116,6 +117,13 @@ struct ContextRing: View {
                         Spacer()
                         Text(RingFacts.k(p.1)).monospacedDigit()
                     }
+                }
+                if let summarise {
+                    Button("Summarise older messages") {
+                        summarise()
+                        open = false
+                    }
+                    .help("The model gets a summary instead; you still see every message")
                 }
             }
             .padding(12).frame(width: 260)

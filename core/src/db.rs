@@ -377,7 +377,7 @@ impl Db {
                       AND t.id > (SELECT IFNULL(MAX(p.id), 0) FROM messages p
                                   WHERE p.chat = m.chat AND p.role <> 'thinking' AND p.id < m.id)
                     ORDER BY t.id DESC LIMIT 1), evidence
-                 FROM messages m WHERE chat = ?1 AND id < ?2 AND (role IN ('you', 'agent', 'tool', 'check') OR (role = 'divider' AND model IS NULL))
+                 FROM messages m WHERE chat = ?1 AND id < ?2 AND (role IN ('you', 'agent', 'tool', 'check', 'summary') OR (role = 'divider' AND model IS NULL))
                  ORDER BY id DESC LIMIT ?3",
             )
             .map_err(err)?;
@@ -392,6 +392,7 @@ impl Db {
                     "tool" => Role::Tool,
                     "divider" => Role::Divider,
                     "check" => Role::Check,
+                    "summary" => Role::Summary,
                     _ => Role::Assistant,
                 },
                 text: r.get(2)?,
@@ -526,6 +527,16 @@ impl Db {
         }
         let sql = "INSERT INTO messages (chat, role, text, model, created) VALUES (?1, ?2, ?3, ?4, ?5)";
         self.conn.execute(sql, params![chat, role, text, model, now()]).map_err(err)?;
+        Ok(self.conn.last_insert_rowid() as Id)
+    }
+
+    /// Saves a summary of older messages (ARCHITECTURE section 6): `keep` rows just before it
+    /// still go to the model whole, after the summary.
+    pub fn save_summary(&self, chat: Id, text: &str, model: &str, keep: usize) -> Result<Id> {
+        let sql =
+            "INSERT INTO messages (chat, role, text, output, model, created) VALUES (?1, 'summary', ?2, ?3, ?4, ?5)";
+        let output = serde_json::json!({ "keep": keep }).to_string();
+        self.conn.execute(sql, params![chat, text, output, model, now()]).map_err(err)?;
         Ok(self.conn.last_insert_rowid() as Id)
     }
 

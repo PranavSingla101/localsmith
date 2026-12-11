@@ -64,6 +64,8 @@ pub struct Shared {
     pub(crate) turns: Mutex<Turns>,
     /// Steering messages not yet read (F12): in memory only, by chat.
     steers: Mutex<Steers>,
+    /// Chats whose older messages you asked to summarise, before their next step (F18).
+    summarise: Mutex<HashSet<Id>>,
     /// The time limit, free-disk floor and hold, if not 60 minutes, 5 GB and 60 s; for tests.
     time: Option<Duration>,
     disk: std::sync::atomic::AtomicU64,
@@ -115,6 +117,15 @@ impl Shared {
             d.post(chat, &id, Answered::Deny { why: "The approval waited more than 10 minutes", stop: false });
         }
         hold(&self.turns).next(db, &|chat| d.has_answer(chat), except)
+    }
+
+    /// You asked to summarise a chat: done before its next step, now or when you next send.
+    pub fn ask_summary(&self, chat: Id) {
+        hold(&self.summarise).insert(chat);
+    }
+
+    fn take_summary(&self, chat: Id) -> bool {
+        hold(&self.summarise).remove(&chat)
     }
 
     /// The task running now, and its model.
@@ -396,7 +407,7 @@ fn reply(db: &Db, sh: &Shared, words: &mut HashMap<String, Words>, task: &Task, 
     let e = slot.engine().ok_or("the model isn't loaded")?;
     let mut total = Ended::default();
     let mut pending = cx.pending()?.map_or_else(|| cx.attached(), |p| Ok(Some(p)))?;
-    let mut n = pending.as_ref().map_or(1, |p| p.0);
+    let (mut n, mut summarised) = (pending.as_ref().map_or(1, |p| p.0), false);
     loop {
         let changed = cx.changed.get();
         cx.read_mode()?;
@@ -410,9 +421,9 @@ fn reply(db: &Db, sh: &Shared, words: &mut HashMap<String, Words>, task: &Task, 
             cx.read_steers()?; // between steps only: never while one streams or acts
             let mut rows = cx.rows()?;
             rows.extend(divider.take()); // saved after your message, but the thinking before it still goes
-            let Some((end, why, calls, text)) = one_step(&cx, &mut **e, w, &rows, effort, n)? else {
-                return Ok(None);
-            };
+            let step = step_or_summary(&cx, &mut **e, w, &rows, effort, (n, &mut summarised))?;
+            let Some(step) = step else { continue }; // summarised: the prompt is built again
+            let Some((end, why, calls, text)) = step else { return Ok(None) };
             total = Ended { wrote: total.wrote + end.wrote, ..end };
             if why.is_none() && calls.is_empty() && !written_call(&text) {
                 match cx.finished()? {
@@ -448,7 +459,7 @@ fn one_step(
     w: &Words,
     rows: &[Row],
     effort: Option<Effort>,
-    n: u32,
+    (n, summarised): (u32, bool),
 ) -> Result<Step, String> {
     let (db, chat, model) = (cx.db, cx.chat, cx.model.as_str());
     let app = match (cx.shown.borrow().is_empty(), cx.mode.get()) {
@@ -464,6 +475,11 @@ fn one_step(
     let parts =
         ContextParts { app: app - notes.min(app), notes: notes.min(app), messages: used - app, files: 0, output: 0 };
     say(cx.out, Event::Context { chat, used, limit: context, estimated, parts });
+    // F18: when you asked, at 90% full, or when it doesn't fit, older messages are summarised first.
+    let full = used.saturating_mul(10) >= context.saturating_mul(9) || !prompt::fits(used, context);
+    if !summarised && (cx.sh.take_summary(chat) || full) {
+        return Err(SUMMARISE.into());
+    }
     if !prompt::fits(used, context) {
         let why = format!(
             "the chat is about {used} tokens, too long for {context} with room for a reply; summarise it first"
@@ -487,6 +503,65 @@ fn one_step(
             Ok(Some((Ended::default(), Some(format!("{DIED}: {e}")), vec![], s.parts[0].0.clone())))
         }
         Err(e) => Err(e),
+    }
+}
+
+/// One step, or first a summary when `one_step` asks for one (F18): then `None`, and the
+/// step is built again from the shorter chat. Summarising only once before each step.
+fn step_or_summary(
+    cx: &Cx,
+    e: &mut dyn Engine,
+    w: &Words,
+    rows: &[Row],
+    effort: Option<Effort>,
+    (n, summarised): (u32, &mut bool),
+) -> Result<Option<Step>, String> {
+    match one_step(cx, e, w, rows, effort, (n, *summarised)) {
+        Err(s) if s == SUMMARISE => {
+            *summarised = true;
+            summarise(cx, e, w, rows).map(|_| None)
+        }
+        step => {
+            *summarised = false;
+            step.map(Some)
+        }
+    }
+}
+
+/// What `one_step` returns when the chat should be summarised before the step is sent.
+const SUMMARISE: &str = "summarise first";
+
+/// Most tokens a summary may take (ARCHITECTURE section 6).
+const SUMMARY: u32 = 1000;
+
+/// Summarises the messages before the last 4 with the chat's model, and saves the summary,
+/// which then starts the prompt. Nothing to summarise: nothing happens. If it fails or you
+/// stop it, nothing is removed and the task stops (ARCHITECTURE section 6).
+fn summarise(cx: &Cx, e: &mut dyn Engine, w: &Words, rows: &[Row]) -> Result<(), String> {
+    let Some(cut) = prompt::cut(rows) else { return Ok(()) };
+    let said = prompt::summary_ask(&rows[..cut], w);
+    let used = prompt::count(e, &said)?;
+    if used.saturating_add(SUMMARY) > context(cx.db, &cx.model)? {
+        return Err(format!("the older messages are about {used} tokens, too many to summarise with this model"));
+    }
+    let ask = ChatAsk { messages: said, tools: vec![], effort: None, limit: SUMMARY };
+    let mut text = String::new();
+    let end = e.chat(&ask, &cx.sh.stop, &mut |p| {
+        if let Piece::Text(t) = p {
+            text.push_str(&t)
+        }
+    });
+    let failed = |why: &str| Err(format!("summarising {why}; nothing was removed"));
+    match end {
+        _ if cx.sh.stop.stopped() => failed("was stopped"),
+        Err(e) => failed(&format!("failed ({e})")),
+        Ok(end) if end.why == "length" => failed(&format!("reached {SUMMARY} tokens, so it was cut")),
+        Ok(_) if text.trim().is_empty() => failed("gave no text"),
+        Ok(_) => {
+            let id = cx.db.save_summary(cx.chat, w.show(text.trim()).trim(), &cx.model, rows.len() - cut)?;
+            cx.last.set(cx.last.get().max(id));
+            Ok(())
+        }
     }
 }
 
@@ -1966,6 +2041,70 @@ mod tests {
         s.sh.steer(&s.db, 1, "secret plan", None).unwrap();
         s.sh.forget_steers(1);
         assert!(s.sh.take_steers(None).is_empty());
+    }
+
+    /// A chat of you, reply, you, reply, then `last` sent; the first message is `first`.
+    fn long_chat(s: &Setup, first: &str, last: &str) -> (Id, Id) {
+        let (chat, m) = s.db.create_chat(first, Some("fake"), None).unwrap();
+        s.db.set_state(m, State::Done, None).unwrap();
+        s.db.save_part(chat, None, "agent", "reply one", "fake").unwrap();
+        let m = s.db.send(chat, "second").unwrap();
+        s.db.set_state(m, State::Done, None).unwrap();
+        s.db.save_part(chat, None, "agent", "reply two", "fake").unwrap();
+        (chat, s.db.send(chat, last).unwrap())
+    }
+
+    #[test]
+    fn f18_a_chat_too_full_is_summarised_first_keeping_the_last_4_and_the_whole_chat_shown() {
+        let mut s = setup(vec![text("done")], 0, 8192);
+        s.replies.lock().unwrap().push_back(vec![text("Goal: fix cart.py. Next step: run the tests.")]);
+        let big = format!("Fix cart.py {}", "word ".repeat(4000));
+        let (chat, _) = long_chat(&s, &big, "third");
+        s.run_next();
+        assert_eq!(s.last_task()["state"], "done", "{}", s.last_task());
+        let seen = s.seen.lock().unwrap().clone();
+        assert_eq!(seen.len(), 2, "a summary, then the step");
+        assert_eq!(seen[0].last().unwrap().text, prompt::SUMMARY_ASK);
+        assert_eq!(s.tools.lock().unwrap()[0], 0, "no tools while summarising");
+        let step: Vec<&str> = seen[1].iter().skip(1).map(|x| x.text.as_str()).collect();
+        let summary = format!("{}\nGoal: fix cart.py. Next step: run the tests.", prompt::SUMMARY_LABEL);
+        assert_eq!(step, [summary.as_str(), "reply one", "second", "reply two", "third"]);
+        let shown = s.db.messages(chat, None).unwrap().0;
+        assert!(shown.iter().any(|m| m.text == big), "your full chat stays");
+        assert_eq!(shown.iter().filter(|m| m.role == Role::Summary).count(), 1);
+    }
+
+    #[test]
+    fn f18_if_summarising_fails_nothing_is_removed_and_the_task_stops() {
+        let mut s = setup(vec![text("done")], 0, 8192);
+        s.replies.lock().unwrap().push_back(vec![]);
+        let (chat, _) = long_chat(&s, &format!("Fix {}", "word ".repeat(4000)), "third");
+        s.run_next();
+        let end = s.last_task();
+        assert_eq!(end["state"], "failed");
+        assert!(end["why"].as_str().unwrap().contains("nothing was removed"), "{end}");
+        assert_eq!(s.seen.lock().unwrap().len(), 1, "the step was never sent");
+        assert!(s.db.rows(chat, 99).unwrap().iter().all(|r| r.role != "summary"));
+    }
+
+    #[test]
+    fn f18_you_can_ask_for_a_summary_once_and_a_short_chat_has_nothing_to_summarise() {
+        let mut s = setup(vec![text("done")], 0, 8192);
+        s.replies.lock().unwrap().push_back(vec![text("Goal: x.")]);
+        let (chat, _) = long_chat(&s, "first", "third");
+        s.sh.ask_summary(chat);
+        s.run_next();
+        assert_eq!(s.seen.lock().unwrap().len(), 2);
+        assert_eq!(s.seen.lock().unwrap()[0].last().unwrap().text, prompt::SUMMARY_ASK);
+        let m = s.db.send(chat, "fourth").unwrap();
+        s.run_next();
+        assert_eq!(s.seen.lock().unwrap().len(), 3, "asked once, done once");
+        assert!(s.db.rows(chat, m).unwrap().iter().any(|r| r.role == "summary"));
+        let (short, _) = s.db.create_chat("hi", Some("fake"), None).unwrap();
+        s.sh.ask_summary(short);
+        s.run_next();
+        assert_eq!(s.seen.lock().unwrap().len(), 4, "too short: only the step");
+        assert_eq!(s.last_task()["state"], "done");
     }
 
     #[test]

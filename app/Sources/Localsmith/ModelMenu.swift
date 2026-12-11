@@ -39,7 +39,7 @@ struct ModelMenu: View {
             .popover(isPresented: $model.pickingModel, arrowEdge: .top) { Picking(model: model) }
             .help("Model and effort (⌥⌘M)").accessibilityLabel("Model: \(label(current, effort))")
             if case .chat(let id) = model.screen, let c = model.context[id] {
-                ContextRing(facts: RingFacts(c))
+                ContextRing(facts: RingFacts(c), summarise: { model.summarise(id) })
             }
         }
         .font(.callout)

@@ -26,7 +26,7 @@ enum Effort: String, Codable, Sendable { case low, medium, high, off, on }
 /// A message's state. The message is the task.
 enum TaskState: String, Codable, Sendable { case queued, loading, working, waiting, done, stopped, failed, interrupted }
 /// `steer`: a steering message of yours the model read (F12), not a task of its own.
-enum Role: String, Codable, Sendable { case user, assistant, tool, divider, steer, check }
+enum Role: String, Codable, Sendable { case user, assistant, tool, divider, steer, check, summary }
 enum EngineKind: String, Codable, Sendable { case llama, ollama }
 enum Part: String, Codable, Sendable { case text, thinking }
 enum StepState: String, Codable, Sendable { case waiting, running, done, failed, blocked, denied, cancelled }
@@ -65,6 +65,7 @@ enum Ask: Equatable, Sendable {
         project: UInt64? = nil)
     case chatDelete(chat: UInt64)
     case chatExport(chat: UInt64, path: String)
+    case chatSummarise(chat: UInt64)
     case taskStop(message: UInt64)
     case taskStopAll
     /// Typed while the task works (F12); with `steer`, a new text for one still waiting.
@@ -101,6 +102,7 @@ enum Ask: Equatable, Sendable {
         case .chatSet: "chat.set"
         case .chatDelete: "chat.delete"
         case .chatExport: "chat.export"
+        case .chatSummarise: "chat.summarise"
         case .taskStop, .taskStopAll: "task.stop"
         case .taskSteer: "task.steer"
         case .taskUnsteer: "task.unsteer"
@@ -163,7 +165,7 @@ struct Request: Encodable, Equatable, Sendable {
             try c.encodeIfPresent(effort, forKey: "effort")
             try c.encodeIfPresent(mode, forKey: "mode")
             try c.encodeIfPresent(project, forKey: "project")
-        case .chatDelete(let chat):
+        case .chatDelete(let chat), .chatSummarise(let chat):
             try c.encode(chat, forKey: "chat")
         case .chatExport(let chat, let path):
             try c.encode(chat, forKey: "chat")
@@ -499,7 +501,7 @@ extension Incoming {
             let o = try ok(line, Opened.self)
             return .opened(content: o.content, size: o.size)
         case .chatSet, .chatDelete, .chatExport, .taskStop, .taskStopAll, .modelUnload, .memoryWatch, .settingsSet,
-            .dataDelete, .answer, .projectRemove, .taskUnsteer:
+            .dataDelete, .answer, .projectRemove, .taskUnsteer, .chatSummarise:
             _ = try ok(line, Nothing.self)
             return .done
         }

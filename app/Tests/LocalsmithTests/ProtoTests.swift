@@ -45,6 +45,7 @@ private func ask(_ f: [String: Any]) -> Ask? {
             chat: n("chat")!, title: s("title"), model: s("model"), effort: e("effort"), mode: mode,
             project: n("project"))
     case "chat.delete": return .chatDelete(chat: n("chat")!)
+    case "chat.summarise": return .chatSummarise(chat: n("chat")!)
     case "chat.export": return .chatExport(chat: n("chat")!, path: s("path")!)
     case "task.stop": return f["all"] as? Bool == true ? .taskStopAll : .taskStop(message: n("message")!)
     case "task.steer": return .taskSteer(chat: n("chat")!, text: s("text")!, steer: n("steer"))
@@ -83,7 +84,8 @@ private func files(_ f: [String: Any]) -> [Attach]? {
 private func anyAsk(_ name: String) -> Ask {
     let all: [Ask] = [
         .chatList, .chatCreate(text: ""), .chatSend(chat: 0, text: ""), .chatOpen(chat: 0), .chatSet(chat: 0),
-        .chatDelete(chat: 0), .chatExport(chat: 0, path: ""), .taskStopAll, .modelList, .modelUnload,
+        .chatDelete(chat: 0), .chatExport(chat: 0, path: ""), .chatSummarise(chat: 0), .taskStopAll, .modelList,
+        .modelUnload,
         .memoryWatch(on: true),
         .settingsGet, .settingsSet(key: "", value: ""), .logGet(), .dataDelete,
         .answer(approval: "", fingerprint: "", say: .deny), .projectAdd(path: ""), .projectSet(project: 0),
@@ -148,7 +150,7 @@ private func eventJSON(_ e: Event) -> Any {
         #expect(same(back, line), "\(line)")
         names.insert(request.ask.name)
     }
-    #expect(names.count == 26, "every ask so far has a sample")
+    #expect(names.count == 27, "every ask so far has a sample")
 }
 
 @Test func sampleAnswersReadAsTheirAsk() throws {

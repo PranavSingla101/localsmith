@@ -204,6 +204,11 @@ fn handle(db: &Db, ask: Ask, sh: &Shared, out: &Out) -> Result<Reply, String> {
         }
         Ask::TaskSteer(a) => Reply::Steered { steer: sh.steer(db, a.chat, &a.text, a.steer)? },
         Ask::TaskUnsteer(a) => done(sh.unsteer(a.steer))?,
+        Ask::ChatSummarise(a) => {
+            db.mode(a.chat)?; // refuses an unknown chat
+            sh.ask_summary(a.chat);
+            Reply::Done {}
+        }
         Ask::ChatExport(a) => {
             if !Path::new(&a.path).is_absolute() {
                 return Err("export needs a full path".into());

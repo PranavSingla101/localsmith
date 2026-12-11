@@ -69,6 +69,9 @@ final class AppModel {
     var tasks: [UInt64: [TaskItem]] = [:]
     var tasksOpen: Set<UInt64> = []
     var tasksClosed: Set<UInt64> = []
+    /// Chats you asked to summarise, until their next task ends; and offers you closed (F18).
+    var summariseAsked: Set<UInt64> = []
+    var summaryDeclined: Set<UInt64> = []
     /// Chats whose Files panel is open, and each project's tree, tabs and texts (Files.swift).
     var filesOpen: Set<UInt64> = []
     var browsers: [UInt64: Browser] = [:]
@@ -271,6 +274,7 @@ final class AppModel {
             if [.done, .stopped, .failed, .interrupted].contains(t.state) {
                 if let why = t.why, [.failed, .stopped].contains(t.state) { problem = why }  // a limit says why
                 announce(ending(t))
+                summariseAsked.remove(t.chat)
                 refresh()
                 reload(t.chat, clearing: t.message)
             } else {

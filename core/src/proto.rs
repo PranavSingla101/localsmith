@@ -16,7 +16,7 @@ pub type Id = u64;
 
 /// The asks in docs/backend/0-MAP.md section 7 that later stages type. Until then they
 /// are answered `not_yet`, which is not the same as an ask nobody knows.
-pub const LATER: [&str; 5] = ["mission.get", "chat.summarise", "install.check", "project.check", "mission.hide"];
+pub const LATER: [&str; 4] = ["mission.get", "install.check", "project.check", "mission.hide"];
 
 /// An enum written as lowercase words: `Effort::Low` is `"low"`, `AcceptEdits` is `"accept_edits"`.
 macro_rules! words {
@@ -44,7 +44,7 @@ words!(
     State: Queued, Loading, Working, Waiting, Done, Stopped, Failed, Interrupted
 );
 // `Steer`: a steering message of yours the model has read (F12), not a task of its own.
-words!(Role: User, Assistant, Tool, Divider, Steer, Check);
+words!(Role: User, Assistant, Tool, Divider, Steer, Check, Summary);
 words!(EngineKind: Llama, Ollama);
 
 // ---- Asks ----
@@ -210,6 +210,7 @@ asks! {
     "chat.set" => ChatSet(ChatSet),
     "chat.delete" => ChatDelete(ChatRef),
     "chat.export" => ChatExport(ChatExport),
+    "chat.summarise" => ChatSummarise(ChatRef),
     "task.stop" => TaskStop(TaskStop),
     "task.steer" => TaskSteer(TaskSteer),
     "task.unsteer" => TaskUnsteer(TaskUnsteer),

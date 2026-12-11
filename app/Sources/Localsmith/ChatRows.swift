@@ -76,6 +76,8 @@ enum ChatRow: Hashable, Identifiable {
                 rows.append(.step(id: m.message, text: m.text, problem: false))
             case .check:  // the app's own run of your check command; its text says so
                 rows.append(.step(id: m.message, text: m.text, problem: m.state == .failed))
+            case .summary:  // the model's summary; you still see every message (F18)
+                rows.append(.divider(id: m.message, text: "Older messages summarised for the model"))
             case .divider:
                 if let e = ending { rows.append(e) }
                 ending = nil

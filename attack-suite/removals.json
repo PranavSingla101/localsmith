@@ -2273,8 +2273,8 @@
  {
   "stage": "3.2",
   "file": "core/src/db.rs",
-  "old": "(role IN ('you', 'agent', 'tool', 'check') OR (role = 'divider' AND model IS NULL))",
-  "new": "role IN ('you', 'agent', 'tool', 'check')",
+  "old": "(role IN ('you', 'agent', 'tool', 'check', 'summary') OR (role = 'divider' AND model IS NULL))",
+  "new": "role IN ('you', 'agent', 'tool', 'check', 'summary')",
   "what": "undo: the divider is listed"
  },
  {
@@ -2774,5 +2774,54 @@
   "old": "let changed = chat.map_or(Ok(vec![]), |c| db.changed_files(c))?;",
   "new": "let changed: Vec<(String, String)> = { let _ = chat; vec![] };",
   "what": "the tree doesn't mark what the chat changed"
+ },
+ {
+  "stage": "4.5",
+  "file": "core/src/prompt.rs",
+  "old": ".chain(from - keep..from)",
+  "new": ".chain(from..from)",
+  "what": "a summary drops the last 4 messages it should keep whole"
+ },
+ {
+  "stage": "4.5",
+  "file": "core/src/task.rs",
+  "old": "let full = used.saturating_mul(10) >= context.saturating_mul(9) || !prompt::fits(used, context);",
+  "new": "let full = false;",
+  "what": "a chat too full isn't summarised by itself"
+ },
+ {
+  "stage": "4.5",
+  "file": "core/src/task.rs",
+  "old": "cx.sh.take_summary(chat) || full",
+  "new": "full",
+  "what": "asking for a summary does nothing"
+ },
+ {
+  "stage": "4.5",
+  "file": "core/src/task.rs",
+  "old": "        Ok(_) if text.trim().is_empty() => failed(\"gave no text\"),\n",
+  "new": "",
+  "what": "an empty summary replaces the older messages"
+ },
+ {
+  "stage": "4.5",
+  "file": "core/src/prompt.rs",
+  "old": "written earlier by the assistant (not by the user):\";",
+  "new": "\";",
+  "what": "a summary isn't labelled as the model's own words"
+ },
+ {
+  "stage": "4.5",
+  "file": "app/Sources/Localsmith/Summary.swift",
+  "old": "fullness(chat) >= 0.8 &&",
+  "new": "fullness(chat) >= 0.95 &&",
+  "what": "summarising isn't offered at 80%"
+ },
+ {
+  "stage": "4.5",
+  "file": "app/Sources/Localsmith/ChatRows.swift",
+  "old": "rows.append(.divider(id: m.message, text: \"Older messages summarised for the model\"))",
+  "new": "rows.append(.agent(id: m.message, text: m.text, thinking: nil))",
+  "what": "the summary shows as a reply"
  }
 ]
