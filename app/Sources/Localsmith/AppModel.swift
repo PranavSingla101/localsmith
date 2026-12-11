@@ -64,6 +64,11 @@ final class AppModel {
     /// What each screen's message will carry, shown as tags above the box (F15); the `@`
     /// picker's answers; and a big file waiting for "part or all" (Mention.swift).
     var attached: [Screen: [Attach]] = [:]
+    /// Each chat's task list from the model, and the chats whose Tasks panel is open, or that
+    /// you closed so it stays closed (Tasks.swift).
+    var tasks: [UInt64: [TaskItem]] = [:]
+    var tasksOpen: Set<UInt64> = []
+    var tasksClosed: Set<UInt64> = []
     var found: [Found] = []
     var choosing: Found?
     var problem: String?
@@ -130,9 +135,10 @@ final class AppModel {
         guard case .chat(let chat) = screen else { return }
         newProject = chats.first { $0.chat == chat }?.project  // New starts in the project you were in
         ask(.chatOpen(chat: chat)) { [weak self] r in
-            guard case .messages(let list, let more) = r else { return }
+            guard case .messages(let list, let more, let tasks) = r else { return }
             self?.messages[chat] = list.reversed()
             self?.more[chat] = more
+            self?.showTasks(tasks, in: chat)
         }
     }
 
@@ -284,6 +290,8 @@ final class AppModel {
             var l = live[s.message] ?? Live()
             if let i = l.steps.firstIndex(where: { $0.step == s.step }) { l.steps[i] = s } else { l.steps.append(s) }
             live[s.message] = l
+        case .tasks(let t):
+            showTasks(t.tasks, in: t.chat)
         case .steer(let e):
             let text = steers[e.chat]?.first { $0.id == e.steer }?.text
             steers[e.chat]?.removeAll { $0.id == e.steer }
@@ -349,10 +357,11 @@ final class AppModel {
             return
         }
         ask(.chatOpen(chat: chat)) { [weak self] r in
-            guard case .messages(let list, let more) = r else { return }
+            guard case .messages(let list, let more, let tasks) = r else { return }
             self?.messages[chat] = list.reversed()
             self?.more[chat] = more
             self?.live[message] = nil
+            self?.showTasks(tasks, in: chat)
         }
     }
 

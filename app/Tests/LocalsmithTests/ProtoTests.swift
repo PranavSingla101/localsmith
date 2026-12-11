@@ -98,7 +98,7 @@ private func replyJSON(_ r: Reply) -> Any {
         p.map { ["project": json($0), "look": json(look)] } ?? ["look": json(look)]
     case .created(let chat, let message): ["chat": chat, "message": message]
     case .sent(let message): ["message": message]
-    case .messages(let m, let more): ["messages": json(m), "more": more]
+    case .messages(let m, let more, let tasks): ["messages": json(m), "more": more, "tasks": json(tasks)]
     case .models(let m): ["models": json(m)]
     case .settings(let s): ["settings": s]
     case .log(let l, let more): ["entries": json(l), "more": more]
@@ -124,6 +124,7 @@ private func eventJSON(_ e: Event) -> Any {
         case .ended(let x): ("ended", json(x))
         case .step(let x): ("step", json(x))
         case .steer(let x): ("steer", json(x))
+        case .tasks(let x): ("tasks", json(x))
         case .unknown(let k): (k, [String: Any]())
         }
     var d = body as! [String: Any]
@@ -173,7 +174,7 @@ private func eventJSON(_ e: Event) -> Any {
         #expect(same(eventJSON(e), line), "\(line)")
         kinds.insert(line["event"] as! String)
     }
-    #expect(kinds == ["text", "task", "model", "memory", "context", "error", "ask", "ended", "steer", "step"])
+    #expect(kinds == ["text", "task", "model", "memory", "context", "error", "ask", "ended", "steer", "step", "tasks"])
 }
 
 @Test func nullMeansNoneLikeAMissingField() throws {

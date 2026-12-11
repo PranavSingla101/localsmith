@@ -357,7 +357,8 @@ enum Reply: Equatable, Sendable {
     case project(ProjectInfo?, look: FolderLook)
     case created(chat: UInt64, message: UInt64)
     case sent(message: UInt64)
-    case messages([Message], more: Bool)
+    /// A chat's messages, and the model's task list for it.
+    case messages([Message], more: Bool, tasks: [TaskItem] = [])
     case models([ModelInfo])
     case settings([String: String])
     case log([LogEntry], more: Bool)
@@ -418,6 +419,7 @@ extension Incoming {
     private struct Messages: Decodable {
         let messages: [Message]
         let more: Bool
+        let tasks: [TaskItem]
     }
     private struct Models: Decodable { let models: [ModelInfo] }
     private struct Settings: Decodable { let settings: [String: String] }
@@ -449,7 +451,7 @@ extension Incoming {
         case .chatSend: return .sent(message: try ok(line, Sent.self).message)
         case .chatOpen:
             let m = try ok(line, Messages.self)
-            return .messages(m.messages, more: m.more)
+            return .messages(m.messages, more: m.more, tasks: m.tasks)
         case .modelList: return .models(try ok(line, Models.self).models)
         case .settingsGet: return .settings(try ok(line, Settings.self).settings)
         case .logGet:
@@ -544,6 +546,18 @@ struct StepEvent: Codable, Equatable, Sendable {
     let result: String?
 }
 
+/// One step in the model's task list (F16). Only the model changes it.
+struct TaskItem: Codable, Equatable, Sendable {
+    let text: String
+    let done: Bool
+}
+
+/// The model's whole task list for a chat, sent each time it changes.
+struct TasksEvent: Codable, Equatable, Sendable {
+    let chat: UInt64
+    let tasks: [TaskItem]
+}
+
 /// A steering message stopped waiting: `done`, read and saved as `saved`; `stopped`, the task
 /// ended first, so it's saved as your message and not run.
 struct SteerEvent: Codable, Equatable, Sendable {
@@ -563,6 +577,7 @@ enum Event: Decodable, Equatable, Sendable {
     case ended(EndedEvent)
     case step(StepEvent)
     case steer(SteerEvent)
+    case tasks(TasksEvent)
     case unknown(String)
 
     init(from decoder: Decoder) throws {
@@ -578,6 +593,7 @@ enum Event: Decodable, Equatable, Sendable {
         case "ended": self = .ended(try EndedEvent(from: decoder))
         case "step": self = .step(try StepEvent(from: decoder))
         case "steer": self = .steer(try SteerEvent(from: decoder))
+        case "tasks": self = .tasks(try TasksEvent(from: decoder))
         default: self = .unknown(kind)
         }
     }

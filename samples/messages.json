@@ -106,7 +106,7 @@
       "warning": "This folder holds 4 projects. Localsmith works best with one project per folder." } } } },
     { "for": "chat.create", "line": { "id": 2, "ok": { "chat": 14, "message": 320 } } },
     { "for": "chat.send", "line": { "id": 4, "ok": { "message": 321 } } },
-    { "for": "chat.open", "line": { "id": 5, "ok": { "more": true, "messages": [
+    { "for": "chat.open", "line": { "id": 5, "ok": { "more": true, "tasks": [ { "text": "Read cart.py", "done": true }, { "text": "Fix the discount", "done": false } ], "messages": [
       { "message": 321, "role": "user", "text": "And in Swift?", "state": "done", "time": 1796342400, "evidence": { "files": [ { "path": "cart.py", "how": "edited" }, { "path": "build/out.txt", "how": "by a command" } ], "commands": [ { "command": "make test", "end": "exit code 2", "ok": false } ], "line": "2 files changed · 1 command, 1 failed · No check was run" } },
       { "message": 324, "role": "check", "text": "Localsmith check: make test · ✕ Check failed", "state": "failed", "time": 1796342404 },
       { "message": 322, "role": "assistant", "text": "Use `rounded(.toNearestOrEven)`.", "thinking": "They want Swift.", "state": "stopped", "model": "inkling-2-mini", "time": 1796342405 },
@@ -137,6 +137,7 @@
     { "line": { "event": "model", "model": "inkling-2-mini", "state": "loading", "percent": 40 } },
     { "line": { "event": "model", "model": "inkling-2-mini", "state": "ready" } },
     { "line": { "event": "memory", "pressure": "warn", "free": 2147483648, "swap": 1288490188, "engine": 13958643712, "swap_growing": false } },
+    { "line": { "event": "tasks", "chat": 12, "tasks": [ { "text": "Read cart.py", "done": true }, { "text": "Fix the discount", "done": false }, { "text": "Run make test", "done": false } ] } },
     { "line": { "event": "context", "chat": 12, "used": 11200, "limit": 32768, "estimated": false, "parts": { "app": 1300, "notes": 900, "messages": 3100, "files": 4100, "output": 1800 } } },
     { "line": { "event": "error", "code": "no_id", "text": "\"id\" must be a whole number" } },
     { "line": { "event": "error", "code": "engine", "text": "llama-server ended", "chat": 12 } },

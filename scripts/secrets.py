@@ -25,7 +25,8 @@ SAMPLE_NAMES = re.compile(r'\.env\.example$')
 RULES = [(name, re.compile(p)) for name, p in PATTERNS.items()]
 # Pushed before the pieces trick: test keys of repeated letters ("Z" * 16, "AAAA no end") in
 # core/src/secrets.rs, Stages 2.2 and 2.3 (DECISIONS, 10 Dec). Any other line still fails.
-PAST_FAKES = {'4720507060cccc387c1c10746941c8cdc099c0ef': {343, 357}}
+# And a made-up OpenAI-style key in a core/src/pipe.rs test, pushed with Stage 4.2 (DECISIONS, 11 Dec).
+PAST_FAKES = {'4720507060cccc387c1c10746941c8cdc099c0ef': {343, 357}, 'c1910467fee71401531b928175c96b4942b823e9': {606}}
 
 
 def scan_text(label, text, past=frozenset()):

@@ -62,6 +62,10 @@ record!(
         files: Option<Vec<Attach>>,
     }
 );
+record!(
+    /// One step in the model's task list; only the model adds, ticks and removes them.
+    TaskItem { text: String, done: bool }
+);
 record!(ChatSend { chat: Id, text: String, files: Option<Vec<Attach>> });
 record!(
     /// A file or folder you attached, by its path in the project. `from` and `to` are the lines
@@ -430,9 +434,11 @@ pub enum Reply {
     Sent {
         message: Id,
     },
+    /// `tasks`: the model's task list for the chat, for the Tasks panel (F16).
     Messages {
         messages: Vec<Message>,
         more: bool,
+        tasks: Vec<TaskItem>,
     },
     Models {
         models: Vec<ModelInfo>,
@@ -553,6 +559,11 @@ pub enum Event {
         steer: Id,
         saved: Id,
         state: State,
+    },
+    /// The model changed its task list: the whole list, in order (F16).
+    Tasks {
+        chat: Id,
+        tasks: Vec<TaskItem>,
     },
     /// A tool call, as its row: "Read src/a.rs", its state, and a short result for you.
     Step {

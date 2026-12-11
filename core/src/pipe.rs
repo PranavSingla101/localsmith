@@ -192,7 +192,8 @@ fn handle(db: &Db, ask: Ask, sh: &Shared, out: &Out) -> Result<Reply, String> {
         Ask::ChatOpen(a) => {
             let (mut messages, more) = db.messages(a.chat, a.before)?;
             crate::project::mark_stale(db, a.chat, &mut messages)?;
-            Reply::Messages { messages, more }
+            let tasks = serde_json::from_str(&db.chat_tasks(a.chat)?).map_err(|e| e.to_string())?;
+            Reply::Messages { messages, more, tasks }
         }
         Ask::ChatSet(a) => set_chat(db, a)?,
         Ask::Answer(a) if sh.answer(&a) => Reply::Done {},
@@ -603,7 +604,7 @@ mod tests {
             let e = send(vec![file(name, Some("TOKEN=abc123"))]).unwrap_err();
             assert!(e.contains("secret file"), "{name}: {e}");
         }
-        let key = "sk-proj-abcdefghijklmnopqrstuvwxyz0123456789ABCD";
+        let key = "sk-proj-abcdefghijklmnopqrstuvwxyz0123456789ABCD"; // secrets-ok
         let Reply::Sent { message } = send(vec![file("/tmp/notes/a.txt", Some(&format!("key {key}")))]).unwrap() else {
             panic!()
         };
@@ -626,5 +627,22 @@ mod tests {
         let send = proto::ChatSend { chat, text: "look".into(), files };
         let e = handle(&db, Ask::ChatSend(send), &sh, &out).unwrap_err();
         assert!(e.contains("attached by name"), "{e}");
+    }
+
+    #[test]
+    fn f16_opening_a_chat_gives_its_task_list_and_nothing_sets_it_but_the_model() {
+        let t = crate::db::tests::Tmp::new();
+        let (db, _) = Db::open(&t.0).unwrap();
+        let (chat, _) = db.create_chat("hi", None, None).unwrap();
+        db.set_tasks(chat, r#"[{"text":"Fix it","done":false}]"#).unwrap();
+        let (sh, out): (_, Out) = (Shared::default(), Arc::new(Mutex::new(Vec::<u8>::new())));
+        let Reply::Messages { tasks, .. } =
+            handle(&db, Ask::ChatOpen(proto::ChatOpen { chat, before: None }), &sh, &out).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(tasks, [proto::TaskItem { text: "Fix it".into(), done: false }]);
+        let yours = ["task.stop", "task.steer", "task.unsteer"]; // no ask of yours edits the list
+        assert!(proto::NOW.iter().filter(|a| a.starts_with("task")).all(|a| yours.contains(a)), "{:?}", proto::NOW);
     }
 }

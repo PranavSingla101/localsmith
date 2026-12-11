@@ -926,6 +926,14 @@ impl<'a> Cx<'a> {
         Ok(now)
     }
 
+    /// Saves the model's task list and shows it in the Tasks panel (F16).
+    fn set_tasks(&self, tasks: &Value) -> Result<(), String> {
+        self.db.set_tasks(self.chat, &tasks.to_string())?;
+        let tasks = serde_json::from_value(tasks.clone()).map_err(|e| e.to_string())?;
+        say(self.out, Event::Tasks { chat: self.chat, tasks });
+        Ok(())
+    }
+
     fn show(&self, step: Id, tool: &str, what: &str, state: StepState, result: Option<String>) {
         let (chat, message, tool, what) = (self.chat, self.message, tool.into(), what.into());
         say(self.out, Event::Step { chat, message, step, tool, what, state, result });
@@ -1082,10 +1090,9 @@ impl<'a> Cx<'a> {
 
     fn act(&self, call: &Call) -> Acted {
         let result = match call {
-            Call::Tasks { tasks } => self
-                .db
-                .set_tasks(self.chat, &tasks.to_string())
-                .map(|_| acted(StepState::Done, "The task list is updated".into())),
+            Call::Tasks { tasks } => {
+                self.set_tasks(tasks).map(|_| acted(StepState::Done, "The task list is updated".into()))
+            }
             Call::Plan { plan } => self.plan(plan),
             _ => self.guarded(call),
         };
@@ -1128,7 +1135,7 @@ impl<'a> Cx<'a> {
             return Ok(Acted { flow: Flow::End, you: Some(said.clone()), ..acted(StepState::Denied, said) });
         };
         self.db.set_mode(self.chat, mode)?;
-        self.db.set_tasks(self.chat, &tools::plan_tasks(plan).to_string())?;
+        self.set_tasks(&tools::plan_tasks(plan))?;
         let name = if mode == Mode::AcceptEdits { "Accept edits" } else { "Manual" };
         let said =
             format!("Approved, in {name} mode. Carry out the plan now; each step still follows that mode's rules.");
@@ -2491,7 +2498,7 @@ mod tests {
         assert!(s.saved(message).contains(&("agent".into(), STEPS2.into())));
         assert_eq!(s.steps()[0].2, "Not approved: the person chose to keep planning. Wait for their message.");
         assert_eq!((s.last_task()["state"].as_str(), s.db.mode(1).unwrap()), (Some("done"), Mode::Plan));
-        assert_eq!(s.db.chat_tasks(1), "[]", "no task list from a plan you didn't approve");
+        assert_eq!(s.db.chat_tasks(1).unwrap(), "[]", "no task list from a plan you didn't approve");
         let said = s.seen.lock().unwrap()[0][0].text.clone();
         assert!(said.contains("Plan mode"), "the model is told it plans");
     }
@@ -2507,7 +2514,7 @@ mod tests {
         let names = s.names.lock().unwrap().clone();
         assert_eq!((names[0].len(), names[1].len()), (4, 7), "the next step has Manual's tools");
         assert!(s.results(2)[0].starts_with("Approved, in Manual mode."), "{:?}", s.results(2));
-        let tasks: Value = serde_json::from_str(&s.db.chat_tasks(1)).unwrap();
+        let tasks: Value = serde_json::from_str(&s.db.chat_tasks(1).unwrap()).unwrap();
         let texts: Vec<&str> = tasks.as_array().unwrap().iter().map(|t| t["text"].as_str().unwrap()).collect();
         assert_eq!(texts, ["Fix the rounding in cart.py", "Run the tests", "Check the total"]);
         assert_eq!(s.last_task()["state"], "done");
@@ -2698,6 +2705,23 @@ mod tests {
     fn refused(s: &Setup) -> bool {
         let told = s.results(2);
         !told.is_empty() && told.iter().all(|t| t.starts_with("Refused: There's no tool"))
+    }
+
+    #[test]
+    fn f16_the_models_task_list_is_shown_whole_each_time_and_kept() {
+        let list = json!({"tasks": [{"text": "Read cart.py", "done": true}, {"text": "Fix it", "done": false}]});
+        let (mut s, _, _) = project(&[], Mode::Manual, vec![vec![call(0, "update_tasks", list)]]);
+        s.run_next();
+        let shown: Vec<Value> = s.events().into_iter().filter(|e| e["event"] == "tasks").collect();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0]["chat"], 1);
+        assert_eq!(
+            shown[0]["tasks"],
+            json!([{"text": "Read cart.py", "done": true}, {"text": "Fix it", "done": false}])
+        );
+        let other = Db::open(s.db.dir()).unwrap().0; // as after a restart
+        let saved: Value = serde_json::from_str(&other.chat_tasks(1).unwrap()).unwrap();
+        assert_eq!(saved, shown[0]["tasks"]);
     }
 
     #[test]

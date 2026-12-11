@@ -1479,7 +1479,7 @@
  {
   "stage": "2.6b",
   "file": "core/src/task.rs",
-  "old": "        self.db.set_tasks(self.chat, &tools::plan_tasks(plan).to_string())?;\n",
+  "old": "        self.set_tasks(&tools::plan_tasks(plan))?;\n",
   "new": "",
   "what": "steps become the task list"
  },
@@ -2724,5 +2724,26 @@
   "old": "let path = if in_project { a.path.clone() } else { name.to_string() };",
   "new": "let path = a.path.clone();",
   "what": "a Recents file's full path is saved"
+ },
+ {
+  "stage": "4.3",
+  "file": "core/src/task.rs",
+  "old": "        say(self.out, Event::Tasks { chat: self.chat, tasks });\n",
+  "new": "        let _: Vec<crate::proto::TaskItem> = tasks;\n",
+  "what": "the Tasks panel isn't told the list changed"
+ },
+ {
+  "stage": "4.3",
+  "file": "core/src/pipe.rs",
+  "old": "serde_json::from_str(&db.chat_tasks(a.chat)?)",
+  "new": "serde_json::from_str(\"[]\")",
+  "what": "a chat's task list is lost on reopening"
+ },
+ {
+  "stage": "4.3",
+  "file": "app/Sources/Localsmith/Tasks.swift",
+  "old": "if started, !tasksClosed.contains(chat) {",
+  "new": "if started {",
+  "what": "a Tasks panel you closed opens again"
  }
 ]

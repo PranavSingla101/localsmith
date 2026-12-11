@@ -674,6 +674,11 @@ impl Db {
         Ok(())
     }
 
+    /// The model's task list for the chat, as saved: a JSON list (UI.md section 12).
+    pub fn chat_tasks(&self, chat: Id) -> Result<String> {
+        self.conn.query_row("SELECT tasks FROM chats WHERE id = ?1", [chat], |r| r.get(0)).map_err(err)
+    }
+
     /// The model's task list for the chat (UI.md section 12).
     pub fn set_tasks(&self, chat: Id, tasks: &str) -> Result<()> {
         self.conn.execute("UPDATE chats SET tasks = ?2 WHERE id = ?1", params![chat, tasks]).map(|_| ()).map_err(err)
@@ -1491,10 +1496,6 @@ pub mod tests {
 
     impl Db {
         /// Puts a chat in a project at `path`, as adding it will (Stage 2.6).
-        pub fn chat_tasks(&self, chat: Id) -> String {
-            self.conn.query_row("SELECT tasks FROM chats WHERE id = ?1", [chat], |r| r.get(0)).unwrap()
-        }
-
         pub fn link_project(&self, chat: Id, path: &Path) -> Id {
             let id = crate::paths::identity(path).unwrap().text();
             let sql = "INSERT INTO projects (name, path, file_id) VALUES ('p', ?1, ?2)";

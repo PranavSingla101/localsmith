@@ -201,12 +201,26 @@ private struct ChatScreen: View {
     }
 
     var body: some View {
+        HStack(spacing: 0) {
+            conversation
+            if model.tasksOpen.contains(chat) { TasksPanel(tasks: model.tasks[chat] ?? []) }
+        }
+    }
+
+    private var conversation: some View {
         let summary = model.chats.first { $0.chat == chat }
-        VStack(spacing: 0) {
+        return VStack(spacing: 0) {
             HStack {
                 Text(summary?.title ?? "").font(.headline).lineLimit(1)
                 Text("This Mac · Private").font(.caption).foregroundStyle(Color(Look.quiet))
                 Spacer()
+                Button {
+                    model.toggleTasks(in: chat)
+                } label: {
+                    Image(systemName: "checklist")
+                }
+                .buttonStyle(.plain).foregroundStyle(Color(model.tasksOpen.contains(chat) ? Look.text : Look.quiet))
+                .help("Tasks").accessibilityLabel("Tasks panel")
             }
             .padding(.horizontal, 16).padding(.vertical, 10)
             Divider()
