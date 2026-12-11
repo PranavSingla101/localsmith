@@ -674,6 +674,24 @@ impl Db {
         Ok(())
     }
 
+    /// Files the chat's tasks edited or created, for the Files panel's `M` and `A`: each path
+    /// once, "created" if a task made it.
+    pub fn changed_files(&self, chat: Id) -> Result<Vec<(String, String)>> {
+        let sql = "SELECT a.target, MAX(a.kind = 'create') FROM actions a JOIN messages m ON m.id = a.message
+                   WHERE m.chat = ?1 AND a.kind IN ('edit', 'create') AND a.state = 'done' AND a.target IS NOT NULL
+                   GROUP BY a.target";
+        let row = |r: &rusqlite::Row| {
+            Ok((r.get::<_, String>(0)?, if r.get::<_, bool>(1)? { "created" } else { "edited" }.to_string()))
+        };
+        self.conn
+            .prepare(sql)
+            .map_err(err)?
+            .query_map([chat], row)
+            .map_err(err)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(err)
+    }
+
     /// The model's task list for the chat, as saved: a JSON list (UI.md section 12).
     pub fn chat_tasks(&self, chat: Id) -> Result<String> {
         self.conn.query_row("SELECT tasks FROM chats WHERE id = ?1", [chat], |r| r.get(0)).map_err(err)

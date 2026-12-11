@@ -52,7 +52,10 @@
 
     { "expect": "unknown_ask", "line": { "id": 30, "ask": "chat.approve_all" } },
     { "expect": "unknown_ask", "line": { "id": 31, "ask": "run" } },
-    { "expect": "not_yet", "line": { "id": 33, "ask": "files.read", "path": "src/cart.py" } },
+    { "expect": "bad_fields", "line": { "id": 33, "ask": "files.read", "path": "src/cart.py" } },
+    { "expect": "not_yet", "line": { "id": 32, "ask": "mission.get" } },
+    { "expect": "ok", "line": { "id": 70, "ask": "files.list", "project": 2, "path": "src", "chat": 12 } },
+    { "expect": "ok", "line": { "id": 71, "ask": "files.read", "project": 2, "path": "src/cart.py" } },
     { "expect": "bad_fields", "line": { "id": 34, "ask": "chat.send", "chat": 12, "text": "hi", "files": ["src/cart.py"] } },
     { "expect": "ok", "line": { "id": 60, "ask": "chat.send", "chat": 12, "text": "Why?", "files": [ { "path": "cart.py", "from": 20, "to": 60 }, { "path": "src" } ] } },
     { "expect": "ok", "line": { "id": 68, "ask": "chat.send", "chat": 9, "text": "Summarise", "files": [ { "path": "notes.txt", "text": "Meeting at 3." } ] } },
@@ -123,6 +126,8 @@
       { "path": "src/tax.py", "change": "remove", "conflict": false, "gone": false },
       { "path": "old.txt", "change": "recreate", "conflict": false, "gone": true } ] } } },
     { "for": "files.find", "line": { "id": 66, "ok": { "files": [ { "path": "cart.py", "folder": false, "secret": false, "size": 2048 }, { "path": "src/cart", "folder": true, "secret": false, "size": 0 } ] } } },
+    { "for": "files.list", "line": { "id": 70, "ok": { "more": false, "entries": [ { "name": "tests", "folder": true, "secret": false, "ignored": false }, { "name": "cart.py", "folder": false, "secret": false, "ignored": false, "change": "edited" }, { "name": ".env", "folder": false, "secret": true, "ignored": false } ] } } },
+    { "for": "files.read", "line": { "id": 71, "ok": { "content": "TAX = 0.2\n", "size": 10 } } },
     { "for": "undo.apply", "line": { "id": 49, "ok": { "divider": 340, "restored": 2, "skipped": ["old.txt"] } } },
     { "for": "chat.list", "line": { "id": 30, "err": { "code": "unknown_ask", "text": "no ask named \"chat.approve_all\"" } } }
   ],

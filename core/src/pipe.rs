@@ -233,11 +233,7 @@ fn handle(db: &Db, ask: Ask, sh: &Shared, out: &Out) -> Result<Reply, String> {
         }
         a @ (Ask::ProjectAdd(_) | Ask::ProjectSet(_) | Ask::ProjectRemove(_)) => project::handle(db, a)?,
         a @ (Ask::UndoPreview(_) | Ask::UndoApply(_)) => crate::files::handle(db, &sh.turns, a)?,
-        Ask::FilesFind(a) => {
-            let r = db.project(a.project)?.ok_or_else(|| format!("no project {}", a.project))?;
-            let p = crate::paths::Project::open_saved(&r.path, &r.file_id)?.named(r.secrets);
-            Reply::Found { files: p.find(&a.text, 50) }
-        }
+        a @ (Ask::FilesFind(_) | Ask::FilesList(_) | Ask::FilesRead(_)) => crate::files::browse(db, a)?,
         Ask::DataDelete(_) | Ask::ModelList(_) | Ask::ModelUnload(_) => return Err("handled by serve".into()),
     })
 }

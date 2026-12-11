@@ -201,9 +201,15 @@ private struct ChatScreen: View {
     }
 
     var body: some View {
+        let files = model.filesOpen.contains(chat) ? model.filesProject(chat) : nil
+        let wide = files.map { (model.browsers[$0.project]?.full ?? false) && model.approvals[chat] == nil } ?? false
         HStack(spacing: 0) {
-            conversation
-            if model.tasksOpen.contains(chat) { TasksPanel(tasks: model.tasks[chat] ?? []) }
+            if !wide { conversation }
+            if let files {
+                FilesPanel(model: model, chat: chat, project: files)
+            } else if model.tasksOpen.contains(chat) {
+                TasksPanel(tasks: model.tasks[chat] ?? [])
+            }
         }
     }
 
@@ -221,6 +227,16 @@ private struct ChatScreen: View {
                 }
                 .buttonStyle(.plain).foregroundStyle(Color(model.tasksOpen.contains(chat) ? Look.text : Look.quiet))
                 .help("Tasks").accessibilityLabel("Tasks panel")
+                if model.filesProject(chat) != nil {  // not shown for Recents
+                    Button {
+                        model.toggleFiles(in: chat)
+                    } label: {
+                        Image(systemName: "folder")
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color(model.filesOpen.contains(chat) ? Look.text : Look.quiet))
+                    .help("Files").accessibilityLabel("Files panel")
+                }
             }
             .padding(.horizontal, 16).padding(.vertical, 10)
             Divider()

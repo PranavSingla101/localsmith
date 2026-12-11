@@ -36,6 +36,8 @@ private func ask(_ f: [String: Any]) -> Ask? {
             files: files(f))
     case "chat.send": return .chatSend(chat: n("chat")!, text: s("text")!, files: files(f))
     case "files.find": return .filesFind(project: n("project")!, text: s("text")!)
+    case "files.list": return .filesList(project: n("project")!, path: s("path")!, chat: n("chat"))
+    case "files.read": return .filesRead(project: n("project")!, path: s("path")!)
     case "chat.open": return .chatOpen(chat: n("chat")!, before: n("before"))
     case "chat.set":
         let mode = s("mode").flatMap(ChatMode.init(rawValue:))
@@ -87,6 +89,7 @@ private func anyAsk(_ name: String) -> Ask {
         .answer(approval: "", fingerprint: "", say: .deny), .projectAdd(path: ""), .projectSet(project: 0),
         .projectRemove(project: 0), .undoPreview(message: 0), .undoApply(message: 0, take: []),
         .taskSteer(chat: 0, text: ""), .taskUnsteer(steer: 0), .filesFind(project: 0, text: ""),
+        .filesList(project: 0, path: ""), .filesRead(project: 0, path: ""),
     ]
     return all.first { $0.name == name }!
 }
@@ -107,6 +110,8 @@ private func replyJSON(_ r: Reply) -> Any {
         ["divider": divider, "restored": restored, "skipped": skipped]
     case .steered(let steer): ["steer": steer]
     case .found(let f): ["files": json(f)]
+    case .listed(let e, let more): ["entries": json(e), "more": more]
+    case .opened(let content, let size): ["content": content, "size": size]
     case .done: [String: Any]()
     }
 }
@@ -143,7 +148,7 @@ private func eventJSON(_ e: Event) -> Any {
         #expect(same(back, line), "\(line)")
         names.insert(request.ask.name)
     }
-    #expect(names.count == 24, "every ask so far has a sample")
+    #expect(names.count == 26, "every ask so far has a sample")
 }
 
 @Test func sampleAnswersReadAsTheirAsk() throws {

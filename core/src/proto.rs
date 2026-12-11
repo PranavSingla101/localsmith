@@ -16,8 +16,7 @@ pub type Id = u64;
 
 /// The asks in docs/backend/0-MAP.md section 7 that later stages type. Until then they
 /// are answered `not_yet`, which is not the same as an ask nobody knows.
-pub const LATER: [&str; 7] =
-    ["mission.get", "chat.summarise", "install.check", "project.check", "files.list", "files.read", "mission.hide"];
+pub const LATER: [&str; 5] = ["mission.get", "chat.summarise", "install.check", "project.check", "mission.hide"];
 
 /// An enum written as lowercase words: `Effort::Low` is `"low"`, `AcceptEdits` is `"accept_edits"`.
 macro_rules! words {
@@ -78,6 +77,19 @@ pub const ATTACH_MOST: usize = 20;
 record!(
     /// The `@` picker: names in the project matching `text`, recent first, ignored ones left out.
     FilesFind { project: Id, text: String }
+);
+record!(
+    /// The Files panel opening a folder ("." is the top); `chat` marks what its tasks changed.
+    FilesList { project: Id, path: String, chat: Option<Id> }
+);
+record!(
+    /// The Files panel showing one file, up to 2 MB.
+    FilesRead { project: Id, path: String }
+);
+record!(
+    /// One name in a folder. `ignored`: by `.gitignore`; `change`: "edited" or "created" by
+    /// the chat's tasks; `secret`: it won't preview.
+    Entry { name: String, folder: bool, secret: bool, ignored: bool, change: Option<String> }
 );
 record!(
     /// One name `@` found. `secret`: attaching it asks first; `size` is in bytes.
@@ -215,6 +227,8 @@ asks! {
     "undo.preview" => UndoPreview(UndoPreview),
     "undo.apply" => UndoApply(UndoApply),
     "files.find" => FilesFind(FilesFind),
+    "files.list" => FilesList(FilesList),
+    "files.read" => FilesRead(FilesRead),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -466,6 +480,16 @@ pub enum Reply {
     Found {
         files: Vec<Found>,
     },
+    /// A folder's names, folders first; `more`: there were over 500.
+    Listed {
+        entries: Vec<Entry>,
+        more: bool,
+    },
+    /// A file's text, for reading only.
+    Opened {
+        content: String,
+        size: u64,
+    },
     Done {},
 }
 
@@ -698,6 +722,8 @@ pub mod tests {
             Reply::Undone { .. } => "undo.apply",
             Reply::Steered { .. } => "task.steer",
             Reply::Found { .. } => "files.find",
+            Reply::Listed { .. } => "files.list",
+            Reply::Opened { .. } => "files.read",
         };
         for s in samples("answers") {
             let a: Answer = serde_json::from_value(s["line"].clone()).unwrap();

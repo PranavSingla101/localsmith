@@ -723,6 +723,66 @@ pub fn list(p: &Project, rel: &str) -> Result<Vec<String>> {
     Ok(names)
 }
 
+/// The Files panel (F17): `files.find`, `files.list` and `files.read`, read-only, in a project.
+pub fn browse(db: &Db, ask: Ask) -> Result<Reply> {
+    let project = match &ask {
+        Ask::FilesFind(a) => a.project,
+        Ask::FilesList(a) => a.project,
+        Ask::FilesRead(a) => a.project,
+        _ => return Err("not a files ask".into()),
+    };
+    let r = db.project(project)?.ok_or_else(|| format!("no project {project}"))?;
+    let p = Project::open_saved(&r.path, &r.file_id)?.named(r.secrets);
+    match ask {
+        Ask::FilesFind(a) => Ok(Reply::Found { files: p.find(&a.text, 50) }),
+        Ask::FilesList(a) => folder(db, &p, &a.path, a.chat),
+        Ask::FilesRead(a) => preview(&p, &a.path),
+        _ => unreachable!("matched above"),
+    }
+}
+
+/// A folder's names for the tree, folders first: secrets marked, `.gitignore`d ones marked, and
+/// what the chat's tasks edited or created.
+fn folder(db: &Db, p: &Project, rel: &str, chat: Option<Id>) -> Result<Reply> {
+    let names = list(p, rel)?;
+    let more = names.len() >= 500;
+    let changed = chat.map_or(Ok(vec![]), |c| db.changed_files(c))?;
+    let mut ignore = ignore::gitignore::GitignoreBuilder::new(p.root());
+    ignore.add(p.root().join(".gitignore")); // a missing one adds nothing
+    let ignore = ignore.build().map_err(|e| e.to_string())?;
+    let base = if rel == "." || rel.is_empty() { String::new() } else { format!("{}/", rel.trim_end_matches('/')) };
+    let mut entries: Vec<crate::proto::Entry> = names
+        .into_iter()
+        .map(|n| {
+            let folder = n.ends_with('/');
+            let name = n.trim_end_matches('/').to_string();
+            let path = format!("{base}{name}");
+            let ignored =
+                name == ".git" || ignore.matched_path_or_any_parents(p.root().join(&path), folder).is_ignore();
+            let change = changed.iter().find(|(t, _)| *t == path).map(|(_, how)| how.clone());
+            crate::proto::Entry { secret: p.class(&path) == Class::Secret, name, folder, ignored, change }
+        })
+        .collect();
+    entries.sort_by_key(|e| !e.folder); // stable: names stay sorted within each
+    Ok(Reply::Listed { entries, more })
+}
+
+/// One file's text for the panel. Secrets never preview; nor does a file that isn't text.
+fn preview(p: &Project, rel: &str) -> Result<Reply> {
+    if p.class(rel) == Class::Secret {
+        return Err(format!("{rel} is a secret, so it isn't shown"));
+    }
+    let t = read(p, rel)?;
+    if t.class == Class::Secret || t.outside {
+        return Err(format!("{rel} is a secret or leads outside the project, so it isn't shown"));
+    }
+    if t.form == Form::Other {
+        return Err(format!("{rel} isn't text, so it isn't shown"));
+    }
+    let size = t.bytes.len() as u64;
+    Ok(Reply::Opened { content: String::from_utf8_lossy(&t.bytes).into_owned(), size })
+}
+
 /// Lines `from` on, at most `lines` of them and 2,000, within 30,000 letters; and a few words.
 pub fn part(text: &str, from: usize, lines: Option<usize>) -> (String, String) {
     let all: Vec<&str> = text.lines().collect();

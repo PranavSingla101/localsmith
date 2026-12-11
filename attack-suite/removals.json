@@ -2742,8 +2742,37 @@
  {
   "stage": "4.3",
   "file": "app/Sources/Localsmith/Tasks.swift",
-  "old": "if started, !tasksClosed.contains(chat) {",
-  "new": "if started {",
+  "old": "if started, !tasksClosed.contains(chat), !filesOpen.contains(chat) {",
+  "new": "if started, !filesOpen.contains(chat) {",
   "what": "a Tasks panel you closed opens again"
+ },
+ {
+  "stage": "4.4",
+  "file": "core/src/files.rs",
+  "old": "    if p.class(rel) == Class::Secret {\n        return Err(format!(\"{rel} is a secret, so it isn't shown\"));",
+  "new": "    if false {\n        return Err(format!(\"{rel} is a secret, so it isn't shown\"));",
+  "what": "the Files panel previews a secret by its name",
+  "layer": "the file's own class, read once it's open, refuses it too"
+ },
+ {
+  "stage": "4.4",
+  "file": "core/src/files.rs",
+  "old": "    if t.class == Class::Secret || t.outside {",
+  "new": "    if false {",
+  "what": "the Files panel previews a secret reached by a link"
+ },
+ {
+  "stage": "4.4",
+  "file": "core/src/files.rs",
+  "old": "    if t.form == Form::Other {\n        return Err(format!(\"{rel} isn't text",
+  "new": "    if false {\n        return Err(format!(\"{rel} isn't text",
+  "what": "the Files panel shows a file that isn't text"
+ },
+ {
+  "stage": "4.4",
+  "file": "core/src/files.rs",
+  "old": "let changed = chat.map_or(Ok(vec![]), |c| db.changed_files(c))?;",
+  "new": "let changed: Vec<(String, String)> = { let _ = chat; vec![] };",
+  "what": "the tree doesn't mark what the chat changed"
  }
 ]

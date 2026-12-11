@@ -139,8 +139,8 @@ fn a_recents_chat_cannot_list_read_or_change_files() {
         a["id"] = json!(i + 1);
         let r = core.ask(a.clone());
         let want = match a["ask"].as_str() {
-            Some("project.add") => "failed",    // a file is no folder
-            Some("files.find") => "bad_fields", // only ever in a project (F15)
+            Some("project.add") => "failed",                                  // a file is no folder
+            Some("files.find" | "files.list" | "files.read") => "bad_fields", // only ever in a project
             _ => "not_yet",
         };
         assert_eq!(r["err"]["code"], want, "{a}");
@@ -165,7 +165,7 @@ fn a_recents_chat_cannot_list_read_or_change_files() {
 fn bad_lines_are_answered_and_the_pipe_keeps_working() {
     let home = Tmp::new("bad");
     let mut core = Core::start(&home.0);
-    assert_eq!(core.ask(json!({"id": 1, "ask": "files.read", "path": "x"}))["err"]["code"], "not_yet");
+    assert_eq!(core.ask(json!({"id": 1, "ask": "mission.get"}))["err"]["code"], "not_yet");
     assert_eq!(core.ask(json!({"id": 2, "ask": "run_anything"}))["err"]["code"], "unknown_ask");
     core.send_raw(b"not json");
     let said = core.read();

@@ -8,7 +8,7 @@ extension AppModel {
     func showTasks(_ list: [TaskItem], in chat: UInt64) {
         let started = (tasks[chat] ?? []).isEmpty && !list.isEmpty
         tasks[chat] = list
-        if started, !tasksClosed.contains(chat) { tasksOpen.insert(chat) }
+        if started, !tasksClosed.contains(chat), !filesOpen.contains(chat) { tasksOpen.insert(chat) }
     }
 
     /// The symbol beside the title: open or close the panel. Closing it keeps it closed.
@@ -18,6 +18,7 @@ extension AppModel {
         } else {
             tasksOpen.insert(chat)
             tasksClosed.remove(chat)
+            filesOpen.remove(chat)  // one panel at a time
         }
     }
 

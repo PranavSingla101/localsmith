@@ -56,6 +56,9 @@ enum Ask: Equatable, Sendable {
     case chatSend(chat: UInt64, text: String, files: [Attach]? = nil)
     /// The `@` picker: names in the project holding `text`'s letters in order.
     case filesFind(project: UInt64, text: String)
+    /// The Files panel: a folder's names ("." is the top), and one file's text.
+    case filesList(project: UInt64, path: String, chat: UInt64? = nil)
+    case filesRead(project: UInt64, path: String)
     case chatOpen(chat: UInt64, before: UInt64? = nil)
     case chatSet(
         chat: UInt64, title: String? = nil, model: String? = nil, effort: Effort? = nil, mode: ChatMode? = nil,
@@ -92,6 +95,8 @@ enum Ask: Equatable, Sendable {
         case .chatCreate: "chat.create"
         case .chatSend: "chat.send"
         case .filesFind: "files.find"
+        case .filesList: "files.list"
+        case .filesRead: "files.read"
         case .chatOpen: "chat.open"
         case .chatSet: "chat.set"
         case .chatDelete: "chat.delete"
@@ -141,6 +146,13 @@ struct Request: Encodable, Equatable, Sendable {
         case .filesFind(let project, let text):
             try c.encode(project, forKey: "project")
             try c.encode(text, forKey: "text")
+        case .filesList(let project, let path, let chat):
+            try c.encode(project, forKey: "project")
+            try c.encode(path, forKey: "path")
+            try c.encodeIfPresent(chat, forKey: "chat")
+        case .filesRead(let project, let path):
+            try c.encode(project, forKey: "project")
+            try c.encode(path, forKey: "path")
         case .chatOpen(let chat, let before):
             try c.encode(chat, forKey: "chat")
             try c.encodeIfPresent(before, forKey: "before")
@@ -252,6 +264,13 @@ struct Found: Codable, Equatable, Sendable {
     let path: String
     let folder, secret: Bool
     let size: UInt64
+}
+
+/// One name in a folder of the Files panel. `change`: "edited" or "created" by this chat.
+struct Entry: Codable, Equatable, Sendable {
+    let name: String
+    let folder, secret, ignored: Bool
+    var change: String? = nil
 }
 
 struct ProjectInfo: Codable, Equatable, Sendable {
@@ -368,6 +387,8 @@ enum Reply: Equatable, Sendable {
     /// A steering message waiting to be read, by its id.
     case steered(steer: UInt64)
     case found([Found])
+    case listed([Entry], more: Bool)
+    case opened(content: String, size: UInt64)
     case done
 }
 
@@ -435,6 +456,14 @@ extension Incoming {
     }
     private struct Steered: Decodable { let steer: UInt64 }
     private struct FoundFiles: Decodable { let files: [Found] }
+    private struct Listed: Decodable {
+        let entries: [Entry]
+        let more: Bool
+    }
+    private struct Opened: Decodable {
+        let content: String
+        let size: UInt64
+    }
     private struct Nothing: Decodable {}
 
     static func reply(_ line: Data, for ask: Ask) throws -> Reply {
@@ -463,6 +492,12 @@ extension Incoming {
             return .undone(divider: u.divider, restored: u.restored, skipped: u.skipped)
         case .taskSteer: return .steered(steer: try ok(line, Steered.self).steer)
         case .filesFind: return .found(try ok(line, FoundFiles.self).files)
+        case .filesList:
+            let l = try ok(line, Listed.self)
+            return .listed(l.entries, more: l.more)
+        case .filesRead:
+            let o = try ok(line, Opened.self)
+            return .opened(content: o.content, size: o.size)
         case .chatSet, .chatDelete, .chatExport, .taskStop, .taskStopAll, .modelUnload, .memoryWatch, .settingsSet,
             .dataDelete, .answer, .projectRemove, .taskUnsteer:
             _ = try ok(line, Nothing.self)

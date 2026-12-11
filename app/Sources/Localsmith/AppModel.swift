@@ -69,6 +69,9 @@ final class AppModel {
     var tasks: [UInt64: [TaskItem]] = [:]
     var tasksOpen: Set<UInt64> = []
     var tasksClosed: Set<UInt64> = []
+    /// Chats whose Files panel is open, and each project's tree, tabs and texts (Files.swift).
+    var filesOpen: Set<UInt64> = []
+    var browsers: [UInt64: Browser] = [:]
     var found: [Found] = []
     var choosing: Found?
     var problem: String?

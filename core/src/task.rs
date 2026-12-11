@@ -2708,6 +2708,47 @@ mod tests {
     }
 
     #[test]
+    fn f17_the_files_panel_lists_marks_changes_and_never_shows_a_secret() {
+        let files = [("a.txt", "one\n"), (".gitignore", "build/\n"), ("build/out.o", "x"), (".env", "TOKEN=abc123")];
+        let edit = call(0, "edit_file", json!({"path": "a.txt", "old": "one", "new": "two"}));
+        let make = call(1, "create_file", json!({"path": "src/new.rs", "text": "fn x() {}\n"}));
+        let (mut s, root, _) = project(&files, Mode::AcceptEdits, vec![vec![edit, make]]);
+        std::fs::write(root.join("pic.png"), [0x89u8, 0x50, 0x4E, 0x47, 0, 0, 0xFF]).unwrap();
+        s.run_next();
+        let list = |path: &str| match crate::files::browse(
+            &s.db,
+            crate::proto::Ask::FilesList(crate::proto::FilesList { project: 1, path: path.into(), chat: Some(1) }),
+        ) {
+            Ok(crate::proto::Reply::Listed { entries, more }) => (entries, more),
+            r => panic!("{r:?}"),
+        };
+        let (top, more) = list(".");
+        assert!(!more);
+        let names: Vec<&str> = top.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(&names[..2], ["build", "src"], "folders first: {names:?}");
+        let at = |n: &str| top.iter().find(|e| e.name == n).unwrap();
+        assert_eq!(at("a.txt").change.as_deref(), Some("edited"));
+        assert!(at("build").ignored && !at("src").ignored);
+        assert!(at(".env").secret && !at("a.txt").secret);
+        let (src, _) = list("src");
+        assert_eq!(src[0].change.as_deref(), Some("created"));
+        let read = |path: &str| {
+            let a = crate::proto::FilesRead { project: 1, path: path.into() };
+            crate::files::browse(&s.db, crate::proto::Ask::FilesRead(a))
+        };
+        assert!(matches!(read("a.txt"), Ok(crate::proto::Reply::Opened { content, size: 4 }) if content == "two\n"));
+        let e = read(".env").unwrap_err();
+        assert!(e.contains("secret") && !e.contains("abc123"), "{e}");
+        assert!(read("pic.png").unwrap_err().contains("isn't text"));
+        std::os::unix::fs::symlink(".env", root.join("notes.txt")).unwrap(); // a plain name leading to a secret
+        let e = read("notes.txt").unwrap_err();
+        assert!(e.contains("secret") && !e.contains("abc123"), "{e}");
+        assert!(read("../outside").is_err(), "nothing outside the project");
+        let up = crate::proto::FilesList { project: 1, path: "..".into(), chat: None };
+        assert!(crate::files::browse(&s.db, crate::proto::Ask::FilesList(up)).is_err(), "no folder above it");
+    }
+
+    #[test]
     fn f16_the_models_task_list_is_shown_whole_each_time_and_kept() {
         let list = json!({"tasks": [{"text": "Read cart.py", "done": true}, {"text": "Fix it", "done": false}]});
         let (mut s, _, _) = project(&[], Mode::Manual, vec![vec![call(0, "update_tasks", list)]]);
