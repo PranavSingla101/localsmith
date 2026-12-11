@@ -161,13 +161,27 @@ fn send_message(db: &Db, a: proto::ChatSend, sh: &Shared) -> Result<Reply, Strin
     Ok(Reply::Sent { message })
 }
 
-/// Files you attached, as saved with your message; only a project's chat has files to attach.
+/// Files you attached, as saved with your message. A project's chat names them and the core
+/// reads them as its task starts; a Recents chat sends their text, kept with that message, keys
+/// hidden. A secret's name is refused there: its contents are never saved (GUARDRAILS section 8).
 fn attached(files: Option<&[proto::Attach]>, in_project: bool) -> Result<Option<String>, String> {
-    match files.filter(|f| !f.is_empty()) {
-        None => Ok(None),
-        Some(_) if !in_project => Err("Files can be attached only in a project's chat".into()),
-        Some(f) => serde_json::to_string(f).map(Some).map_err(|e| e.to_string()),
+    let Some(files) = files.filter(|f| !f.is_empty()) else { return Ok(None) };
+    let mut kept = vec![];
+    for a in files {
+        let name = a.path.rsplit('/').next().unwrap_or_default();
+        let text = match (&a.text, in_project) {
+            (None, true) => None,
+            (Some(_), true) => return Err("In a project's chat, files are attached by name and read there".into()),
+            (None, false) => return Err("In Recents, an attached file comes with its text".into()),
+            (Some(_), false) if crate::secrets::class(name, &[]) == crate::guard::Class::Secret => {
+                return Err(format!("{name} is a secret file, so it can't be attached here"));
+            }
+            (Some(t), false) => Some(crate::secrets::hide_keys(t)),
+        };
+        let path = if in_project { a.path.clone() } else { name.to_string() };
+        kept.push(proto::Attach { path, text, ..a.clone() });
     }
+    serde_json::to_string(&kept).map(Some).map_err(|e| e.to_string())
 }
 
 fn handle(db: &Db, ask: Ask, sh: &Shared, out: &Out) -> Result<Reply, String> {
@@ -569,19 +583,48 @@ mod tests {
     }
 
     #[test]
-    fn f15_files_attach_only_in_a_project_chat() {
+    fn f6_recents_takes_files_only_with_their_text_never_a_secret_and_keys_hidden() {
         let t = crate::db::tests::Tmp::new();
         let (db, _) = Db::open(&t.0).unwrap();
         let (chat, _) = db.create_chat("hi", None, None).unwrap();
         let (sh, out): (_, Out) = (Shared::default(), Arc::new(Mutex::new(Vec::<u8>::new())));
-        let files = Some(vec![proto::Attach { path: "a.txt".into(), from: None, to: None }]);
-        let send = proto::ChatSend { chat, text: "look".into(), files: files.clone() };
+        let file = |path: &str, text: Option<&str>| proto::Attach {
+            path: path.into(),
+            from: None,
+            to: None,
+            text: text.map(Into::into),
+        };
+        let send = |files: Vec<proto::Attach>| {
+            handle(&db, Ask::ChatSend(proto::ChatSend { chat, text: "look".into(), files: Some(files) }), &sh, &out)
+        };
+        let e = send(vec![file("a.txt", None)]).unwrap_err();
+        assert!(e.contains("comes with its text"), "a name alone reads nothing in Recents: {e}");
+        for name in [".env", "/Users/me/.ssh/id_ed25519", "prod.pem"] {
+            let e = send(vec![file(name, Some("TOKEN=abc123"))]).unwrap_err();
+            assert!(e.contains("secret file"), "{name}: {e}");
+        }
+        let key = "sk-proj-abcdefghijklmnopqrstuvwxyz0123456789ABCD";
+        let Reply::Sent { message } = send(vec![file("/tmp/notes/a.txt", Some(&format!("key {key}")))]).unwrap() else {
+            panic!()
+        };
+        let saved = db.rows(chat, message).unwrap().pop().unwrap().output.unwrap();
+        assert!(saved.contains("\"path\":\"a.txt\""), "only the name is kept: {saved}");
+        assert!(!saved.contains(key) && saved.contains("[key hidden]"), "{saved}");
+        assert!(send(vec![]).is_ok(), "an empty list is no files");
+    }
+
+    #[test]
+    fn f15_a_project_chat_takes_names_never_text() {
+        let t = crate::db::tests::Tmp::new();
+        let (db, _) = Db::open(&t.0).unwrap();
+        let root = t.0.join("p");
+        std::fs::create_dir_all(&root).unwrap();
+        let (chat, _) = db.create_chat("hi", None, None).unwrap();
+        db.link_project(chat, &root);
+        let (sh, out): (_, Out) = (Shared::default(), Arc::new(Mutex::new(Vec::<u8>::new())));
+        let files = Some(vec![proto::Attach { path: "a.txt".into(), from: None, to: None, text: Some("x".into()) }]);
+        let send = proto::ChatSend { chat, text: "look".into(), files };
         let e = handle(&db, Ask::ChatSend(send), &sh, &out).unwrap_err();
-        assert!(e.contains("only in a project"), "{e}");
-        let create =
-            proto::ChatCreate { text: "x".into(), model: None, effort: None, project: None, mode: None, files };
-        assert!(handle(&db, Ask::ChatCreate(create), &sh, &out).is_err());
-        let none = proto::ChatSend { chat, text: "fine".into(), files: Some(vec![]) };
-        assert!(handle(&db, Ask::ChatSend(none), &sh, &out).is_ok(), "an empty list is no files");
+        assert!(e.contains("attached by name"), "{e}");
     }
 }

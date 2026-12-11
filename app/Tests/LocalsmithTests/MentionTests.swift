@@ -7,9 +7,11 @@ import Testing
 private final class FakeCore: Asking {
     var asked: [Ask] = []
     var found: [Found] = []
+    var chats: [ChatSummary] = []
     func ask(_ ask: Ask, done: @escaping CoreLink.Done) {
         asked.append(ask)
         if case .filesFind = ask { return done(.success(.found(found))) }
+        if case .chatList = ask { return done(.success(.chats(chats))) }
         done(.success(.done))
     }
 }
@@ -111,4 +113,75 @@ private func inProject(_ core: FakeCore) -> AppModel {
     #expect(m.attached[.new]?.count == 20)
     m.unattach(Attach(path: "a.py"))
     #expect(m.attached[.new]?.contains(Attach(path: "a.py")) == false)
+}
+
+// MARK: F6, Recents
+
+private func tempFile(_ name: String, _ data: Data) -> URL {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let url = dir.appendingPathComponent(name)
+    try! data.write(to: url)
+    return url
+}
+
+@MainActor @Test func inRecentsAFileGoesWithItsTextAndNameOnly() {
+    let core = FakeCore()
+    let m = AppModel(link: core)
+    let notes = tempFile("notes.txt", Data("Meeting at 3.".utf8))
+    #expect(m.drop([notes]))
+    #expect(m.attached[.new] == [Attach(path: "notes.txt", text: "Meeting at 3.")])
+    m.drafts[.new] = "Summarise"
+    m.send()
+    #expect(
+        core.asked.first == .chatCreate(text: "Summarise", files: [Attach(path: "notes.txt", text: "Meeting at 3.")]))
+}
+
+@MainActor @Test func inRecentsNotTextOrTooBigIsRefusedAndSaysWhy() {
+    let m = AppModel(link: FakeCore())
+    #expect(!m.attachText([tempFile("a.png", Data([0xFF, 0xD8, 0xFF, 0x00]))]))
+    #expect(m.problem?.contains("isn't text") == true)
+    #expect(!m.attachText([tempFile("big.log", Data(repeating: 65, count: Mention.textBytes + 1))]))
+    #expect(m.problem?.contains("200 KB") == true)
+    #expect(m.attached.isEmpty)
+}
+
+@MainActor @Test func aRefusedSendKeepsYourTextAndFiles() {
+    final class Refusing: Asking {
+        func ask(_ ask: Ask, done: @escaping CoreLink.Done) {
+            done(.failure(Problem(code: "failed", text: ".env is a secret file, so it can't be attached here")))
+        }
+    }
+    let core = Refusing()  // the model holds its link weakly
+    let m = AppModel(link: core)
+    m.screen = .chat(3)
+    m.drafts[.chat(3)] = "look"
+    m.attached[.chat(3)] = [Attach(path: ".env", text: "X=1")]
+    m.send()
+    #expect(m.drafts[.chat(3)] == "look")
+    #expect(m.attached[.chat(3)] == [Attach(path: ".env", text: "X=1")])
+    #expect(m.problem?.contains("secret file") == true)
+}
+
+@MainActor @Test func onlyRecentsChatsDragIntoAProject() {
+    let core = FakeCore()
+    let m = inProject(core)
+    let recents = ChatSummary(chat: 5, title: "a", model: "m", effort: nil, state: .done, updated: 1)
+    #expect(AppModel.dragged(recents) == "chat:5")
+    let p = m.projects[0]
+    #expect(!m.dropChats(["chat:5"], into: p), "not a chat this app knows")
+    var inside = recents
+    inside.project = 2
+    core.chats = [
+        recents, ChatSummary(chat: 6, title: "b", model: "m", effort: nil, state: .done, updated: 1, project: 2),
+    ]
+    m.refresh()
+    m.projects = [p]
+    #expect(AppModel.dragged(inside) == "", "a project's chat doesn't drag")
+    #expect(!m.dropChats(["hello", "chat:x", "chat:6"], into: p))
+    let missing = ProjectInfo(project: 3, name: "gone", path: "/p/gone", missing: true, env: false, notes: .absent)
+    #expect(!m.dropChats(["chat:5"], into: missing), "not into a missing folder")
+    core.asked.removeAll()
+    #expect(m.dropChats(["chat:5"], into: p))
+    #expect(core.asked.first == .chatSet(chat: 5, project: 2))
 }

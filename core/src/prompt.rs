@@ -253,6 +253,7 @@ pub fn build(app: &str, rows: &[Row], w: &Words) -> Vec<Said> {
             "you" => {
                 thinking = None; // thinking from a reply that never came isn't kept
                 group = None; // a new task numbers its steps from 1 again
+                let text = [vec![text], sent_with(r, w)].concat().join("\n\n");
                 out.push(Said { role: "user", text, ..Default::default() })
             }
             "thinking" if i >= think_from => thinking = Some(text),
@@ -268,6 +269,15 @@ pub fn build(app: &str, rows: &[Row], w: &Words) -> Vec<Said> {
         }
     }
     out
+}
+
+/// The text of files you attached in Recents, each labelled as data; kept with that message.
+fn sent_with(r: &Row, w: &Words) -> Vec<String> {
+    let files: Vec<crate::proto::Attach> =
+        r.output.as_deref().and_then(|o| serde_json::from_str(o).ok()).unwrap_or_default();
+    let named =
+        |a: &crate::proto::Attach| a.text.as_ref().map(|t| (format!("the attached file {}", a.path), w.hide(t)));
+    files.iter().filter_map(named).filter_map(|(name, t)| label(&t, &name).ok()).collect()
 }
 
 /// A tool row: its call joins the step's assistant message, and its result follows.

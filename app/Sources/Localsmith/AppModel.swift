@@ -66,7 +66,7 @@ final class AppModel {
     var attached: [Screen: [Attach]] = [:]
     var found: [Found] = []
     var choosing: Found?
-    private(set) var problem: String?
+    var problem: String?
     /// The Settings tab shown, and how to open the Settings window (set by the app).
     var settingsTab: SettingsTab = .general
     var showSettings: (() -> Void)?
@@ -144,13 +144,18 @@ final class AppModel {
         drafts[place] = nil
         let files = attached.removeValue(forKey: place).flatMap { $0.isEmpty ? nil : $0 }
         (found, choosing) = ([], nil)
+        let back: @MainActor (Problem) -> Void = { [weak self] p in  // refused: your text and files stay
+            guard let self else { return }
+            problem = p.text
+            drafts[place] = text
+            attached[place] = files
+        }
         switch place {
         case .new:
             let mode = newProject == nil || newMode == .manual ? nil : newMode
             let new = Ask.chatCreate(
                 text: text, model: newModel, effort: newEffort, project: newProject, mode: mode, files: files)
-            ask(new) {
-                [weak self] r in
+            ask(new, failed: back) { [weak self] r in
                 guard case .created(let chat, _) = r else { return }
                 self?.newModel = nil
                 self?.newEffort = nil
@@ -164,7 +169,7 @@ final class AppModel {
             steer(text, in: chat)
         case .chat(let chat):
             approvals[chat] = nil  // the core denies it: a message never counts as approval
-            ask(.chatSend(chat: chat, text: text, files: files)) { [weak self] r in
+            ask(.chatSend(chat: chat, text: text, files: files), failed: back) { [weak self] r in
                 guard case .sent = r else { return }
                 self?.refresh()
                 self?.open(.chat(chat))

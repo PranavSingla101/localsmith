@@ -237,11 +237,14 @@ struct ChatSummary: Codable, Equatable, Sendable {
 enum NotesState: String, Codable, Sendable { case absent, off, on, changed }
 
 /// A file or folder you attached, by its path in the project; `from` and `to` are the lines of
-/// `@cart.py:20-60`, counted from 1. A folder gives only its names.
+/// `@cart.py:20-60`, counted from 1. A folder gives only its names. In Recents, `path` is the
+/// file's name.
 struct Attach: Codable, Hashable, Sendable {
     let path: String
     var from: UInt32? = nil
     var to: UInt32? = nil
+    /// In Recents: the file's text, read by the app from the file you chose (F6).
+    var text: String? = nil
 }
 
 /// One answer in the `@` picker. `size` is in bytes; `secret` files ask before they're read.

@@ -57,6 +57,7 @@ struct Sidebar: View {
                         ForEach(model.chats(in: p.project), id: \.chat) { chatRow($0) }
                     } label: {
                         ProjectLabel(project: p).contextMenu { projectMenu(p) }
+                            .dropDestination(for: String.self) { items, _ in model.dropChats(items, into: p) }
                     }
                 }
             } header: {
@@ -121,6 +122,7 @@ struct Sidebar: View {
             Mark(state: c.state)
         }
         .tag(AppModel.Screen.chat(c.chat))
+        .draggable(AppModel.dragged(c))  // a Recents chat drags into a project (UI.md section 3)
         .contextMenu {
             if c.project == nil, !model.projects.isEmpty {
                 Menu("Move to Project") {

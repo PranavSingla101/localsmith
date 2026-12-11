@@ -271,7 +271,7 @@ All tests use fake secrets in temporary folders. **The sandbox test was declined
 ## Stage 4: coding comfort
 
 - [x] 4.1 `@file`, line ranges, folders, drag and drop *(11 Dec. `files.find` and the `@` picker (`.gitignore`d files and `.git` left out, secrets marked), `:20-60`, folders as names, part or all over about 4k tokens, drop from the project; attachments read at task start as Guard-checked calls, so `@.env` asks and Plan blocks it. Project chats only (Recents is 4.2). 10,000 files: 24.5 ms, debug build. Tests: 7 core, 8 app; B 17 of 18. Rule removals: 4 new and 3 re-pointed, 7 of 7 caught. Not yet tried by hand in the app.)*
-- [ ] 4.2 Attachments in Recents, and moving a chat to a project
+- [x] 4.2 Attachments in Recents, and moving a chat to a project *(11 Dec. A paperclip in Recents opens the Mac's file window, or drop a file: up to 200 KB of text goes with that message, labelled as data, in every later prompt of the chat; a secret's name is refused, keys hidden, only the name kept. A refused send keeps your text and files. A Recents chat drags onto a project, beside Move to Project. Tests: 3 core, 4 app. Rule removals: 6 of 6 caught. Not yet tried by hand in the app.)*
 - [ ] 4.3 Tasks panel
 - [ ] 4.4 Files panel and open in editor
 - [ ] 4.5 Summarising and its tests

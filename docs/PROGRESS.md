@@ -22,6 +22,7 @@ The soak passed on 7 Dec.
 
 | Item | State | Notes |
 |---|---|---|
+| 4.2 Attachments in Recents, moving a chat to a project | Built, 11 Dec | Paperclip opens the Mac's file window (or drop a file): text up to 200 KB goes with that message, labelled as data, in every later prompt; secret names refused, keys hidden, only the name kept. A refused send keeps your text and files. Recents chats drag onto a project. 6 of 6 rule removals caught. Not yet tried by hand in the app |
 | 4.1 `@file`, line ranges, folders, drag and drop | Built, 11 Dec | `files.find` (ranked, `.gitignore`d files and `.git` left out, secrets marked), attachments on `chat.send` and `chat.create` in project chats only, read at task start as Guard-checked calls; the app's `@` picker, tags, `:20-60`, part or all over about 4k tokens, drop from the project. 10,000 files: 24.5 ms (debug build). B 17 of 18; 7 of 7 rule removals caught. Not yet tried by hand in the app |
 
 ## Stage 3

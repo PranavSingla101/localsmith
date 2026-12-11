@@ -65,8 +65,9 @@ record!(
 record!(ChatSend { chat: Id, text: String, files: Option<Vec<Attach>> });
 record!(
     /// A file or folder you attached, by its path in the project. `from` and `to` are the lines
-    /// of `@cart.py:20-60`, counted from 1; a folder gives only its names.
-    Attach { path: String, from: Option<usize>, to: Option<usize> }
+    /// of `@cart.py:20-60`, counted from 1; a folder gives only its names. In Recents, `path` is
+    /// the file's name and `text` its contents, read by the app from the Mac's file window (F6).
+    Attach { path: String, from: Option<usize>, to: Option<usize>, text: Option<String> }
 );
 /// At most this many files go with one message.
 pub const ATTACH_MOST: usize = 20;
@@ -288,6 +289,7 @@ fn attached(files: &[Attach]) -> Result<(), String> {
             (Some(0), _) => return Err("lines are counted from 1".into()),
             (None, Some(_)) => return Err("\"to\" needs \"from\"".into()),
             (Some(f), Some(t)) if t < f => return Err(format!("{}: line {t} comes before {f}", a.path)),
+            (Some(_), _) if a.text.is_some() => return Err("a file sent with its text has no lines to choose".into()),
             _ => {}
         }
     }

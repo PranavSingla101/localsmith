@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The message box (UI.md section 7): one line growing to about 8. Return sends, Shift-Return adds
@@ -32,6 +33,15 @@ struct MessageBox: View {
     private var line: some View {
         let empty = draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return HStack(alignment: .bottom, spacing: 8) {
+            if model.hereProject == nil {  // Recents: files come from the Mac's file window (F6)
+                Button {
+                    model.attachText(chooseFiles())
+                } label: {
+                    Image(systemName: "paperclip")
+                }
+                .buttonStyle(.plain).foregroundStyle(Color(Look.quiet)).frame(height: 26)
+                .help("Attach files").accessibilityLabel("Attach files")
+            }
             TextField(prompt, text: draft, axis: .vertical)
                 .textFieldStyle(.plain).lineLimit(1...8).focused($focused)
                 .onKeyPress(.return, phases: .down) { press in
@@ -67,6 +77,14 @@ struct MessageBox: View {
     private var draft: Binding<String> {
         Binding(get: { model.drafts[model.screen] ?? "" }, set: { model.drafts[model.screen] = $0 })
     }
+}
+
+/// The Mac's file window, for text files to attach in Recents.
+@MainActor private func chooseFiles() -> [URL] {
+    let panel = NSOpenPanel()
+    (panel.canChooseFiles, panel.canChooseDirectories, panel.allowsMultipleSelection) = (true, false, true)
+    panel.prompt = "Attach"
+    return panel.runModal() == .OK ? panel.urls : []
 }
 
 /// Send and Stop: grey until there's something to send, then white.

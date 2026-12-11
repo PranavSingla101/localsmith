@@ -5,6 +5,8 @@ import Foundation
 enum Mention {
     /// About 4,000 tokens, at about 4 bytes a token: a bigger file asks part or all.
     static let bigBytes: UInt64 = 16_000
+    /// The most text one file attached in Recents may have; a message is at most 1 MB.
+    static let textBytes = 200_000
 
     /// The `@word` at the end of the draft, without its `@`; nil when you aren't typing one.
     static func typing(_ draft: String) -> String? {
@@ -96,11 +98,45 @@ extension AppModel {
     }
 
     /// Files dropped on the box: those inside this chat's project are attached; false if none were.
+    /// In Recents, each file's text is read and sent with the message, as from the file window.
     func drop(_ urls: [URL]) -> Bool {
-        guard let p = hereProject else { return false }
+        guard let p = hereProject else { return attachText(urls) }
         let inside = urls.compactMap { Mention.inside($0, root: p.path) }
         for path in inside { attach(Attach(path: path)) }
         return !inside.isEmpty
+    }
+
+    /// Files you chose in the Mac's file window, in Recents: their text goes with this message
+    /// (F6). Not text, or over 200 KB, is refused here; a secret's name is refused by the core.
+    @discardableResult
+    func attachText(_ urls: [URL]) -> Bool {
+        var took = false
+        for url in urls {
+            let name = url.lastPathComponent
+            guard let data = try? Data(contentsOf: url), data.count <= Mention.textBytes else {
+                problem = "\(name) couldn't be attached: it's over 200 KB, or couldn't be read."
+                continue
+            }
+            guard let text = String(data: data, encoding: .utf8) else {
+                problem = "\(name) couldn't be attached: it isn't text."
+                continue
+            }
+            attach(Attach(path: name, text: text))
+            took = true
+        }
+        return took
+    }
+
+    /// What a Recents chat carries when dragged: its id, as text.
+    static func dragged(_ c: ChatSummary) -> String { c.project == nil ? "chat:\(c.chat)" : "" }
+
+    /// Chats dropped on a project: Recents chats move into it, as Move to Project does.
+    func dropChats(_ items: [String], into p: ProjectInfo) -> Bool {
+        let ids = items.compactMap { $0.hasPrefix("chat:") ? UInt64($0.dropFirst(5)) : nil }
+        let moving = ids.filter { id in chats.contains { $0.chat == id && $0.project == nil } }
+        guard !p.missing, !moving.isEmpty else { return false }
+        for id in moving { moveChat(id, to: p.project) }
+        return true
     }
 
     func unattach(_ a: Attach) {

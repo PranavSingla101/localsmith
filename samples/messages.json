@@ -55,6 +55,8 @@
     { "expect": "not_yet", "line": { "id": 33, "ask": "files.read", "path": "src/cart.py" } },
     { "expect": "bad_fields", "line": { "id": 34, "ask": "chat.send", "chat": 12, "text": "hi", "files": ["src/cart.py"] } },
     { "expect": "ok", "line": { "id": 60, "ask": "chat.send", "chat": 12, "text": "Why?", "files": [ { "path": "cart.py", "from": 20, "to": 60 }, { "path": "src" } ] } },
+    { "expect": "ok", "line": { "id": 68, "ask": "chat.send", "chat": 9, "text": "Summarise", "files": [ { "path": "notes.txt", "text": "Meeting at 3." } ] } },
+    { "expect": "bad_fields", "line": { "id": 69, "ask": "chat.send", "chat": 9, "text": "hi", "files": [ { "path": "notes.txt", "from": 2, "text": "x" } ] } },
     { "expect": "ok", "line": { "id": 61, "ask": "chat.create", "project": 2, "text": "Look", "files": [ { "path": ".env" } ] } },
     { "expect": "bad_fields", "line": { "id": 62, "ask": "chat.send", "chat": 12, "text": "hi", "files": [ { "path": "a.py", "from": 0 } ] } },
     { "expect": "bad_fields", "line": { "id": 63, "ask": "chat.send", "chat": 12, "text": "hi", "files": [ { "path": "a.py", "from": 9, "to": 3 } ] } },

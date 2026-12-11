@@ -73,7 +73,7 @@ private func files(_ f: [String: Any]) -> [Attach]? {
     (f["files"] as? [[String: Any]])?.map {
         Attach(
             path: $0["path"] as! String, from: ($0["from"] as? NSNumber)?.uint32Value,
-            to: ($0["to"] as? NSNumber)?.uint32Value)
+            to: ($0["to"] as? NSNumber)?.uint32Value, text: $0["text"] as? String)
     }
 }
 

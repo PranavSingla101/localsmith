@@ -2670,11 +2670,11 @@
   "what": "attached files are never read"
  },
  {
-  "stage": "4.1",
+  "stage": "4.2",
   "file": "core/src/pipe.rs",
-  "old": "        Some(_) if !in_project => Err(\"Files can be attached only in a project's chat\".into()),\n",
-  "new": "",
-  "what": "a Recents chat takes attached files"
+  "old": "(None, false) => return Err(\"In Recents, an attached file comes with its text\".into()),",
+  "new": "(None, false) => None,",
+  "what": "a Recents chat takes a name with no text"
  },
  {
   "stage": "4.1",
@@ -2689,5 +2689,40 @@
   "old": "            let secret = self.class(&rel) == Class::Secret;\n",
   "new": "            let secret = false;\n",
   "what": "the @ picker doesn't mark a secret"
+ },
+ {
+  "stage": "4.2",
+  "file": "core/src/pipe.rs",
+  "old": "(Some(_), false) if crate::secrets::class(name, &[]) == crate::guard::Class::Secret => {",
+  "new": "(Some(_), false) if false => {",
+  "what": "a secret's text is attached and saved in Recents"
+ },
+ {
+  "stage": "4.2",
+  "file": "core/src/pipe.rs",
+  "old": "(Some(t), false) => Some(crate::secrets::hide_keys(t)),",
+  "new": "(Some(t), false) => Some(t.clone()),",
+  "what": "keys in a Recents file are saved"
+ },
+ {
+  "stage": "4.2",
+  "file": "core/src/pipe.rs",
+  "old": "(Some(_), true) => return Err(\"In a project's chat, files are attached by name and read there\".into()),",
+  "new": "(Some(t), true) => Some(t.clone()),",
+  "what": "a project chat takes text round the Guard"
+ },
+ {
+  "stage": "4.2",
+  "file": "core/src/prompt.rs",
+  "old": "filter_map(|(name, t)| label(&t, &name).ok())",
+  "new": "map(|(_, t)| t)",
+  "what": "a Recents file isn't labelled as data"
+ },
+ {
+  "stage": "4.2",
+  "file": "core/src/pipe.rs",
+  "old": "let path = if in_project { a.path.clone() } else { name.to_string() };",
+  "new": "let path = a.path.clone();",
+  "what": "a Recents file's full path is saved"
  }
 ]
