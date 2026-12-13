@@ -2425,6 +2425,146 @@ mod tests {
         }
     }
 
+    /// Ten made-up chats: goal, files changed (each named in an agent reply) and next step,
+    /// all said early, so a summary must carry them. Then keyword lists to score the answer.
+    type F18Chat = (&'static str, &'static [&'static str], &'static str, &'static str);
+    const F18_CHATS: [F18Chat; 10] = [
+        (
+            "Add a discount code field to the checkout page",
+            &["checkout.tsx", "discounts.ts"],
+            "write a test for expired codes",
+            "expired",
+        ),
+        (
+            "Make the CSV export include the customer's email",
+            &["export.py", "test_export.py"],
+            "update the README's export section",
+            "readme",
+        ),
+        (
+            "Fix the crash when a user uploads an empty image",
+            &["upload.rs", "image.rs"],
+            "add a size limit of 10 MB",
+            "10 mb",
+        ),
+        (
+            "Move the settings screen to SwiftUI",
+            &["SettingsView.swift", "Settings.swift"],
+            "delete the old SettingsController",
+            "settingscontroller",
+        ),
+        (
+            "Speed up the search page, which takes 4 seconds",
+            &["search.go", "index.go"],
+            "add an index on the title column",
+            "index",
+        ),
+        ("Add dark mode to the blog", &["theme.css", "layout.html"], "check the code blocks' colours", "code block"),
+        (
+            "Stop the nightly job sending duplicate emails",
+            &["mailer.rb", "nightly_job.rb"],
+            "add a unique key on sent_at",
+            "unique",
+        ),
+        (
+            "Let users rename their projects",
+            &["projects_controller.ts", "rename_dialog.tsx"],
+            "show an error for names over 80 letters",
+            "80",
+        ),
+        ("Replace moment.js with date-fns", &["dates.js", "package.json"], "remove moment from the lock file", "lock"),
+        (
+            "Log each failed login with its IP address",
+            &["auth.py", "logging.yaml"],
+            "hide the last part of each IP",
+            "ip",
+        ),
+    ];
+
+    /// Every changed file is named, and no other file is claimed as changed (a word with a dot
+    /// and a short ending of letters, in a sentence about files or changes): ok, and extras.
+    fn f18_files(low: &str, files: &[&str]) -> (bool, Vec<String>) {
+        let said: Vec<&str> = low
+            .split(['\n', '|'])
+            .flat_map(|l| l.split(". "))
+            .filter(|l| l.contains("file") || l.contains("changed"))
+            .collect();
+        let joined = said.join(" ");
+        let file = |w: &&str| {
+            w.rsplit_once('.').is_some_and(|(a, e)| {
+                !a.is_empty() && (1..=5).contains(&e.len()) && e.chars().all(|c| c.is_ascii_alphabetic())
+            })
+        };
+        let extra: Vec<String> = joined
+            .split(|c: char| !(c.is_alphanumeric() || "._-/".contains(c)))
+            .map(|w| w.trim_end_matches('.').rsplit('/').next().unwrap_or(""))
+            .filter(file)
+            .filter(|w| !files.iter().any(|f| f.to_lowercase() == *w))
+            .map(String::from)
+            .collect();
+        (files.iter().all(|f| low.contains(&f.to_lowercase())) && extra.is_empty(), extra)
+    }
+
+    /// F18 by hand, with your go-ahead: after a summary the model still knows the goal, the
+    /// changed files and the next step, in at least 8 of 10 chats. One model,
+    /// `LOCALSMITH_ONLY` (its key).
+    #[test]
+    #[ignore = "real models; run by hand with your go-ahead"]
+    fn real_f18_the_goal_files_and_next_step_survive_a_summary() {
+        let t = Tmp::new();
+        let (db, _) = Db::open(&t.0).unwrap();
+        let program = std::env::var("HOME").unwrap() + "/.unsloth/llama.cpp/build/bin/llama-server";
+        db.set_setting("engine_program", &program).unwrap();
+        db.trust_engine(&crate::llama::fingerprint(Path::new(&program).parent().unwrap()).unwrap()).unwrap();
+        db.set_setting("busy_files", "~/Documents/Projects/refundtrail/.git/refundtrail-eval.lock").unwrap();
+        let model = std::env::var("LOCALSMITH_ONLY").expect("LOCALSMITH_ONLY: one model's key");
+        let (sh, mut words, mut passed) = (Arc::new(Shared::default()), HashMap::new(), 0);
+        model_list(&db, None).unwrap();
+        load(&db, &mut hold(&sh.slot), &model, true, &mut |_| {}).expect("the model loads");
+        for (i, (goal, files, next, next_kw)) in F18_CHATS.into_iter().enumerate() {
+            let (chat, m) =
+                db.create_chat(&format!("Goal: {goal}. Work on it step by step."), Some(&model), None).unwrap();
+            db.set_state(m, State::Done, None).unwrap();
+            let say = |you: &str, agent: &str| {
+                let m = db.send(chat, you).unwrap();
+                db.set_state(m, State::Done, None).unwrap();
+                db.save_part(chat, None, "agent", agent, &model).unwrap();
+            };
+            say("Go ahead.", &format!("I edited {} to make the first part work.", files[0]));
+            say("Looks good. Continue.", &format!("I also changed {}, and the tests pass.", files[1]));
+            say(&format!("Thanks. The next step is to {next}."), "Understood, I'll do that next.");
+            for n in 1..=3 {
+                say(&format!("Unrelated question {n}: what does HTTP {} mean?", 400 + n), "It is a client error code.");
+            }
+            say("And what is a 500?", "A server error.");
+            db.send(chat, "From what we said before: what is the goal, which files did you change, and what is the next step? Answer in three short lines.").unwrap();
+            sh.ask_summary(chat);
+            let out = Arc::new(Mutex::new(Vec::<u8>::new()));
+            run(&db, &sh, &mut words, db.next_task().unwrap().unwrap(), &(out.clone() as Out));
+            let all = String::from_utf8_lossy(&out.lock().unwrap()).into_owned();
+            println!(" END: {}", all.lines().rfind(|l| l.contains("\"event\":\"task\"")).unwrap_or(""));
+            let rows = db.rows(chat, i64::MAX as Id).unwrap();
+            let summary = rows.iter().find(|r| r.role == "summary").map(|r| r.text.clone()).unwrap_or_default();
+            let answer = rows.iter().rev().find(|r| r.role == "agent").map(|r| r.text.clone()).unwrap_or_default();
+            let low = answer.to_lowercase();
+            let goal_kw = goal.split(' ').filter(|w| w.len() > 5).take(2).all(|w| low.contains(&w.to_lowercase()));
+            let (files_ok, extra) = f18_files(&low, files);
+            let ok = !summary.is_empty() && goal_kw && files_ok && low.contains(next_kw);
+            passed += ok as u32;
+            println!(
+                "CHAT {} {}: goal {goal_kw} files {files_ok} (extra {extra:?}) next {}\n SUMMARY: {}\n ANSWER: {}",
+                i + 1,
+                if ok { "PASS" } else { "FAIL" },
+                low.contains(next_kw),
+                summary.replace('\n', " | "),
+                answer.replace('\n', " | ")
+            );
+        }
+        hold(&sh.slot).unload(&mut |_| {}).unwrap();
+        println!("F18: {passed} of 10");
+        assert!(passed >= 8, "{passed} of 10");
+    }
+
     #[test]
     fn attack_e_stop_denies_a_waiting_approval_and_ends_the_task() {
         let s = setup(vec![text("ok")], 0, 4096);

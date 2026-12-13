@@ -278,8 +278,11 @@ pub const SUMMARY_LABEL: &str = "Summary of the chat so far, written earlier by 
 
 /// What the model is asked when summarising (ARCHITECTURE section 6).
 pub const SUMMARY_ASK: &str = "Summarise the chat so far so you can carry on from it without the older \
-messages. Use these headings: Goal, Decisions, Files changed, Open problems, Next step. Keep exact file names, \
-commands and numbers. Plain text, at most 600 words. Don't call any tools.";
+messages. Use these headings: Goal, Decisions, Files changed, Open problems, Next step. Write only what the \
+messages say; never add a detail, decision, file or step they don't state. Under Files changed, list only \
+files the messages say were changed, with their exact names. Under Next step, give the next step as the \
+messages last said it; it hasn't been done yet. Write \"none said\" under a heading the messages don't cover. \
+Keep exact file names, commands and numbers. Plain text, at most 600 words. Don't call any tools.";
 
 /// Messages kept whole at the end when summarising.
 pub const KEEP: usize = 4;
