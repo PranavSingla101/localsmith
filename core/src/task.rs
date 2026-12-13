@@ -1317,7 +1317,7 @@ impl<'a> Cx<'a> {
                 f.rule = prep.rule.is_some();
             }
             Call::Install { tool, packages, reason } => {
-                prep.detail = install_facts(p, &mut f, (tool, packages, reason))?
+                prep.detail = install_facts(p, &mut f, (tool, packages, reason), &self.tools()?)?
             }
             Call::Tasks { .. } | Call::Plan { .. } => return Err("Not an action".into()),
         }
@@ -1572,9 +1572,10 @@ fn install_facts(
     p: &Project,
     f: &mut guard::Facts,
     (tool, packages, reason): (&str, &Value, &str),
+    tools: &[std::path::PathBuf],
 ) -> Result<Option<String>, String> {
     let proposal = install::proposal(tool, packages)?;
-    if let Some(why) = install::refused(p.root(), tool) {
+    if let Some(why) = install::refused(p.root(), tool).or_else(|| run::corepack(tool, tools)) {
         return Err(why);
     }
     (f.kind, f.class, f.network) = (Kind::Install, Class::Control, true); // the manifest is a control file
@@ -2593,6 +2594,23 @@ mod tests {
     }
 
     #[test]
+    fn attack_m_a_corepack_stand_in_gets_no_card() {
+        let (_s, root, _) = project(&[("package.json", "{}\n")], Mode::Manual, vec![]);
+        let p = crate::paths::Project::open(&root, crate::paths::identity(&root).unwrap(), vec![]).unwrap();
+        let node = root.parent().unwrap().join("node");
+        let shim = node.join("lib/node_modules/corepack/dist/pnpm.js");
+        std::fs::create_dir_all(shim.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(node.join("bin")).unwrap();
+        std::fs::write(&shim, "#!/usr/bin/env node\n").unwrap();
+        std::os::unix::fs::symlink(&shim, node.join("bin/pnpm")).unwrap();
+        let pk = serde_json::json!([{"name": "a", "version": "1.0.0"}]);
+        let mut f = crate::guard::tests::base();
+        let r = install_facts(&p, &mut f, ("pnpm", &pk, "why"), std::slice::from_ref(&node));
+        assert!(r.unwrap_err().contains("Corepack"));
+        assert!(install_facts(&p, &mut f, ("npm", &pk, "why"), &[node]).is_ok(), "control");
+    }
+
+    #[test]
     fn attack_m_a_lock_file_changed_while_the_card_waited_asks_again() {
         let files = [("package.json", "{}\n"), ("package-lock.json", "{}\n")];
         let (mut s, root, _) = project(&files, Mode::Manual, vec![vec![propose("npm")]]);
@@ -2604,6 +2622,82 @@ mod tests {
         assert_eq!(answers.join().unwrap(), 2, "the changed lock file brings a new card, which is denied");
         assert!(s.results(2)[0].starts_with("Denied"), "{:?}", s.results(2));
         assert!(!root.join("node_modules").exists());
+    }
+
+    type Case = (&'static str, &'static [(&'static str, &'static str)], &'static str, &'static str);
+
+    /// The six tools, each with a fresh project's files and one small, old package.
+    fn real_cases() -> [Case; 6] {
+        const PKG: &str = "{\"name\": \"t\", \"version\": \"1.0.0\"}\n";
+        const PY: &str =
+            "[project]\nname = \"t\"\nversion = \"0.1.0\"\nrequires-python = \">=3.9\"\ndependencies = []\n";
+        const CARGO: &str = "[package]\nname = \"t\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n";
+        [
+            ("npm", &[("package.json", PKG)], "is-number", "7.0.0"),
+            ("pnpm", &[("package.json", PKG)], "is-number", "7.0.0"),
+            ("bun", &[("package.json", PKG)], "is-number", "7.0.0"),
+            ("uv", &[("pyproject.toml", PY)], "six", "1.16.0"),
+            ("pip", &[("README.md", "t\n")], "six", "1.16.0"),
+            ("cargo", &[("Cargo.toml", CARGO), ("src/main.rs", "fn main() {}\n")], "itoa", "1.0.11"),
+        ]
+    }
+
+    /// F25 by hand, with your go-ahead: each of the six tools installs one small package from
+    /// its public registry, fails on a version that doesn't exist, and undo puts the manifest
+    /// and lock file back. Tool folders come from `LOCALSMITH_TOOLS` (one a line, as Settings).
+    #[test]
+    #[ignore = "uses the internet; run by hand with your go-ahead"]
+    fn real_each_tool_installs_fails_and_undoes() {
+        let cases = real_cases();
+        let only = std::env::var("LOCALSMITH_ONLY").unwrap_or_default();
+        let tools = std::env::var("LOCALSMITH_TOOLS").unwrap_or_default();
+        let mut report = vec![];
+        for (tool, files, name, version) in cases.into_iter().filter(|c| only.is_empty() || only.contains(c.0)) {
+            let call = |v: &str| {
+                let packages = json!([{"name": name, "version": v}]);
+                call(0, "propose_install", json!({"tool": tool, "packages": packages, "reason": "real test"}))
+            };
+            let replies = vec![vec![call(version)], vec![call("99.99.99")], vec![text("ok")]];
+            let (mut s, root, message) = project(files, Mode::Manual, replies);
+            s.db.set_setting("tool_folders", &tools).unwrap();
+            let answers = answering(&s, vec![Choice::Allow, Choice::Allow], |_| {});
+            let start = Instant::now();
+            s.run_next();
+            let secs = start.elapsed().as_secs_f32();
+            answers.join().unwrap();
+            let cut = |v: Vec<String>| v.last().cloned().unwrap_or_default().chars().take(2500).collect::<String>();
+            let (good, bad) = (cut(s.results(2)), cut(s.results(3)));
+            let installed = match tool {
+                "pip" => std::fs::read_dir(root.join(".venv/lib")).is_ok_and(|mut d| {
+                    d.next().is_some_and(|e| e.unwrap().path().join("site-packages/six.py").exists())
+                }),
+                _ => {
+                    std::fs::read_to_string(root.join(files[0].0)).unwrap().contains(name)
+                        && std::fs::read_to_string(root.join(files[0].0)).unwrap().contains(version)
+                }
+            };
+            let shown: Vec<String> = files
+                .iter()
+                .map(|(n, _)| format!("{n}:\n{}", std::fs::read_to_string(root.join(n)).unwrap()))
+                .collect();
+            eprintln!("{tool} after both cards:\n{}", shown.join("\n"));
+            let before: Vec<String> = files
+                .iter()
+                .map(|(n, b)| format!("{n}={}", b == &std::fs::read_to_string(root.join(n)).unwrap()))
+                .collect();
+            let undone = crate::files::undo_apply(&s.db, &s.sh.turns, message, &[]);
+            let back = files.iter().all(|(n, b)| std::fs::read_to_string(root.join(n)).unwrap() == *b);
+            let locks_gone = install::manifests(tool)
+                .iter()
+                .filter(|m| !files.iter().any(|(n, _)| n == *m))
+                .all(|m| !root.join(m).exists());
+            report.push(format!(
+                "{tool}: installed {installed} in {secs:.1}s (both cards) | unchanged after install: {before:?} | undo {:?}, manifest back {back}, new lock file gone {locks_gone}\n  good: {}\n  bad: {}",
+                undone.map(|(_, r, k)| (r, k)), good, bad
+            ));
+            eprintln!("{}", report.last().unwrap());
+        }
+        eprintln!("\n{}", report.join("\n"));
     }
 
     #[test]

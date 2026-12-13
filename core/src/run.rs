@@ -293,6 +293,23 @@ fn xcode(dev: &str) -> String {
     }
 }
 
+/// Why `tool` can't install here: the first one on the commands' path is a Corepack stand-in,
+/// which downloads the real tool and runs it while the network is open (DECISIONS, 14 Dec).
+pub fn corepack(tool: &str, tools: &[PathBuf]) -> Option<String> {
+    let mut dirs: Vec<PathBuf> = tools.iter().flat_map(|t| [t.join("bin"), t.clone()]).collect();
+    dirs.extend(["/opt/homebrew/bin", "/usr/bin", "/bin"].map(PathBuf::from));
+    let found = dirs.iter().map(|d| d.join(tool)).find(|f| f.is_file())?;
+    let real = std::fs::canonicalize(&found).unwrap_or(found.clone());
+    let head = std::fs::read(&real).map(|b| b.into_iter().take(4096).collect::<Vec<u8>>()).unwrap_or_default();
+    let shim = real.components().any(|c| c.as_os_str() == "corepack") || contains(&head, "corepack");
+    shim.then(|| {
+        format!(
+            "The {tool} at {} is Corepack's stand-in, which downloads and runs {tool} during the install, so this install can't run here. Ask the user to install {tool} itself (for example `npm install -g {tool}` or Homebrew).",
+            found.display()
+        )
+    })
+}
+
 /// A clean set of variables: no tokens or keys of yours (section 10).
 fn environment(home: &str, work: &str, tools: &[String]) -> Vec<(String, String)> {
     let dev = developer();
@@ -317,6 +334,8 @@ fn environment(home: &str, work: &str, tools: &[String]) -> Vec<(String, String)
         ("GIT_OPTIONAL_LOCKS", "0"),
         ("GIT_CONFIG_NOSYSTEM", "1"),
         ("NO_COLOR", "1"),
+        ("COREPACK_ENABLE_NETWORK", "0"), // a second layer under `corepack` (DECISIONS, 14 Dec)
+        ("COREPACK_ENABLE_AUTO_PIN", "0"),
     ];
     fixed.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
 }
@@ -334,6 +353,9 @@ pub fn run(auth: Authorized, p: &Project, s: &Setup, stop: &AtomicBool) -> Resul
         // Only a command install.rs built opens the network, and only with the install rules.
         if !f.network || crate::install::built(&f.target).is_none() {
             return Err("This isn't an install the core built".into());
+        }
+        if let Some(why) = corepack(&crate::install::built(&f.target).map(|b| b.tool).unwrap_or_default(), &s.tools) {
+            return Err(why);
         }
         install_profile(&s.extra)?
     } else {
@@ -984,6 +1006,45 @@ mod tests {
         assert!(!install_profile(&[]).unwrap().contains(ENV_ON), "never the switch's line");
         let plain = b.out("cat .env");
         assert!(plain.contains(TAG), "control: the switch works for a plain command: {plain}");
+    }
+
+    #[test]
+    fn attack_m_a_corepack_stand_in_never_installs_and_corepack_never_downloads() {
+        let mut b = sandbox();
+        let t = Tmp::new();
+        let (node, plain) = (t.0.join("node"), t.0.join("plain"));
+        let shim = node.join("lib/node_modules/corepack/dist/pnpm.js");
+        for d in [node.join("bin"), shim.parent().unwrap().to_path_buf(), plain.join("bin")] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(&shim, "#!/usr/bin/env node\nrequire('./lib/corepack.cjs')\n").unwrap();
+        std::os::unix::fs::symlink(&shim, node.join("bin/pnpm")).unwrap();
+        std::fs::write(plain.join("bin/pnpm"), "#!/bin/sh\necho pnpm\n").unwrap();
+        std::fs::write(plain.join("bin/yarn"), "#!/bin/sh\n# corepack shim\nexec node corepack yarn\n").unwrap();
+        let why = corepack("pnpm", std::slice::from_ref(&node)).expect("the stand-in is found");
+        assert!(why.contains("Corepack") && why.contains("npm install -g pnpm"), "{why}");
+        assert_eq!(corepack("pnpm", std::slice::from_ref(&plain)), None, "a real pnpm is fine");
+        assert!(corepack("yarn", std::slice::from_ref(&plain)).is_some(), "a stand-in script, no link");
+        assert!(corepack("pnpm", &[node.clone(), plain.clone()]).is_some(), "the first on the path counts");
+        assert_eq!(corepack("pnpm", &[plain, node.clone()]), None);
+        // And the run itself refuses, even past the card.
+        b.tools = vec![node];
+        let pk = serde_json::json!([{"name": "a", "version": "1.0.0"}]);
+        let cmd = crate::install::command(&crate::install::proposal("pnpm", &pk).unwrap());
+        let f = Facts { kind: Kind::Install, network: true, target: cmd, ..base() };
+        let a = match decide(f.clone()) {
+            Decision::Allow(a) => a,
+            Decision::Ask(q) => match confirm(&q, f) {
+                Decision::Allow(a) => a,
+                _ => panic!("not allowed"),
+            },
+            _ => panic!("not asked"),
+        };
+        assert!(b.run_with(a).err().unwrap_or_default().contains("Corepack"));
+        // A second layer: Corepack is told not to download, in every command.
+        b.tools = vec![];
+        assert_eq!(b.out("echo $COREPACK_ENABLE_NETWORK").trim(), "0");
+        assert_eq!(under_install(&b, "echo $COREPACK_ENABLE_NETWORK").trim(), "0");
     }
 
     /// A made-up home folder with a tool folder, `.mytool`, holding a program `mytool`.

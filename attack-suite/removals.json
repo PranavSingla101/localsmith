@@ -3022,5 +3022,29 @@
   "file": "app/Sources/Localsmith/Install.swift",
   "old": "return live[task]?.steps.contains { $0.tool == \"propose_install\" && $0.state == .running } ?? false",
   "new": "return false"
+ },
+ {
+  "stage": "4.6.4",
+  "file": "core/src/run.rs",
+  "old": "let shim = real.components().any(|c| c.as_os_str() == \"corepack\") || contains(&head, \"corepack\");",
+  "new": "let shim = head.is_empty() && false;"
+ },
+ {
+  "stage": "4.6.4",
+  "file": "core/src/run.rs",
+  "old": "if let Some(why) = corepack(&crate::install::built(&f.target).map(|b| b.tool).unwrap_or_default(), &s.tools) {",
+  "new": "if let Some(why) = None::<String> {"
+ },
+ {
+  "stage": "4.6.4",
+  "file": "core/src/task.rs",
+  "old": ".or_else(|| run::corepack(tool, tools))",
+  "new": ".or_else(|| tools.first().and(None))"
+ },
+ {
+  "stage": "4.6.4",
+  "file": "core/src/run.rs",
+  "old": "(\"COREPACK_ENABLE_NETWORK\", \"0\"), // a second layer under `corepack` (DECISIONS, 14 Dec)",
+  "new": ""
  }
 ]
