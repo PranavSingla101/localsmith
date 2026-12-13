@@ -83,6 +83,8 @@ final class AppModel {
     var showSettings: (() -> Void)?
     /// Why the last secret-name change was refused, shown in Settings' Safety tab.
     var secretsProblem: String?
+    /// The core's refusal of a tool folder, in its own words.
+    var toolsProblem: String?
     var status = "Starting…"
     /// The models this Mac has, and the core's settings, for the model menu.
     var models: [ModelInfo] = []
@@ -204,6 +206,12 @@ final class AppModel {
     func press(_ key: Approval.Key, in chat: UInt64) {
         guard let card = approvals[chat], let said = card.key(key, at: now()) else { return }
         answer(said, in: chat)
+    }
+
+    /// Check's answer, kept only if the same card is still waiting.
+    func setAudit(_ audit: Approval.Audit, approval: String, in chat: UInt64) {
+        guard approvals[chat]?.ask.approval == approval else { return }
+        approvals[chat]?.audit = audit
     }
 
     /// The long text was scrolled to its end.

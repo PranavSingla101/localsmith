@@ -3,7 +3,7 @@
 //! shell command is never fully reliable, so that only improves the warning; the sandbox is the limit.
 
 use crate::guard::{Ask, Class, Facts, Kind, Mode};
-use crate::proto::Shows;
+use crate::proto::{InstallPackage, InstallShown, Shows};
 use serde_json::{Map, Value, json};
 
 /// Each tool: its name, what it does, and its inputs; `?` marks one that may be left out.
@@ -344,7 +344,12 @@ pub fn shows(ask: &Ask, detail: Option<&str>) -> Shows {
     });
     risks.extend(f.outside.then_some("outside the project"));
     let risk = (!risks.is_empty()).then(|| risks.join(", "));
-    Shows { what, detail: detail.map(|d| visible(d, false)), risk, always: ask.always }
+    let install = (f.kind == Kind::Install).then(|| crate::install::built(&f.target)).flatten().map(|p| {
+        let packages = p.packages.iter().map(|k| InstallPackage { name: k.name.clone(), version: k.version.clone() });
+        let files = crate::install::manifests(&p.tool).iter().map(|m| m.to_string()).collect();
+        InstallShown { packages: packages.collect(), files, tool: p.tool }
+    });
+    Shows { what, detail: detail.map(|d| visible(d, false)), risk, always: ask.always, install }
 }
 
 /// The word the database keeps for an action's kind (Backend 2 section 8).

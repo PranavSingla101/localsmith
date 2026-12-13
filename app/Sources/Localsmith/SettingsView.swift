@@ -126,9 +126,10 @@ private struct Safety: View {
                     Text(why).foregroundStyle(Color(Look.red)).textSelection(.enabled)
                 }
             }
+            ToolFolders(model: model)
         }
         .formStyle(.grouped)
-        .onAppear { model.secretsProblem = nil }
+        .onAppear { (model.secretsProblem, model.toolsProblem) = (nil, nil) }
         .onChange(of: model.projects.map(\.project), initial: true) { _, ids in
             if chosen.map(ids.contains) != true { chosen = ids.first }
         }

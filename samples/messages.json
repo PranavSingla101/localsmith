@@ -154,6 +154,7 @@
     { "line": { "event": "ask", "chat": 12, "message": 322, "approval": "k7Q2", "kind": "command", "fingerprint": "b41c", "shows": { "what": "Run make test", "always": true } } },
     { "line": { "event": "ask", "chat": 12, "message": 322, "approval": "x9P1", "kind": "edit", "fingerprint": "c52d", "shows": { "what": "Edit src/cart.py", "detail": "- total = round(x)\n+ total = round(x, 2)\n", "risk": "a control file: it can make things run", "always": false } } },
     { "line": { "event": "ask", "chat": 12, "message": 322, "approval": "p3R8", "kind": "plan", "fingerprint": "e07a", "shows": { "what": "Approve this plan?", "detail": "1. Fix the rounding in cart.py\n2. Run the tests", "always": false } } },
+    { "line": { "event": "ask", "chat": 12, "message": 322, "approval": "m4N2", "kind": "install", "fingerprint": "f19b", "shows": { "what": "Install with npm install --save-exact --ignore-scripts 'zod@4.1.0'", "detail": "Why, in the model's words (unverified): Validate form input", "risk": "uses the internet, for this command only; changes the manifest, a control file", "always": false, "install": { "tool": "npm", "packages": [{ "name": "zod", "version": "4.1.0" }], "files": ["package.json", "package-lock.json"] } } } },
     { "line": { "event": "ended", "chat": 12, "approval": "k7Q2", "why": "Allowed" } },
     { "line": { "event": "steer", "chat": 12, "steer": 3, "saved": 333, "state": "done" } },
     { "line": { "event": "steer", "chat": 12, "steer": 4, "saved": 334, "state": "stopped" } },

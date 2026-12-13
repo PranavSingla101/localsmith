@@ -519,8 +519,8 @@
  {
   "stage": "2.4",
   "file": "core/src/tools.rs",
-  "old": "always: ask.always }",
-  "new": "always: true }"
+  "old": "always: ask.always, install }",
+  "new": "always: true, install }"
  },
  {
   "stage": "2.4",
@@ -2956,5 +2956,65 @@
   "old": "    if !CHECK_HOSTS.iter().any(|h| url.starts_with(h)) || url",
   "new": "    if url",
   "what": "Check may fetch any address"
+ },
+ {
+  "stage": "4.6.3",
+  "file": "core/src/run.rs",
+  "old": "Some(f) if PRIVATE.iter().any(|x| x.eq_ignore_ascii_case(&f)) => no(\"it holds your own files or keys\"),",
+  "new": ""
+ },
+ {
+  "stage": "4.6.3",
+  "file": "core/src/run.rs",
+  "old": "None => no(\"it's your whole home folder\"),",
+  "new": "None => Ok(r),"
+ },
+ {
+  "stage": "4.6.3",
+  "file": "core/src/run.rs",
+  "old": "if lines.len() > 4 {",
+  "new": "if lines.len() > 40 {"
+ },
+ {
+  "stage": "4.6.3",
+  "file": "core/src/run.rs",
+  "old": "if own.iter().any(|o| Path::new(o.as_str()).starts_with(&t)) {",
+  "new": "if false {"
+ },
+ {
+  "stage": "4.6.3",
+  "file": "core/src/run.rs",
+  "old": "if fine { Ok(r) } else { no(\"only folders in your home folder, /usr/local or /opt\") }",
+  "new": "Ok(r)"
+ },
+ {
+  "stage": "4.6.3",
+  "file": "app/Sources/Localsmith/Install.swift",
+  "old": "return facts.contains { !($0.problems ?? []).isEmpty }",
+  "new": "return false"
+ },
+ {
+  "stage": "4.6.3",
+  "file": "app/Sources/Localsmith/Install.swift",
+  "old": "var runLabel: String { checked ? \"Run\" : \"Run without checking\" }",
+  "new": "var runLabel: String { \"Run\" }"
+ },
+ {
+  "stage": "4.6.3",
+  "file": "app/Sources/Localsmith/Install.swift",
+  "old": "case nil: out.append(Line(text: \"Security problems unknown\", warn: true))",
+  "new": "case nil: out.append(Line(text: \"✓ No listed security problems\"))"
+ },
+ {
+  "stage": "4.6.3",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "guard approvals[chat]?.ask.approval == approval else { return }",
+  "new": ""
+ },
+ {
+  "stage": "4.6.3",
+  "file": "app/Sources/Localsmith/Install.swift",
+  "old": "guard let card = approvals[chat], let i = card.install, card.audit != .checking else { return }",
+  "new": "guard let card = approvals[chat], let i = card.install else { return }"
  }
 ]

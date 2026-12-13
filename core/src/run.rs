@@ -94,11 +94,72 @@ pub struct Setup<'a> {
     pub data: &'a Path,
     /// The project's private HOME, `homes/<project>`.
     pub home: PathBuf,
-    /// Tool folders you confirmed, such as Node's.
-    pub node: Option<PathBuf>,
+    /// Tool folders you confirmed in Settings, such as Node's: read only, at most four.
+    pub tools: Vec<PathBuf>,
     pub env_on: bool,
     pub extra: Vec<String>,
     pub limits: Limits,
+}
+
+/// An unused tool slot: a folder that is always empty.
+const EMPTY: &str = "/private/var/empty";
+/// Places a tool folder may never be or sit in, under your home folder: your files and keys.
+const PRIVATE: &[&str] = &[
+    "Documents", "Desktop", "Downloads", "Pictures", "Movies", "Music", "Library", ".ssh", ".aws", ".gnupg", ".config",
+    ".docker", ".kube", ".localsmith",
+];
+
+/// Reads the tool folders setting, one folder a line, and checks each: at most four, each a
+/// real folder under your home folder, `/usr/local` or `/opt`, never your home folder itself, a
+/// private place, or a folder holding one. `~/Library/pnpm` is the one Library folder allowed.
+pub fn tool_folders(value: &str, home: &Path) -> Result<Vec<PathBuf>> {
+    let lines: Vec<&str> = value.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    if lines.len() > 4 {
+        return Err("At most four tool folders".into());
+    }
+    let home = std::fs::canonicalize(home).map_err(|e| e.to_string())?;
+    lines.iter().map(|l| tool_folder(Path::new(l), &home)).collect()
+}
+
+fn tool_folder(p: &Path, home: &Path) -> Result<PathBuf> {
+    let no = |why: &str| Err(format!("{} can't be a tool folder: {why}", p.display()));
+    if !p.is_absolute() {
+        return no("give its full path");
+    }
+    let r = match std::fs::canonicalize(p) {
+        Ok(r) if r.is_dir() => r,
+        _ => return no("it isn't a folder on this Mac"),
+    };
+    let pnpm = home.join("Library/pnpm");
+    if r.starts_with(&pnpm) {
+        return Ok(r);
+    }
+    if let Ok(rest) = r.strip_prefix(home) {
+        let first = rest.components().next().map(|c| c.as_os_str().to_string_lossy().into_owned());
+        return match first {
+            None => no("it's your whole home folder"),
+            Some(f) if PRIVATE.iter().any(|x| x.eq_ignore_ascii_case(&f)) => no("it holds your own files or keys"),
+            Some(_) => Ok(r),
+        };
+    }
+    let fine = ["/usr/local", "/opt"].iter().any(|t| r.starts_with(t) && r != Path::new(t));
+    if fine { Ok(r) } else { no("only folders in your home folder, /usr/local or /opt") }
+}
+
+/// The four sandbox slots: each confirmed folder, read again, unless it is or holds one of the
+/// command's own folders (the project, its work and home folders, or the core's data), which
+/// would let a command read past the project's secret rules. Empty slots read nothing.
+fn tool_params(tools: &[PathBuf], own: &[&String]) -> Result<Vec<String>> {
+    let mut out = vec![];
+    for t in tools.iter().take(4) {
+        let t = real(t)?;
+        if own.iter().any(|o| Path::new(o.as_str()).starts_with(&t)) {
+            return Err(format!("The tool folder {t} holds this project or Localsmith's data; remove it in Settings"));
+        }
+        out.push(t);
+    }
+    out.resize(4, EMPTY.into());
+    Ok(out)
 }
 
 fn real(p: &Path) -> Result<String> {
@@ -233,10 +294,11 @@ fn xcode(dev: &str) -> String {
 }
 
 /// A clean set of variables: no tokens or keys of yours (section 10).
-fn environment(home: &str, work: &str, node: &str) -> Vec<(String, String)> {
+fn environment(home: &str, work: &str, tools: &[String]) -> Vec<(String, String)> {
     let dev = developer();
+    let mine: String = tools.iter().filter(|t| *t != EMPTY).map(|t| format!("{t}/bin:{t}:")).collect();
     let path = format!(
-        "{dev}/usr/bin:{dev}/Toolchains/XcodeDefault.xctoolchain/usr/bin:{node}/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        "{dev}/usr/bin:{dev}/Toolchains/XcodeDefault.xctoolchain/usr/bin:{mine}/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
     );
     let fixed = [
         ("PATH", path.as_str()),
@@ -354,7 +416,7 @@ fn keep_running(
     stop: &AtomicBool,
 ) -> Result<(End, Vec<u8>, usize)> {
     let (project, work, home) = (real(root)?, real(work)?, real(&s.home)?);
-    let node = s.node.as_deref().map(real).transpose()?.unwrap_or_else(|| "/private/var/empty".into());
+    let tools = tool_params(&s.tools, &[&project, &work, &home, &real(s.data)?])?;
     let out = PathBuf::from(format!("{work}.out"));
     let l = s.limits;
     let mut c = Command::new(me()?);
@@ -362,10 +424,13 @@ fn keep_running(
     c.args([l.secs, l.memory, l.processes as u64, l.file, l.disk_floor, l.disk_drop].map(|n| n.to_string()));
     c.args(["--", "/usr/bin/sandbox-exec", "-p", rules]);
     let app = xcode(&developer());
-    for (k, v) in [("PROJECT", &project), ("WORK", &work), ("FAKEHOME", &home), ("NODE", &node), ("XCODE", &app)] {
+    for (k, v) in [("PROJECT", &project), ("WORK", &work), ("FAKEHOME", &home), ("XCODE", &app)] {
         c.args(["-D", &format!("{k}={v}")]);
     }
-    c.args(["/bin/bash", "--noprofile", "--norc", "-c", cmd]).env_clear().envs(environment(&home, &work, &node));
+    for (i, t) in tools.iter().enumerate() {
+        c.args(["-D", &format!("TOOL{}={t}", i + 1)]);
+    }
+    c.args(["/bin/bash", "--noprofile", "--norc", "-c", cmd]).env_clear().envs(environment(&home, &work, &tools));
     let mut keeper = c.current_dir(&project).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
     let keeper = keeper.as_mut().map_err(|e| format!("The keeper didn't start: {e}"))?;
     let mut hold = keeper.stdin.take();
@@ -614,6 +679,7 @@ mod tests {
         limits: Limits,
         env_on: bool,
         extra: Vec<String>,
+        tools: Vec<PathBuf>,
     }
 
     fn sandbox() -> Box_ {
@@ -628,7 +694,7 @@ mod tests {
         std::fs::write(root.join("Makefile"), "test:\n\t@echo made\n").unwrap();
         std::fs::write(t.0.join("outside/private.txt"), format!("{TAG}\n")).unwrap();
         let p = Project::open(&root, identity(&root).unwrap(), vec![]).unwrap();
-        Box_ { t, p, limits: LIMITS, env_on: false, extra: vec![] }
+        Box_ { t, p, limits: LIMITS, env_on: false, extra: vec![], tools: vec![] }
     }
 
     fn allowed(kind: Kind, cmd: &str) -> Authorized {
@@ -649,7 +715,7 @@ mod tests {
             Setup {
                 data: &self.t.0,
                 home,
-                node: None,
+                tools: self.tools.clone(),
                 env_on: self.env_on,
                 extra: self.extra.clone(),
                 limits: self.limits,
@@ -920,6 +986,67 @@ mod tests {
         assert!(plain.contains(TAG), "control: the switch works for a plain command: {plain}");
     }
 
+    /// A made-up home folder with a tool folder, `.mytool`, holding a program `mytool`.
+    fn fake_home(t: &Tmp) -> PathBuf {
+        let home = t.0.join("fakeuser");
+        for d in [".mytool/bin", "Documents", ".ssh", "Library/pnpm", "Library/Keychains"] {
+            std::fs::create_dir_all(home.join(d)).unwrap();
+        }
+        let prog = home.join(".mytool/bin/mytool");
+        std::fs::write(&prog, "#!/bin/sh\necho tool-ran\n").unwrap();
+        std::fs::set_permissions(&prog, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        home
+    }
+
+    #[test]
+    fn tool_folders_only_where_tools_live() {
+        let b = sandbox();
+        let home = fake_home(&b.t);
+        let h = |rel: &str| home.join(rel).display().to_string();
+        let ok = tool_folders(&format!("{}\n\n{}\n", h(".mytool"), h("Library/pnpm")), &home).unwrap();
+        assert_eq!(ok.len(), 2, "blank lines skipped");
+        for bad in [
+            h(""),
+            h("Documents"),
+            h(".ssh"),
+            h(".SSH"),
+            h("Library/Keychains"),
+            h(".nothere"),
+            ".mytool".into(),
+            "/".into(),
+            "/Users".into(),
+            "/opt".into(),
+            "/private/etc".into(),
+            b.t.0.display().to_string(), // holds the home folder
+        ] {
+            assert!(tool_folders(&bad, &home).is_err(), "{bad} should be refused");
+        }
+        let five = [".mytool"; 5].map(h).join("\n");
+        assert!(tool_folders(&five, &home).is_err(), "at most four");
+        assert!(tool_folders("", &home).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_confirmed_tool_folder_is_read_and_on_the_path_and_only_then() {
+        let mut b = sandbox();
+        let home = fake_home(&b.t);
+        assert!(!b.out("mytool 2>&1").contains("tool-ran"), "not without the setting");
+        assert!(!b.out(&format!("cat {}/.mytool/bin/mytool 2>&1", home.display())).contains("tool-ran"));
+        b.tools = tool_folders(&home.join(".mytool").display().to_string(), &home).unwrap();
+        assert!(b.out("mytool").contains("tool-ran"), "found on PATH");
+        let out = b.out(&format!("cat {h}/Documents/x 2>&1; ls {h}/.ssh 2>&1; cat .env 2>&1", h = home.display()));
+        assert!(out.contains("Operation not permitted") || out.contains("No such file"), "{out}");
+        assert!(!out.contains(TAG), "the project's secrets stay hidden: {out}");
+    }
+
+    #[test]
+    fn a_tool_folder_holding_the_project_is_refused_at_run() {
+        let mut b = sandbox();
+        b.tools = vec![b.t.0.clone()];
+        let err = b.try_run(Kind::Run, "echo hi").err().unwrap_or_default();
+        assert!(err.contains("holds this project"), "{err}");
+    }
+
     #[test]
     fn attack_b_an_install_with_the_switch_on_still_cant_read_or_copy_env() {
         let mut b = sandbox();
@@ -1041,7 +1168,10 @@ mod tests {
             ("PROJECT", p.as_str()),
             ("WORK", w.as_str()),
             ("FAKEHOME", p.as_str()),
-            ("NODE", "/private/var/empty"),
+            ("TOOL1", EMPTY),
+            ("TOOL2", EMPTY),
+            ("TOOL3", EMPTY),
+            ("TOOL4", EMPTY),
             ("XCODE", "/Applications/Xcode.app"),
         ] {
             c.args(["-D", &format!("{k}={v}")]);

@@ -808,7 +808,7 @@ impl Db {
         self.setting(key)?;
         let fits = match key {
             "default_effort" => word::<Effort>(value).is_some(),
-            "busy_files" => value.len() <= 4000,
+            "busy_files" | "tool_folders" => value.len() <= 4000,
             "engine_program" => value.starts_with('/') && value.len() <= 1000,
             "engine_trusted" => return Err("the engine is trusted by choosing it".into()),
             _ => !value.trim().is_empty() && value.len() <= 200,
@@ -1165,6 +1165,7 @@ const SETTINGS: &[(&str, &str)] = &[
     ("busy_files", ""),
     ("engine_program", ""),
     ("engine_trusted", ""),
+    ("tool_folders", ""),
 ];
 
 fn connect(path: &Path) -> rusqlite::Result<Connection> {

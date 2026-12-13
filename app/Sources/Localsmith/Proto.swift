@@ -588,6 +588,15 @@ struct Shows: Codable, Equatable, Sendable {
     let what: String
     let detail, risk: String?
     let always: Bool
+    /// On an install card only: the tool, packages and files, as the core built them.
+    var install: InstallShown? = nil
+}
+
+/// An install card's own facts (F25), for Check and the Changes line.
+struct InstallShown: Codable, Equatable, Sendable {
+    let tool: String
+    let packages: [InstallPackage]
+    let files: [String]
 }
 
 struct AskEvent: Codable, Equatable, Sendable {

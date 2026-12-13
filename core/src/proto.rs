@@ -541,7 +541,21 @@ record!(
 
 // An approval card, written by the core from the action, never the model's words: "Run make test",
 // a diff, the red risk line, and whether "Always allow" is offered.
-record!(Shows { what: String, detail: Option<String>, risk: Option<String>, always: bool });
+record!(
+    /// An install card's own facts (F25), read again from the command the core built: the tool,
+    /// its packages for Check, and the files it changes.
+    InstallShown { tool: String, packages: Vec<InstallPackage>, files: Vec<String> }
+);
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Shows {
+    pub what: String,
+    pub detail: Option<String>,
+    pub risk: Option<String>,
+    pub always: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install: Option<InstallShown>,
+}
 
 /// What the core tells the app. `files` and `mission` come in later stages.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

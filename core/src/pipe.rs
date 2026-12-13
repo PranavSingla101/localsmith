@@ -117,6 +117,14 @@ fn read_asks<R: BufRead>(db: &Db, dir: &Path, input: &mut R, out: &Out, sh: &Sha
     }
 }
 
+/// Tool folders (GUARDRAILS section 10): each checked by `run::tool_folders`, kept as found.
+fn set_tool_folders(db: &Db, value: &str) -> Result<(), String> {
+    let home = std::env::var_os("HOME").ok_or("HOME isn't set")?;
+    let found = crate::run::tool_folders(value, Path::new(&home))?;
+    let shown: Vec<String> = found.iter().map(|p| p.display().to_string()).collect();
+    db.set_setting("tool_folders", &shown.join("\n"))
+}
+
 /// Check (F25): the network is slow, so other asks are answered meanwhile. Only the card's
 /// tool and packages, read again by `install::proposal`, go into the addresses.
 fn install_check(id: u64, a: proto::InstallCheck, out: &Out) -> Result<(), String> {
@@ -252,6 +260,7 @@ fn handle(db: &Db, ask: Ask, sh: &Shared, out: &Out) -> Result<Reply, String> {
             db.set_setting(&a.key, &a.value)?;
             done(db.trust_engine(&fingerprint))?
         }
+        Ask::SettingsSet(a) if a.key == "tool_folders" => done(set_tool_folders(db, &a.value))?,
         Ask::SettingsSet(a) => done(db.set_setting(&a.key, &a.value))?,
         Ask::MemoryWatch(a) => {
             sh.hidden.store(!a.on, Ordering::Relaxed);

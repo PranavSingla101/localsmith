@@ -1502,7 +1502,8 @@ impl<'a> Cx<'a> {
         }
         let (data, limits) = (self.db.dir(), run::Limits { secs: 600, ..run::LIMITS });
         let home = data.join("homes").join(pid.to_string());
-        let setup = run::Setup { data, home, node: None, env_on: false, extra: p.names().to_vec(), limits };
+        let tools = self.tools()?;
+        let setup = run::Setup { data, home, tools, env_on: false, extra: p.names().to_vec(), limits };
         let ran = run::run(auth, p, &setup, self.sh.stop.flag())?;
         for (m, copy) in kept {
             let (was, copy) = copy.map_or((String::new(), None), |(c, fp)| (fp, Some(c)));
@@ -1522,6 +1523,12 @@ impl<'a> Cx<'a> {
         self.ran(ran)
     }
 
+    /// The tool folders you confirmed in Settings, checked again as each command starts.
+    fn tools(&self) -> Result<Vec<std::path::PathBuf>, String> {
+        let home = std::env::var_os("HOME").ok_or("HOME isn't set")?;
+        run::tool_folders(&self.db.setting("tool_folders")?, std::path::Path::new(&home))
+    }
+
     /// Runs a command in the sandbox; a rule that allowed it is marked used.
     fn command(&self, auth: Authorized, rule: Option<usize>) -> Result<Acted, String> {
         let (pid, p, env_on) = self.project.as_ref().ok_or("Recents chats have no file or command tools")?;
@@ -1535,7 +1542,8 @@ impl<'a> Cx<'a> {
         let data = self.db.dir();
         let home = data.join("homes").join(pid.to_string());
         let extra = p.names().to_vec();
-        let setup = run::Setup { data, home, node: None, env_on: *env_on, extra, limits: run::LIMITS };
+        let tools = self.tools()?;
+        let setup = run::Setup { data, home, tools, env_on: *env_on, extra, limits: run::LIMITS };
         let ran = run::run(auth, p, &setup, self.sh.stop.flag())?;
         self.ran(ran)
     }
@@ -1646,8 +1654,8 @@ impl Cx<'_> {
         self.tries.set(tries);
         let secs = self.sh.check_secs.unwrap_or(run::LIMITS.secs);
         let at = (*pid, *env_on, mode);
-        let c =
-            project::run_check(p, self.db.dir(), at, &command, secs, self.sh.stop.flag()).unwrap_or(project::Checked {
+        let c = project::run_check(p, (self.db.dir(), self.tools()?), at, &command, secs, self.sh.stop.flag())
+            .unwrap_or(project::Checked {
                 end: CheckEnd::NotRun,
                 why: "the Guard blocked it".into(),
                 output: String::new(),
@@ -2563,6 +2571,10 @@ mod tests {
         assert!(ask["shows"]["risk"].as_str().unwrap().contains("internet, for this command only"), "{ask}");
         assert!(ask["shows"]["detail"].as_str().unwrap().contains("(unverified): Validate form input"), "{ask}");
         assert!(!ask["shows"]["always"].as_bool().unwrap(), "never offered always");
+        let install = &ask["shows"]["install"];
+        assert_eq!(install["tool"], "npm", "the card's own facts, for Check: {ask}");
+        assert_eq!(install["packages"], json!([{"name": "zod", "version": "4.1.0"}]));
+        assert_eq!(install["files"], json!(["package.json", "package-lock.json"]));
         assert!(!root.join("node_modules").exists() && !root.join("package-lock.json").exists());
 
         let (mut s, _, _) = project(&files, Mode::Plan, vec![vec![propose("npm")]]);

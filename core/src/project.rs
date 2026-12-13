@@ -325,7 +325,7 @@ pub struct Checked {
 /// Guard's `AutoCheck`. None if the Guard blocks it (Plan mode). Never a command the model wrote.
 pub fn run_check(
     p: &Project,
-    data: &Path,
+    (data, tools): (&Path, Vec<std::path::PathBuf>),
     at: (Id, bool, Mode),
     command: &str,
     secs: u64,
@@ -345,7 +345,7 @@ pub fn run_check(
     let Decision::Allow(auth) = guard::decide(f) else { return None };
     let home = data.join("homes").join(project.to_string());
     let limits = run::Limits { secs, ..run::LIMITS };
-    let setup = run::Setup { data, home, node: None, env_on, extra: p.names().to_vec(), limits };
+    let setup = run::Setup { data, home, tools, env_on, extra: p.names().to_vec(), limits };
     let ran = run::run(auth, p, &setup, stop);
     let files = run::files_state(p, p.names()).unwrap_or_default();
     let ran = match ran {
