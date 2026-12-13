@@ -106,11 +106,35 @@ fn read_asks<R: BufRead>(db: &Db, dir: &Path, input: &mut R, out: &Out, sh: &Sha
                     };
                     answer(id, task::model_list(db, loaded.as_deref()).map(|models| Reply::Models { models }))
                 }
+                Ok(Request { id, ask: Ask::InstallCheck(a) }) => match install_check(id, a, out) {
+                    Ok(()) => continue, // answered from its own thread, when the fetches end
+                    Err(e) => answer(id, Err(e)),
+                },
                 Ok(req) => answer(req.id, handle(db, req.ask, sh, out)),
             },
         };
         send(out, &reply)?;
     }
+}
+
+/// Check (F25): the network is slow, so other asks are answered meanwhile. Only the card's
+/// tool and packages, read again by `install::proposal`, go into the addresses.
+fn install_check(id: u64, a: proto::InstallCheck, out: &Out) -> Result<(), String> {
+    let packages = serde_json::to_value(&a.packages).map_err(|e| e.to_string())?;
+    let p = crate::install::proposal(&a.tool, &packages)?;
+    let out = out.clone();
+    std::thread::spawn(move || {
+        let today = crate::install::today();
+        let facts = crate::install::check(&p, &|u, b| crate::run::fetch(u, b), today);
+        let facts = facts.into_iter().map(facts_of).collect();
+        let _ = send(&out, &answer(id, Ok(Reply::Checked { facts })));
+    });
+    Ok(())
+}
+
+fn facts_of(f: crate::install::Facts) -> proto::PackageFacts {
+    let crate::install::Facts { name, version, age_days, licence, problems, script, warnings } = f;
+    proto::PackageFacts { name, version, age_days, licence, problems, script, warnings }
 }
 
 fn refused(id: Option<u64>, code: &'static str, text: &str) -> String {
@@ -204,6 +228,7 @@ fn handle(db: &Db, ask: Ask, sh: &Shared, out: &Out) -> Result<Reply, String> {
         }
         Ask::TaskSteer(a) => Reply::Steered { steer: sh.steer(db, a.chat, &a.text, a.steer)? },
         Ask::TaskUnsteer(a) => done(sh.unsteer(a.steer))?,
+        Ask::InstallCheck(_) => return Err("Check is answered by read_asks".into()),
         Ask::ChatSummarise(a) => {
             db.mode(a.chat)?; // refuses an unknown chat
             sh.ask_summary(a.chat);

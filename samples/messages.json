@@ -58,6 +58,8 @@
     { "expect": "ok", "line": { "id": 71, "ask": "files.read", "project": 2, "path": "src/cart.py" } },
     { "expect": "ok", "line": { "id": 72, "ask": "chat.summarise", "chat": 12 } },
     { "expect": "bad_fields", "line": { "id": 73, "ask": "chat.summarise" } },
+    { "expect": "ok", "line": { "id": 74, "ask": "install.check", "tool": "npm", "packages": [{ "name": "zod", "version": "3.23.8" }] } },
+    { "expect": "bad_fields", "line": { "id": 75, "ask": "install.check", "tool": "npm", "packages": [{ "name": "zod" }] } },
     { "expect": "bad_fields", "line": { "id": 34, "ask": "chat.send", "chat": 12, "text": "hi", "files": ["src/cart.py"] } },
     { "expect": "ok", "line": { "id": 60, "ask": "chat.send", "chat": 12, "text": "Why?", "files": [ { "path": "cart.py", "from": 20, "to": 60 }, { "path": "src" } ] } },
     { "expect": "ok", "line": { "id": 68, "ask": "chat.send", "chat": 9, "text": "Summarise", "files": [ { "path": "notes.txt", "text": "Meeting at 3." } ] } },
@@ -130,6 +132,7 @@
     { "for": "files.find", "line": { "id": 66, "ok": { "files": [ { "path": "cart.py", "folder": false, "secret": false, "size": 2048 }, { "path": "src/cart", "folder": true, "secret": false, "size": 0 } ] } } },
     { "for": "files.list", "line": { "id": 70, "ok": { "more": false, "entries": [ { "name": "tests", "folder": true, "secret": false, "ignored": false }, { "name": "cart.py", "folder": false, "secret": false, "ignored": false, "change": "edited" }, { "name": ".env", "folder": false, "secret": true, "ignored": false } ] } } },
     { "for": "files.read", "line": { "id": 71, "ok": { "content": "TAX = 0.2\n", "size": 10 } } },
+    { "for": "install.check", "line": { "id": 74, "ok": { "facts": [{ "name": "zod", "version": "3.23.8", "age_days": 210, "licence": "MIT", "problems": [], "script": false, "warnings": [] }, { "name": "left-pad", "version": "1.3.0", "licence": "WTFPL", "warnings": ["Age unknown", "Unusual licence: WTFPL", "Known problems unknown", "Install script unknown"] }] } } },
     { "for": "undo.apply", "line": { "id": 49, "ok": { "divider": 340, "restored": 2, "skipped": ["old.txt"] } } },
     { "for": "chat.list", "line": { "id": 30, "err": { "code": "unknown_ask", "text": "no ask named \"chat.approve_all\"" } } }
   ],

@@ -454,6 +454,36 @@ fn sweep(marker: &CString, beside: &CString, since: u64) -> usize {
     ended
 }
 
+/// The only addresses Check may fetch (GUARDRAILS section 10).
+const CHECK_HOSTS: [&str; 4] =
+    ["https://registry.npmjs.org/", "https://pypi.org/pypi/", "https://crates.io/api/", "https://api.osv.dev/v1/"];
+
+/// Fetches one of Check's addresses with macOS's curl: https only, no other address after a
+/// redirect, 20 seconds, at most 64 MB. A JSON body is POSTed. Nothing from the project goes out.
+pub fn fetch(url: &str, body: Option<&str>) -> Result<String> {
+    if !CHECK_HOSTS.iter().any(|h| url.starts_with(h)) || url.contains(['\n', ' ', '\'', '"']) {
+        return Err(format!("Check may not fetch {url}"));
+    }
+    let mut c = Command::new("/usr/bin/curl");
+    c.env_clear().args(["-sS", "--fail", "-L", "--max-redirs", "3", "--proto", "=https", "--proto-redir", "=https"]);
+    c.args(["--max-time", "20", "--max-filesize", "67108864", "-A", "Localsmith install check"]);
+    c.args(["-H", "Accept: application/json"]);
+    if body.is_some() {
+        c.args(["-H", "Content-Type: application/json", "--data-binary", "@-"]);
+    }
+    c.arg("--").arg(url).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = c.spawn().map_err(|e| format!("curl: {e}"))?;
+    if let (Some(b), Some(mut i)) = (body, child.stdin.take()) {
+        i.write_all(b.as_bytes()).map_err(|e| e.to_string())?;
+    }
+    drop(child.stdin.take());
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(format!("couldn't fetch {url}: {}", String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    String::from_utf8(out.stdout).map_err(|_| "not text".into())
+}
+
 pub fn free(dir: &str) -> u64 {
     rustix::fs::statvfs(dir).map(|s| s.f_bavail * s.f_frsize).unwrap_or(0)
 }
@@ -811,6 +841,23 @@ mod tests {
         let rules = install_profile(&b.extra).unwrap();
         let ran = sandboxed(cmd, &rules, &b.p, &b.setup(), &AtomicBool::new(false)).unwrap();
         String::from_utf8_lossy(&ran.output).into_owned()
+    }
+
+    #[test]
+    fn attack_m_check_fetches_only_the_registries_and_osv() {
+        for url in [
+            "http://registry.npmjs.org/zod",
+            "https://registry.npmjs.org.evil.example/zod",
+            "https://localhost/",
+            "https://127.0.0.1/",
+            "file:///etc/passwd",
+            "https://pypi.org/simple/zod",
+            "https://registry.npmjs.org/zod -o /tmp/x",
+            "https://registry.npmjs.org/zod\n",
+            "https://evil.example/?https://api.osv.dev/v1/",
+        ] {
+            assert!(fetch(url, None).unwrap_err().starts_with("Check may not fetch"), "{url}");
+        }
     }
 
     #[test]

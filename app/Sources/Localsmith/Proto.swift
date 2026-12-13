@@ -66,6 +66,8 @@ enum Ask: Equatable, Sendable {
     case chatDelete(chat: UInt64)
     case chatExport(chat: UInt64, path: String)
     case chatSummarise(chat: UInt64)
+    /// Check on an install card (F25).
+    case installCheck(tool: String, packages: [InstallPackage])
     case taskStop(message: UInt64)
     case taskStopAll
     /// Typed while the task works (F12); with `steer`, a new text for one still waiting.
@@ -103,6 +105,7 @@ enum Ask: Equatable, Sendable {
         case .chatDelete: "chat.delete"
         case .chatExport: "chat.export"
         case .chatSummarise: "chat.summarise"
+        case .installCheck: "install.check"
         case .taskStop, .taskStopAll: "task.stop"
         case .taskSteer: "task.steer"
         case .taskUnsteer: "task.unsteer"
@@ -167,6 +170,9 @@ struct Request: Encodable, Equatable, Sendable {
             try c.encodeIfPresent(project, forKey: "project")
         case .chatDelete(let chat), .chatSummarise(let chat):
             try c.encode(chat, forKey: "chat")
+        case .installCheck(let tool, let packages):
+            try c.encode(tool, forKey: "tool")
+            try c.encode(packages, forKey: "packages")
         case .chatExport(let chat, let path):
             try c.encode(chat, forKey: "chat")
             try c.encode(path, forKey: "path")
@@ -262,6 +268,23 @@ struct Attach: Codable, Hashable, Sendable {
 }
 
 /// One answer in the `@` picker. `size` is in bytes; `secret` files ask before they're read.
+/// One package at one exact version, on an install card.
+struct InstallPackage: Codable, Equatable, Sendable {
+    let name: String
+    let version: String
+}
+
+/// Check's audit of one package. A fact that's nil is "Unknown", never "safe".
+struct PackageFacts: Codable, Equatable, Sendable {
+    let name: String
+    let version: String
+    var ageDays: Int64? = nil
+    var licence: String? = nil
+    var problems: [String]? = nil
+    var script: Bool? = nil
+    let warnings: [String]
+}
+
 struct Found: Codable, Equatable, Sendable {
     let path: String
     let folder, secret: Bool
@@ -391,6 +414,7 @@ enum Reply: Equatable, Sendable {
     case found([Found])
     case listed([Entry], more: Bool)
     case opened(content: String, size: UInt64)
+    case checked([PackageFacts])
     case done
 }
 
@@ -466,6 +490,7 @@ extension Incoming {
         let content: String
         let size: UInt64
     }
+    private struct Checked: Decodable { let facts: [PackageFacts] }
     private struct Nothing: Decodable {}
 
     static func reply(_ line: Data, for ask: Ask) throws -> Reply {
@@ -500,6 +525,7 @@ extension Incoming {
         case .filesRead:
             let o = try ok(line, Opened.self)
             return .opened(content: o.content, size: o.size)
+        case .installCheck: return .checked(try ok(line, Checked.self).facts)
         case .chatSet, .chatDelete, .chatExport, .taskStop, .taskStopAll, .modelUnload, .memoryWatch, .settingsSet,
             .dataDelete, .answer, .projectRemove, .taskUnsteer, .chatSummarise:
             _ = try ok(line, Nothing.self)

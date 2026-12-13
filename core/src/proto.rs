@@ -16,7 +16,7 @@ pub type Id = u64;
 
 /// The asks in docs/backend/0-MAP.md section 7 that later stages type. Until then they
 /// are answered `not_yet`, which is not the same as an ask nobody knows.
-pub const LATER: [&str; 4] = ["mission.get", "install.check", "project.check", "mission.hide"];
+pub const LATER: [&str; 3] = ["mission.get", "project.check", "mission.hide"];
 
 /// An enum written as lowercase words: `Effort::Low` is `"low"`, `AcceptEdits` is `"accept_edits"`.
 macro_rules! words {
@@ -141,6 +141,23 @@ record!(
 words!(Choice: Allow, Always, Deny, Manual, AcceptEdits);
 record!(AnswerAsk { approval: String, fingerprint: String, say: Choice });
 record!(ChatRef { chat: Id });
+record!(InstallPackage { name: String, version: String });
+record!(
+    /// Check on an install card (F25): the card's tool and packages, checked again here.
+    InstallCheck { tool: String, packages: Vec<InstallPackage> }
+);
+record!(
+    /// One package's audit. A fact left out is "Unknown", never "safe".
+    PackageFacts {
+        name: String,
+        version: String,
+        age_days: Option<i64>,
+        licence: Option<String>,
+        problems: Option<Vec<String>>,
+        script: Option<bool>,
+        warnings: Vec<String>,
+    }
+);
 record!(
     /// Markdown, to a file you chose in the Mac's save window.
     ChatExport { chat: Id, path: String }
@@ -211,6 +228,7 @@ asks! {
     "chat.delete" => ChatDelete(ChatRef),
     "chat.export" => ChatExport(ChatExport),
     "chat.summarise" => ChatSummarise(ChatRef),
+    "install.check" => InstallCheck(InstallCheck),
     "task.stop" => TaskStop(TaskStop),
     "task.steer" => TaskSteer(TaskSteer),
     "task.unsteer" => TaskUnsteer(TaskUnsteer),
@@ -491,6 +509,10 @@ pub enum Reply {
         content: String,
         size: u64,
     },
+    /// Check's facts, one per package, in the card's order.
+    Checked {
+        facts: Vec<PackageFacts>,
+    },
     Done {},
 }
 
@@ -725,6 +747,7 @@ pub mod tests {
             Reply::Found { .. } => "files.find",
             Reply::Listed { .. } => "files.list",
             Reply::Opened { .. } => "files.read",
+            Reply::Checked { .. } => "install.check",
         };
         for s in samples("answers") {
             let a: Answer = serde_json::from_value(s["line"].clone()).unwrap();

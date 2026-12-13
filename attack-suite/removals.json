@@ -2886,5 +2886,75 @@
   "old": "\"run_command\", \"propose_install\"],",
   "new": "\"run_command\"],",
   "what": "Plan mode shows the install tool"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/install.rs",
+  "old": "        Some(d) if d < YOUNG => w.push",
+  "new": "        Some(d) if d < 0 => w.push",
+  "what": "a version under 14 days old isn't warned about"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/install.rs",
+  "old": "        Some(l) if !usual(l) => w.push",
+  "new": "        Some(l) if l.is_empty() => w.push",
+  "what": "an unusual licence isn't warned about"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/install.rs",
+  "old": "        Some(p) if !p.is_empty() => w.push",
+  "new": "        Some(p) if p.len() > 99 => w.push",
+  "what": "a listed security problem isn't warned about"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/install.rs",
+  "old": "        Some(true) => w.push(\"Has an install script",
+  "new": "        Some(true) => drop::<String>(\"Has an install script",
+  "what": "an npm install script isn't marked"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/install.rs",
+  "old": "        None => w.push(\"Known problems unknown\".into()),",
+  "new": "        None => {}",
+  "what": "known problems that couldn't be fetched look like none"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/install.rs",
+  "old": "        None => w.push(\"Age unknown\".into()),",
+  "new": "        None => {}",
+  "what": "an age that couldn't be found looks fine"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/install.rs",
+  "old": "    list.iter().map(|x| x[\"id\"].as_str().map(String::from)).collect()",
+  "new": "    Some(list.iter().filter_map(|x| x[\"id\"].as_str().map(String::from)).collect())",
+  "what": "an odd osv.dev answer reads as no problems"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/install.rs",
+  "old": ".map(|d| &d[\"versions\"][v]).filter(|x| x.is_object());",
+  "new": ".map(|d| &d[\"versions\"][v]);",
+  "what": "an npm version the registry doesn't list reads as having no script"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/install.rs",
+  "old": "[\"install\", \"preinstall\", \"postinstall\"]",
+  "new": "[\"install\", \"postinstall\"]",
+  "what": "an npm preinstall script isn't marked"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/run.rs",
+  "old": "    if !CHECK_HOSTS.iter().any(|h| url.starts_with(h)) || url",
+  "new": "    if url",
+  "what": "Check may fetch any address"
  }
 ]

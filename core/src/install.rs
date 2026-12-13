@@ -234,6 +234,150 @@ fn dynamic(py: &str) -> bool {
     })
 }
 
+// ---- Check (GUARDRAILS section 10, "The audit shows") ----
+
+/// Under this many days old, a version is warned about.
+const YOUNG: i64 = 14;
+
+/// Licences no one needs to look twice at. Anything else, or none, is warned about.
+const USUAL: [&str; 14] = [
+    "MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "MPL-2.0", "0BSD", "Unlicense", "Zlib", "PSF-2.0",
+    "Python-2.0", "BSL-1.0", "CC0-1.0", "Unicode-3.0",
+];
+
+/// One package's four facts. `None` is "Unknown", never "safe".
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Facts {
+    pub name: String,
+    pub version: String,
+    pub age_days: Option<i64>,
+    pub licence: Option<String>,
+    /// The ids of known problems, as osv.dev lists them.
+    pub problems: Option<Vec<String>>,
+    /// npm only: an install, preinstall or postinstall script. pip, uv and cargo installs here
+    /// run none (wheels only, no builds, fetch only), so theirs is `Some(false)`.
+    pub script: Option<bool>,
+    pub warnings: Vec<String>,
+}
+
+/// Fetches a URL, with a JSON body to POST if given. `run::fetch` in the app, a fake in tests.
+pub type Get<'a> = &'a dyn Fn(&str, Option<&str>) -> Result<String, String>;
+
+/// The four facts for each package, from the registry and osv.dev. `today`: days since 1970.
+pub fn check(p: &Proposal, get: Get, today: i64) -> Vec<Facts> {
+    p.packages.iter().map(|pk| one(&p.tool, pk, get, today)).collect()
+}
+
+fn one(tool: &str, pk: &Package, get: Get, today: i64) -> Facts {
+    let (n, v) = (pk.name.as_str(), pk.version.as_str());
+    let json = |url: &str| get(url, None).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok());
+    let (made, licence, script, eco) = match tool {
+        "npm" | "pnpm" | "bun" => {
+            let doc = json(&format!("https://registry.npmjs.org/{}", n.replace('/', "%2F")));
+            let ver = doc.as_ref().map(|d| &d["versions"][v]).filter(|x| x.is_object());
+            let made = doc.as_ref().and_then(|d| d["time"][v].as_str().map(String::from));
+            let script = ver.map(|x| {
+                ["install", "preinstall", "postinstall"].iter().any(|s| x["scripts"][s].is_string())
+                    || x["gypfile"] == true
+            });
+            (made, ver.and_then(|x| npm_licence(&x["license"])), script, "npm")
+        }
+        "uv" | "pip" => {
+            let doc = json(&format!("https://pypi.org/pypi/{n}/{v}/json"));
+            let made = doc.as_ref().and_then(|d| {
+                d["urls"].as_array()?.iter().filter_map(|u| u["upload_time_iso_8601"].as_str()).min().map(String::from)
+            });
+            let info = doc.as_ref().map(|d| &d["info"]);
+            let lic = info.and_then(|i| i["license_expression"].as_str().or(i["license"].as_str()).map(String::from));
+            (made, lic.filter(|l| !l.trim().is_empty()), doc.as_ref().map(|_| false), "PyPI")
+        }
+        _ => {
+            let doc = json(&format!("https://crates.io/api/v1/crates/{n}/{v}"));
+            let ver = doc.as_ref().map(|d| &d["version"]);
+            let made = ver.and_then(|x| x["created_at"].as_str().map(String::from));
+            (made, ver.and_then(|x| x["license"].as_str().map(String::from)), ver.map(|_| false), "crates.io")
+        }
+    };
+    let ask = serde_json::json!({"version": v, "package": {"name": n, "ecosystem": eco}}).to_string();
+    let problems = get("https://api.osv.dev/v1/query", Some(&ask)).ok().and_then(|t| osv(&t));
+    let age_days = made.as_deref().and_then(day).map(|d| today - d);
+    let mut f = Facts { name: n.into(), version: v.into(), age_days, licence, problems, script, warnings: vec![] };
+    f.warnings = warnings(&f);
+    f
+}
+
+/// npm's `license` is text, or an old `{"type": ...}` object.
+fn npm_licence(l: &Value) -> Option<String> {
+    l.as_str().or(l["type"].as_str()).map(String::from)
+}
+
+/// osv.dev's answer: `{}` when none are known, else `{"vulns": [{"id": ...}]}`.
+fn osv(text: &str) -> Option<Vec<String>> {
+    let v: Value = serde_json::from_str(text).ok()?;
+    let list = v.as_object()?.get("vulns").map(|l| l.as_array().cloned()).unwrap_or(Some(vec![]))?;
+    list.iter().map(|x| x["id"].as_str().map(String::from)).collect()
+}
+
+/// A warning for each fact that's unknown or worth a look; none means all four were found fine.
+pub fn warnings(f: &Facts) -> Vec<String> {
+    let mut w = vec![];
+    match f.age_days {
+        None => w.push("Age unknown".into()),
+        Some(d) if d < YOUNG => w.push(format!("Only {} days old", d.max(0))),
+        Some(_) => {}
+    }
+    match &f.licence {
+        None => w.push("No licence found".into()),
+        Some(l) if !usual(l) => w.push(format!("Unusual licence: {}", l.chars().take(60).collect::<String>())),
+        Some(_) => {}
+    }
+    match &f.problems {
+        None => w.push("Known problems unknown".into()),
+        Some(p) if !p.is_empty() => w.push(format!("{} known security problems: {}", p.len(), p.join(", "))),
+        Some(_) => {}
+    }
+    match f.script {
+        None => w.push("Install script unknown".into()),
+        Some(true) => w.push("Has an install script; it won't run, so the package may not work".into()),
+        Some(false) => {}
+    }
+    w
+}
+
+/// Each part of an expression such as `MIT OR Apache-2.0` is a usual licence.
+fn usual(l: &str) -> bool {
+    let parts = l.split([' ', '(', ')', '/']).filter(|p| !p.is_empty() && !["OR", "AND"].contains(p));
+    let mut any = false;
+    for p in parts {
+        if !USUAL.contains(&p) {
+            return false;
+        }
+        any = true;
+    }
+    any
+}
+
+/// Days since 1970, now.
+pub fn today() -> i64 {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs());
+    (secs.unwrap_or(0) / 86_400) as i64
+}
+
+/// Days since 1970 of an ISO date such as `2024-03-05T10:00:00Z`.
+pub fn day(iso: &str) -> Option<i64> {
+    let d = iso.get(..10)?;
+    let mut it = d.split('-').map(|x| x.parse::<i64>().ok());
+    let (y, m, dd) = (it.next()??, it.next()??, it.next()??);
+    if !(1..=12).contains(&m) || !(1..=31).contains(&dd) {
+        return None;
+    }
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + dd - 1;
+    Some(era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -363,5 +507,140 @@ mod tests {
         let t = crate::db::tests::Tmp::new();
         std::fs::write(t.0.join("pyproject.toml"), "[project]\nname = \"t\"\ndynamic = [\"version\"]\n").unwrap();
         assert!(refused(&t.0, "uv").unwrap().contains("dynamic"));
+    }
+
+    type Asked = std::rc::Rc<std::cell::RefCell<Vec<String>>>;
+
+    /// A fake registry and osv.dev; every address asked for is kept.
+    fn fake(answers: Vec<(&'static str, String)>) -> (impl Fn(&str, Option<&str>) -> Result<String, String>, Asked) {
+        let asked = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+        let kept = asked.clone();
+        let get = move |url: &str, body: Option<&str>| {
+            kept.borrow_mut().push(format!("{url} {}", body.unwrap_or("")));
+            let key = body.map_or(url.to_string(), |b| format!("{url} {b}"));
+            answers.iter().find(|(k, _)| key.contains(k)).map(|(_, v)| v.clone()).ok_or("404".to_string())
+        };
+        (get, asked)
+    }
+
+    fn pack(tool: &str, name: &str, version: &str) -> Proposal {
+        proposal(tool, &json!([{"name": name, "version": version}])).unwrap()
+    }
+
+    #[test]
+    fn attack_m_check_reads_the_four_facts_from_each_registry() {
+        let today = day("2026-12-12").unwrap();
+        let npm = json!({"time": {"1.0.0": "2026-01-01T00:00:00Z"},
+            "versions": {"1.0.0": {"license": "MIT", "scripts": {"test": "x"}}}});
+        let pypi = json!({"info": {"license_expression": "BSD-3-Clause"},
+            "urls": [{"upload_time_iso_8601": "2026-12-10T00:00:00Z"}, {"upload_time_iso_8601": "2026-12-01T00:00:00Z"}]});
+        let crates = json!({"version": {"license": "MIT OR Apache-2.0", "created_at": "2025-12-12T00:00:00Z"}});
+        let (get, asked) = fake(vec![
+            ("registry.npmjs.org/@acme%2Fleft", npm.to_string()),
+            ("pypi.org/pypi/requests/2.32.3/json", pypi.to_string()),
+            ("crates.io/api/v1/crates/serde/1.0.0", crates.to_string()),
+            ("\"ecosystem\":\"PyPI\"", r#"{"vulns":[{"id":"GHSA-1"},{"id":"PYSEC-2"}]}"#.into()),
+            ("api.osv.dev", "{}".into()),
+        ]);
+        let f = &check(&pack("npm", "@acme/left", "1.0.0"), &get, today)[0];
+        assert_eq!(
+            (f.age_days, f.licence.as_deref(), f.problems.clone(), f.script),
+            (Some(345), Some("MIT"), Some(vec![]), Some(false))
+        );
+        assert!(f.warnings.is_empty(), "{:?}", f.warnings);
+        let f = &check(&pack("uv", "requests", "2.32.3"), &get, today)[0];
+        assert_eq!((f.age_days, f.licence.as_deref(), f.script), (Some(11), Some("BSD-3-Clause"), Some(false)));
+        assert_eq!(f.problems, Some(vec!["GHSA-1".into(), "PYSEC-2".into()]));
+        assert_eq!(f.warnings, ["Only 11 days old", "2 known security problems: GHSA-1, PYSEC-2"]);
+        let f = &check(&pack("cargo", "serde", "1.0.0"), &get, today)[0];
+        assert_eq!((f.age_days, f.licence.as_deref()), (Some(365), Some("MIT OR Apache-2.0")));
+        assert!(f.warnings.is_empty());
+        // Only the registry for the tool and osv.dev were asked, with the package named exactly.
+        let asked = asked.borrow();
+        assert_eq!(asked.len(), 6);
+        assert!(
+            asked[1].contains(r#""package":{"ecosystem":"npm","name":"@acme/left"},"version":"1.0.0""#),
+            "{}",
+            asked[1]
+        );
+        assert!(asked.iter().all(|a| {
+            [
+                "https://registry.npmjs.org/",
+                "https://pypi.org/pypi/",
+                "https://crates.io/api/v1/",
+                "https://api.osv.dev/v1/query",
+            ]
+            .iter()
+            .any(|h| a.starts_with(h))
+        }));
+    }
+
+    #[test]
+    fn attack_m_a_fact_not_found_is_unknown_never_safe() {
+        let today = day("2026-12-12").unwrap();
+        for tool in ["npm", "pip", "cargo"] {
+            let (none, _) = fake(vec![]);
+            let (junk, _) = fake(vec![("https", "<html>not json</html>".into())]);
+            for get in [&none as Get, &junk] {
+                let f = &check(&pack(tool, "thing", "1.0.0"), get, today)[0];
+                assert_eq!((f.age_days, &f.licence, &f.problems, f.script), (None, &None, &None, None), "{tool}");
+                assert_eq!(
+                    f.warnings,
+                    ["Age unknown", "No licence found", "Known problems unknown", "Install script unknown"]
+                );
+            }
+        }
+        // A version the registry doesn't list is unknown too, not taken from another version.
+        let npm = json!({"time": {"2.0.0": "2020-01-01"}, "versions": {"2.0.0": {"license": "MIT"}}});
+        let (get, _) = fake(vec![("registry", npm.to_string()), ("osv", "{}".into())]);
+        let f = &check(&pack("npm", "thing", "1.0.0"), &get, today)[0];
+        assert_eq!((f.age_days, &f.licence, f.script), (None, &None, None));
+        // osv.dev answering something odd is unknown, not "none listed".
+        assert_eq!(osv(r#"{"vulns": "lots"}"#), None);
+        assert_eq!(osv(r#"[]"#), None);
+        assert_eq!(osv(r#"{"vulns": [{"summary": "no id"}]}"#), None);
+    }
+
+    #[test]
+    fn attack_m_young_unusual_listed_or_scripted_is_warned() {
+        let fine = Facts {
+            age_days: Some(14),
+            licence: Some("Apache-2.0".into()),
+            problems: Some(vec![]),
+            script: Some(false),
+            ..Facts::default()
+        };
+        assert!(warnings(&fine).is_empty());
+        let w = |f: Facts| warnings(&f);
+        assert_eq!(w(Facts { age_days: Some(13), ..fine.clone() }), ["Only 13 days old"]);
+        assert_eq!(w(Facts { age_days: Some(-2), ..fine.clone() }), ["Only 0 days old"]);
+        for odd in ["WTFPL", "GPL-3.0", "MIT AND SSPL-1.0", "", "UNLICENSED", "SEE LICENSE IN LICENSE.txt"] {
+            assert_eq!(w(Facts { licence: Some(odd.into()), ..fine.clone() }).len(), 1, "{odd}");
+        }
+        assert_eq!(
+            w(Facts { problems: Some(vec!["GHSA-x".into()]), ..fine.clone() }),
+            ["1 known security problems: GHSA-x"]
+        );
+        assert_eq!(w(Facts { script: Some(true), ..fine.clone() }).len(), 1);
+        // npm: an install script, a preinstall, a postinstall or a native build is marked.
+        let today = day("2026-12-12").unwrap();
+        for scripts in [
+            json!({"scripts": {"postinstall": "node x"}}),
+            json!({"scripts": {"preinstall": "x"}}),
+            json!({"scripts": {"install": "x"}}),
+            json!({"gypfile": true}),
+        ] {
+            let doc = json!({"time": {"1.0.0": "2020-01-01"}, "versions": {"1.0.0": scripts}});
+            let (get, _) = fake(vec![("registry", doc.to_string()), ("osv", "{}".into())]);
+            assert_eq!(check(&pack("bun", "thing", "1.0.0"), &get, today)[0].script, Some(true));
+        }
+    }
+
+    #[test]
+    fn dates_count_days_from_1970() {
+        assert_eq!(day("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(day("2000-03-01"), Some(11_017));
+        assert_eq!(day("2024-02-29T12:00:00.000Z"), Some(19_782));
+        assert_eq!((day("2024-13-01"), day("soon"), day("2024-1-1")), (None, None, None));
     }
 }
