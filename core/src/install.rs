@@ -346,6 +346,12 @@ pub fn warnings(f: &Facts) -> Vec<String> {
 
 /// Each part of an expression such as `MIT OR Apache-2.0` is a usual licence.
 fn usual(l: &str) -> bool {
+    // PyPI's free-text names for the same licences (found in the real Check, 14 Dec).
+    const PLAIN: [&str; 6] =
+        ["Apache 2.0", "Apache License 2.0", "Apache Software License", "MIT License", "BSD License", "ISC License"];
+    if PLAIN.contains(&l.trim()) {
+        return true;
+    }
     let parts = l.split([' ', '(', ')', '/']).filter(|p| !p.is_empty() && !["OR", "AND"].contains(p));
     let mut any = false;
     for p in parts {
@@ -633,6 +639,46 @@ mod tests {
             let doc = json!({"time": {"1.0.0": "2020-01-01"}, "versions": {"1.0.0": scripts}});
             let (get, _) = fake(vec![("registry", doc.to_string()), ("osv", "{}".into())]);
             assert_eq!(check(&pack("bun", "thing", "1.0.0"), &get, today)[0].script, Some(true));
+        }
+    }
+
+    /// Check by hand, with your go-ahead: the real registries and osv.dev, through `run::fetch`.
+    #[test]
+    #[ignore = "uses the internet; run by hand with your go-ahead"]
+    fn real_check_reads_the_four_facts() {
+        let cases = [
+            ("npm", "is-number", "7.0.0", false, Some(false)),
+            ("npm", "lodash", "4.17.20", true, Some(false)),
+            ("npm", "esbuild", "0.19.0", true, Some(true)),
+            ("uv", "six", "1.16.0", false, Some(false)),
+            ("pip", "requests", "2.19.0", true, Some(false)),
+            ("cargo", "itoa", "1.0.11", false, Some(false)),
+            ("cargo", "time", "0.1.43", true, Some(false)),
+        ];
+        let mut bad = vec![];
+        for (tool, name, version, listed, script) in cases {
+            let pk = serde_json::json!([{"name": name, "version": version}]);
+            let start = std::time::Instant::now();
+            let f = check(&proposal(tool, &pk).unwrap(), &|u, b| crate::run::fetch(u, b), today()).remove(0);
+            println!("{tool} {name}@{version} in {:.1}s: {f:?}", start.elapsed().as_secs_f64());
+            let ok = f.age_days.is_some_and(|d| d > 30)
+                && f.licence.is_some()
+                && f.problems.as_ref().is_some_and(|p| p.is_empty() != listed)
+                && f.script == script;
+            if !ok {
+                bad.push(format!("{tool} {name}"));
+            }
+        }
+        assert!(bad.is_empty(), "{bad:?}");
+    }
+
+    #[test]
+    fn pypi_plain_licence_names_are_usual() {
+        for l in ["Apache 2.0", "MIT License", "BSD License", "MIT OR Apache-2.0", "MIT/Apache-2.0"] {
+            assert!(usual(l), "{l}");
+        }
+        for l in ["Apache 2.0 or worse", "Proprietary", "Custom License", ""] {
+            assert!(!usual(l), "{l}");
         }
     }
 
