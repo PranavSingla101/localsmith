@@ -82,6 +82,13 @@ extension Approval {
 }
 
 extension AppModel {
+    /// An install you pressed Run on is under way in this chat: the label beside the title
+    /// says "Downloading packages" instead of "Private", since this one command uses the internet.
+    func downloading(in chat: UInt64) -> Bool {
+        guard let task = activeTask(in: chat) else { return false }
+        return live[task]?.steps.contains { $0.tool == "propose_install" && $0.state == .running } ?? false
+    }
+
     /// Check: the core reads the card's tool and packages again and fetches the four facts.
     /// Pressing it again while one is under way does nothing.
     func check(in chat: UInt64) {
@@ -119,12 +126,18 @@ struct InstallCard: View {
                 }
             }
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 4) {
-                if let why = card.detail { row("Why", [Approval.Line(text: why)]) }
+                if let why = card.detail, Approval.lines(why) <= Approval.longLines {
+                    row("Why", [Approval.Line(text: why)])
+                }
                 row("Audit", card.auditLines)
                 row("Network", [Approval.Line(text: "Internet, for this command only")])
                 row("Changes", [Approval.Line(text: install.files.joined(separator: ", "))])
             }
             .font(.callout)
+            if let why = card.detail, Approval.lines(why) > Approval.longLines {
+                // A long reason scrolls; Run wakes once it's read to the end, like any approval.
+                Detail(text: why) { model.readToEnd(in: chat) }
+            }
             HStack {
                 Button("Deny") { model.answer(.deny, in: chat) }
                     .keyboardShortcut(.defaultAction).accessibilityHint("Denies this install")

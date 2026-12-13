@@ -3016,5 +3016,11 @@
   "file": "app/Sources/Localsmith/Install.swift",
   "old": "guard let card = approvals[chat], let i = card.install, card.audit != .checking else { return }",
   "new": "guard let card = approvals[chat], let i = card.install else { return }"
+ },
+ {
+  "stage": "4.6.3b",
+  "file": "app/Sources/Localsmith/Install.swift",
+  "old": "return live[task]?.steps.contains { $0.tool == \"propose_install\" && $0.state == .running } ?? false",
+  "new": "return false"
  }
 ]

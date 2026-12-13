@@ -86,7 +86,7 @@ struct ApprovalPanel: View {
 }
 
 /// The long part, such as a diff. Built lazily, so the last line appears only when you scroll to it.
-private struct Detail: View {
+struct Detail: View {
     let text: String
     let reachedEnd: () -> Void
 

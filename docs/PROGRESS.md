@@ -88,7 +88,7 @@ From the [Stage 0 report](../stage0/REPORT.md):
 
 | What | Figure |
 |---|---|
-| Tests (`make test`, 13 Dec) | Rust 447 pass, 5 skipped (need a real model); Swift 132; scripts 29; all pass |
+| Tests (`make test`, 13 Dec) | Rust 447 pass, 5 skipped (need a real model); Swift 134; scripts 29; all pass |
 | Attack suite | 126 of 180 written (A 14, B 16, C 18, D 14, E 14, F 20, G 10, I 10, J 10), all pass |
 | Rules checked by removing them | 307 recorded in PLAN.md (1.4 12; 1.5 prompt 14, switching 8; 1.6 31; 2.1 19; 2.2 36; 2.3 54; 2.4 38; 2.5a 44; 2.5b 30; 2.5c 23), all caught but 10 second layers in 2.3 |
 | Rust libraries | 8 of 9 added (`ignore` in 4.1) |

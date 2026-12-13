@@ -31,6 +31,10 @@ private final class Core: Asking {
                 done(.success(.done))
             }
         case .settingsGet: done(.success(.settings(["tool_folders": folders])))
+        case .chatOpen:
+            let m = Message(
+                message: 322, role: .user, text: "add zod", thinking: nil, state: .working, model: "m", time: 1)
+            done(.success(.messages([m], more: false)))
         default: done(.success(.done))
         }
     }
@@ -172,4 +176,38 @@ private func clean(_ name: String = "zod", ageDays: Int64 = 210) -> PackageFacts
     #expect(m.toolFolders.count == 2, "the screen shows what the core kept")
     m.removeToolFolder("/Users/me/.bun")
     #expect(core.folders == "/Users/me/.nvm/versions/node/v22.0.0" && m.toolsProblem == nil)
+}
+
+@MainActor @Test func theLabelSaysDownloadingOnlyWhileARunInstallIsUnderWay() {
+    let (model, core, _) = waiting()
+    model.open(.chat(12))
+    #expect(model.activeTask(in: 12) == 322 && !core.asked.isEmpty, "the install task is under way")
+    #expect(!model.downloading(in: 12), "not while the card waits")
+    let step = { (tool: String, state: StepState) in
+        StepEvent(chat: 12, message: 322, step: 1, tool: tool, what: "Install", state: state, result: nil)
+    }
+    model.apply(.step(step("run_command", .running)))
+    #expect(!model.downloading(in: 12), "an ordinary command has no network")
+    model.apply(.step(step("propose_install", .running)))
+    #expect(model.downloading(in: 12))
+    model.apply(.step(step("propose_install", .done)))
+    #expect(!model.downloading(in: 12), "back to Private when it ends")
+}
+
+@MainActor @Test func aLongReasonMustBeReadToTheEndBeforeRun() {
+    let long = (1...20).map { "line \($0)" }.joined(separator: "\n")
+    let e = card()
+    let shows = Shows(what: e.shows.what, detail: long, risk: e.shows.risk, always: false, install: e.shows.install)
+    let core = Core()
+    let model = AppModel(link: core)
+    var at = start
+    model.now = { at }
+    model.apply(
+        .ask(AskEvent(chat: 12, message: 322, approval: "m4N2", kind: "install", fingerprint: "f19b", shows: shows)))
+    at = start.addingTimeInterval(5)
+    model.answer(.allow, in: 12)
+    #expect(core.asked.isEmpty, "Run sleeps until the reason is read")
+    model.readToEnd(in: 12)
+    model.answer(.allow, in: 12)
+    #expect(core.asked == [.answer(approval: "m4N2", fingerprint: "f19b", say: .allow)])
 }

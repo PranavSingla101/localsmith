@@ -218,7 +218,9 @@ private struct ChatScreen: View {
         return VStack(spacing: 0) {
             HStack {
                 Text(summary?.title ?? "").font(.headline).lineLimit(1)
-                Text("This Mac · Private").font(.caption).foregroundStyle(Color(Look.quiet))
+                Text(model.downloading(in: chat) ? "This Mac · Downloading packages" : "This Mac · Private").font(
+                    .caption
+                ).foregroundStyle(Color(Look.quiet))
                 Spacer()
                 Button {
                     model.toggleTasks(in: chat)
