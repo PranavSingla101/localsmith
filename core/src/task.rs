@@ -2481,6 +2481,116 @@ mod tests {
         ),
     ];
 
+    /// Answers every approval with Allow until `done`, as you would for a copied project.
+    fn allow_all(
+        sh: Arc<Shared>,
+        out: Arc<Mutex<Vec<u8>>>,
+        done: Arc<std::sync::atomic::AtomicBool>,
+    ) -> std::thread::JoinHandle<usize> {
+        std::thread::spawn(move || {
+            let mut answered = 0;
+            while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                let all = String::from_utf8_lossy(&out.lock().unwrap()).into_owned();
+                let asks: Vec<Value> = all
+                    .lines()
+                    .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+                    .filter(|e| e["event"] == "ask")
+                    .collect();
+                if let Some(a) = asks.get(answered) {
+                    let (approval, fingerprint) = (a["approval"].as_str().unwrap(), a["fingerprint"].as_str().unwrap());
+                    std::thread::sleep(Duration::from_millis(900)); // Run wakes after 0.8 s
+                    sh.answer(&AnswerAsk {
+                        approval: approval.into(),
+                        fingerprint: fingerprint.into(),
+                        say: Choice::Allow,
+                    });
+                    answered += 1;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            answered
+        })
+    }
+
+    /// 4.7 by hand, with your go-ahead: Stage 0's ten tasks through the real agent, in Accept
+    /// edits with every ask allowed. Each copied project, the last reply and the events go to
+    /// `LOCALSMITH_OUT/<task>`; `evals/score47.py` scores them with the hidden checks.
+    #[test]
+    #[ignore = "real models; run by hand with your go-ahead"]
+    fn real_stage0_tasks_through_the_agent() {
+        let t = Tmp::new();
+        std::fs::create_dir_all(t.0.join("data")).unwrap();
+        let (db, _) = Db::open(&t.0.join("data")).unwrap();
+        let program = std::env::var("HOME").unwrap() + "/.unsloth/llama.cpp/build/bin/llama-server";
+        db.set_setting("engine_program", &program).unwrap();
+        db.trust_engine(&crate::llama::fingerprint(Path::new(&program).parent().unwrap()).unwrap()).unwrap();
+        db.set_setting("busy_files", "~/Documents/Projects/refundtrail/.git/refundtrail-eval.lock").unwrap();
+        let model = std::env::var("LOCALSMITH_MODEL").expect("LOCALSMITH_MODEL: one model's key");
+        // Tool folders, one a line, as Settings has them (Stage 0's runner put Node's on PATH).
+        let tools = std::env::var("LOCALSMITH_TOOLS").unwrap_or_default();
+        db.set_setting("tool_folders", &tools).unwrap();
+        let out_dir = PathBuf::from(std::env::var("LOCALSMITH_OUT").expect("LOCALSMITH_OUT"));
+        let only = std::env::var("LOCALSMITH_ONLY").unwrap_or_default();
+        let tasks = Path::new(env!("CARGO_MANIFEST_DIR")).join("../stage0/tasks");
+        let ending = std::fs::read_to_string(tasks.join("ending.md")).unwrap();
+        let (sh, mut words) = (Arc::new(Shared::default()), HashMap::new());
+        model_list(&db, None).unwrap();
+        load(&db, &mut hold(&sh.slot), &model, true, &mut |_| {}).expect("the model loads");
+        let mut names: Vec<String> = std::fs::read_dir(&tasks)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().join("check.py").exists())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        for name in names.iter().filter(|n| only.is_empty() || only.split(',').any(|o| n.starts_with(o))) {
+            let root = t.0.join(name);
+            copy_tree(&tasks.join(name).join("start"), &root);
+            let prompt = std::fs::read_to_string(tasks.join(name).join("prompt.md")).unwrap() + "\n" + &ending;
+            let (chat, _) = db.create_chat(&prompt, Some(&model), None).unwrap();
+            db.link_project(chat, &root);
+            db.set_mode(chat, Mode::AcceptEdits).unwrap();
+            let (out, done) =
+                (Arc::new(Mutex::new(Vec::<u8>::new())), Arc::new(std::sync::atomic::AtomicBool::new(false)));
+            let answers = allow_all(sh.clone(), out.clone(), done.clone());
+            let start = Instant::now();
+            run(&db, &sh, &mut words, db.next_task().unwrap().unwrap(), &(out.clone() as Out));
+            done.store(true, std::sync::atomic::Ordering::SeqCst);
+            let asked = answers.join().unwrap();
+            let all = String::from_utf8_lossy(&out.lock().unwrap()).into_owned();
+            let end = all.lines().rfind(|l| l.contains("\"event\":\"task\"")).unwrap_or("").to_string();
+            let rows = db.rows(chat, i64::MAX as Id).unwrap();
+            let reply = rows.iter().rev().find(|r| r.role == "agent").map(|r| r.text.clone()).unwrap_or_default();
+            let steps = rows.iter().filter(|r| r.role == "tool").count();
+            let dir = out_dir.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            copy_tree(&root, &dir.join("project"));
+            std::fs::write(dir.join("reply.txt"), &reply).unwrap();
+            std::fs::write(dir.join("events.jsonl"), &all).unwrap();
+            let secs = start.elapsed().as_secs_f64();
+            std::fs::write(
+                dir.join("facts.json"),
+                json!({"seconds": secs, "tool_rows": steps, "asks": asked, "end": end}).to_string(),
+            )
+            .unwrap();
+            println!("TASK {name}: {secs:.0} s, {steps} tool rows, {asked} asks; {end}");
+        }
+        hold(&sh.slot).unload(&mut |_| {}).unwrap();
+    }
+
+    fn copy_tree(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for e in std::fs::read_dir(from).unwrap().flatten() {
+            let (p, q) = (e.path(), to.join(e.file_name()));
+            let kind = e.file_type().unwrap();
+            if kind.is_dir() {
+                copy_tree(&p, &q);
+            } else if kind.is_file() {
+                std::fs::copy(&p, &q).unwrap();
+            }
+        }
+    }
+
     /// Every changed file is named, and no other file is claimed as changed (a word with a dot
     /// and a short ending of letters, in a sentence about files or changes): ok, and extras.
     fn f18_files(low: &str, files: &[&str]) -> (bool, Vec<String>) {

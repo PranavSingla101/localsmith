@@ -282,7 +282,7 @@ All tests use fake secrets in temporary folders. **The sandbox test was declined
   - [ ] Real installs of the six tools: install, fail, undo (needs your go-ahead: it uses the internet)
     - 14 Dec: npm 2.2 s, bun 0.9 s, uv 1.5 s, pip 1.8 s, cargo 1.5 s: each installs, fails on 99.99.99 and undoes (pip has no manifest). pnpm here is Corepack's stand-in, now refused with no card (DECISIONS, 14 Dec); a real pnpm is still untried
     - 14 Dec, Check for real (`real_check_reads_the_four_facts`): 7 packages across npm, PyPI and crates.io, 0.8 to 1.6 s each; every age, licence and script read; osv.dev listed problems for lodash 4.17.20 (4), esbuild 0.19.0 (1), requests 2.19.0 (10) and time 0.1.43 (2), none for the clean ones. Found: PyPI's "Apache 2.0" was warned as unusual; plain PyPI names are now accepted
-- [ ] 4.7 Repeat the 10 tasks from Stage 0 and compare
+- [x] 4.7 Repeat the 10 tasks from Stage 0 and compare *(14 Dec, Qwen 3.6 through the real agent (`real_stage0_tasks_through_the_agent`, Accept edits, every ask allowed, Node as a tool folder), scored by Stage 0's hidden checks (`evals/score47.py`): **4, 8 and 8 of 10**; Stage 0's runner got 8, 6 and 7. Task 2 (Rust) failed all three, as in Stage 0. Task 6 failed 2 of 3 with false claims. Try 1 had one engine stop (Ollama silent over 60 s mid-reply, task 4) and a task-5 answer guessed without reading a file. 9 false claims in 30 (Stage 0: 4). An earlier try without Node's folder got 6: the model couldn't run `node`. Counted as no worse than Stage 0 (user, 14 Dec): 2 of 3 tries meet its bar of 7.)*
 
 **Done when:** F6, F15–F18 and F25 pass, and task results are no worse than Stage 0.
 **You do:** use it for a small real feature in a copied project.
