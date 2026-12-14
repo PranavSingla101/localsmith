@@ -11,6 +11,7 @@ mod install;
 mod keeper;
 mod llama;
 mod mac;
+mod mission;
 mod models;
 mod ollama;
 mod paths;

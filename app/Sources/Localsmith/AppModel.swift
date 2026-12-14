@@ -316,7 +316,7 @@ final class AppModel {
                 l.read.append(Read(id: e.saved, text: text, after: l.steps.count))
                 live[task] = l
             }
-        case .model, .ended, .unknown:
+        case .model, .ended, .mission, .unknown:  // Mission Control's page comes in 5.4
             break
         }
     }

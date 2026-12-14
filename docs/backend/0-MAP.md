@@ -64,9 +64,9 @@ localsmith-core (Rust)
 | File | Lines, at most | Job |
 |---|---|---|
 | `main.rs` | 160 | Start, check, quit |
-| `pipe.rs` | 340 | Messages with the app |
-| `proto.rs` | 640 | The message types |
-| `db.rs` | 1220 | All database reads and writes |
+| `pipe.rs` | 370 | Messages with the app |
+| `proto.rs` | 680 | The message types |
+| `db.rs` | 1290 | All database reads and writes |
 | `queue.rs` | 200 | Whose turn; one writer per project; the 60-second rule |
 | `task.rs` | 1760 | The loop and `act()` |
 | `prompt.rs` | 400 | Build, count, summarise, fake markers |
@@ -80,9 +80,9 @@ localsmith-core (Rust)
 | `paths.rs` | 350 | Safe file opening |
 | `secrets.rs` | 235 | Secret and control files, hiding keys |
 | `files.rs` | 910 | Read, edit, create, delete, undo |
-| `run.rs` | 700 | Sandbox, run, limits, stop, tool folders |
+| `run.rs` | 720 | Sandbox, run, limits, stop, tool folders |
 | `keeper.rs` | 120 | Ends things if the core dies |
-| `project.rs` | 420 | Add, remove, git facts, notes |
+| `project.rs` | 470 | Add, remove, git facts, notes |
 | `mission.rs` | 200 | Mission Control |
 | `install.rs` | 400 | Install cards and Check |
 | `browser.rs` | 300 | neo |
@@ -139,7 +139,7 @@ Versions and licences were checked on crates.io on 24 Nov 2026, and again with e
 
 | You do | Message | Code | Saved in |
 |---|---|---|---|
-| Open the app | `chat.list`, `mission.get` | db, mission | — |
+| Open the app | `chat.list`, `mission.get` | db, mission | projects (last git facts) |
 | New chat, first send (also `+` on a project) | `chat.create` | queue → task | chats, messages |
 | Send | `chat.send` | queue → task | messages |
 | Scroll up | `chat.open` (50 at a time) | db | — |

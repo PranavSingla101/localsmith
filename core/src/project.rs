@@ -408,8 +408,61 @@ pub fn mark_stale(db: &Db, chat: Id, messages: &mut [Message]) -> Result<(), Str
     Ok(())
 }
 
+/// A project's git facts for Mission Control (F19), from read-only git.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Git {
+    /// None when HEAD isn't on a branch.
+    pub branch: Option<String>,
+    /// The last commit's time (Unix seconds) and first line, at most 200 characters.
+    pub commit: Option<(i64, String)>,
+    /// Files changed, added, removed or new and not ignored.
+    pub uncommitted: u32,
+    /// Commits not on the branch's upstream; None when it has none.
+    pub unpushed: Option<u32>,
+}
+
+/// Three read-only git questions in one sandboxed run (Backend 1 section 10): no writing, no
+/// network, your global and system settings off, hooks and fsmonitor off, and only a `.git` at
+/// the project's top, never a parent folder's. Ok(None): the project isn't in git.
+const GIT_FACTS: &str = r#"export GIT_CEILING_DIRECTORIES="$(dirname "$PWD")" GIT_CONFIG_GLOBAL=/dev/null
+g() { git --no-optional-locks -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.untrackedCache=false "$@"; }
+[ "$(g rev-parse --show-toplevel 2>/dev/null)" = "$PWD" ] || { echo none; exit 0; }
+echo "branch $(g symbolic-ref --short -q HEAD)"
+g log -1 --format='commit %ct %s' 2>/dev/null
+echo "changed $(g status --porcelain=v1 -z --no-renames --untracked-files=normal | tr -cd '\000' | wc -c)"
+echo "ahead $(g rev-list --count '@{upstream}..HEAD' 2>/dev/null)""#;
+
+pub fn git_facts(p: &Project, s: &run::Setup) -> Result<Option<Git>, String> {
+    let (end, out) = run::read_only(GIT_FACTS, p, s, 3)?;
+    match end {
+        End::Exit(0) => {}
+        End::Time => return Err("git took over 3 seconds".into()),
+        other => return Err(format!("git ended with {other:?}")),
+    }
+    if out.trim() == "none" {
+        return Ok(None);
+    }
+    let mut g = Git::default();
+    for line in out.lines() {
+        let (key, rest) = line.split_once(' ').unwrap_or((line, ""));
+        let rest = rest.trim();
+        match key {
+            "branch" => g.branch = (!rest.is_empty()).then(|| rest.to_string()),
+            "commit" => {
+                let (time, subject) = rest.split_once(' ').unwrap_or((rest, ""));
+                let subject: String = subject.chars().take(200).collect();
+                g.commit = time.parse().ok().map(|t| (t, subject));
+            }
+            "changed" => g.uncommitted = rest.parse().map_err(|_| format!("git's answer was unclear: {line}"))?,
+            "ahead" => g.unpushed = rest.parse().ok(),
+            _ => {}
+        }
+    }
+    Ok(Some(g))
+}
+
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::db::tests::Tmp;
     use crate::proto::ProjectAdd;
@@ -663,5 +716,96 @@ mod tests {
         for no in ["cart.py", "latest.py", "src/contest.rs", "attestation.md"] {
             assert!(!is_test(no), "{no}");
         }
+    }
+
+    fn git_box() -> (Tmp, Project, impl Fn(&str) -> String) {
+        let t = Tmp::new();
+        let root = t.0.join("project");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/a.txt"), "a\n").unwrap();
+        let p = Project::open(&root, paths::identity(&root).unwrap(), vec![]).unwrap();
+        let r = root.clone();
+        let git = move |a: &str| {
+            let o = std::process::Command::new("/bin/bash")
+                .args(["-c", &format!("cd '{}' && git {a}", r.display())])
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr)
+        };
+        (t, p, git)
+    }
+
+    /// Runs git in a test's folder (only some files may start programs).
+    pub fn git(root: &Path, args: &str) {
+        let cmd = format!("cd '{}' && git {args}", root.display());
+        assert!(std::process::Command::new("/bin/bash").args(["-c", &cmd]).status().unwrap().success(), "{args}");
+    }
+
+    fn setup(t: &Tmp) -> run::Setup<'_> {
+        let home = t.0.join("data/homes/1");
+        run::Setup { data: &t.0, home, tools: vec![], env_on: false, extra: vec![], limits: run::LIMITS }
+    }
+
+    #[test]
+    fn git_facts_read_branch_commit_uncommitted_and_unpushed() {
+        let (t, p, git) = git_box();
+        assert_eq!(git_facts(&p, &setup(&t)).unwrap(), None, "not in git yet");
+        git("init -q -b main . && git config user.name t && git config user.email t@example.invalid");
+        git("add -A && git commit -q -m 'first: the start'");
+        let bare = t.0.join("remote.git");
+        git(&format!(
+            "init -q --bare '{}' && git remote add origin '{}' && git push -q -u origin main",
+            bare.display(),
+            bare.display()
+        ));
+        git("commit -q --allow-empty -m second && git commit -q --allow-empty -m third");
+        std::fs::write(p.root().join("src/a.txt"), "changed\n").unwrap();
+        std::fs::write(p.root().join("new.txt"), "n\n").unwrap();
+        let g = git_facts(&p, &setup(&t)).unwrap().expect("in git");
+        assert_eq!(g.branch.as_deref(), Some("main"));
+        assert_eq!(g.commit.as_ref().map(|c| c.1.as_str()), Some("third"));
+        assert!(g.commit.unwrap().0 > 1_700_000_000);
+        assert_eq!((g.uncommitted, g.unpushed), (2, Some(2)));
+        git("checkout -q --detach");
+        let g = git_facts(&p, &setup(&t)).unwrap().unwrap();
+        assert_eq!((g.branch, g.unpushed), (None, None), "detached: no branch, no upstream");
+    }
+
+    #[test]
+    fn git_facts_write_nothing_and_run_no_project_helper() {
+        let (t, p, git) = git_box();
+        git("init -q -b main . && git config user.name t && git config user.email t@example.invalid");
+        git("add -A && git commit -q -m first");
+        let spy = "#!/bin/sh\ntouch \"$0.ran\"\nexit 0\n";
+        for (name, config) in [("monitor", "core.fsmonitor"), ("pager", "core.pager")] {
+            let f = p.root().join(format!(".git/{name}.sh"));
+            std::fs::write(&f, spy).unwrap();
+            git(&format!("config {config} '{}' && chmod +x '{}'", f.display(), f.display()));
+        }
+        std::fs::write(p.root().join(".git/hooks/post-index-change"), spy).unwrap();
+        git("config core.hooksPath .git/hooks && chmod +x .git/hooks/post-index-change");
+        std::fs::write(p.root().join("src/a.txt"), "changed\n").unwrap();
+        let index = || {
+            (
+                std::fs::read(p.root().join(".git/index")).unwrap(),
+                std::fs::metadata(p.root().join(".git/index")).unwrap().modified().unwrap(),
+            )
+        };
+        let before = index();
+        let g = git_facts(&p, &setup(&t)).unwrap().unwrap();
+        assert_eq!(g.uncommitted, 1);
+        for ran in [".git/monitor.sh.ran", ".git/pager.sh.ran", ".git/hooks/post-index-change.ran"] {
+            assert!(!p.root().join(ran).exists(), "{ran}: a project's helper ran");
+        }
+
+        assert!(before == index(), "the index was rewritten");
+    }
+
+    #[test]
+    fn git_facts_never_use_a_parent_folders_git() {
+        let (t, p, _) = git_box();
+        let o = std::process::Command::new("/usr/bin/git").args(["init", "-q"]).current_dir(&t.0).output().unwrap();
+        assert!(o.status.success());
+        assert_eq!(git_facts(&p, &setup(&t)).unwrap(), None);
     }
 }

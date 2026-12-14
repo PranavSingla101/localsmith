@@ -14,9 +14,17 @@ The soak passed on 7 Dec.
 
 **Stage 2, agent and guardrails**, started 7 Dec on `stage-2`, branched from `stage-1` at your choice; `stage-1` merges into `main` once its checks are done.
 
+**Stage 5, Mission Control**, started 14 Dec on `stage-5`, branched from `stage-4` (not committed). 5.1 built.
+
 **Stage 4, coding comfort**, started 11 Dec on `stage-4`, branched from `stage-3`; committed and pushed 14 Dec. Every item, 4.1 to 4.7, is built and checked. Before Stage 4 is done, you use it for a small real feature in a copied project, and try 4.3, 4.5 and the install card by hand.
 
 **Stage 3, undo, steer, auto-check**, started 9 Dec on `stage-3`, branched from `stage-2` (committed, not pushed). Stage 2's own check (two bugs fixed in a copied project, in each mode) was run in the real app on 10 Dec with Inkling: passed in Manual, Accept edits and Plan, after building the missing mode menu.
+
+## Stage 5
+
+| Item | State | Notes |
+|---|---|---|
+| 5.1 Facts from the core and read-only git | Built, 14 Dec | `mission.get` and the `mission` event; git in a sandbox that can't write the project. 20 projects open under 1 s; reading all again takes 7.0 s in the background. Removals: 5 caught, 5 second layers. Not in the app yet (5.4) |
 
 ## Stage 4
 

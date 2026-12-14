@@ -374,6 +374,27 @@ pub fn run(auth: Authorized, p: &Project, s: &Setup, stop: &AtomicBool) -> Resul
     sandboxed(&f.target, &rules, p, s, stop)
 }
 
+/// Added for the core's own reading: nothing in the project may be written, `.git` included.
+const READ_ONLY: &str = r#"(deny file-write* (subpath (param "PROJECT")))"#;
+
+/// The core's own reading, such as Mission Control's git facts (F19): the command rules, never
+/// the `.env` switch or git's, with nothing in the project writable, no network, `secs` at most.
+/// Never for a model's command: those go through `run` and the Guard.
+pub fn read_only(cmd: &str, p: &Project, s: &Setup, secs: u64) -> Result<(End, String)> {
+    let rules = profile(&s.extra, false, false)? + READ_ONLY;
+    let limits = Limits { secs, ..s.limits };
+    let s = Setup {
+        data: s.data,
+        home: s.home.clone(),
+        tools: s.tools.clone(),
+        env_on: false,
+        extra: s.extra.clone(),
+        limits,
+    };
+    let ran = sandboxed(cmd, &rules, p, &s, &AtomicBool::new(false))?;
+    Ok((ran.end, String::from_utf8_lossy(&ran.output).into_owned()))
+}
+
 /// Runs `cmd` under `rules`, which `run` chose for what the Guard allowed.
 fn sandboxed(cmd: &str, rules: &str, p: &Project, s: &Setup, stop: &AtomicBool) -> Result<Ran> {
     let root = p.root().to_path_buf();
@@ -841,6 +862,24 @@ mod tests {
         git("init -q . && git config user.name t && git config user.email t@example.invalid");
         git("commit -q --allow-empty -m first");
         git
+    }
+
+    #[test]
+    fn the_cores_own_reading_writes_nothing_in_the_project() {
+        let b = sandbox();
+        std::fs::create_dir_all(b.root().join(".git")).unwrap();
+        let cmd =
+            "cat src/main.rs; echo x > new.txt; echo x >> src/main.rs; mkdir .git/x; echo x > .git/HEAD; rm Makefile";
+        let (end, out) = read_only(cmd, &b.p, &b.setup(), 5).unwrap();
+        assert!(out.contains("fn main()"), "it reads: {out}");
+        assert_ne!(end, End::Exit(0));
+        assert_eq!(std::fs::read_to_string(b.root().join("src/main.rs")).unwrap(), "fn main() {}\n");
+        for gone in ["new.txt", ".git/x", ".git/HEAD"] {
+            assert!(!b.root().join(gone).exists(), "{gone} written");
+        }
+        assert!(b.root().join("Makefile").exists());
+        let (_, net) = read_only("curl -s -m 2 http://127.0.0.1:9 ; echo $?", &b.p, &b.setup(), 5).unwrap();
+        assert!(!net.trim_end().ends_with("\n0"), "{net}");
     }
 
     #[test]

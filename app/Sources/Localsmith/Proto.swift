@@ -68,6 +68,8 @@ enum Ask: Equatable, Sendable {
     case chatSummarise(chat: UInt64)
     /// Check on an install card (F25).
     case installCheck(tool: String, packages: [InstallPackage])
+    /// Mission Control's facts (F19); `mission` events follow as git is read again.
+    case missionGet
     case taskStop(message: UInt64)
     case taskStopAll
     /// Typed while the task works (F12); with `steer`, a new text for one still waiting.
@@ -106,6 +108,7 @@ enum Ask: Equatable, Sendable {
         case .chatExport: "chat.export"
         case .chatSummarise: "chat.summarise"
         case .installCheck: "install.check"
+        case .missionGet: "mission.get"
         case .taskStop, .taskStopAll: "task.stop"
         case .taskSteer: "task.steer"
         case .taskUnsteer: "task.unsteer"
@@ -135,7 +138,7 @@ struct Request: Encodable, Equatable, Sendable {
         try c.encode(id, forKey: "id")
         try c.encode(ask.name, forKey: "ask")
         switch ask {
-        case .chatList, .modelList, .modelUnload, .settingsGet, .dataDelete:
+        case .chatList, .modelList, .modelUnload, .settingsGet, .dataDelete, .missionGet:
             break
         case .chatCreate(let text, let model, let effort, let project, let mode, let files):
             try c.encode(text, forKey: "text")
@@ -285,6 +288,37 @@ struct PackageFacts: Codable, Equatable, Sendable {
     let warnings: [String]
 }
 
+/// A task in Mission Control: a chat's latest task, or with `approval`, the approval waiting in it.
+struct MissionTask: Codable, Equatable, Sendable {
+    let chat, message: UInt64
+    let title: String
+    var project: UInt64? = nil
+    let state: String
+    let at: UInt64
+    var approval: UInt64? = nil
+}
+
+/// A project's git facts. `git`: "yes", "none", "failed" or "unread"; `read`: when.
+struct MissionProject: Codable, Equatable, Sendable {
+    let id: UInt64
+    let name: String
+    let git: String
+    var branch: String? = nil
+    var commit: String? = nil
+    var committed: UInt64? = nil
+    var uncommitted: UInt32? = nil
+    var unpushed: UInt32? = nil
+    var why: String? = nil
+    var read: UInt64? = nil
+}
+
+struct MissionFacts: Codable, Equatable, Sendable {
+    let needs, running, failed, done: [MissionTask]
+    let projects: [MissionProject]
+}
+
+struct MissionEvent: Codable, Equatable, Sendable { let project: MissionProject }
+
 struct Found: Codable, Equatable, Sendable {
     let path: String
     let folder, secret: Bool
@@ -415,6 +449,7 @@ enum Reply: Equatable, Sendable {
     case listed([Entry], more: Bool)
     case opened(content: String, size: UInt64)
     case checked([PackageFacts])
+    case mission(MissionFacts)
     case done
 }
 
@@ -526,6 +561,7 @@ extension Incoming {
             let o = try ok(line, Opened.self)
             return .opened(content: o.content, size: o.size)
         case .installCheck: return .checked(try ok(line, Checked.self).facts)
+        case .missionGet: return .mission(try ok(line, MissionFacts.self))
         case .chatSet, .chatDelete, .chatExport, .taskStop, .taskStopAll, .modelUnload, .memoryWatch, .settingsSet,
             .dataDelete, .answer, .projectRemove, .taskUnsteer, .chatSummarise:
             _ = try ok(line, Nothing.self)
@@ -650,6 +686,7 @@ enum Event: Decodable, Equatable, Sendable {
     case step(StepEvent)
     case steer(SteerEvent)
     case tasks(TasksEvent)
+    case mission(MissionEvent)
     case unknown(String)
 
     init(from decoder: Decoder) throws {
@@ -666,6 +703,7 @@ enum Event: Decodable, Equatable, Sendable {
         case "step": self = .step(try StepEvent(from: decoder))
         case "steer": self = .steer(try SteerEvent(from: decoder))
         case "tasks": self = .tasks(try TasksEvent(from: decoder))
+        case "mission": self = .mission(try MissionEvent(from: decoder))
         default: self = .unknown(kind)
         }
     }

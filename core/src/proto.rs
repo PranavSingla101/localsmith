@@ -16,7 +16,7 @@ pub type Id = u64;
 
 /// The asks in docs/backend/0-MAP.md section 7 that later stages type. Until then they
 /// are answered `not_yet`, which is not the same as an ask nobody knows.
-pub const LATER: [&str; 3] = ["mission.get", "project.check", "mission.hide"];
+pub const LATER: [&str; 2] = ["project.check", "mission.hide"];
 
 /// An enum written as lowercase words: `Effort::Low` is `"low"`, `AcceptEdits` is `"accept_edits"`.
 macro_rules! words {
@@ -159,6 +159,27 @@ record!(
     }
 );
 record!(
+    /// A task in Mission Control (F19): a chat's latest task, or with `approval`, the approval
+    /// waiting in it. `at`: when it was asked, started or ended, in Unix seconds.
+    MissionTask { chat: Id, message: Id, title: String, project: Option<Id>, state: String, at: u64, approval: Option<Id> }
+);
+record!(
+    /// A project in Mission Control, with git facts from read-only git. `git`: "yes", "none" (not
+    /// in git), "failed" (`why` says why) or "unread" (not yet). `read`: when, in Unix seconds.
+    MissionProject {
+        id: Id,
+        name: String,
+        git: String,
+        branch: Option<String>,
+        commit: Option<String>,
+        committed: Option<u64>,
+        uncommitted: Option<u32>,
+        unpushed: Option<u32>,
+        why: Option<String>,
+        read: Option<u64>,
+    }
+);
+record!(
     /// Markdown, to a file you chose in the Mac's save window.
     ChatExport { chat: Id, path: String }
 );
@@ -248,6 +269,7 @@ asks! {
     "files.find" => FilesFind(FilesFind),
     "files.list" => FilesList(FilesList),
     "files.read" => FilesRead(FilesRead),
+    "mission.get" => MissionGet(NoFields),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -513,6 +535,15 @@ pub enum Reply {
     Checked {
         facts: Vec<PackageFacts>,
     },
+    /// Mission Control's facts (F19): the core's at once, git's as last read; `mission` events
+    /// bring git's as each project is read again.
+    Mission {
+        needs: Vec<MissionTask>,
+        running: Vec<MissionTask>,
+        failed: Vec<MissionTask>,
+        done: Vec<MissionTask>,
+        projects: Vec<MissionProject>,
+    },
     Done {},
 }
 
@@ -557,7 +588,7 @@ pub struct Shows {
     pub install: Option<InstallShown>,
 }
 
-/// What the core tells the app. `files` and `mission` come in later stages.
+/// What the core tells the app. `files` comes in a later stage.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Event {
@@ -620,6 +651,10 @@ pub enum Event {
         steer: Id,
         saved: Id,
         state: State,
+    },
+    /// One project's git facts, read again for Mission Control.
+    Mission {
+        project: MissionProject,
     },
     /// The model changed its task list: the whole list, in order (F16).
     Tasks {
@@ -762,6 +797,7 @@ pub mod tests {
             Reply::Listed { .. } => "files.list",
             Reply::Opened { .. } => "files.read",
             Reply::Checked { .. } => "install.check",
+            Reply::Mission { .. } => "mission.get",
         };
         for s in samples("answers") {
             let a: Answer = serde_json::from_value(s["line"].clone()).unwrap();
@@ -777,7 +813,7 @@ pub mod tests {
             assert_eq!(no_nulls(serde_json::to_value(&e).unwrap()), s["line"]);
             kinds.push(s["line"]["event"].as_str().unwrap().to_string());
         }
-        for k in ["text", "task", "model", "memory", "context", "error", "steer"] {
+        for k in ["text", "task", "model", "memory", "context", "error", "steer", "mission"] {
             assert!(kinds.iter().any(|x| x == k), "no sample event {k}");
         }
     }

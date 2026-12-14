@@ -4,7 +4,8 @@
 use crate::guard::{Mode, RULE_SECS, Rule};
 use crate::prompt::Row;
 use crate::proto::{
-    ChatSummary, CheckResult, Effort, Evidence, FileChange, Id, LogEntry, Message, RanCommand, Role, State, Tokens,
+    ChatSummary, CheckResult, Effort, Evidence, FileChange, Id, LogEntry, Message, MissionTask, RanCommand, Role,
+    State, Tokens,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::BTreeMap;
@@ -80,6 +81,10 @@ INSERT INTO messages_new (id, chat, role, text, output, tokens, state, model, ev
 DROP TABLE messages;
 ALTER TABLE messages_new RENAME TO messages;
 CREATE INDEX messages_by_chat ON messages(chat, id);
+"#,
+    // Mission Control's last git facts per project, so the page opens at once (F19).
+    r#"
+ALTER TABLE projects ADD COLUMN mission TEXT;
 "#,
 ];
 
@@ -1124,6 +1129,58 @@ impl Db {
         let sql = "SELECT rules FROM projects WHERE id = ?1";
         let text: String = self.conn.query_row(sql, [project], |r| r.get(0)).map_err(err)?;
         serde_json::from_str(&text).map_err(err)
+    }
+
+    /// Mission Control's tasks (F19): approvals waiting; tasks queued or running; each chat's
+    /// latest task if it failed or was interrupted; each chat's latest task done in the last 7 days.
+    pub fn mission_tasks(&self) -> Result<[Vec<MissionTask>; 4]> {
+        const LIVE: &str = "('queued', 'loading', 'working', 'waiting')";
+        let latest = "m.id = (SELECT MAX(id) FROM messages WHERE chat = m.chat AND role = 'you')";
+        let tasks = "SELECT m.chat, m.id, c.title, c.project, m.state, ";
+        let from = "FROM messages m JOIN chats c ON c.id = m.chat WHERE m.role = 'you' AND ";
+        let week = now().saturating_sub(7 * DAY);
+        let sqls = [
+            "SELECT m.chat, m.id, c.title, c.project, a.state, IFNULL(a.started, m.created), a.id FROM actions a
+             JOIN messages m ON m.id = a.message JOIN chats c ON c.id = m.chat WHERE a.state = 'waiting' ORDER BY a.id"
+                .to_string(),
+            format!("{tasks}m.created, NULL {from}m.state IN {LIVE} ORDER BY m.id"),
+            format!(
+                "{tasks}c.updated, NULL {from}m.state IN ('failed', 'interrupted') AND {latest} ORDER BY c.updated DESC"
+            ),
+            format!(
+                "{tasks}c.updated, NULL {from}m.state = 'done' AND {latest} AND c.updated >= {week} ORDER BY c.updated DESC"
+            ),
+        ];
+        let read = |sql: &String| -> Result<Vec<MissionTask>> {
+            let mut q = self.conn.prepare(sql).map_err(err)?;
+            let row = |r: &rusqlite::Row| {
+                Ok(MissionTask {
+                    chat: r.get(0)?,
+                    message: r.get(1)?,
+                    title: r.get(2)?,
+                    project: r.get(3)?,
+                    state: r.get(4)?,
+                    at: r.get(5)?,
+                    approval: r.get(6)?,
+                })
+            };
+            q.query_map([], row).map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)
+        };
+        Ok([read(&sqls[0])?, read(&sqls[1])?, read(&sqls[2])?, read(&sqls[3])?])
+    }
+
+    /// Each project's last git facts for Mission Control, as saved (JSON).
+    pub fn mission_git(&self) -> Result<BTreeMap<Id, String>> {
+        let mut q = self.conn.prepare("SELECT id, mission FROM projects WHERE mission IS NOT NULL").map_err(err)?;
+        let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(err)
+    }
+
+    pub fn set_mission_git(&self, project: Id, facts: &str) -> Result<()> {
+        self.conn
+            .execute("UPDATE projects SET mission = ?1 WHERE id = ?2", params![facts, project])
+            .map(|_| ())
+            .map_err(err)
     }
 
     /// Saves the project's rules, dropping any unused for 30 days.

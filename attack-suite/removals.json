@@ -3046,5 +3046,70 @@
   "file": "core/src/run.rs",
   "old": "(\"COREPACK_ENABLE_NETWORK\", \"0\"), // a second layer under `corepack` (DECISIONS, 14 Dec)",
   "new": ""
+ },
+ {
+  "stage": "5.1",
+  "file": "core/src/run.rs",
+  "old": "let rules = profile(&s.extra, false, false)? + READ_ONLY;",
+  "new": "let rules = profile(&s.extra, false, false)?;"
+ },
+ {
+  "stage": "5.1",
+  "file": "core/src/project.rs",
+  "old": "export GIT_CEILING_DIRECTORIES=\"$(dirname \"$PWD\")\" GIT_CONFIG_GLOBAL=/dev/null",
+  "new": "export GIT_CONFIG_GLOBAL=/dev/null",
+  "layer": "second layer: the sandbox can't read a parent folder's .git, and the top-folder check refuses it too"
+ },
+ {
+  "stage": "5.1",
+  "file": "core/src/project.rs",
+  "old": "[ \"$(g rev-parse --show-toplevel 2>/dev/null)\" = \"$PWD\" ] || { echo none; exit 0; }",
+  "new": "g rev-parse --show-toplevel >/dev/null 2>&1 || { echo none; exit 0; }",
+  "layer": "second layer: GIT_CEILING_DIRECTORIES stops git looking above the project, and the sandbox can't read there"
+ },
+ {
+  "stage": "5.1",
+  "file": "core/src/project.rs",
+  "old": "g() { git --no-optional-locks -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.untrackedCache=false \"$@\"; }",
+  "new": "g() { git \"$@\"; }",
+  "layer": "second layer: the read-only sandbox refuses every write in the project, so a project's helper, hook or index refresh changes nothing"
+ },
+ {
+  "stage": "5.1",
+  "file": "core/src/project.rs",
+  "old": "-c core.fsmonitor=false ",
+  "new": "",
+  "layer": "second layer: a project's fsmonitor would run inside the read-only sandbox, with no writing and no network"
+ },
+ {
+  "stage": "5.1",
+  "file": "core/src/project.rs",
+  "old": "git --no-optional-locks ",
+  "new": "git ",
+  "layer": "second layer: git's index refresh is refused by the read-only sandbox"
+ },
+ {
+  "stage": "5.1",
+  "file": "core/src/mission.rs",
+  "old": "    if REFRESHING.swap(true, Ordering::SeqCst) {\n        return Ok(false);\n    }",
+  "new": "    REFRESHING.store(true, Ordering::SeqCst);"
+ },
+ {
+  "stage": "5.1",
+  "file": "core/src/mission.rs",
+  "old": "                let last = saved.get(&row.id).and_then(|f| serde_json::from_str::<MissionProject>(f).ok());",
+  "new": "                let last: Option<MissionProject> = saved.get(&row.id).and(None);"
+ },
+ {
+  "stage": "5.1",
+  "file": "core/src/db.rs",
+  "old": "m.state = 'done' AND {latest} AND c.updated >= {week}",
+  "new": "m.state = 'done' AND {latest}"
+ },
+ {
+  "stage": "5.1",
+  "file": "core/src/db.rs",
+  "old": "m.state IN ('failed', 'interrupted') AND {latest}",
+  "new": "m.state IN ('failed', 'interrupted')"
  }
 ]

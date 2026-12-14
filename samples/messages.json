@@ -53,7 +53,9 @@
     { "expect": "unknown_ask", "line": { "id": 30, "ask": "chat.approve_all" } },
     { "expect": "unknown_ask", "line": { "id": 31, "ask": "run" } },
     { "expect": "bad_fields", "line": { "id": 33, "ask": "files.read", "path": "src/cart.py" } },
-    { "expect": "not_yet", "line": { "id": 32, "ask": "mission.get" } },
+    { "expect": "not_yet", "line": { "id": 32, "ask": "project.check", "project": 2 } },
+    { "expect": "ok", "line": { "id": 76, "ask": "mission.get" } },
+    { "expect": "bad_fields", "line": { "id": 77, "ask": "mission.get", "project": 2 } },
     { "expect": "ok", "line": { "id": 70, "ask": "files.list", "project": 2, "path": "src", "chat": 12 } },
     { "expect": "ok", "line": { "id": 71, "ask": "files.read", "project": 2, "path": "src/cart.py" } },
     { "expect": "ok", "line": { "id": 72, "ask": "chat.summarise", "chat": 12 } },
@@ -133,10 +135,12 @@
     { "for": "files.list", "line": { "id": 70, "ok": { "more": false, "entries": [ { "name": "tests", "folder": true, "secret": false, "ignored": false }, { "name": "cart.py", "folder": false, "secret": false, "ignored": false, "change": "edited" }, { "name": ".env", "folder": false, "secret": true, "ignored": false } ] } } },
     { "for": "files.read", "line": { "id": 71, "ok": { "content": "TAX = 0.2\n", "size": 10 } } },
     { "for": "install.check", "line": { "id": 74, "ok": { "facts": [{ "name": "zod", "version": "3.23.8", "age_days": 210, "licence": "MIT", "problems": [], "script": false, "warnings": [] }, { "name": "left-pad", "version": "1.3.0", "licence": "WTFPL", "warnings": ["Age unknown", "Unusual licence: WTFPL", "Known problems unknown", "Install script unknown"] }] } } },
+    { "for": "mission.get", "line": { "id": 76, "ok": { "needs": [ { "chat": 12, "message": 320, "title": "Fix cart", "project": 2, "state": "waiting", "at": 1797200000, "approval": 41 } ], "running": [], "failed": [ { "chat": 9, "message": 301, "title": "Fix parser", "state": "interrupted", "at": 1797100000 } ], "done": [], "projects": [ { "id": 2, "name": "orderledger", "git": "yes", "branch": "main", "commit": "Fix tax", "committed": 1797000000, "uncommitted": 2, "unpushed": 1, "read": 1797200100 }, { "id": 3, "name": "notes", "git": "unread" } ] } } },
     { "for": "undo.apply", "line": { "id": 49, "ok": { "divider": 340, "restored": 2, "skipped": ["old.txt"] } } },
     { "for": "chat.list", "line": { "id": 30, "err": { "code": "unknown_ask", "text": "no ask named \"chat.approve_all\"" } } }
   ],
   "events": [
+    { "line": { "event": "mission", "project": { "id": 3, "name": "notes", "git": "failed", "why": "Couldn't refresh: git took over 3 seconds" } } },
     { "line": { "event": "text", "chat": 12, "message": 322, "part": "thinking", "text": "They want Swift." } },
     { "line": { "event": "text", "chat": 12, "message": 322, "part": "text", "text": "Use `rounded`" } },
     { "line": { "event": "task", "chat": 12, "message": 322, "state": "working" } },

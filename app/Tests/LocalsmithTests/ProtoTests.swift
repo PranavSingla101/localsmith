@@ -56,6 +56,7 @@ private func ask(_ f: [String: Any]) -> Ask? {
     case "task.steer": return .taskSteer(chat: n("chat")!, text: s("text")!, steer: n("steer"))
     case "task.unsteer": return .taskUnsteer(steer: n("steer")!)
     case "model.list": return .modelList
+    case "mission.get": return .missionGet
     case "model.unload": return .modelUnload
     case "memory.watch": return .memoryWatch(on: f["on"] as! Bool)
     case "settings.get": return .settingsGet
@@ -97,6 +98,7 @@ private func anyAsk(_ name: String) -> Ask {
         .projectRemove(project: 0), .undoPreview(message: 0), .undoApply(message: 0, take: []),
         .taskSteer(chat: 0, text: ""), .taskUnsteer(steer: 0), .filesFind(project: 0, text: ""),
         .filesList(project: 0, path: ""), .filesRead(project: 0, path: ""), .installCheck(tool: "", packages: []),
+        .missionGet,
     ]
     return all.first { $0.name == name }!
 }
@@ -120,6 +122,7 @@ private func replyJSON(_ r: Reply) -> Any {
     case .listed(let e, let more): ["entries": json(e), "more": more]
     case .opened(let content, let size): ["content": content, "size": size]
     case .checked(let f): ["facts": json(f)]
+    case .mission(let m): json(m)
     case .done: [String: Any]()
     }
 }
@@ -138,6 +141,7 @@ private func eventJSON(_ e: Event) -> Any {
         case .step(let x): ("step", json(x))
         case .steer(let x): ("steer", json(x))
         case .tasks(let x): ("tasks", json(x))
+        case .mission(let x): ("mission", json(x))
         case .unknown(let k): (k, [String: Any]())
         }
     var d = body as! [String: Any]
@@ -156,7 +160,7 @@ private func eventJSON(_ e: Event) -> Any {
         #expect(same(back, line), "\(line)")
         names.insert(request.ask.name)
     }
-    #expect(names.count == 28, "every ask so far has a sample")
+    #expect(names.count == 29, "every ask so far has a sample")
 }
 
 @Test func sampleAnswersReadAsTheirAsk() throws {
@@ -187,7 +191,10 @@ private func eventJSON(_ e: Event) -> Any {
         #expect(same(eventJSON(e), line), "\(line)")
         kinds.insert(line["event"] as! String)
     }
-    #expect(kinds == ["text", "task", "model", "memory", "context", "error", "ask", "ended", "steer", "step", "tasks"])
+    #expect(
+        kinds == [
+            "text", "task", "model", "memory", "context", "error", "ask", "ended", "steer", "step", "tasks", "mission",
+        ])
 }
 
 @Test func nullMeansNoneLikeAMissingField() throws {

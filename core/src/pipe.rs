@@ -106,6 +106,12 @@ fn read_asks<R: BufRead>(db: &Db, dir: &Path, input: &mut R, out: &Out, sh: &Sha
                     };
                     answer(id, task::model_list(db, loaded.as_deref()).map(|models| Reply::Models { models }))
                 }
+                Ok(Request { id, ask: Ask::MissionGet(_) }) => {
+                    let reply = answer(id, crate::mission::get(db));
+                    send(out, &reply)?; // first the page as saved, then git read again
+                    mission_refresh(db, out);
+                    continue;
+                }
                 Ok(Request { id, ask: Ask::InstallCheck(a) }) => match install_check(id, a, out) {
                     Ok(()) => continue, // answered from its own thread, when the fetches end
                     Err(e) => answer(id, Err(e)),
@@ -115,6 +121,21 @@ fn read_asks<R: BufRead>(db: &Db, dir: &Path, input: &mut R, out: &Out, sh: &Sha
         };
         send(out, &reply)?;
     }
+}
+
+/// Mission Control's git facts (F19), read again on their own thread so asks are answered
+/// meanwhile: a `mission` event for each project. A problem goes to the log, not the page.
+fn mission_refresh(db: &Db, out: &Out) {
+    let (Ok(own), out) = (db.another(), out.clone()) else { return };
+    std::thread::spawn(move || {
+        let home = std::env::var_os("HOME").unwrap_or_default();
+        let tools = crate::run::tool_folders(&own.setting("tool_folders").unwrap_or_default(), Path::new(&home));
+        let mut each = |project| say(&out, Event::Mission { project });
+        let done = crate::mission::refresh(&own, &tools.unwrap_or_default(), &mut each);
+        if let Err(e) = done {
+            let _ = own.log("mission", &format!("Mission Control couldn't refresh: {e}"));
+        }
+    });
 }
 
 /// Tool folders (GUARDRAILS section 10): each checked by `run::tool_folders`, kept as found.
@@ -251,15 +272,7 @@ fn handle(db: &Db, ask: Ask, sh: &Shared, out: &Out) -> Result<Reply, String> {
         }
         Ask::TaskStop(a) => stop_task(db, a.message, sh, out)?,
         Ask::SettingsGet(_) => Reply::Settings { settings: db.settings()?.into_iter().collect() },
-        Ask::SettingsSet(a) if a.key == "engine_program" => {
-            let p = Path::new(&a.value);
-            if p.file_name().is_none_or(|n| n != "llama-server") {
-                return Err("choose llama.cpp's llama-server program".into());
-            }
-            let fingerprint = llama::fingerprint(p.parent().ok_or("no folder")?)?;
-            db.set_setting(&a.key, &a.value)?;
-            done(db.trust_engine(&fingerprint))?
-        }
+        Ask::SettingsSet(a) if a.key == "engine_program" => done(set_engine(db, &a.value))?,
         Ask::SettingsSet(a) if a.key == "tool_folders" => done(set_tool_folders(db, &a.value))?,
         Ask::SettingsSet(a) => done(db.set_setting(&a.key, &a.value))?,
         Ask::MemoryWatch(a) => {
@@ -273,8 +286,21 @@ fn handle(db: &Db, ask: Ask, sh: &Shared, out: &Out) -> Result<Reply, String> {
         a @ (Ask::ProjectAdd(_) | Ask::ProjectSet(_) | Ask::ProjectRemove(_)) => project::handle(db, a)?,
         a @ (Ask::UndoPreview(_) | Ask::UndoApply(_)) => crate::files::handle(db, &sh.turns, a)?,
         a @ (Ask::FilesFind(_) | Ask::FilesList(_) | Ask::FilesRead(_)) => crate::files::browse(db, a)?,
-        Ask::DataDelete(_) | Ask::ModelList(_) | Ask::ModelUnload(_) => return Err("handled by serve".into()),
+        Ask::DataDelete(_) | Ask::ModelList(_) | Ask::ModelUnload(_) | Ask::MissionGet(_) => {
+            return Err("in serve".into());
+        }
     })
+}
+
+/// The llama-server you chose, trusted as it is now.
+fn set_engine(db: &Db, value: &str) -> Result<(), String> {
+    let p = Path::new(value);
+    if p.file_name().is_none_or(|n| n != "llama-server") {
+        return Err("choose llama.cpp's llama-server program".into());
+    }
+    let fingerprint = llama::fingerprint(p.parent().ok_or("no folder")?)?;
+    db.set_setting("engine_program", value)?;
+    db.trust_engine(&fingerprint)
 }
 
 fn stop_task(db: &Db, message: Option<proto::Id>, sh: &Shared, out: &Out) -> Result<Reply, String> {

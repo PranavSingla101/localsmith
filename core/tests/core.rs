@@ -165,7 +165,8 @@ fn a_recents_chat_cannot_list_read_or_change_files() {
 fn bad_lines_are_answered_and_the_pipe_keeps_working() {
     let home = Tmp::new("bad");
     let mut core = Core::start(&home.0);
-    assert_eq!(core.ask(json!({"id": 1, "ask": "mission.get"}))["err"]["code"], "not_yet");
+    assert_eq!(core.ask(json!({"id": 1, "ask": "project.check", "project": 1}))["err"]["code"], "not_yet");
+    assert!(core.ask(json!({"id": 1, "ask": "mission.get"}))["ok"]["needs"].is_array(), "Mission Control answers");
     assert_eq!(core.ask(json!({"id": 2, "ask": "run_anything"}))["err"]["code"], "unknown_ask");
     core.send_raw(b"not json");
     let said = core.read();

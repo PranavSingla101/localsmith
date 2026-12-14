@@ -292,7 +292,7 @@ All tests use fake secrets in temporary folders. **The sandbox test was declined
 
 ## Stage 5: Mission Control
 
-- [ ] 5.1 Facts from the core and read-only git
+- [x] 5.1 Facts from the core and read-only git *(14 Dec. `mission.get` answers at once with the core's tasks (approvals waiting; queued or running; each chat's latest task if it failed or was interrupted; done in the last 7 days) and each project's git facts as last read, then reads git again on its own thread, one project after another, 3 s at most each, a `mission` event per project. Git: branch, last commit, uncommitted, unpushed, in one sandboxed run with nothing in the project writable, no network, global and system settings, hooks and fsmonitor off, and never a parent folder's `.git`. A project that can't be read keeps its last facts, with the reason. Opening with 20 projects: well under 1 s (saved facts); reading all 20 again: 7.0 s in the background, about 350 ms a project. Rule removals: 5 of 10 caught, 5 known second layers under the read-only sandbox. Not yet shown in the app: that's 5.4.)*
 - [ ] 5.2 Project notes: find, date, and flag conflicts
 - [ ] 5.3 Importance rules, fixed and tested
 - [ ] 5.4 Page, Review, Continue, Run tests, hide, quiet projects

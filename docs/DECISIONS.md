@@ -159,3 +159,13 @@ When Ollama sent nothing for over 60 s mid-reply, the core showed "the reply bro
 ## 14 Dec: pnpm keeps its store in the project
 
 A real pnpm (10.34) installed once, then refused the project's next install with `ERR_PNPM_UNEXPECTED_STORE`: its store was in each command's own temporary folder, which is new every time, and pnpm won't relink from a moved store. The store is now `node_modules/.pnpm-store` inside the project, a folder the install already writes, so it stays put. Test: `pnpm_keeps_one_store_so_a_second_install_works`. All six tools then installed, failed on 99.99.99 for the right reason, and undid. Tool folders are limited to four, so the run used three (the test pnpm, Node, bun); Homebrew's folder is searched anyway.
+
+## 14 Dec: Stage 5.1, Mission Control's facts
+
+- **Read-only git** runs through `run::read_only`: the command sandbox with one line added that refuses every write in the project, `.git` included; no network; no `.env` switch. It's only for the core's own reading, never a model's command. On top, git runs with `--no-optional-locks`, fsmonitor and hooks off, `GIT_CONFIG_GLOBAL=/dev/null` (system settings were already off) and `GIT_CEILING_DIRECTORIES`, so a parent folder's `.git` is never used.
+- **Saved facts** go in a new `mission` column on `projects` (JSON), not a ninth table, so the page opens at once. A project that can't be read keeps its last facts, with "Couldn't refresh" and the reason.
+- **One refresh at a time:** opening the page again while one runs doesn't start another.
+- **Done** means a chat's latest task finished in the last 7 days. "Not yet seen" needs a seen mark, which comes with the importance rules (5.3).
+- Reading git again costs about 350 ms a project (sandbox start and the project walk), so 20 projects take 7 s in the background. Fine for now; worth a look if 5.8 finds it slow.
+- File limits raised for 5.1, as standing practice: `db.rs` 1220 to 1290 (the Mission Control queries), `pipe.rs` 340 to 370, `project.rs` 420 to 470 (git facts), `proto.rs` 640 to 680, `run.rs` 700 to 720 (`read_only`).
+- Five rule removals are marked second layers: git's own flags (no optional locks, fsmonitor and hooks off) and the two parent-folder checks each sit under the read-only sandbox, which refuses the same writes and can't read a parent's `.git`. A new test checks that sandbox directly.
