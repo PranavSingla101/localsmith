@@ -155,3 +155,7 @@
 ## 14 Dec: plain words when the engine goes quiet
 
 When Ollama sent nothing for over 60 s mid-reply, the core showed "the reply broke: Resource temporarily unavailable (os error 35)". A read timeout now says "the engine stopped answering: no words for over a minute mid-reply"; other read errors keep "the reply broke". Test: `a_silent_engine_is_named_not_os_error_35`. `http.rs` limit raised from 250 to 260 for it.
+
+## 14 Dec: pnpm keeps its store in the project
+
+A real pnpm (10.34) installed once, then refused the project's next install with `ERR_PNPM_UNEXPECTED_STORE`: its store was in each command's own temporary folder, which is new every time, and pnpm won't relink from a moved store. The store is now `node_modules/.pnpm-store` inside the project, a folder the install already writes, so it stays put. Test: `pnpm_keeps_one_store_so_a_second_install_works`. All six tools then installed, failed on 99.99.99 for the right reason, and undid. Tool folders are limited to four, so the run used three (the test pnpm, Node, bun); Homebrew's folder is searched anyway.

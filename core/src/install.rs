@@ -103,7 +103,7 @@ pub fn command(p: &Proposal) -> String {
     match p.tool.as_str() {
         "npm" => format!("npm install {NPM_FLAGS} --registry={NPM} --cache=\"$TMPDIR/npm\" {}", specs("@")),
         "pnpm" => format!(
-            "pnpm add --save-exact --ignore-scripts --config.registry={NPM} --store-dir=\"$TMPDIR/pnpm\" {}",
+            "pnpm add --save-exact --ignore-scripts --config.registry={NPM} --store-dir=node_modules/.pnpm-store {}",
             specs("@")
         ),
         "bun" => {
@@ -391,6 +391,16 @@ mod tests {
 
     fn one(tool: &str, name: &str, version: &str) -> Result<Proposal, String> {
         proposal(tool, &json!([{"name": name, "version": version}]))
+    }
+
+    /// Each command has its own temporary folder, so a store there moves every time and
+    /// pnpm refuses the project's second install. The store stays in the project's own folder.
+    #[test]
+    fn pnpm_keeps_one_store_so_a_second_install_works() {
+        let pk = serde_json::json!([{"name": "is-number", "version": "7.0.0"}]);
+        let cmd = command(&proposal("pnpm", &pk).unwrap());
+        assert!(cmd.contains("--store-dir=node_modules/.pnpm-store "), "{cmd}");
+        assert!(!cmd.contains("TMPDIR"), "{cmd}");
     }
 
     #[test]
