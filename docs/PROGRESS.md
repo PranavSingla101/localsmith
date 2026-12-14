@@ -14,7 +14,7 @@ The soak passed on 7 Dec.
 
 **Stage 2, agent and guardrails**, started 7 Dec on `stage-2`, branched from `stage-1` at your choice; `stage-1` merges into `main` once its checks are done.
 
-**Stage 4, coding comfort**, started 11 Dec on `stage-4`, branched from `stage-3` (not committed).
+**Stage 4, coding comfort**, started 11 Dec on `stage-4`, branched from `stage-3`; committed and pushed 14 Dec. Every item, 4.1 to 4.7, is built and checked. Before Stage 4 is done, you use it for a small real feature in a copied project, and try 4.3, 4.5 and the install card by hand.
 
 **Stage 3, undo, steer, auto-check**, started 9 Dec on `stage-3`, branched from `stage-2` (committed, not pushed). Stage 2's own check (two bugs fixed in a copied project, in each mode) was run in the real app on 10 Dec with Inkling: passed in Manual, Accept edits and Plan, after building the missing mode menu.
 
@@ -22,7 +22,8 @@ The soak passed on 7 Dec.
 
 | Item | State | Notes |
 |---|---|---|
-| 4.6 Ready-to-run installs | 4.6.1 and 4.6.2 built, 12 Dec; 4.6.3 to do | `propose_install`, fixed commands for npm, pnpm, bun, uv, pip and cargo, other registries and uv `dynamic` refused, install sandbox for built commands only, undo of manifest and lock file. Check (`install.check`): age, licence, osv.dev problems, npm install script; Unknown never "safe". M 18 of 18 offline; 19 of 19 rule removals caught. Not yet: the app's card and tool folders (4.6.3), any real install or fetch (needs your go-ahead) |
+| 4.7 Stage 0's tasks again | Done, 14 Dec: 4, 8 and 8 of 10 (Stage 0: 8, 6, 7), counted as no worse | Qwen 3.6 through the real agent, scored by Stage 0's hidden checks. 9 false claims in 30 (Stage 0: 4). Ollama's 60 s silence now has a plain message |
+| 4.6 Ready-to-run installs | Done, 14 Dec: all six tools install, fail and undo for real; Check reads all four facts for real | `propose_install`, fixed commands for npm, pnpm, bun, uv, pip and cargo, other registries and uv `dynamic` refused, install sandbox for built commands only, undo of manifest and lock file. Check (`install.check`): age, licence, osv.dev problems, npm install script; Unknown never "safe". M 18 of 18 offline; 19 of 19 rule removals caught. Not yet: the app's card and tool folders (4.6.3), any real install or fetch (needs your go-ahead) |
 | 4.5 Summarising | Done, 14 Dec: F18 8 and 9 of 10 with Qwen 3.6, read by hand | Asked, at 90%, or when it won't fit; last 4 messages kept whole; nothing removed if it fails; offered at 80%. Left for later: D2 before a switch, re-read files. A stricter summary ask stopped made-up files. Not yet tried by hand in the app |
 | 4.4 Files panel and open in editor | Built, 11 Dec | Read-only tree, tabs and viewer beside the chat; secrets, binary and files leading outside never preview; `M`/`A` from this chat's tasks. 6 of 7 rule removals caught, 1 known second layer. Left for later: coloured code, editor choice, chat file names opening here, Undo changes from the tree, arrow keys. Not yet tried by hand in the app |
 | 4.3 Tasks panel | Built, 11 Dec | A `tasks` event each time the model changes its list, and the list in `chat.open`'s reply, so it survives a restart. The panel beside the chat (300 points, drag 240–460, double-click resets), opened by the checklist symbol by the title; opens on its own when a list starts unless you closed it in that chat. Read-only: no ask of yours changes it. 4 of 4 rule removals caught. Not yet tried by hand in the app |
