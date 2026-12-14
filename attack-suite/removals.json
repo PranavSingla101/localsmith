@@ -3097,8 +3097,8 @@
  {
   "stage": "5.1",
   "file": "core/src/mission.rs",
-  "old": "                let last = saved.get(&row.id).and_then(|f| serde_json::from_str::<MissionProject>(f).ok());",
-  "new": "                let last: Option<MissionProject> = saved.get(&row.id).and(None);"
+  "old": "let mut p = last.unwrap_or_else(|| unread(&row));",
+  "new": "let mut p = unread(&row);"
  },
  {
   "stage": "5.1",
@@ -3171,5 +3171,77 @@
   "file": "core/src/mission.rs",
   "old": "Some(d) => (d, rest),\n                None => continue,",
   "new": "Some(d) => (d, rest),\n                None => (false, rest),"
+ },
+ {
+  "stage": "5.3",
+  "file": "core/src/mission.rs",
+  "old": "let mut out: Vec<Attention> = t.needs.iter().map(|m| task(1, \"approval\", m)).collect();\n    out.extend(t.failed.iter().map(|m| task(2, \"failed\", m)));",
+  "new": "let mut out: Vec<Attention> = t.failed.iter().map(|m| task(2, \"failed\", m)).collect();\n    out.extend(t.needs.iter().map(|m| task(1, \"approval\", m)));"
+ },
+ {
+  "stage": "5.3",
+  "file": "core/src/mission.rs",
+  "old": "out.extend(t.done.iter().filter(|m| unseen.contains(&m.chat)).map(|m| task(4, \"unseen\", m)));",
+  "new": "out.extend(t.done.iter().map(|m| task(4, \"unseen\", m)));"
+ },
+ {
+  "stage": "5.3",
+  "file": "core/src/mission.rs",
+  "old": ".filter(|p| p.dirty.is_some_and(|d| d + LEFT <= now))",
+  "new": ".filter(|p| p.dirty.is_some())"
+ },
+ {
+  "stage": "5.3",
+  "file": "core/src/mission.rs",
+  "old": ".filter(|p| activity.get(&p.id).is_none_or(|a| a.0 + LEFT <= now))",
+  "new": ".filter(|_| true)"
+ },
+ {
+  "stage": "5.3",
+  "file": "core/src/mission.rs",
+  "old": "left.sort_by_key(|p| p.dirty);",
+  "new": "left.sort_by_key(|p| p.id);"
+ },
+ {
+  "stage": "5.3",
+  "file": "core/src/mission.rs",
+  "old": "let needs = out.iter().filter(|a| a.rank <= 3).count();",
+  "new": "let needs = out.len();"
+ },
+ {
+  "stage": "5.3",
+  "file": "core/src/mission.rs",
+  "old": "0 if out.is_empty() && t.running.is_empty() => \"All clear\".to_string(),",
+  "new": "0 if out.is_empty() => \"All clear\".to_string(),"
+ },
+ {
+  "stage": "5.3",
+  "file": "core/src/mission.rs",
+  "old": "if failed_check == Some(true) {",
+  "new": "if false {"
+ },
+ {
+  "stage": "5.3",
+  "file": "core/src/mission.rs",
+  "old": "MissionProject { dirty: dirty(&p).then_some(since), ..p }",
+  "new": "MissionProject { dirty: Some(since), ..p }"
+ },
+ {
+  "stage": "5.3",
+  "file": "core/src/pipe.rs",
+  "old": "            if a.before.is_none() {\n                db.mark_seen(a.chat)?;",
+  "new": "            {\n                db.mark_seen(a.chat)?;"
+ },
+ {
+  "stage": "5.3",
+  "file": "core/src/db.rs",
+  "old": "WHERE (SELECT MAX(created) FROM messages WHERE chat = c.id) > IFNULL(c.seen, 0)",
+  "new": "WHERE c.seen IS NULL"
+ },
+ {
+  "stage": "5.3",
+  "file": "core/src/mission.rs",
+  "old": "let since = last.as_ref().and_then(|l| l.dirty).unwrap_or(read);",
+  "new": "let since = read;"
  }
 ]

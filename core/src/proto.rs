@@ -178,6 +178,26 @@ record!(
         why: Option<String>,
         read: Option<u64>,
         notes: Option<MissionNotes>,
+        // When uncommitted or unpushed work was first seen, while it lasts; `warning`: the one shown.
+        dirty: Option<u64>,
+        warning: Option<String>,
+    }
+);
+record!(
+    /// One thing in Mission Control's order of importance (F19), most important first. `rank`:
+    /// 1 approval, 2 failed or interrupted, 3 notes waiting on you, 4 finished and not seen,
+    /// 5 uncommitted or unpushed work left for 3 days. `kind`: approval, failed, notes, unseen, left.
+    Attention {
+        rank: u8,
+        kind: String,
+        title: String,
+        project: Option<Id>,
+        chat: Option<Id>,
+        message: Option<Id>,
+        approval: Option<Id>,
+        at: Option<u64>,
+        source: Option<String>,
+        date: Option<String>,
     }
 );
 record!(
@@ -557,6 +577,8 @@ pub enum Reply {
         failed: Vec<MissionTask>,
         done: Vec<MissionTask>,
         projects: Vec<MissionProject>,
+        order: Vec<Attention>,
+        heading: String,
     },
     Done {},
 }
@@ -666,9 +688,11 @@ pub enum Event {
         saved: Id,
         state: State,
     },
-    /// One project's git facts, read again for Mission Control.
+    /// One project's facts, read again for Mission Control, and the order and heading they make.
     Mission {
         project: MissionProject,
+        order: Vec<Attention>,
+        heading: String,
     },
     /// The model changed its task list: the whole list, in order (F16).
     Tasks {

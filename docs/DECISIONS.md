@@ -182,3 +182,14 @@ The design named the files and "boards" but no format. Filled in, as small gaps 
 - **No approval needed:** these notes are only shown to you, never given to the model, so unlike `AGENTS.md` they aren't approved first. Item text is plain (no control letters) and at most 200 letters; it can't approve or change anything.
 - The page shows the first open item as the notes' next step, with its file and line; 5.5 decides where it ranks against tasks and the model's "Next:".
 - File limits raised: `mission.rs` 200 to 320, `proto.rs` 680 to 700.
+
+## 15 Dec: Stage 5.3, the order of importance
+
+F19 gives the order; how "seen" and "left for 3 days" are measured wasn't written down. Filled in:
+
+- **The order**, fixed rules in the core (`mission::sort`), no model: (1) approvals, oldest first; (2) each chat's latest task if failed or interrupted, newest first; (3) notes items waiting on you, by project; (4) finished work you haven't seen, newest first; (5) work left uncommitted or unpushed for 3 days, longest first. `mission.get` and each `mission` event carry the order and the heading.
+- **Heading:** ranks 1 to 3 are what "need you" ("1 thing needs you", "3 things need you"). Else "Nothing needs you" while anything is in the order or running, else "All clear".
+- **Seen:** opening a chat (`chat.open`, not paging back) marks it seen. A finished task is unseen while its chat has a message newer than that. A new `seen` column on `chats`, still 8 tables. A task that ends while you're in its chat needs the app to open it again; that's for 5.4.
+- **Left for 3 days:** each refresh saves when it first saw uncommitted or unpushed work, kept while the work stays and cleared once it's gone. It counts as left when that's 3 days ago and no task in the project changed in 3 days. If the app isn't opened, the first sighting comes late, so this can only flag later, never wrongly early.
+- **A project's one warning:** "Tests failed" if its newest check failed, else its uncommitted and unpushed counts.
+- File limits raised: `db.rs` 1290 to 1310, `mission.rs` 320 to 450 (first planned at 200: the notes reader and the sort), `proto.rs` 700 to 720.

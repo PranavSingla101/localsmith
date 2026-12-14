@@ -8,7 +8,7 @@ use crate::proto::{
     State, Tokens,
 };
 use rusqlite::{Connection, OptionalExtension, params};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -28,7 +28,7 @@ pub struct Point {
     pub expect: String,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ProjectRow {
     pub id: Id,
     pub name: String,
@@ -85,6 +85,10 @@ CREATE INDEX messages_by_chat ON messages(chat, id);
     // Mission Control's last git facts per project, so the page opens at once (F19).
     r#"
 ALTER TABLE projects ADD COLUMN mission TEXT;
+"#,
+    // When you last opened each chat, so Mission Control knows finished work you haven't seen.
+    r#"
+ALTER TABLE chats ADD COLUMN seen INTEGER;
 "#,
 ];
 
@@ -1167,6 +1171,31 @@ impl Db {
             q.query_map([], row).map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)
         };
         Ok([read(&sqls[0])?, read(&sqls[1])?, read(&sqls[2])?, read(&sqls[3])?])
+    }
+
+    /// You opened the chat: what's in it now counts as seen.
+    pub fn mark_seen(&self, chat: Id) -> Result<()> {
+        self.conn.execute("UPDATE chats SET seen = ?2 WHERE id = ?1", params![chat, now()]).map(|_| ()).map_err(err)
+    }
+
+    /// Chats with a message newer than when you last opened them.
+    pub fn unseen_chats(&self) -> Result<BTreeSet<Id>> {
+        let sql =
+            "SELECT c.id FROM chats c WHERE (SELECT MAX(created) FROM messages WHERE chat = c.id) > IFNULL(c.seen, 0)";
+        let mut q = self.conn.prepare(sql).map_err(err)?;
+        let rows = q.query_map([], |r| r.get(0)).map_err(err)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(err)
+    }
+
+    /// Each project's last task activity (its chats' latest change), and whether its newest check
+    /// failed: `Some(true)` failed, `Some(false)` passed, `None` never checked.
+    pub fn project_activity(&self) -> Result<BTreeMap<Id, (u64, Option<bool>)>> {
+        let sql = "SELECT p.id, IFNULL((SELECT MAX(updated) FROM chats WHERE project = p.id), 0),
+                   (SELECT m.state = 'failed' FROM messages m JOIN chats c ON c.id = m.chat
+                    WHERE c.project = p.id AND m.role = 'check' ORDER BY m.id DESC LIMIT 1) FROM projects p";
+        let mut q = self.conn.prepare(sql).map_err(err)?;
+        let rows = q.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?)))).map_err(err)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(err)
     }
 
     /// Each project's last git facts for Mission Control, as saved (JSON).

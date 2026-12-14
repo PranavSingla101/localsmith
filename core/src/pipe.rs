@@ -130,7 +130,7 @@ fn mission_refresh(db: &Db, out: &Out) {
     std::thread::spawn(move || {
         let home = std::env::var_os("HOME").unwrap_or_default();
         let tools = crate::run::tool_folders(&own.setting("tool_folders").unwrap_or_default(), Path::new(&home));
-        let mut each = |project| say(&out, Event::Mission { project });
+        let mut each = |project, (order, heading)| say(&out, Event::Mission { project, order, heading });
         let done = crate::mission::refresh(&own, &tools.unwrap_or_default(), &mut each);
         if let Err(e) = done {
             let _ = own.log("mission", &format!("Mission Control couldn't refresh: {e}"));
@@ -244,6 +244,9 @@ fn handle(db: &Db, ask: Ask, sh: &Shared, out: &Out) -> Result<Reply, String> {
         Ask::ChatSend(a) => send_message(db, a, sh)?,
         Ask::ChatOpen(a) => {
             let (mut messages, more) = db.messages(a.chat, a.before)?;
+            if a.before.is_none() {
+                db.mark_seen(a.chat)?; // what's in it now counts as seen in Mission Control
+            }
             crate::project::mark_stale(db, a.chat, &mut messages)?;
             let tasks = serde_json::from_str(&db.chat_tasks(a.chat)?).map_err(|e| e.to_string())?;
             Reply::Messages { messages, more, tasks }
@@ -705,5 +708,21 @@ mod tests {
         assert_eq!(tasks, [proto::TaskItem { text: "Fix it".into(), done: false }]);
         let yours = ["task.stop", "task.steer", "task.unsteer"]; // no ask of yours edits the list
         assert!(proto::NOW.iter().filter(|a| a.starts_with("task")).all(|a| yours.contains(a)), "{:?}", proto::NOW);
+    }
+
+    #[test]
+    fn opening_a_chat_marks_it_seen_and_paging_back_does_not() {
+        let t = crate::db::tests::Tmp::new();
+        let (db, _) = Db::open(&t.0).unwrap();
+        let (chat, _) = db.create_chat("hi", None, None).unwrap();
+        let (sh, out): (_, Out) = (Shared::default(), Arc::new(Mutex::new(Vec::<u8>::new())));
+        assert!(db.unseen_chats().unwrap().contains(&chat));
+        let open = |before| handle(&db, Ask::ChatOpen(proto::ChatOpen { chat, before }), &sh, &out).unwrap();
+        open(Some(1_000_000));
+        assert!(db.unseen_chats().unwrap().contains(&chat), "paging back to older messages isn't seeing the chat");
+        open(None);
+        assert!(db.unseen_chats().unwrap().is_empty());
+        db.conn().execute("UPDATE chats SET seen = 1", []).unwrap();
+        assert!(db.unseen_chats().unwrap().contains(&chat), "a message newer than your last look is unseen");
     }
 }

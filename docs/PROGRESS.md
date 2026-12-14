@@ -14,7 +14,7 @@ The soak passed on 7 Dec.
 
 **Stage 2, agent and guardrails**, started 7 Dec on `stage-2`, branched from `stage-1` at your choice; `stage-1` merges into `main` once its checks are done.
 
-**Stage 5, Mission Control**, started 14 Dec on `stage-5`, branched from `stage-4`. 5.1 committed; 5.2 built, not committed.
+**Stage 5, Mission Control**, started 14 Dec on `stage-5`, branched from `stage-4`. 5.1 and 5.2 committed; 5.3 built, not committed.
 
 **Stage 4, coding comfort**, started 11 Dec on `stage-4`, branched from `stage-3`; committed and pushed 14 Dec. Every item, 4.1 to 4.7, is built and checked. Before Stage 4 is done, you use it for a small real feature in a copied project, and try 4.3, 4.5 and the install card by hand.
 
@@ -26,6 +26,7 @@ The soak passed on 7 Dec.
 |---|---|---|
 | 5.1 Facts from the core and read-only git | Built, 14 Dec | `mission.get` and the `mission` event; git in a sandbox that can't write the project. 20 projects open under 1 s; reading all again takes 7.0 s in the background. Removals: 5 caught, 5 second layers. Not in the app yet (5.4) |
 | 5.2 Project notes | Built, 15 Dec | `PROGRESS.md`, `TASKS.md`, `TODO.md`, `BOARD.md` (top and `docs/`): open items, first open item with file and line, items waiting on you, written dates, and conflicts (notes a day older than the last commit; done in one file, open in another). Read safely, never given to the model. Removals: 10 of 10 caught |
+| 5.3 Importance rules | Built, 15 Dec | Fixed order: approvals, failed, your notes, unseen, left 3 days; the heading; one warning per project. Seen by opening a chat. Removals: 13 of 13 caught |
 
 ## Stage 4
 

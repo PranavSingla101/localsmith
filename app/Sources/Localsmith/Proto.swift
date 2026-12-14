@@ -311,6 +311,23 @@ struct MissionProject: Codable, Equatable, Sendable {
     var why: String? = nil
     var read: UInt64? = nil
     var notes: MissionNotes? = nil
+    /// When uncommitted or unpushed work was first seen; `warning`: the one shown, if any.
+    var dirty: UInt64? = nil
+    var warning: String? = nil
+}
+
+/// One thing in the order of importance, most important first. `rank`: 1 approval, 2 failed,
+/// 3 your notes, 4 not seen, 5 left for 3 days; `kind` names it.
+struct Attention: Codable, Equatable, Sendable {
+    let rank: UInt8
+    let kind, title: String
+    var project: UInt64? = nil
+    var chat: UInt64? = nil
+    var message: UInt64? = nil
+    var approval: UInt64? = nil
+    var at: UInt64? = nil
+    var source: String? = nil
+    var date: String? = nil
 }
 
 /// What a project's notes say: files read, the first open item, items waiting on you, conflicts.
@@ -337,9 +354,15 @@ struct NoteItem: Codable, Equatable, Sendable {
 struct MissionFacts: Codable, Equatable, Sendable {
     let needs, running, failed, done: [MissionTask]
     let projects: [MissionProject]
+    let order: [Attention]
+    let heading: String
 }
 
-struct MissionEvent: Codable, Equatable, Sendable { let project: MissionProject }
+struct MissionEvent: Codable, Equatable, Sendable {
+    let project: MissionProject
+    let order: [Attention]
+    let heading: String
+}
 
 struct Found: Codable, Equatable, Sendable {
     let path: String
