@@ -3111,5 +3111,65 @@
   "file": "core/src/db.rs",
   "old": "m.state IN ('failed', 'interrupted') AND {latest}",
   "new": "m.state IN ('failed', 'interrupted')"
+ },
+ {
+  "stage": "5.2",
+  "file": "core/src/mission.rs",
+  "old": "if o.outside || o.class == crate::guard::Class::Secret {",
+  "new": "if false {"
+ },
+ {
+  "stage": "5.2",
+  "file": "core/src/mission.rs",
+  "old": "Read::take(&o.file, NOTE_BYTES).read_to_end(&mut bytes)",
+  "new": "Read::take(&o.file, u64::MAX).read_to_end(&mut bytes)"
+ },
+ {
+  "stage": "5.2",
+  "file": "core/src/mission.rs",
+  "old": "if let Some(c) = committed.filter(|c| *c >= f.changed + STALE) {",
+  "new": "if let Some(c) = committed.filter(|c| *c > f.changed) {"
+ },
+ {
+  "stage": "5.2",
+  "file": "core/src/mission.rs",
+  "old": "if let Some(o) = items.iter().find(|o| !o.done && o.file != d.file && key(o) == key(d)) {",
+  "new": "if let Some(o) = None::<&Item> {"
+ },
+ {
+  "stage": "5.2",
+  "file": "core/src/mission.rs",
+  "old": "let you = head_you || YOU.iter().any(|y| low.contains(y));",
+  "new": "let you = YOU.iter().any(|y| low.contains(y));"
+ },
+ {
+  "stage": "5.2",
+  "file": "core/src/mission.rs",
+  "old": "if this > now + 86_400 { y_now - 1 } else { y_now }",
+  "new": "y_now"
+ },
+ {
+  "stage": "5.2",
+  "file": "core/src/mission.rs",
+  "old": "let mut t: String = words.join(\" \").chars().filter(|c| !c.is_control()).collect();",
+  "new": "let mut t: String = s.to_string();"
+ },
+ {
+  "stage": "5.2",
+  "file": "core/src/mission.rs",
+  "old": "t = t.chars().take(ITEM_CHARS - 1).collect::<String>() + \"…\";",
+  "new": "t = t.clone();"
+ },
+ {
+  "stage": "5.2",
+  "file": "core/src/mission.rs",
+  "old": "let date = date(&low, now).or_else(|| head_date.clone());",
+  "new": "let date = date(&low, now);"
+ },
+ {
+  "stage": "5.2",
+  "file": "core/src/mission.rs",
+  "old": "Some(d) => (d, rest),\n                None => continue,",
+  "new": "Some(d) => (d, rest),\n                None => (false, rest),"
  }
 ]

@@ -1,12 +1,13 @@
 //! Mission Control (F19; ARCHITECTURE section 11, Backend 1 section 10): the facts the opening
-//! page shows. Gathering reads the database and read-only git only: it never loads a model,
-//! never asks the Guard for anything, and never changes a project.
+//! page shows. Gathering reads the database, read-only git and the project's notes files only: it
+//! never loads a model, never asks the Guard for anything, and never changes a project.
 
 use crate::db::{self, Db, ProjectRow};
 use crate::paths::Project;
 use crate::project::{self, Git};
-use crate::proto::{MissionProject, Reply};
+use crate::proto::{MissionNotes, MissionProject, NoteItem, NoteSource, Reply};
 use crate::run;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -40,6 +41,7 @@ fn unread(row: &ProjectRow) -> MissionProject {
         unpushed: None,
         why: None,
         read: None,
+        notes: None,
     }
 }
 
@@ -59,7 +61,7 @@ fn refresh_all(db: &Db, tools: &[PathBuf], each: &mut dyn FnMut(MissionProject))
     for row in db.projects()? {
         let read = db::now();
         let mut p = match facts(&row, db.dir(), tools) {
-            Ok(g) => of_git(&row, g, read),
+            Ok((g, notes)) => MissionProject { notes, ..of_git(&row, g, read) },
             Err(why) => {
                 // Couldn't refresh: the last known facts stay, with the reason and their time.
                 let last = saved.get(&row.id).and_then(|f| serde_json::from_str::<MissionProject>(f).ok());
@@ -79,7 +81,9 @@ fn refresh_all(db: &Db, tools: &[PathBuf], each: &mut dyn FnMut(MissionProject))
     Ok(())
 }
 
-fn facts(row: &ProjectRow, data: &Path, tools: &[PathBuf]) -> Result<Option<Git>, String> {
+type Facts = (Option<Git>, Option<MissionNotes>);
+
+fn facts(row: &ProjectRow, data: &Path, tools: &[PathBuf]) -> Result<Facts, String> {
     let p = Project::open_saved(&row.path, &row.file_id)?.named(row.secrets.clone());
     let home = data.join("homes").join(row.id.to_string());
     let setup = run::Setup {
@@ -90,7 +94,9 @@ fn facts(row: &ProjectRow, data: &Path, tools: &[PathBuf]) -> Result<Option<Git>
         extra: row.secrets.clone(),
         limits: run::LIMITS,
     };
-    project::git_facts(&p, &setup)
+    let g = project::git_facts(&p, &setup)?;
+    let committed = g.as_ref().and_then(|g| g.commit.as_ref()).and_then(|(t, _)| u64::try_from(*t).ok());
+    Ok((g, notes(&p, committed, db::now())))
 }
 
 fn of_git(row: &ProjectRow, g: Option<Git>, read: u64) -> MissionProject {
@@ -108,6 +114,196 @@ fn of_git(row: &ProjectRow, g: Option<Git>, read: u64) -> MissionProject {
         read: Some(read),
         ..unread(row)
     }
+}
+
+/// The notes files looked for, in this order, at the top of the project and then in `docs/`.
+const NOTE_FILES: [&str; 8] = [
+    "PROGRESS.md", "TASKS.md", "TODO.md", "BOARD.md", "docs/PROGRESS.md", "docs/TASKS.md", "docs/TODO.md",
+    "docs/BOARD.md",
+];
+/// The most read of each notes file; the rest is left out.
+const NOTE_BYTES: u64 = 256 * 1024;
+/// Letters kept of an item.
+const ITEM_CHARS: usize = 200;
+/// Items waiting on you, and conflicts, shown at most.
+const SHOWN: usize = 5;
+/// Notes this much older than the last commit are flagged as maybe out of date.
+const STALE: u64 = 24 * 3600;
+/// Words in an item, or its heading, that mark it as waiting on you. Lower case.
+const YOU: [&str; 7] = ["waiting on you", "waiting on me", "needs you", "needs me", "you do:", "@you", "@me"];
+/// Board headings: a plain list item under one of these is done, or open. Lower case.
+const DONE_HEADS: [&str; 3] = ["done", "finished", "completed"];
+const OPEN_HEADS: [&str; 8] = ["to do", "todo", "next", "doing", "in progress", "waiting", "blocked", "backlog"];
+const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/// One list item found in a notes file.
+struct Item {
+    text: String,
+    file: String,
+    line: u32,
+    done: bool,
+    you: bool,
+    date: Option<String>,
+}
+
+/// What the notes files say, read safely: a link out, a second name or a secret file isn't
+/// read. `committed`: the last commit's time, to flag notes older than it. `None` if there are none.
+fn notes(p: &Project, committed: Option<u64>, now: u64) -> Option<MissionNotes> {
+    let (mut files, mut items) = (vec![], vec![]);
+    for name in NOTE_FILES {
+        let Ok(o) = p.open_read(name) else { continue };
+        if o.outside || o.class == crate::guard::Class::Secret {
+            continue;
+        }
+        let mut bytes = vec![];
+        if Read::take(&o.file, NOTE_BYTES).read_to_end(&mut bytes).is_err() {
+            continue;
+        }
+        let changed = o.file.metadata().ok().and_then(|m| m.modified().ok());
+        let changed = changed.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+        items.extend(read_items(name, &String::from_utf8_lossy(&bytes), now));
+        files.push(NoteSource { file: name.into(), changed });
+    }
+    if files.is_empty() {
+        return None;
+    }
+    let conflicts = conflicts(&files, &items, committed);
+    let shown = |i: &Item| NoteItem { text: i.text.clone(), file: i.file.clone(), line: i.line, date: i.date.clone() };
+    let open: Vec<&Item> = items.iter().filter(|i| !i.done).collect();
+    Some(MissionNotes {
+        open: open.len() as u32,
+        next: open.first().map(|i| shown(i)),
+        waiting: open.iter().filter(|i| i.you).take(SHOWN).map(|i| shown(i)).collect(),
+        conflicts,
+        files,
+    })
+}
+
+/// The list items in one file: `- [ ]` and `- [x]` anywhere, and plain `-` items under a board
+/// heading such as "To do" or "Done". A heading's date and "waiting on you" carry to its items.
+fn read_items(file: &str, text: &str, now: u64) -> Vec<Item> {
+    let (mut out, mut board, mut head_you, mut head_date) = (vec![], None, false, None);
+    for (n, raw) in text.lines().enumerate() {
+        let l = raw.trim();
+        if l.starts_with('#') {
+            let h = clean(l.trim_start_matches('#')).to_lowercase();
+            let word = h.trim_end_matches(':');
+            board = if DONE_HEADS.contains(&word) { Some(true) } else { OPEN_HEADS.contains(&word).then_some(false) };
+            (head_you, head_date) = (YOU.iter().any(|y| h.contains(y)), date(&h, now));
+            continue;
+        }
+        let Some(rest) = ["- ", "* ", "+ "].iter().find_map(|b| l.strip_prefix(b)) else { continue };
+        let (done, body) = match rest.get(..4).map(str::to_lowercase).as_deref() {
+            Some("[ ] ") => (false, &rest[4..]),
+            Some("[x] ") => (true, &rest[4..]),
+            _ => match board {
+                Some(d) => (d, rest),
+                None => continue,
+            },
+        };
+        let text = clean(body);
+        if text.is_empty() {
+            continue;
+        }
+        let low = text.to_lowercase();
+        let you = head_you || YOU.iter().any(|y| low.contains(y));
+        let date = date(&low, now).or_else(|| head_date.clone());
+        out.push(Item { text, file: file.into(), line: n as u32 + 1, done, you, date });
+    }
+    out
+}
+
+/// Plain text to show: no control letters, spaces squeezed, at most 200 letters.
+fn clean(s: &str) -> String {
+    let words: Vec<&str> = s.split(|c: char| c.is_whitespace() || c.is_control()).filter(|w| !w.is_empty()).collect();
+    let mut t: String = words.join(" ").chars().filter(|c| !c.is_control()).collect();
+    if t.chars().count() > ITEM_CHARS {
+        t = t.chars().take(ITEM_CHARS - 1).collect::<String>() + "…";
+    }
+    t
+}
+
+/// Notes older than the last commit by a day or more, and an item done in one file but open in
+/// another. Fixed rules, at most five.
+fn conflicts(files: &[NoteSource], items: &[Item], committed: Option<u64>) -> Vec<String> {
+    let mut out = vec![];
+    for f in files {
+        if let Some(c) = committed.filter(|c| *c >= f.changed + STALE) {
+            out.push(format!("{} last changed {}, before the last commit ({})", f.file, day(f.changed), day(c)));
+        }
+    }
+    let key = |i: &Item| i.text.to_lowercase();
+    for d in items.iter().filter(|i| i.done) {
+        if let Some(o) = items.iter().find(|o| !o.done && o.file != d.file && key(o) == key(d)) {
+            out.push(format!("\"{}\" is done in {} but open in {}", d.text, d.file, o.file));
+        }
+    }
+    out.truncate(SHOWN);
+    out
+}
+
+/// The first date written in some lower-case text, as `YYYY-MM-DD`: `2026-12-14`, `14 dec`,
+/// `14 december 2026`, `dec 14` or `dec 14, 2026`. Without a year, the latest one not after `now`.
+fn date(s: &str, now: u64) -> Option<String> {
+    let words: Vec<&str> = s.split(|c: char| !(c.is_alphanumeric() || c == '-')).filter(|w| !w.is_empty()).collect();
+    let num =
+        |w: Option<&&str>, lo: u32, hi: u32| w.and_then(|w| w.parse::<u32>().ok()).filter(|n| (lo..=hi).contains(n));
+    for (i, w) in words.iter().enumerate() {
+        let iso: Vec<&str> = w.split('-').collect();
+        if let [y, m, d] = iso[..]
+            && let (4, Some(y), Some(m), Some(d)) =
+                (y.len(), num(Some(&y), 1970, 2999), num(Some(&m), 1, 12), num(Some(&d), 1, 31))
+        {
+            return Some(format!("{y:04}-{m:02}-{d:02}"));
+        }
+        let Some(m) =
+            MONTHS.iter().position(|m| w.len() >= 3 && w.starts_with(m) && w.chars().all(char::is_alphabetic))
+        else {
+            continue;
+        };
+        let (d, after) = match num(i.checked_sub(1).and_then(|j| words.get(j)), 1, 31) {
+            Some(d) => (d, i + 1),
+            None => match num(words.get(i + 1), 1, 31) {
+                Some(d) => (d, i + 2),
+                None => continue,
+            },
+        };
+        let (y_now, ..) = civil(now);
+        let y = num(words.get(after), 1970, 2999).unwrap_or_else(|| {
+            let this = days(y_now, m as u32 + 1, d) * 86_400;
+            if this > now + 86_400 { y_now - 1 } else { y_now }
+        });
+        return Some(format!("{y:04}-{:02}-{d:02}", m + 1));
+    }
+    None
+}
+
+/// A time as `YYYY-MM-DD`.
+fn day(t: u64) -> String {
+    let (y, m, d) = civil(t);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// Days since 1970 of a date, and back (Howard Hinnant's method, UTC).
+fn days(y: u32, m: u32, d: u32) -> u64 {
+    let y = if m <= 2 { y - 1 } else { y } as u64;
+    let (era, yoe) = (y / 400, y % 400);
+    let mp = (m as u64 + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d as u64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    (era * 146_097 + doe).saturating_sub(719_468)
+}
+
+fn civil(t: u64) -> (u32, u32, u32) {
+    let z = t / 86_400 + 719_468;
+    let (era, doe) = (z / 146_097, z % 146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let y = (yoe + era * 400) as u32 + u32::from(m <= 2);
+    (y, m, d)
 }
 
 #[cfg(test)]
@@ -140,6 +336,97 @@ mod tests {
     fn mission(db: &Db) -> [Vec<MissionTask>; 4] {
         let Reply::Mission { needs, running, failed, done, .. } = get(db).unwrap() else { panic!() };
         [needs, running, failed, done]
+    }
+
+    /// 15 Dec 2026, noon UTC.
+    const NOW: u64 = 1_797_336_000;
+
+    fn notes_in(files: &[(&str, &str)]) -> (Tmp, Project) {
+        let (t, p) = crate::paths::tests::project();
+        let _ = &t;
+        for (f, text) in files {
+            let path = p.root().join(f);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        (t, p)
+    }
+
+    #[test]
+    fn notes_give_open_items_their_source_dates_and_what_waits_on_you() {
+        let text = "# Plan\n- [x] Set up\n- [ ] Fix tax 14 Dec\n  - [ ] Ask Sam: needs you\nSome words.\n- A plain list line\n\
+                    ## Waiting on you (20 Nov)\n- [ ] Ollama limits\n## Done\n- Old thing\n## Backlog\n- Dark mode\n";
+        let (_t, p) = notes_in(&[("PROGRESS.md", text), ("docs/TODO.md", "* [ ] Write docs dec 1, 2025\n")]);
+        let n = notes(&p, None, NOW).unwrap();
+        assert_eq!(n.files.iter().map(|f| f.file.as_str()).collect::<Vec<_>>(), ["PROGRESS.md", "docs/TODO.md"]);
+        assert_eq!(n.open, 5, "fix tax, ask sam, ollama limits, dark mode, write docs");
+        let next = n.next.unwrap();
+        assert_eq!((next.text.as_str(), next.file.as_str(), next.line), ("Fix tax 14 Dec", "PROGRESS.md", 3));
+        assert_eq!(next.date.as_deref(), Some("2026-12-14"));
+        assert_eq!(
+            n.waiting.iter().map(|w| (w.text.as_str(), w.date.as_deref())).collect::<Vec<_>>(),
+            [("Ask Sam: needs you", None), ("Ollama limits", Some("2026-11-20"))],
+            "marked in the item, or by its heading, whose date it takes"
+        );
+        assert!(n.conflicts.is_empty());
+        let (_t2, none) = notes_in(&[("README.md", "- [ ] not notes")]);
+        assert!(notes(&none, None, NOW).is_none(), "only the notes files are read");
+    }
+
+    #[test]
+    fn dates_without_a_year_are_the_latest_not_after_today() {
+        assert_eq!(date("fix 14 dec", NOW).as_deref(), Some("2026-12-14"));
+        assert_eq!(date("20 december", NOW).as_deref(), Some("2025-12-20"), "next week is last year's");
+        assert_eq!(date("dec 16", NOW).as_deref(), Some("2026-12-16"), "tomorrow still counts as this year");
+        assert_eq!(date("dec 14, 2024", NOW).as_deref(), Some("2024-12-14"));
+        assert_eq!(date("on 2026-03-05 we", NOW).as_deref(), Some("2026-03-05"));
+        assert_eq!(date("may we 40 marches", NOW), None, "a month needs a day beside it");
+        assert_eq!(day(NOW), "2026-12-15");
+        assert_eq!(days(2026, 12, 15) * 86_400 + 43_200, NOW);
+    }
+
+    fn set_changed(p: &Project, file: &str, t: u64) {
+        let f = std::fs::File::options().write(true).open(p.root().join(file)).unwrap();
+        f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(t)).unwrap();
+    }
+
+    #[test]
+    fn notes_older_than_the_last_commit_and_items_done_in_one_file_but_open_in_another_are_flagged() {
+        let (_t, p) = notes_in(&[("PROGRESS.md", "- [x] Fix  Tax\n"), ("TASKS.md", "- [ ] fix tax\n")]);
+        set_changed(&p, "PROGRESS.md", NOW - 3 * 86_400);
+        set_changed(&p, "TASKS.md", NOW - 3600);
+        let n = notes(&p, Some(NOW - 2 * 86_400), NOW).unwrap();
+        assert_eq!(
+            n.conflicts,
+            [
+                "PROGRESS.md last changed 2026-12-12, before the last commit (2026-12-13)",
+                "\"Fix Tax\" is done in PROGRESS.md but open in TASKS.md",
+            ]
+        );
+        let n = notes(&p, Some(NOW - 3 * 86_400 + 3600), NOW).unwrap();
+        assert_eq!(n.conflicts.len(), 1, "a commit within a day of the notes isn't flagged");
+    }
+
+    #[test]
+    fn notes_by_a_link_out_or_a_second_name_are_not_read_and_text_is_plain_and_short() {
+        let (t, p) = notes_in(&[("TODO.md", &format!("- [ ] a\u{1b}[31mred\u{7}\tbell {}\n", "x".repeat(300)))]);
+        let n = notes(&p, None, NOW).unwrap();
+        let text = n.next.unwrap().text;
+        assert!(text.starts_with("a [31mred bell x") && text.chars().count() == 200 && text.ends_with('…'), "{text}");
+        std::fs::write(t.0.join("theirs.md"), "- [ ] theirs\n").unwrap();
+        std::os::unix::fs::symlink(t.0.join("theirs.md"), p.root().join("TASKS.md")).unwrap();
+        std::fs::hard_link(t.0.join("theirs.md"), p.root().join("BOARD.md")).unwrap();
+        let n = notes(&p, None, NOW).unwrap();
+        assert_eq!(n.files.iter().map(|f| f.file.as_str()).collect::<Vec<_>>(), ["TODO.md"]);
+        let p = p.named(vec!["TODO.md".into()]);
+        assert!(notes(&p, None, NOW).is_none(), "a file you named secret isn't read");
+    }
+
+    #[test]
+    fn only_the_first_256_kb_of_a_notes_file_is_read() {
+        let big = format!("- [ ] early\n{}- [ ] late\n", "words\n".repeat(50_000));
+        let (_t, p) = notes_in(&[("TODO.md", &big)]);
+        assert_eq!(notes(&p, None, NOW).unwrap().open, 1, "the item past 256 KB is left out");
     }
 
     #[test]
@@ -175,6 +462,7 @@ mod tests {
         let (a, root) = add(&db, &t, "inside");
         let (b, _) = add(&db, &t, "plain");
         git(&root, "init -q -b main . && git config user.name t && git config user.email t@example.invalid");
+        std::fs::write(root.join("TODO.md"), "- [ ] Ship it\n").unwrap();
         git(&root, "add -A && git commit -q -m 'first one'");
         let Reply::Mission { projects, .. } = get(&db).unwrap() else { panic!() };
         assert!(projects.iter().all(|p| p.git == "unread"), "before any refresh");
@@ -185,6 +473,8 @@ mod tests {
             (seen[0].branch.as_deref(), seen[0].commit.as_deref(), seen[0].uncommitted),
             (Some("main"), Some("first one"), Some(0))
         );
+        assert_eq!(seen[0].notes.as_ref().and_then(|n| n.next.as_ref()).map(|i| i.text.as_str()), Some("Ship it"));
+        assert!(seen[1].notes.is_none());
         std::fs::rename(&root, t.0.join("moved-away")).unwrap();
         let mut again = vec![];
         refreshed(&db, &mut |p| again.push(p));
@@ -208,6 +498,7 @@ mod tests {
             git(&root, "init -q -b main . && git config user.name t && git config user.email t@example.invalid");
             git(&root, "add -A && git commit -q -m one");
             std::fs::write(root.join("src/a.txt"), "changed\n").unwrap();
+            std::fs::write(root.join("PROGRESS.md"), "## To do\n- Ship 14 Dec\n").unwrap();
             roots.push(root);
         }
         let snap = |r: &Path| -> Vec<(PathBuf, Vec<u8>, std::time::SystemTime)> {
@@ -228,7 +519,8 @@ mod tests {
         let Reply::Mission { projects, .. } = get(&db).unwrap() else { panic!() };
         let took = start.elapsed();
         assert!(took.as_millis() < 1000, "opening took {took:?}");
-        assert!(projects.iter().all(|p| p.git == "yes" && p.uncommitted == Some(1)));
+        assert!(projects.iter().all(|p| p.git == "yes" && p.uncommitted == Some(2)));
+        assert!(projects.iter().all(|p| p.notes.as_ref().is_some_and(|n| n.open == 1)));
         let after: Vec<_> = roots.iter().map(|r| snap(r)).collect();
         assert!(before == after, "a project changed");
     }

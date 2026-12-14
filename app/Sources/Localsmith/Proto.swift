@@ -310,6 +310,28 @@ struct MissionProject: Codable, Equatable, Sendable {
     var unpushed: UInt32? = nil
     var why: String? = nil
     var read: UInt64? = nil
+    var notes: MissionNotes? = nil
+}
+
+/// What a project's notes say: files read, the first open item, items waiting on you, conflicts.
+struct MissionNotes: Codable, Equatable, Sendable {
+    let files: [NoteSource]
+    let open: UInt32
+    var next: NoteItem? = nil
+    let waiting: [NoteItem]
+    let conflicts: [String]
+}
+
+struct NoteSource: Codable, Equatable, Sendable {
+    let file: String
+    let changed: UInt64
+}
+
+/// An item from the notes and where it is; `date`: the one written in it, `YYYY-MM-DD`.
+struct NoteItem: Codable, Equatable, Sendable {
+    let text, file: String
+    let line: UInt32
+    var date: String? = nil
 }
 
 struct MissionFacts: Codable, Equatable, Sendable {

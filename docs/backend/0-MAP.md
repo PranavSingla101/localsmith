@@ -65,7 +65,7 @@ localsmith-core (Rust)
 |---|---|---|
 | `main.rs` | 160 | Start, check, quit |
 | `pipe.rs` | 370 | Messages with the app |
-| `proto.rs` | 680 | The message types |
+| `proto.rs` | 700 | The message types |
 | `db.rs` | 1290 | All database reads and writes |
 | `queue.rs` | 200 | Whose turn; one writer per project; the 60-second rule |
 | `task.rs` | 1760 | The loop and `act()` |
@@ -83,7 +83,7 @@ localsmith-core (Rust)
 | `run.rs` | 720 | Sandbox, run, limits, stop, tool folders |
 | `keeper.rs` | 120 | Ends things if the core dies |
 | `project.rs` | 470 | Add, remove, git facts, notes |
-| `mission.rs` | 200 | Mission Control |
+| `mission.rs` | 320 | Mission Control |
 | `install.rs` | 400 | Install cards and Check |
 | `browser.rs` | 300 | neo |
 | `mac.rs` | 200 | The only file with unsafe code: memory and process calls |
@@ -139,7 +139,7 @@ Versions and licences were checked on crates.io on 24 Nov 2026, and again with e
 
 | You do | Message | Code | Saved in |
 |---|---|---|---|
-| Open the app | `chat.list`, `mission.get` | db, mission | projects (last git facts) |
+| Open the app | `chat.list`, `mission.get` | db, mission | projects (last git facts and notes) |
 | New chat, first send (also `+` on a project) | `chat.create` | queue → task | chats, messages |
 | Send | `chat.send` | queue → task | messages |
 | Scroll up | `chat.open` (50 at a time) | db | — |

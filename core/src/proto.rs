@@ -177,7 +177,21 @@ record!(
         unpushed: Option<u32>,
         why: Option<String>,
         read: Option<u64>,
+        notes: Option<MissionNotes>,
     }
+);
+record!(
+    /// What the project's notes say (F19): the files read, the first open item, items marked as
+    /// waiting on you, and where notes disagree with git or with each other. Shown, never obeyed.
+    MissionNotes { files: Vec<NoteSource>, open: u32, next: Option<NoteItem>, waiting: Vec<NoteItem>, conflicts: Vec<String> }
+);
+record!(
+    /// A notes file and when it last changed.
+    NoteSource { file: String, changed: u64 }
+);
+record!(
+    /// One item from the notes, with its source; `date` is the one written in it, `YYYY-MM-DD`.
+    NoteItem { text: String, file: String, line: u32, date: Option<String> }
 );
 record!(
     /// Markdown, to a file you chose in the Mac's save window.

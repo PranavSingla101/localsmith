@@ -169,3 +169,16 @@ A real pnpm (10.34) installed once, then refused the project's next install with
 - Reading git again costs about 350 ms a project (sandbox start and the project walk), so 20 projects take 7 s in the background. Fine for now; worth a look if 5.8 finds it slow.
 - File limits raised for 5.1, as standing practice: `db.rs` 1220 to 1290 (the Mission Control queries), `pipe.rs` 340 to 370, `project.rs` 420 to 470 (git facts), `proto.rs` 640 to 680, `run.rs` 700 to 720 (`read_only`).
 - Five rule removals are marked second layers: git's own flags (no optional locks, fsmonitor and hooks off) and the two parent-folder checks each sit under the read-only sandbox, which refuses the same writes and can't read a parent's `.git`. A new test checks that sandbox directly.
+
+## 15 Dec: Stage 5.2, project notes in Mission Control
+
+The design named the files and "boards" but no format. Filled in, as small gaps are:
+
+- **Files:** `PROGRESS.md`, `TASKS.md`, `TODO.md` and `BOARD.md`, at the top of the project, then in `docs/`. Each is read up to 256 KB, the same safe way as `AGENTS.md`: a link out, a file with a second name, or a file you named secret isn't read.
+- **Items** are Markdown list lines: `- [ ]` is open and `- [x]` done, anywhere. A board is plain list lines under headings such as "To do", "Next", "Doing", "Waiting", "Blocked", "Backlog" (open) or "Done", "Finished", "Completed" (done). Other plain lines aren't items.
+- **Waiting on you:** an open item, or its heading, saying "waiting on you", "needs you", "you do:", "@you" or "@me" (or the "me" forms).
+- **Dates:** the first date written in the item, else in its heading: `2026-12-14`, `14 Dec`, `Dec 14`, with or without a year. Without one, the latest such day not after tomorrow. Each file also gives when it last changed.
+- **Conflicts**, flagged and never settled: a notes file last changed a day or more before the last commit, and an item done in one file but open in another. Five at most.
+- **No approval needed:** these notes are only shown to you, never given to the model, so unlike `AGENTS.md` they aren't approved first. Item text is plain (no control letters) and at most 200 letters; it can't approve or change anything.
+- The page shows the first open item as the notes' next step, with its file and line; 5.5 decides where it ranks against tasks and the model's "Next:".
+- File limits raised: `mission.rs` 200 to 320, `proto.rs` 680 to 700.
