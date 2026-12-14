@@ -74,7 +74,7 @@ localsmith-core (Rust)
 | `llama.rs` | 350 | llama.cpp |
 | `ollama.rs` | 320 | Ollama |
 | `models.rs` | 300 | Find, read headers, will it fit |
-| `http.rs` | 250 | Small local HTTP reader, also used for neo |
+| `http.rs` | 260 | Small local HTTP reader, also used for neo |
 | `tools.rs` | 390 | The model's tools: check input, call `act()` |
 | `guard.rs` | 500 | Every rule. No reading, writing or network |
 | `paths.rs` | 350 | Safe file opening |
