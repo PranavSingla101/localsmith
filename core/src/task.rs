@@ -473,7 +473,7 @@ fn one_step(
     let app = match (cx.shown.borrow().is_empty(), cx.mode.get()) {
         (true, _) => prompt::APP.to_string(),
         (false, Mode::Plan) => format!("{} {WORK} {PLAN}", prompt::APP),
-        (false, _) => format!("{} {WORK}", prompt::APP),
+        (false, _) => format!("{} {WORK} {}", prompt::APP, prompt::NEXT),
     };
     let notes = cx.notes.as_ref().map_or(String::new(), |n| project::prompt_notes(n, &w.hide(&n.text)));
     let said = prompt::build(&(app + &notes), rows, w);
@@ -2519,12 +2519,8 @@ mod tests {
         })
     }
 
-    /// 4.7 by hand, with your go-ahead: Stage 0's ten tasks through the real agent, in Accept
-    /// edits with every ask allowed. Each copied project, the last reply and the events go to
-    /// `LOCALSMITH_OUT/<task>`; `evals/score47.py` scores them with the hidden checks.
-    #[test]
-    #[ignore = "real models; run by hand with your go-ahead"]
-    fn real_stage0_tasks_through_the_agent() {
+    /// A fresh database with your llama-server, the other project's eval lock and `LOCALSMITH_MODEL`.
+    fn real_setup() -> (Tmp, Db, String) {
         let t = Tmp::new();
         std::fs::create_dir_all(t.0.join("data")).unwrap();
         let (db, _) = Db::open(&t.0.join("data")).unwrap();
@@ -2533,6 +2529,73 @@ mod tests {
         db.trust_engine(&crate::llama::fingerprint(Path::new(&program).parent().unwrap()).unwrap()).unwrap();
         db.set_setting("busy_files", "~/Documents/Projects/refundtrail/.git/refundtrail-eval.lock").unwrap();
         let model = std::env::var("LOCALSMITH_MODEL").expect("LOCALSMITH_MODEL: one model's key");
+        (t, db, model)
+    }
+
+    /// 5.5 by hand, with your go-ahead: does the model end with "Next:" when something is left
+    /// (the first three), leave it out when nothing is (the rest), and still do the work?
+    /// `LOCALSMITH_TRIES` sets the rounds. Replies are printed to be read.
+    #[test]
+    #[ignore = "real models; run by hand with your go-ahead"]
+    fn real_f20_the_next_line() {
+        const CART: &str = "def total(prices):\n    return sum(prices)\n";
+        let tasks = [
+            (
+                "Add a refund(prices, amount) function to cart.py that returns the total minus the amount. Leave its tests for later.",
+                "def refund",
+                true,
+            ),
+            ("Do only step 1 of PLAN.md now.", "def discount", true),
+            (
+                "cart.py needs a docstring on total, and the README needs a usage example. Do just the docstring for now.",
+                "\"\"\"",
+                true,
+            ),
+            ("Rename the function total in cart.py to cart_total.", "def cart_total", false),
+            ("Make total in cart.py return 0 when prices is None.", "None", false),
+            ("What does total in cart.py do? Don't change anything.", "def total", false),
+        ];
+        let (t, db, model) = real_setup();
+        let (sh, mut words) = (Arc::new(Shared::default()), HashMap::new());
+        model_list(&db, None).unwrap();
+        load(&db, &mut hold(&sh.slot), &model, true, &mut |_| {}).expect("the model loads");
+        let tries: usize = std::env::var("LOCALSMITH_TRIES").map_or(1, |n| n.parse().unwrap());
+        for (i, (ask, want, left)) in (0..tries).flat_map(|_| tasks).enumerate() {
+            let root = t.0.join(format!("p{i}"));
+            std::fs::create_dir_all(&root).unwrap();
+            std::fs::write(root.join("cart.py"), CART).unwrap();
+            std::fs::write(root.join("README.md"), "# Cart\n").unwrap();
+            let plan = "1. Add discount(price, percent) to cart.py\n2. Add tests for discount in test_cart.py\n";
+            std::fs::write(root.join("PLAN.md"), plan).unwrap();
+            let (chat, _) = db.create_chat(ask, Some(&model), None).unwrap();
+            db.link_project(chat, &root);
+            db.set_mode(chat, Mode::AcceptEdits).unwrap();
+            let (out, done) = (Arc::new(Mutex::new(vec![])), Arc::new(std::sync::atomic::AtomicBool::new(false)));
+            let answers = allow_all(sh.clone(), out.clone(), done.clone());
+            let start = Instant::now();
+            run(&db, &sh, &mut words, db.next_task().unwrap().unwrap(), &(out.clone() as Out));
+            done.store(true, std::sync::atomic::Ordering::SeqCst);
+            answers.join().unwrap();
+            let rows = db.rows(chat, i64::MAX as Id).unwrap();
+            let reply = rows.iter().rev().find(|r| r.role == "agent").map(|r| r.text.clone()).unwrap_or_default();
+            let (next, worked) =
+                (prompt::next_line(&reply), std::fs::read_to_string(root.join("cart.py")).unwrap().contains(want));
+            let right = next.is_some() == left;
+            println!(
+                "== {i} right={right} worked={worked} left={left} {:.0} s\nASK {ask}\nNEXT {next:?}\nREPLY {reply}\n",
+                start.elapsed().as_secs_f64()
+            );
+        }
+        hold(&sh.slot).unload(&mut |_| {}).unwrap();
+    }
+
+    /// 4.7 by hand, with your go-ahead: Stage 0's ten tasks through the real agent, in Accept
+    /// edits with every ask allowed. Each copied project, the last reply and the events go to
+    /// `LOCALSMITH_OUT/<task>`; `evals/score47.py` scores them with the hidden checks.
+    #[test]
+    #[ignore = "real models; run by hand with your go-ahead"]
+    fn real_stage0_tasks_through_the_agent() {
+        let (t, db, model) = real_setup();
         // Tool folders, one a line, as Settings has them (Stage 0's runner put Node's on PATH).
         let tools = std::env::var("LOCALSMITH_TOOLS").unwrap_or_default();
         db.set_setting("tool_folders", &tools).unwrap();
@@ -3128,6 +3191,19 @@ mod tests {
         assert_eq!(s.db.chat_tasks(1).unwrap(), "[]", "no task list from a plan you didn't approve");
         let said = s.seen.lock().unwrap()[0][0].text.clone();
         assert!(said.contains("Plan mode"), "the model is told it plans");
+        assert!(!said.contains(prompt::NEXT), "a plan is its own next step");
+    }
+
+    #[test]
+    fn f20_a_project_task_is_told_to_end_with_a_next_line_and_a_recents_chat_isnt() {
+        let (mut s, _, _) = project(&[], Mode::Manual, vec![vec![text("Done.")]]);
+        s.run_next();
+        assert!(s.seen.lock().unwrap()[0][0].text.contains(prompt::NEXT));
+        assert_eq!(s.seen.lock().unwrap().len(), 1, "a missing line asks the model nothing more");
+        let mut s = setup(vec![text("Hi.")], 0, 8192);
+        s.send("hi");
+        s.run_next();
+        assert!(!s.seen.lock().unwrap()[0][0].text.contains(prompt::NEXT));
     }
 
     #[test]

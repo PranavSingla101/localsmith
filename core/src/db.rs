@@ -28,11 +28,19 @@ pub struct Point {
     pub expect: String,
 }
 
-/// A project's last task activity, and its newest check in a chat (when, and whether it failed).
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+/// `m` is its chat's last task: your newest message, not counting steering ones the model read.
+const LAST_TASK: &str =
+    "m.id = (SELECT MAX(id) FROM messages WHERE chat = m.chat AND role = 'you' AND IFNULL(state, '') != 'steer')";
+
+/// A project's last task activity, its newest check in a chat (when, and whether it failed), and
+/// its latest chat: title, the model's task list (JSON), and the reply if its last task finished.
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Activity {
     pub updated: u64,
     pub check: Option<(u64, bool)>,
+    pub title: String,
+    pub tasks: String,
+    pub reply: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -1150,7 +1158,6 @@ impl Db {
     /// latest task if it failed or was interrupted; each chat's latest task done in the last 7 days.
     pub fn mission_tasks(&self) -> Result<[Vec<MissionTask>; 4]> {
         const LIVE: &str = "('queued', 'loading', 'working', 'waiting')";
-        let latest = "m.id = (SELECT MAX(id) FROM messages WHERE chat = m.chat AND role = 'you')";
         let tasks = "SELECT m.chat, m.id, c.title, c.project, m.state, ";
         let from = "FROM messages m JOIN chats c ON c.id = m.chat WHERE m.role = 'you' AND ";
         let week = now().saturating_sub(7 * DAY);
@@ -1160,10 +1167,10 @@ impl Db {
                 .to_string(),
             format!("{tasks}m.created, NULL {from}m.state IN {LIVE} ORDER BY m.id"),
             format!(
-                "{tasks}c.updated, NULL {from}m.state IN ('failed', 'interrupted') AND {latest} ORDER BY c.updated DESC"
+                "{tasks}c.updated, NULL {from}m.state IN ('failed', 'interrupted') AND {LAST_TASK} ORDER BY c.updated DESC"
             ),
             format!(
-                "{tasks}c.updated, NULL {from}m.state = 'done' AND {latest} AND c.updated >= {week} ORDER BY c.updated DESC"
+                "{tasks}c.updated, NULL {from}m.state = 'done' AND {LAST_TASK} AND c.updated >= {week} ORDER BY c.updated DESC"
             ),
         ];
         let read = |sql: &String| -> Result<Vec<MissionTask>> {
@@ -1198,19 +1205,25 @@ impl Db {
         rows.collect::<rusqlite::Result<_>>().map_err(err)
     }
 
-    /// Each project's last task activity (its chats' latest change), and its newest check in a
-    /// chat: when, and whether it failed.
+    /// Each project's `Activity`. The reply is the last text after the latest chat's last task.
     pub fn project_activity(&self) -> Result<BTreeMap<Id, Activity>> {
         let newest = "FROM messages m JOIN chats c ON c.id = m.chat WHERE c.project = p.id AND m.role = 'check'
                       ORDER BY m.id DESC LIMIT 1";
+        let reply = format!(
+            "SELECT r.text FROM messages r WHERE r.chat = l.id AND r.role = 'agent' AND
+             r.id > (SELECT m.id FROM messages m WHERE m.chat = l.id AND m.state = 'done' AND {LAST_TASK})
+             ORDER BY r.id DESC LIMIT 1"
+        );
         let sql = format!(
-            "SELECT p.id, IFNULL((SELECT MAX(updated) FROM chats WHERE project = p.id), 0),
-             (SELECT m.created {newest}), (SELECT m.state = 'failed' {newest}) FROM projects p"
+            "SELECT p.id, IFNULL(l.updated, 0), (SELECT m.created {newest}), (SELECT m.state = 'failed' {newest}),
+             IFNULL(l.title, ''), IFNULL(l.tasks, ''), IFNULL(({reply}), '') FROM projects p LEFT JOIN chats l
+             ON l.id = (SELECT id FROM chats WHERE project = p.id ORDER BY updated DESC, id DESC LIMIT 1)"
         );
         let mut q = self.conn.prepare(&sql).map_err(err)?;
         let row = |r: &rusqlite::Row| {
             let check: (Option<u64>, Option<bool>) = (r.get(2)?, r.get(3)?);
-            Ok((r.get(0)?, Activity { updated: r.get(1)?, check: check.0.zip(check.1) }))
+            let (title, tasks, reply) = (r.get(4)?, r.get(5)?, r.get(6)?);
+            Ok((r.get(0)?, Activity { updated: r.get(1)?, check: check.0.zip(check.1), title, tasks, reply }))
         };
         let rows = q.query_map([], row).map_err(err)?;
         rows.collect::<rusqlite::Result<_>>().map_err(err)

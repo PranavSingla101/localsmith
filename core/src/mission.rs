@@ -5,8 +5,10 @@
 use crate::db::{self, Activity, Db, ProjectRow};
 use crate::paths::Project;
 use crate::project::{self, Git};
+use crate::prompt;
 use crate::proto::{
-    Attention, CheckEnd, Id, MissionNotes, MissionProject, MissionTask, NoteItem, NoteSource, ProjectTests, Reply,
+    Attention, CheckEnd, Id, MissionNotes, MissionProject, MissionTask, NextStep, NoteItem, NoteSource, ProjectTests,
+    Reply, TaskItem,
 };
 use crate::run;
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,7 +35,7 @@ pub fn get(db: &Db) -> Result<Reply, String> {
         .collect();
     for p in &mut projects {
         let t = tests.get(&p.id).and_then(|t| serde_json::from_str(t).ok());
-        decorate(p, activity.get(&p.id).copied().unwrap_or_default(), t, now);
+        decorate(p, activity.get(&p.id).cloned().unwrap_or_default(), t, now);
     }
     let hidden = hidden(db, now)?;
     let done: Vec<MissionTask> =
@@ -50,29 +52,13 @@ fn order_now(db: &Db) -> Result<(Vec<Attention>, String), String> {
 }
 
 fn unread(row: &ProjectRow) -> MissionProject {
-    MissionProject {
-        id: row.id,
-        name: row.name.clone(),
-        git: "unread".into(),
-        branch: None,
-        commit: None,
-        committed: None,
-        uncommitted: None,
-        unpushed: None,
-        why: None,
-        read: None,
-        notes: None,
-        dirty: None,
-        warning: None,
-        tests: None,
-        quiet: None,
-    }
+    MissionProject { id: row.id, name: row.name.clone(), git: "unread".into(), ..MissionProject::default() }
 }
 
 /// A project goes quiet after 14 days with no task, commit, notes change or Run tests (D17).
 const QUIET: u64 = 14 * 24 * 3600;
 
-/// What `get` adds to the saved facts: the last Run tests, the one warning, and quiet.
+/// What `get` adds to the saved facts: the last Run tests, the one warning, quiet, and the next step.
 fn decorate(p: &mut MissionProject, a: Activity, tests: Option<ProjectTests>, now: u64) {
     // Failed tests: the newest check, in a chat or by Run tests, failed and still current.
     let run = tests.as_ref().map(|t| (t.at, t.result.end == CheckEnd::Failed && !t.result.stale));
@@ -83,6 +69,18 @@ fn decorate(p: &mut MissionProject, a: Activity, tests: Option<ProjectTests>, no
         [a.updated, p.committed.unwrap_or(0), run.map_or(0, |r| r.0)].into_iter().chain(notes).max().unwrap_or(0);
     p.quiet = (last > 0 && last + QUIET <= now).then_some(true);
     p.tests = tests;
+    p.next = next(p.notes.as_ref().and_then(|n| n.next.as_ref()), &a);
+}
+
+/// The next step (Backend 1 section 10): the latest chat's first unfinished task, then your
+/// notes' first open item, then the model's "Next:" line. Only shown: it changes no other fact.
+fn next(note: Option<&NoteItem>, a: &Activity) -> Option<NextStep> {
+    let step = |text: &str, from: &str, source| NextStep { text: clean(text), from: from.into(), source };
+    let tasks: Vec<TaskItem> = serde_json::from_str(&a.tasks).unwrap_or_default();
+    let task = tasks.iter().find(|t| !t.done).map(|t| step(&t.text, "tasks", format!("model's Tasks in {}", a.title)));
+    let note = || note.map(|n| step(&n.text, "notes", format!("{}, line {}", n.file, n.line)));
+    let line = || prompt::next_line(&a.reply).map(|t| step(t, "model", format!("model's note in {}", a.title)));
+    task.or_else(note).or_else(line)
 }
 
 /// What you hid that's still hidden: key to until.
@@ -155,7 +153,7 @@ fn refresh_all(db: &Db, tools: &[PathBuf], each: Each) -> Result<(), String> {
         let json = serde_json::to_string(&p).map_err(|e| e.to_string())?;
         db.set_mission_git(row.id, &json)?;
         let tests = db.project_tests()?.get(&row.id).and_then(|t| serde_json::from_str(t).ok());
-        decorate(&mut p, db.project_activity()?.get(&row.id).copied().unwrap_or_default(), tests, db::now());
+        decorate(&mut p, db.project_activity()?.get(&row.id).cloned().unwrap_or_default(), tests, db::now());
         each(p, order_now(db)?);
     }
     Ok(())
@@ -666,7 +664,7 @@ mod tests {
         a.notes = Some(notes);
         let projects = [a, proj(2, 0, 1, Some(NOW - 10 * day)), proj(3, 1, 0, Some(NOW - 2 * day))];
         let tasks = Tasks { needs: &[older, asking], running: &[], failed: &failed, done: &done };
-        let activity = BTreeMap::from([(1, Activity { updated: NOW - 4 * day, check: None })]);
+        let activity = BTreeMap::from([(1, Activity { updated: NOW - 4 * day, ..Activity::default() })]);
         let (order, heading) = sort(&tasks, &projects, &BTreeSet::from([5]), &activity, &BTreeMap::new(), NOW);
         assert_eq!(
             ranks(&order),
@@ -689,7 +687,7 @@ mod tests {
             (Some(1), Some("PROGRESS.md, line 7"), Some("2026-11-20"))
         );
         assert_eq!((order[0].approval, order[2].source.as_deref()), (Some(40), Some("interrupted")));
-        let busy = BTreeMap::from([(1, Activity { updated: NOW - day, check: None })]);
+        let busy = BTreeMap::from([(1, Activity { updated: NOW - day, ..Activity::default() })]);
         let (order, _) = sort(&tasks, &projects, &BTreeSet::new(), &busy, &BTreeMap::new(), NOW);
         assert_eq!(
             order.iter().filter(|a| a.rank == 5).count(),
@@ -845,19 +843,19 @@ mod tests {
             decorate(&mut p, a, t, NOW);
             (p.warning, p.quiet)
         };
-        let recent = Activity { updated: NOW - day, check: Some((NOW - 3600, true)) };
-        assert_eq!(w(recent, None).0.as_deref(), Some("Tests failed"));
+        let recent = Activity { updated: NOW - day, check: Some((NOW - 3600, true)), ..Activity::default() };
+        assert_eq!(w(recent.clone(), None).0.as_deref(), Some("Tests failed"));
         let passed = Some(tests_at(NOW - 60, CheckEnd::Passed, false));
-        assert_eq!(w(recent, passed).0.as_deref(), Some("2 uncommitted"), "a newer Run tests passed");
+        assert_eq!(w(recent.clone(), passed).0.as_deref(), Some("2 uncommitted"), "a newer Run tests passed");
         let failed = Activity { check: None, ..recent };
-        assert_eq!(w(failed, Some(tests_at(NOW, CheckEnd::Failed, false))).0.as_deref(), Some("Tests failed"));
+        assert_eq!(w(failed.clone(), Some(tests_at(NOW, CheckEnd::Failed, false))).0.as_deref(), Some("Tests failed"));
         assert_eq!(
-            w(failed, Some(tests_at(NOW, CheckEnd::Failed, true))).0.as_deref(),
+            w(failed.clone(), Some(tests_at(NOW, CheckEnd::Failed, true))).0.as_deref(),
             Some("2 uncommitted"),
             "out of date"
         );
-        let old = Activity { updated: NOW - 15 * day, check: None };
-        assert_eq!(w(old, None).1, Some(true));
+        let old = Activity { updated: NOW - 15 * day, ..Activity::default() };
+        assert_eq!(w(old.clone(), None).1, Some(true));
         assert_eq!(w(old, Some(tests_at(NOW - 13 * day, CheckEnd::Passed, false))).1, None, "Run tests counts");
         assert_eq!(w(Activity::default(), None).1, None, "nothing known isn't quiet");
     }
@@ -981,6 +979,66 @@ mod tests {
         while !refresh(db, &[], each).unwrap() {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
+    }
+
+    #[test]
+    fn the_next_step_is_the_models_tasks_then_your_notes_then_its_next_line() {
+        let note = NoteItem { text: "Fix tax".into(), file: "TODO.md".into(), line: 3, date: None };
+        let tasks = r#"[{"text":"Read","done":true},{"text":"Edit cart","done":false}]"#;
+        let mut a = Activity {
+            title: "cart".into(),
+            tasks: tasks.into(),
+            reply: "Done.\n\nNext: test refunds".into(),
+            ..Activity::default()
+        };
+        let said = |n, a: &Activity| next(n, a).map(|s| format!("{}|{}|{}", s.from, s.text, s.source));
+        assert_eq!(said(Some(&note), &a).unwrap(), "tasks|Edit cart|model's Tasks in cart");
+        a.tasks = r#"[{"text":"Read","done":true}]"#.into();
+        assert_eq!(said(Some(&note), &a).unwrap(), "notes|Fix tax|TODO.md, line 3");
+        assert_eq!(said(None, &a).unwrap(), "model|test refunds|model's note in cart");
+        a.reply = format!("Next: a\u{1b}b {}", "x".repeat(300));
+        assert_eq!(next(None, &a).unwrap().text.chars().count(), 200, "plain and 200 letters at most");
+        a.reply = "Done.".into();
+        assert_eq!(next(None, &a), None, "a missing line breaks nothing");
+    }
+
+    #[test]
+    fn the_models_line_comes_from_the_latest_chats_finished_task_and_hides_no_fact() {
+        let (t, db) = db();
+        let (shop, _) = add(&db, &t, "shop");
+        let (chat, m) = db.create_chat("tax", None, None).unwrap();
+        db.conn().execute("UPDATE chats SET project = ?1", [shop]).unwrap();
+        let say = |role: &str, text: &str, state: Option<&str>| {
+            let sql = "INSERT INTO messages (chat, role, text, state, created) VALUES (?1, ?2, ?3, ?4, 1)";
+            db.conn().execute(sql, rusqlite::params![chat, role, text, state]).unwrap();
+        };
+        let mut facts = proj(shop, 2, 1, Some(NOW));
+        facts.git = "yes".into();
+        db.set_mission_git(shop, &serde_json::to_string(&facts).unwrap()).unwrap();
+        let page = || {
+            let Reply::Mission { mut projects, order, done, .. } = get(&db).unwrap() else { panic!() };
+            (projects.remove(0), order.len(), done.len())
+        };
+        say("agent", "Looking.\nNext: too early", None);
+        state(&db, m, "working");
+        assert_eq!(page().0.next, None, "not while the task still works");
+        say("you", "also the docs", Some("steer"));
+        state(&db, m, "done");
+        assert_eq!(page().0.next.as_ref().map(|n| n.text.as_str()), Some("too early"));
+        assert_eq!(page().2, 1, "a chat you steered still shows as done");
+        say("agent", "All done.", None);
+        let (without, order, _) = page();
+        assert_eq!(without.next, None, "only the last reply counts");
+        say("agent", "All done.\n**Next:** nothing uncommitted, all pushed", None);
+        let (with, same, _) = page();
+        assert_eq!(with.next.as_ref().unwrap().from, "model");
+        assert_eq!((with.warning.as_deref(), same), (Some("2 uncommitted, 1 unpushed"), order));
+        assert_eq!(MissionProject { next: None, ..with }, without, "git's facts are as they were");
+        say("you", "go on", Some("failed"));
+        assert_eq!(page().0.next, None, "the last task failed: its old line is stale");
+        let (_, other) = db.create_chat("new", None, None).unwrap();
+        state(&db, other, "done");
+        assert_eq!(page().2, 1, "only the Recents chat is done now");
     }
 
     #[test]

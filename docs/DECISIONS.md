@@ -216,3 +216,14 @@ F19 gives the order; how "seen" and "left for 3 days" are measured wasn't writte
 - **Details** (click a project): Last (commit), Next (notes, with file and line), Changes (git), conflicts in amber, and Tests with Run tests. Each says where it came from. Run tests is off until a check command is set; while it waits for a task it says so.
 - **Kept current:** the page is read again when opened, and on each task, approval and approval-ended event once it has been read; while one read is out, one more at most is asked after it. The core already reads git once at a time.
 - **Seen:** a task ending in a chat that isn't in front no longer reads that chat again (which counted as seeing it); the chat is read when you next open it.
+
+## 15 Dec: Stage 5.5, the "Next" line
+
+- **The order** is the one in Backend 1 section 10: the latest chat's first unfinished step in Tasks, then the first open item in your notes, then the model's "Next:" line. One is shown, with where it came from. It settles what 5.2 left open.
+- **"Latest chat"** is the one Continue opens, so the step and the chat match. The line counts only if that chat's last task finished, and only from its last reply.
+- **Nothing new is saved:** the line is read from the saved reply, so deleting the chat deletes it too, and a secret already hidden in the reply stays hidden.
+- **What the model is told:** one sentence added for tasks in a project: end with "Next: " if something is left, else leave it out. Not in Recents chats, nor in Plan mode, where the plan is the next step. No extra call if it's missing. "None", "nothing" and the like count as missing, also with a reason after ("none — the rename is complete", as Inkling wrote). With Inkling, the default (15 Dec, 12 small tasks): the work was right in 12 of 12; "Next:" was written in 5 of 6 where something was left, and left out or "none" in 6 of 6 where nothing was.
+- **Labels:** Tasks and the "Next:" line are both the model's words, so both say "model's note" on the page (GUARDRAILS section 16). Continue's brief names the source too.
+- It changes no other fact: git's warning, the order and the heading are worked out without it.
+- **Fixed on the way (5.1):** once a steering message was read, the chat's finished or failed task no longer showed in Mission Control, because the steering message was taken for the last task.
+- File limit raised: `db.rs` 1360 to 1370. `mission.rs` stays within 500.

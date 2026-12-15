@@ -325,6 +325,16 @@ struct MissionProject: Codable, Equatable, Sendable {
     var warning: String? = nil
     var tests: ProjectTests? = nil
     var quiet: Bool? = nil
+    var next: NextStep? = nil
+}
+
+/// A project's next step. `from`: "tasks" (the model's list), "notes" (yours) or "model" (its
+/// "Next:" line, F20); `source` says where in words.
+struct NextStep: Codable, Equatable, Sendable {
+    let text, from, source: String
+
+    /// A step the model wrote says so wherever it shows (GUARDRAILS section 16).
+    var label: String { from == "notes" ? text : "\(text) · model's note" }
 }
 
 /// The last Run tests in a project; `result.stale`: files changed since.

@@ -66,7 +66,7 @@ localsmith-core (Rust)
 | `main.rs` | 160 | Start, check, quit |
 | `pipe.rs` | 390 | Messages with the app |
 | `proto.rs` | 740 | The message types |
-| `db.rs` | 1360 | All database reads and writes |
+| `db.rs` | 1370 | All database reads and writes |
 | `queue.rs` | 200 | Whose turn; one writer per project, Run tests included; the 60-second rule |
 | `task.rs` | 1760 | The loop and `act()` |
 | `prompt.rs` | 400 | Build, count, summarise, fake markers |
@@ -200,7 +200,7 @@ Versions and licences were checked on crates.io on 24 Nov 2026, and again with e
 | F17 Files panel | paths | — | Read-only, no secrets |
 | F18 Summarising | prompt | messages | Nothing lost if it fails |
 | F19 Mission Control | mission, project | settings | Can't approve |
-| F20 "Next" line | task | messages | Labelled as the model's |
+| F20 "Next" line | prompt, mission | messages | Labelled as the model's |
 | F21 Notifications | App | — | Can't approve |
 | F22 Browser | browser, http | actions | Sites, addresses, clicks |
 | F23 Data | db, files | all | Deleted means gone |

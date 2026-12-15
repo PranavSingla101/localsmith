@@ -152,7 +152,7 @@ Git runs in a sandbox with no writing, no network, and your global settings, hoo
 
 ## 11. The "Next" line
 
-The model is told to end a finished task with one line starting "Next:". The app saves it, up to 200 characters, labelled as the model's words. If it's missing, Mission Control uses the other sources. No extra model call.
+The model is told to end a finished task with one line starting "Next:". It stays in the saved reply; Mission Control reads it from there, up to 200 characters, labelled as the model's words. If it's missing, Mission Control uses the other sources. No extra model call.
 
 ## 12. Installs
 

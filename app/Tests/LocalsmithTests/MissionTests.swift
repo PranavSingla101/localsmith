@@ -53,7 +53,7 @@ private func project(_ id: UInt64, quiet: Bool? = nil) -> MissionProject {
         id: id, name: "p\(id)", git: "yes", branch: "main", uncommitted: 2, unpushed: 0,
         notes: MissionNotes(
             files: [], open: 1, next: NoteItem(text: "Fix tax", file: "TASKS.md", line: 3), waiting: [], conflicts: []),
-        quiet: quiet)
+        quiet: quiet, next: NextStep(text: "Fix tax", from: "notes", source: "TASKS.md, line 3"))
 }
 
 private func sampleFacts() -> MissionFacts {
@@ -162,7 +162,7 @@ private func sampleFacts() -> MissionFacts {
     #expect(m.screen == .chat(4), "the project's latest chat")
     #expect(
         m.drafts[.chat(4)]
-            == "Let's continue in p2.\nOn main: 2 uncommitted.\nNext in TASKS.md: Fix tax\nTests failed last time (make test)."
+            == "Let's continue in p2.\nOn main: 2 uncommitted.\nNext (TASKS.md, line 3): Fix tax\nTests failed last time (make test)."
     )
     #expect(!core.asks.contains { if case .chatSend = $0 { true } else { false } })
     m.drafts[.chat(4)] = "mine"
@@ -215,4 +215,16 @@ private func sampleFacts() -> MissionFacts {
     #expect(ProjectDetails.result(check(.failed)) == "Failed")
     #expect(ProjectDetails.result(check(.failed, stale: true)) == "Failed, out of date: files changed since")
     #expect(ProjectDetails.colour(check(.failed, stale: true)) == Look.quiet)
+}
+
+@MainActor @Test func aNextStepTheModelWroteSaysSoOnThePageAndInTheBrief() {
+    var p = project(2)
+    #expect(p.next?.label == "Fix tax")
+    p.next = NextStep(text: "Test refunds", from: "model", source: "model's note in Fix cart")
+    #expect(p.next?.label == "Test refunds · model's note")
+    #expect(AppModel.brief(p).contains("Next (model's note in Fix cart): Test refunds"))
+    p.next = NextStep(text: "Edit cart", from: "tasks", source: "model's Tasks in Fix cart")
+    #expect(p.next?.label == "Edit cart · model's note")
+    p.next = nil
+    #expect(!AppModel.brief(p).contains("Next"), "a missing step breaks nothing")
 }

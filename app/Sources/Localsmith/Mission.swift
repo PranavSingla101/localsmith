@@ -108,7 +108,7 @@ extension AppModel {
             lines.append(
                 "On \(b)" + (work.isEmpty ? ", nothing uncommitted." : ": " + work.joined(separator: ", ") + "."))
         }
-        if let n = p.notes?.next { lines.append("Next in \(n.file): \(n.text)") }
+        if let n = p.next { lines.append("Next (\(n.source)): \(n.text)") }
         if let t = p.tests, !t.result.stale, t.result.end == .failed {
             lines.append("Tests failed last time (\(t.result.command)).")
         }

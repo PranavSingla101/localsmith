@@ -106,7 +106,7 @@ struct MissionView: View {
             MissionRow(
                 symbol: opened.contains(p.id) ? "chevron.down" : "chevron.right", colour: Look.quiet,
                 word: opened.contains(p.id) ? "Close details" : "Details", title: p.name,
-                under: p.notes?.next.map { "Next: \($0.text)" } ?? (p.quiet == true ? "Quiet for 14 days" : ""),
+                under: p.next.map { "Next: \($0.label)" } ?? (p.quiet == true ? "Quiet for 14 days" : ""),
                 warning: p.warning, button: "Continue", action: { model.continueProject(p) },
                 tap: { if opened.remove(p.id) == nil { opened.insert(p.id) } })
             if opened.contains(p.id) {
@@ -188,7 +188,7 @@ struct ProjectDetails: View {
             fact(
                 "Last", p.commit.map { c in p.committed.map { "\(c) · \(AppModel.ago($0, now: model.now()))" } ?? c },
                 source: "git" + (p.read.map { ", read \(AppModel.ago($0, now: model.now())) ago" } ?? ""))
-            fact("Next", p.notes?.next?.text, source: p.notes?.next.map { "\($0.file), line \($0.line)" })
+            fact("Next", p.next?.text, source: p.next?.source)
             fact("Changes", changes(p), source: "git")
             ForEach(p.notes?.conflicts ?? [], id: \.self) { c in
                 Text("Notes disagree: \(c)").font(.caption).foregroundStyle(Color(Look.amber))

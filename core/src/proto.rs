@@ -165,6 +165,12 @@ record!(
     MissionTask { chat: Id, message: Id, title: String, project: Option<Id>, state: String, at: u64, approval: Option<Id> }
 );
 record!(
+    /// A project's next step. `from`: "tasks" (the model's list), "notes" (yours) or "model" (its
+    /// "Next:" line, F20); `source` says where in words.
+    NextStep { text: String, from: String, source: String }
+);
+record!(
+    #[derive(Default)]
     /// A project in Mission Control, with git facts from read-only git. `git`: "yes", "none" (not
     /// in git), "failed" (`why` says why) or "unread" (not yet). `read`: when, in Unix seconds.
     MissionProject {
@@ -184,6 +190,7 @@ record!(
         warning: Option<String>,
         tests: Option<ProjectTests>,
         quiet: Option<bool>,
+        next: Option<NextStep>,
     }
 );
 record!(

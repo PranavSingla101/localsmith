@@ -3103,13 +3103,13 @@
  {
   "stage": "5.1",
   "file": "core/src/db.rs",
-  "old": "m.state = 'done' AND {latest} AND c.updated >= {week}",
-  "new": "m.state = 'done' AND {latest}"
+  "old": "m.state = 'done' AND {LAST_TASK} AND c.updated >= {week}",
+  "new": "m.state = 'done' AND {LAST_TASK}"
  },
  {
   "stage": "5.1",
   "file": "core/src/db.rs",
-  "old": "m.state IN ('failed', 'interrupted') AND {latest}",
+  "old": "m.state IN ('failed', 'interrupted') AND {LAST_TASK}",
   "new": "m.state IN ('failed', 'interrupted')"
  },
  {
@@ -3423,5 +3423,83 @@
   "file": "app/Sources/Localsmith/MissionView.swift",
   "old": "return t.result.stale ? \"\\(word), out of date: files changed since\" : word",
   "new": "return word"
+ },
+ {
+  "stage": "5.5",
+  "file": "core/src/db.rs",
+  "old": " AND IFNULL(state, '') != 'steer'",
+  "new": ""
+ },
+ {
+  "stage": "5.5",
+  "file": "core/src/db.rs",
+  "old": "m.state = 'done' AND {LAST_TASK})",
+  "new": "{LAST_TASK})"
+ },
+ {
+  "stage": "5.5",
+  "file": "core/src/db.rs",
+  "old": "ORDER BY r.id DESC LIMIT 1",
+  "new": "ORDER BY r.id LIMIT 1"
+ },
+ {
+  "stage": "5.5",
+  "file": "core/src/mission.rs",
+  "old": "task.or_else(note).or_else(line)",
+  "new": "note().or(task).or_else(line)"
+ },
+ {
+  "stage": "5.5",
+  "file": "core/src/mission.rs",
+  "old": "task.or_else(note).or_else(line)",
+  "new": "task.or_else(line).or_else(note)"
+ },
+ {
+  "stage": "5.5",
+  "file": "core/src/mission.rs",
+  "old": "NextStep { text: clean(text),",
+  "new": "NextStep { text: text.into(),"
+ },
+ {
+  "stage": "5.5",
+  "file": "core/src/mission.rs",
+  "old": ".find(|t| !t.done).map(|t| step(",
+  "new": ".next().map(|t| step("
+ },
+ {
+  "stage": "5.5",
+  "file": "core/src/task.rs",
+  "old": "format!(\"{} {WORK} {}\", prompt::APP, prompt::NEXT)",
+  "new": "format!(\"{} {WORK}\", prompt::APP)"
+ },
+ {
+  "stage": "5.5",
+  "file": "core/src/prompt.rs",
+  "old": "reply.trim_end().lines().last()?",
+  "new": "reply.lines().next()?"
+ },
+ {
+  "stage": "5.5",
+  "file": "core/src/prompt.rs",
+  "old": "(!text.is_empty() && !nothing)",
+  "new": "(!text.is_empty())"
+ },
+ {
+  "stage": "5.5",
+  "file": "app/Sources/Localsmith/Proto.swift",
+  "old": "from == \"notes\" ? text : \"\\(text) · model's note\"",
+  "new": "text"
+ },
+ {
+  "stage": "5.5",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "\"Next (\\(n.source)): \\(n.text)\"",
+  "new": "\"Next: \\(n.text)\""
+ },
+ {
+  "stage": "5.5",
+  "file": "core/src/prompt.rs",
+  "old": ".split(|c| \"—–.,;:(!\".contains(c)).next()?",
+  "new": ""
  }
 ]
