@@ -5,12 +5,17 @@
 //! after a crash every unfinished task is interrupted, so nothing is held.
 
 use crate::db::{Db, Task};
+use crate::guard::Mode;
 use crate::guard::{Answered, Ask};
 use crate::pipe::{Out, say};
-use crate::proto::{Event, Id};
+use crate::project;
+use crate::proto::{CheckEnd, CheckResult, Event, Id, ProjectTests};
+use crate::run;
 use crate::task::{Shared, hold};
 use crate::tools;
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// How long a task waiting for you holds the model before another may run.
@@ -36,6 +41,13 @@ impl Turns {
     /// The task may change the project if no other task is: it then holds it until it ends.
     pub fn lease(&mut self, project: Id, task: Id) -> bool {
         *self.leases.entry(project).or_insert(task) == task
+    }
+
+    /// Lets the project go, if `task` holds it.
+    pub fn release(&mut self, project: Id, task: Id) {
+        if self.leases.get(&project) == Some(&task) {
+            self.leases.remove(&project);
+        }
     }
 
     pub fn set_aside(&mut self, a: Aside) {
@@ -118,10 +130,77 @@ pub fn wait_for_you(db: &Db, sh: &Shared, at: At, ask: Ask, out: &Out) -> Result
     Ok(Some(answered))
 }
 
+/// The lease Run tests holds on a project: no task has id 0.
+pub const RUN_TESTS: Id = 0;
+/// How often Run tests looks again while a task is changing the project.
+const WAIT: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Run tests (F19, ARCHITECTURE section 9): your check command, in the sandbox under the rules
+/// of auto-check, with no model. It needs the project to itself: while a task is changing it,
+/// it waits and says `waiting`, then `running`; a task can't start changing it meanwhile.
+/// Stop everything ends it. The result is saved for Mission Control.
+pub fn run_tests(db: &Db, sh: &Shared, project: Id, said: &dyn Fn(&str)) -> Result<ProjectTests, String> {
+    let row = db.project(project)?.ok_or("No such project")?;
+    let command = row.check.clone().ok_or("Set a check command first")?;
+    let p = crate::paths::Project::open_saved(&row.path, &row.file_id)?.named(row.secrets.clone());
+    let stop = Arc::new(AtomicBool::new(false));
+    {
+        let mut t = hold(&sh.testing);
+        if t.contains_key(&project) {
+            return Err("Run tests is already running in this project".into());
+        }
+        t.insert(project, stop.clone());
+    }
+    let ran = leased(db, sh, (&row, &p, &command), &stop, said);
+    hold(&sh.testing).remove(&project);
+    hold(&sh.turns).release(project, RUN_TESTS);
+    let (c, waited) = ran?;
+    let result = CheckResult { command, end: c.end, why: c.why, tries: 1, tests: vec![], stale: false, files: c.files };
+    let tests = ProjectTests { result, output: c.output, at: crate::db::now().max(waited) };
+    db.set_project_tests(project, &serde_json::to_string(&tests).map_err(|e| e.to_string())?)?;
+    Ok(tests)
+}
+
+type Leased<'a> = (&'a crate::db::ProjectRow, &'a crate::paths::Project, &'a str);
+
+fn leased(
+    db: &Db,
+    sh: &Shared,
+    (row, p, command): Leased,
+    stop: &AtomicBool,
+    said: &dyn Fn(&str),
+) -> Result<(project::Checked, u64), String> {
+    let mut told = false;
+    while !hold(&sh.turns).lease(row.id, RUN_TESTS) {
+        if stop.load(Ordering::SeqCst) {
+            return Err("Run tests was stopped while it waited".into());
+        }
+        if !told {
+            said("waiting");
+            told = true;
+        }
+        std::thread::sleep(WAIT);
+    }
+    said("running");
+    let home = std::env::var_os("HOME").ok_or("HOME isn't set")?;
+    let tools = run::tool_folders(&db.setting("tool_folders")?, std::path::Path::new(&home))?;
+    let secs = sh.check_secs.unwrap_or(run::LIMITS.secs);
+    let c = project::run_check(p, (db.dir(), tools), (row.id, row.env, Mode::Manual), command, secs, stop);
+    let blocked = || project::Checked {
+        end: CheckEnd::NotRun,
+        why: "the Guard blocked it".into(),
+        output: String::new(),
+        files: String::new(),
+    };
+    Ok((c.unwrap_or_else(blocked), crate::db::now()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::db::tests::Tmp;
+    use std::path::PathBuf;
+    use std::sync::Mutex;
 
     #[test]
     fn a_project_has_one_writer_until_its_task_ends() {
@@ -156,5 +235,73 @@ mod tests {
         assert_eq!(t.all_aside(), [m1]);
         assert_eq!(t.ended(m1).map(|a| a.chat), Some(c1));
         assert_eq!(next(&t, true, None), Some(m2), "free again");
+    }
+
+    fn testing_project(check: &str) -> (Tmp, Db, Id, PathBuf) {
+        let (t, db) = crate::project::tests::fresh_db();
+        let root = t.0.join("shop");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.txt"), "a\n").unwrap();
+        let i = crate::paths::identity(&root).unwrap();
+        let id = db.add_project("shop", &root.to_string_lossy(), &format!("{}:{}", i.dev, i.ino), None).unwrap();
+        db.set_check(id, Some(check)).unwrap();
+        (t, db, id, root)
+    }
+
+    #[test]
+    fn run_tests_runs_the_check_with_no_model_and_saves_what_it_came_to() {
+        let (_t, db, id, root) = testing_project("echo checking; test -f a.txt");
+        let sh = Shared::default();
+        let said = std::cell::RefCell::new(vec![]);
+        let t = run_tests(&db, &sh, id, &|s| said.borrow_mut().push(s.to_string())).unwrap();
+        assert_eq!((t.result.end, t.result.command.as_str()), (CheckEnd::Passed, "echo checking; test -f a.txt"));
+        assert!(t.output.contains("checking") && !t.result.files.is_empty());
+        assert_eq!(*said.borrow(), ["running"]);
+        assert_eq!(serde_json::from_str::<ProjectTests>(&db.project_tests().unwrap()[&id]).unwrap(), t, "saved");
+        std::fs::remove_file(root.join("a.txt")).unwrap();
+        let t = run_tests(&db, &sh, id, &|_| {}).unwrap();
+        assert_eq!((t.result.end, t.result.why.as_str()), (CheckEnd::Failed, "exit code 1"));
+        assert!(hold(&sh.turns).lease(id, 7), "the project is let go after");
+        db.set_check(id, None).unwrap();
+        assert_eq!(run_tests(&db, &sh, id, &|_| {}).unwrap_err(), "Set a check command first");
+    }
+
+    #[test]
+    fn run_tests_waits_while_a_task_changes_the_project_and_holds_it_while_it_runs() {
+        let (_t, db, id, _) = testing_project("sleep 1");
+        let sh = std::sync::Arc::new(Shared::default());
+        assert!(hold(&sh.turns).lease(id, 7), "a task is changing the project");
+        let (sh2, path) = (sh.clone(), db.dir().to_path_buf());
+        let said = std::sync::Arc::new(Mutex::new(vec![]));
+        let said2 = said.clone();
+        let run = std::thread::spawn(move || {
+            let db = Db::open(&path).unwrap().0;
+            run_tests(&db, &sh2, id, &|s| said2.lock().unwrap().push(s.to_string()))
+        });
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        assert_eq!(*said.lock().unwrap(), ["waiting"], "it says so and waits");
+        hold(&sh.turns).ended(7);
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert!(!hold(&sh.turns).lease(id, 8), "while it runs, no task may change the project");
+        assert_eq!(run_tests(&db, &sh, id, &|_| {}).unwrap_err(), "Run tests is already running in this project");
+        assert_eq!(run.join().unwrap().unwrap().result.end, CheckEnd::Passed);
+        assert_eq!(*said.lock().unwrap(), ["waiting", "running"]);
+    }
+
+    #[test]
+    fn stop_everything_ends_run_tests_and_stopping_one_task_does_not() {
+        let (_t, db, id, _) = testing_project("sleep 30");
+        let sh = std::sync::Arc::new(Shared::default());
+        let (sh2, path) = (sh.clone(), db.dir().to_path_buf());
+        let start = std::time::Instant::now();
+        let run = std::thread::spawn(move || run_tests(&Db::open(&path).unwrap().0, &sh2, id, &|_| {}));
+        std::thread::sleep(std::time::Duration::from_millis(800));
+        sh.stop(Some(99));
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert!(!run.is_finished(), "stopping a task leaves Run tests running");
+        sh.stop(None);
+        let t = run.join().unwrap().unwrap();
+        assert_eq!(t.result.end, CheckEnd::Stopped);
+        assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
     }
 }

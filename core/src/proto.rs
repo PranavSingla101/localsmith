@@ -14,10 +14,6 @@ pub const MAX_LINE: usize = 1 << 20;
 
 pub type Id = u64;
 
-/// The asks in docs/backend/0-MAP.md section 7 that later stages type. Until then they
-/// are answered `not_yet`, which is not the same as an ask nobody knows.
-pub const LATER: [&str; 2] = ["project.check", "mission.hide"];
-
 /// An enum written as lowercase words: `Effort::Low` is `"low"`, `AcceptEdits` is `"accept_edits"`.
 macro_rules! words {
     ($(#[$doc:meta])* $name:ident: $($v:ident),+) => {
@@ -119,6 +115,11 @@ record!(
 );
 record!(ProjectRef { project: Id });
 record!(
+    /// Hides one thing in Mission Control by its `key` (F19): a notes item until `until` or until
+    /// it changes, or a finished task. Approvals can't be hidden.
+    MissionHide { key: String, until: Option<u64> }
+);
+record!(
     /// "Undo to here" on one of your messages, or on an undo's divider to undo the undo.
     UndoPreview { message: Id }
 );
@@ -181,13 +182,21 @@ record!(
         // When uncommitted or unpushed work was first seen, while it lasts; `warning`: the one shown.
         dirty: Option<u64>,
         warning: Option<String>,
+        tests: Option<ProjectTests>,
+        quiet: Option<bool>,
     }
+);
+record!(
+    /// The last Run tests in a project: its result, the end of its output, and when it ran.
+    /// `result.stale`: files have changed since, as Mission Control last read the project.
+    ProjectTests { result: CheckResult, output: String, at: u64 }
 );
 record!(
     /// One thing in Mission Control's order of importance (F19), most important first. `rank`:
     /// 1 approval, 2 failed or interrupted, 3 notes waiting on you, 4 finished and not seen,
     /// 5 uncommitted or unpushed work left for 3 days. `kind`: approval, failed, notes, unseen, left.
     Attention {
+        key: String,
         rank: u8,
         kind: String,
         title: String,
@@ -304,6 +313,8 @@ asks! {
     "files.list" => FilesList(FilesList),
     "files.read" => FilesRead(FilesRead),
     "mission.get" => MissionGet(NoFields),
+    "mission.hide" => MissionHide(MissionHide),
+    "project.check" => ProjectCheck(ProjectRef),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -340,9 +351,6 @@ pub fn decode(line: &[u8]) -> Result<Request, Refusal> {
     let ask = match Ask::from_parts(&name, Value::Object(map)) {
         Some(Ok(ask)) => ask,
         Some(Err(e)) => return Err(refuse(Some(id), "bad_fields", e.to_string())),
-        None if LATER.contains(&name.as_str()) => {
-            return Err(refuse(Some(id), "not_yet", format!("{name} comes in a later stage")));
-        }
         None => {
             return Err(refuse(Some(id), "unknown_ask", format!("no ask named {name:?}")));
         }
@@ -580,6 +588,11 @@ pub enum Reply {
         order: Vec<Attention>,
         heading: String,
     },
+    /// Run tests ended in the project (F19).
+    Tests {
+        project: Id,
+        tests: ProjectTests,
+    },
     Done {},
 }
 
@@ -690,9 +703,14 @@ pub enum Event {
     },
     /// One project's facts, read again for Mission Control, and the order and heading they make.
     Mission {
-        project: MissionProject,
+        project: Box<MissionProject>,
         order: Vec<Attention>,
         heading: String,
+    },
+    /// Run tests in a project is `waiting` for a task to stop changing it, or `running`.
+    Testing {
+        project: Id,
+        state: String,
     },
     /// The model changed its task list: the whole list, in order (F16).
     Tasks {
@@ -810,7 +828,7 @@ pub mod tests {
             .collect();
         in_map.sort();
         in_map.dedup();
-        let mut ours: Vec<&str> = NOW.iter().chain(LATER.iter()).copied().collect();
+        let mut ours: Vec<&str> = NOW.to_vec();
         ours.sort();
         assert_eq!(ours.len(), 31, "an ask is listed twice");
         assert_eq!(in_map, ours);
@@ -836,6 +854,7 @@ pub mod tests {
             Reply::Opened { .. } => "files.read",
             Reply::Checked { .. } => "install.check",
             Reply::Mission { .. } => "mission.get",
+            Reply::Tests { .. } => "project.check",
         };
         for s in samples("answers") {
             let a: Answer = serde_json::from_value(s["line"].clone()).unwrap();
@@ -917,7 +936,7 @@ pub mod tests {
                 }
                 Err(f) => {
                     refused += 1;
-                    assert!(["too_big", "bad_json", "no_id", "bad_fields", "unknown_ask", "not_yet"].contains(&f.code));
+                    assert!(["too_big", "bad_json", "no_id", "bad_fields", "unknown_ask"].contains(&f.code));
                 }
             }
         }

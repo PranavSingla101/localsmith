@@ -193,3 +193,15 @@ F19 gives the order; how "seen" and "left for 3 days" are measured wasn't writte
 - **Left for 3 days:** each refresh saves when it first saw uncommitted or unpushed work, kept while the work stays and cleared once it's gone. It counts as left when that's 3 days ago and no task in the project changed in 3 days. If the app isn't opened, the first sighting comes late, so this can only flag later, never wrongly early.
 - **A project's one warning:** "Tests failed" if its newest check failed, else its uncommitted and unpushed counts.
 - File limits raised: `db.rs` 1290 to 1310, `mission.rs` 320 to 450 (first planned at 200: the notes reader and the sort), `proto.rs` 700 to 720.
+
+## 15 Dec: Stage 5.4a, Run tests, hiding and quiet projects (the core)
+
+5.4 is done in two parts: the core here, the app's page next (5.4b).
+
+- **Run tests** (`project.check`) runs your check command in the sandbox under auto-check's rules, in Manual mode, with no model, on a short-lived thread of its own. It holds the project the way a task does (a lease with id 0, no task's id): while a task is changing the project it waits and says so (`testing` event, `waiting`), then `running`; meanwhile no task can start changing it. One at a time per project. Stop everything ends it; stopping one task doesn't. The answer carries the result, the end of its output and its time, saved in a new `tests` column on `projects` (still 8 tables). It lives in `queue.rs`, beside the one-writer rule it shares; `project.rs` would have gone past 500 lines.
+- **Out of date:** each refresh compares the project's files with the fingerprint taken after Run tests; once they differ the result is marked stale for good, and a stale failure no longer warns.
+- **"Tests failed"** comes from the newest check, in a chat or by Run tests, if it failed and still counts.
+- **Hiding** (`mission.hide`, by each item's key): a notes item until a time you give (the app sends tomorrow), at most two days on, or until its text changes, since the key holds the text's fingerprint; a finished task for good (kept 8 days, past the Done list's 7). Approvals can't be hidden, and the sort shows them even if one somehow were. Failed tasks and work left aren't hidden; a queued task is removed with `task.stop`. Kept as one row beside the settings, never shown in Settings.
+- **Quiet** (D17): no task, commit, notes change or Run tests for 14 days. A project with nothing known isn't quiet.
+- `not_yet` is gone: every ask in the map is now built, so nothing is answered "later".
+- File limits raised: `db.rs` 1310 to 1360, `mission.rs` 450 to 500, `pipe.rs` 370 to 390, `proto.rs` 720 to 740. `mission.rs` is now at the 500-line cap: it uses `install::day` instead of its own date code, and anything more for 5.5 goes elsewhere.

@@ -3193,7 +3193,7 @@
  {
   "stage": "5.3",
   "file": "core/src/mission.rs",
-  "old": ".filter(|p| activity.get(&p.id).is_none_or(|a| a.0 + LEFT <= now))",
+  "old": ".filter(|p| activity.get(&p.id).is_none_or(|a| a.updated + LEFT <= now))",
   "new": ".filter(|_| true)"
  },
  {
@@ -3217,7 +3217,7 @@
  {
   "stage": "5.3",
   "file": "core/src/mission.rs",
-  "old": "if failed_check == Some(true) {",
+  "old": "if failed_tests {",
   "new": "if false {"
  },
  {
@@ -3243,5 +3243,101 @@
   "file": "core/src/mission.rs",
   "old": "let since = last.as_ref().and_then(|l| l.dirty).unwrap_or(read);",
   "new": "let since = read;"
+ },
+ {
+  "stage": "5.4",
+  "file": "core/src/mission.rs",
+  "old": "Some(\"approval\") => return Err(\"Approvals can't be hidden\".into()),",
+  "new": "Some(\"approval\") => now + 86_400,"
+ },
+ {
+  "stage": "5.4",
+  "file": "core/src/mission.rs",
+  "old": "until.filter(|u| *u > now && *u <= now + 2 * 86_400).ok_or(\"A notes item hides until tomorrow\")?",
+  "new": "until.ok_or(\"A notes item hides until tomorrow\")?"
+ },
+ {
+  "stage": "5.4",
+  "file": "core/src/mission.rs",
+  "old": "Some(\"done\") if until.is_none() => now + 8 * 86_400,",
+  "new": "Some(\"done\") => now + 8 * 86_400,"
+ },
+ {
+  "stage": "5.4",
+  "file": "core/src/mission.rs",
+  "old": "out.retain(|a| a.rank == 1 || !hidden.contains_key(&a.key));",
+  "new": "out.retain(|a| !hidden.contains_key(&a.key));"
+ },
+ {
+  "stage": "5.4",
+  "file": "core/src/mission.rs",
+  "old": "done.into_iter().filter(|d| !hidden.contains_key(&format!(\"done:{}\", d.message))).collect();",
+  "new": "done.into_iter().collect();"
+ },
+ {
+  "stage": "5.4",
+  "file": "core/src/mission.rs",
+  "old": "Ok(all.into_iter().filter(|(_, until)| *until > now).collect())",
+  "new": "Ok(all)"
+ },
+ {
+  "stage": "5.4",
+  "file": "core/src/mission.rs",
+  "old": "let run = tests.as_ref().map(|t| (t.at, t.result.end == CheckEnd::Failed && !t.result.stale));",
+  "new": "let run = tests.as_ref().map(|t| (t.at, t.result.end == CheckEnd::Failed));"
+ },
+ {
+  "stage": "5.4",
+  "file": "core/src/mission.rs",
+  "old": "let newest = [a.check, run].into_iter().flatten().max_by_key(|c| c.0);",
+  "new": "let newest = [a.check, run].into_iter().flatten().max_by_key(|c| c.1);"
+ },
+ {
+  "stage": "5.4",
+  "file": "core/src/mission.rs",
+  "old": "p.quiet = (last > 0 && last + QUIET <= now).then_some(true);",
+  "new": "p.quiet = (last + QUIET <= now).then_some(true);"
+ },
+ {
+  "stage": "5.4",
+  "file": "core/src/mission.rs",
+  "old": "t.result.stale = true;",
+  "new": "t.result.stale = false;"
+ },
+ {
+  "stage": "5.4",
+  "file": "core/src/mission.rs",
+  "old": "let stale = fresh.is_some_and(|t| run::files_state(&p, p.names()).is_ok_and(|now| now != t.result.files));",
+  "new": "let stale = false && fresh.is_some();"
+ },
+ {
+  "stage": "5.4",
+  "file": "core/src/queue.rs",
+  "old": "if t.contains_key(&project) {",
+  "new": "if false {"
+ },
+ {
+  "stage": "5.4",
+  "file": "core/src/queue.rs",
+  "old": "while !hold(&sh.turns).lease(row.id, RUN_TESTS) {",
+  "new": "while false {"
+ },
+ {
+  "stage": "5.4",
+  "file": "core/src/queue.rs",
+  "old": "hold(&sh.turns).release(project, RUN_TESTS);",
+  "new": "// released"
+ },
+ {
+  "stage": "5.4",
+  "file": "core/src/queue.rs",
+  "old": "(row.id, row.env, Mode::Manual)",
+  "new": "(row.id, row.env, Mode::Plan)"
+ },
+ {
+  "stage": "5.4",
+  "file": "core/src/task.rs",
+  "old": "        if message.is_none() {\n            for stop in hold(&self.testing).values() {",
+  "new": "        if false {\n            for stop in hold(&self.testing).values() {"
  }
 ]

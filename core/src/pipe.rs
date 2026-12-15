@@ -81,7 +81,7 @@ fn memory_event(m: &mac::Memory, engine: u64, last_swap: Option<u64>) -> Event {
     Event::Memory { pressure: m.pressure, free: m.can_free, swap: m.swap_used, engine, swap_growing }
 }
 
-fn read_asks<R: BufRead>(db: &Db, dir: &Path, input: &mut R, out: &Out, sh: &Shared) -> io::Result<()> {
+fn read_asks<R: BufRead>(db: &Db, dir: &Path, input: &mut R, out: &Out, sh: &Arc<Shared>) -> io::Result<()> {
     loop {
         let reply = match read_line(input)? {
             Line::End => return Ok(()),
@@ -112,6 +112,10 @@ fn read_asks<R: BufRead>(db: &Db, dir: &Path, input: &mut R, out: &Out, sh: &Sha
                     mission_refresh(db, out);
                     continue;
                 }
+                Ok(Request { id, ask: Ask::ProjectCheck(a) }) => match run_tests(db, id, a.project, sh, out) {
+                    Ok(()) => continue, // answered from its own thread when the check ends
+                    Err(e) => answer(id, Err(e)),
+                },
                 Ok(Request { id, ask: Ask::InstallCheck(a) }) => match install_check(id, a, out) {
                     Ok(()) => continue, // answered from its own thread, when the fetches end
                     Err(e) => answer(id, Err(e)),
@@ -130,7 +134,7 @@ fn mission_refresh(db: &Db, out: &Out) {
     std::thread::spawn(move || {
         let home = std::env::var_os("HOME").unwrap_or_default();
         let tools = crate::run::tool_folders(&own.setting("tool_folders").unwrap_or_default(), Path::new(&home));
-        let mut each = |project, (order, heading)| say(&out, Event::Mission { project, order, heading });
+        let mut each = |p, (order, heading)| say(&out, Event::Mission { project: Box::new(p), order, heading });
         let done = crate::mission::refresh(&own, &tools.unwrap_or_default(), &mut each);
         if let Err(e) = done {
             let _ = own.log("mission", &format!("Mission Control couldn't refresh: {e}"));
@@ -148,6 +152,17 @@ fn set_tool_folders(db: &Db, value: &str) -> Result<(), String> {
 
 /// Check (F25): the network is slow, so other asks are answered meanwhile. Only the card's
 /// tool and packages, read again by `install::proposal`, go into the addresses.
+/// Run tests (F19) on a short-lived thread of its own, so the model and Mission Control go on.
+fn run_tests(db: &Db, id: u64, project: proto::Id, sh: &Arc<Shared>, out: &Out) -> Result<(), String> {
+    let (own, sh, out) = (db.another()?, sh.clone(), out.clone());
+    std::thread::spawn(move || {
+        let said = |state: &str| say(&out, Event::Testing { project, state: state.into() });
+        let ran = crate::queue::run_tests(&own, &sh, project, &said);
+        let _ = send(&out, &answer(id, ran.map(|tests| Reply::Tests { project, tests })));
+    });
+    Ok(())
+}
+
 fn install_check(id: u64, a: proto::InstallCheck, out: &Out) -> Result<(), String> {
     let packages = serde_json::to_value(&a.packages).map_err(|e| e.to_string())?;
     let p = crate::install::proposal(&a.tool, &packages)?;
@@ -289,7 +304,8 @@ fn handle(db: &Db, ask: Ask, sh: &Shared, out: &Out) -> Result<Reply, String> {
         a @ (Ask::ProjectAdd(_) | Ask::ProjectSet(_) | Ask::ProjectRemove(_)) => project::handle(db, a)?,
         a @ (Ask::UndoPreview(_) | Ask::UndoApply(_)) => crate::files::handle(db, &sh.turns, a)?,
         a @ (Ask::FilesFind(_) | Ask::FilesList(_) | Ask::FilesRead(_)) => crate::files::browse(db, a)?,
-        Ask::DataDelete(_) | Ask::ModelList(_) | Ask::ModelUnload(_) | Ask::MissionGet(_) => {
+        Ask::MissionHide(a) => done(crate::mission::hide(db, &a.key, a.until, crate::db::now()))?,
+        Ask::DataDelete(_) | Ask::ModelList(_) | Ask::ModelUnload(_) | Ask::MissionGet(_) | Ask::ProjectCheck(_) => {
             return Err("in serve".into());
         }
     })

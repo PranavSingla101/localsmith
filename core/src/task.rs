@@ -73,8 +73,10 @@ pub struct Shared {
     /// How often undo copies are cleaned up, if not every hour; for tests.
     every: Option<Duration>,
     /// The check command's time limit, if not the commands' 120 s; for tests.
-    check_secs: Option<u64>,
+    pub(crate) check_secs: Option<u64>,
     pub(crate) hold: Option<Duration>,
+    /// Each Run tests under way, by project, with its own stop (F19). Stop everything ends them.
+    pub(crate) testing: Mutex<HashMap<Id, std::sync::Arc<std::sync::atomic::AtomicBool>>>,
 }
 
 /// Steering messages waiting for the end of a step: id, chat and text, oldest first.
@@ -101,6 +103,11 @@ impl Shared {
     pub fn stop(&self, message: Option<Id>) -> Vec<(Id, String)> {
         if hold(&self.current).as_ref().is_some_and(|(m, _)| message.is_none_or(|x| x == *m)) {
             self.stop.stop();
+        }
+        if message.is_none() {
+            for stop in hold(&self.testing).values() {
+                stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
         }
         let mut t = hold(&self.turns);
         let ended: Vec<Aside> =

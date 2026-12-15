@@ -64,10 +64,10 @@ localsmith-core (Rust)
 | File | Lines, at most | Job |
 |---|---|---|
 | `main.rs` | 160 | Start, check, quit |
-| `pipe.rs` | 370 | Messages with the app |
-| `proto.rs` | 720 | The message types |
-| `db.rs` | 1310 | All database reads and writes |
-| `queue.rs` | 200 | Whose turn; one writer per project; the 60-second rule |
+| `pipe.rs` | 390 | Messages with the app |
+| `proto.rs` | 740 | The message types |
+| `db.rs` | 1360 | All database reads and writes |
+| `queue.rs` | 200 | Whose turn; one writer per project, Run tests included; the 60-second rule |
 | `task.rs` | 1760 | The loop and `act()` |
 | `prompt.rs` | 400 | Build, count, summarise, fake markers |
 | `engine.rs` | 150 | The `Engine` interface and reply events |
@@ -83,7 +83,7 @@ localsmith-core (Rust)
 | `run.rs` | 720 | Sandbox, run, limits, stop, tool folders |
 | `keeper.rs` | 120 | Ends things if the core dies |
 | `project.rs` | 470 | Add, remove, git facts, notes |
-| `mission.rs` | 450 | Mission Control |
+| `mission.rs` | 500 | Mission Control |
 | `install.rs` | 400 | Install cards and Check |
 | `browser.rs` | 300 | neo |
 | `mac.rs` | 200 | The only file with unsafe code: memory and process calls |
@@ -157,10 +157,10 @@ Versions and licences were checked on crates.io on 24 Nov 2026, and again with e
 | Add project | `project.add` | project, paths | projects |
 | Check command, notes, `.env`, rename | `project.set` | project | projects |
 | Remove project | `project.remove` | db | projects |
-| Run tests | `project.check` | run | actions |
+| Run tests | `project.check` | queue, run | projects (last result) |
 | Files panel, open a file, `@` | `files.list`, `files.read`, `files.find` | paths, files | — |
 | Undo | `undo.preview`, `undo.apply` | files | copies, actions |
-| Hide in Mission Control | `mission.hide` | db | settings |
+| Hide in Mission Control | `mission.hide` | mission, db | settings (kept apart from Settings) |
 | Settings | `settings.get`, `settings.set` | db | settings |
 | Activity | `log.get` | db | — |
 | Delete everything | `data.delete` | main | Removes the folder |

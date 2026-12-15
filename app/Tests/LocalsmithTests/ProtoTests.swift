@@ -57,6 +57,8 @@ private func ask(_ f: [String: Any]) -> Ask? {
     case "task.unsteer": return .taskUnsteer(steer: n("steer")!)
     case "model.list": return .modelList
     case "mission.get": return .missionGet
+    case "mission.hide": return .missionHide(key: s("key")!, until: n("until"))
+    case "project.check": return .projectCheck(project: n("project")!)
     case "model.unload": return .modelUnload
     case "memory.watch": return .memoryWatch(on: f["on"] as! Bool)
     case "settings.get": return .settingsGet
@@ -98,7 +100,7 @@ private func anyAsk(_ name: String) -> Ask {
         .projectRemove(project: 0), .undoPreview(message: 0), .undoApply(message: 0, take: []),
         .taskSteer(chat: 0, text: ""), .taskUnsteer(steer: 0), .filesFind(project: 0, text: ""),
         .filesList(project: 0, path: ""), .filesRead(project: 0, path: ""), .installCheck(tool: "", packages: []),
-        .missionGet,
+        .missionGet, .missionHide(key: ""), .projectCheck(project: 0),
     ]
     return all.first { $0.name == name }!
 }
@@ -123,6 +125,7 @@ private func replyJSON(_ r: Reply) -> Any {
     case .opened(let content, let size): ["content": content, "size": size]
     case .checked(let f): ["facts": json(f)]
     case .mission(let m): json(m)
+    case .tests(let t): json(t)
     case .done: [String: Any]()
     }
 }
@@ -142,6 +145,7 @@ private func eventJSON(_ e: Event) -> Any {
         case .steer(let x): ("steer", json(x))
         case .tasks(let x): ("tasks", json(x))
         case .mission(let x): ("mission", json(x))
+        case .testing(let x): ("testing", json(x))
         case .unknown(let k): (k, [String: Any]())
         }
     var d = body as! [String: Any]
@@ -160,7 +164,7 @@ private func eventJSON(_ e: Event) -> Any {
         #expect(same(back, line), "\(line)")
         names.insert(request.ask.name)
     }
-    #expect(names.count == 29, "every ask so far has a sample")
+    #expect(names.count == 31, "every ask so far has a sample")
 }
 
 @Test func sampleAnswersReadAsTheirAsk() throws {
@@ -194,6 +198,7 @@ private func eventJSON(_ e: Event) -> Any {
     #expect(
         kinds == [
             "text", "task", "model", "memory", "context", "error", "ask", "ended", "steer", "step", "tasks", "mission",
+            "testing",
         ])
 }
 

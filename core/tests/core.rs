@@ -139,9 +139,8 @@ fn a_recents_chat_cannot_list_read_or_change_files() {
         a["id"] = json!(i + 1);
         let r = core.ask(a.clone());
         let want = match a["ask"].as_str() {
-            Some("project.add") => "failed",                                  // a file is no folder
-            Some("files.find" | "files.list" | "files.read") => "bad_fields", // only ever in a project
-            _ => "not_yet",
+            Some("project.add") => "failed", // a file is no folder
+            _ => "bad_fields",               // files.find, files.list, files.read: only ever in a project
         };
         assert_eq!(r["err"]["code"], want, "{a}");
         assert!(!r.to_string().contains("pelican"), "{r}");
@@ -165,7 +164,8 @@ fn a_recents_chat_cannot_list_read_or_change_files() {
 fn bad_lines_are_answered_and_the_pipe_keeps_working() {
     let home = Tmp::new("bad");
     let mut core = Core::start(&home.0);
-    assert_eq!(core.ask(json!({"id": 1, "ask": "project.check", "project": 1}))["err"]["code"], "not_yet");
+    let r = core.ask(json!({"id": 1, "ask": "project.check", "project": 1}));
+    assert_eq!(r["err"]["text"], "No such project", "{r}");
     assert!(core.ask(json!({"id": 1, "ask": "mission.get"}))["ok"]["needs"].is_array(), "Mission Control answers");
     assert_eq!(core.ask(json!({"id": 2, "ask": "run_anything"}))["err"]["code"], "unknown_ask");
     core.send_raw(b"not json");

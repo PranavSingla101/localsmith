@@ -28,6 +28,13 @@ pub struct Point {
     pub expect: String,
 }
 
+/// A project's last task activity, and its newest check in a chat (when, and whether it failed).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Activity {
+    pub updated: u64,
+    pub check: Option<(u64, bool)>,
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ProjectRow {
     pub id: Id,
@@ -89,6 +96,10 @@ ALTER TABLE projects ADD COLUMN mission TEXT;
     // When you last opened each chat, so Mission Control knows finished work you haven't seen.
     r#"
 ALTER TABLE chats ADD COLUMN seen INTEGER;
+"#,
+    // The last Run tests in each project, from Mission Control.
+    r#"
+ALTER TABLE projects ADD COLUMN tests TEXT;
 "#,
 ];
 
@@ -1187,15 +1198,48 @@ impl Db {
         rows.collect::<rusqlite::Result<_>>().map_err(err)
     }
 
-    /// Each project's last task activity (its chats' latest change), and whether its newest check
-    /// failed: `Some(true)` failed, `Some(false)` passed, `None` never checked.
-    pub fn project_activity(&self) -> Result<BTreeMap<Id, (u64, Option<bool>)>> {
-        let sql = "SELECT p.id, IFNULL((SELECT MAX(updated) FROM chats WHERE project = p.id), 0),
-                   (SELECT m.state = 'failed' FROM messages m JOIN chats c ON c.id = m.chat
-                    WHERE c.project = p.id AND m.role = 'check' ORDER BY m.id DESC LIMIT 1) FROM projects p";
-        let mut q = self.conn.prepare(sql).map_err(err)?;
-        let rows = q.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?)))).map_err(err)?;
+    /// Each project's last task activity (its chats' latest change), and its newest check in a
+    /// chat: when, and whether it failed.
+    pub fn project_activity(&self) -> Result<BTreeMap<Id, Activity>> {
+        let newest = "FROM messages m JOIN chats c ON c.id = m.chat WHERE c.project = p.id AND m.role = 'check'
+                      ORDER BY m.id DESC LIMIT 1";
+        let sql = format!(
+            "SELECT p.id, IFNULL((SELECT MAX(updated) FROM chats WHERE project = p.id), 0),
+             (SELECT m.created {newest}), (SELECT m.state = 'failed' {newest}) FROM projects p"
+        );
+        let mut q = self.conn.prepare(&sql).map_err(err)?;
+        let row = |r: &rusqlite::Row| {
+            let check: (Option<u64>, Option<bool>) = (r.get(2)?, r.get(3)?);
+            Ok((r.get(0)?, Activity { updated: r.get(1)?, check: check.0.zip(check.1) }))
+        };
+        let rows = q.query_map([], row).map_err(err)?;
         rows.collect::<rusqlite::Result<_>>().map_err(err)
+    }
+
+    /// The last Run tests in each project, as saved (JSON).
+    pub fn project_tests(&self) -> Result<BTreeMap<Id, String>> {
+        let mut q = self.conn.prepare("SELECT id, tests FROM projects WHERE tests IS NOT NULL").map_err(err)?;
+        let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(err)
+    }
+
+    pub fn set_project_tests(&self, project: Id, tests: &str) -> Result<()> {
+        let sql = "UPDATE projects SET tests = ?2 WHERE id = ?1";
+        self.conn.execute(sql, params![project, tests]).map(|_| ()).map_err(err)
+    }
+
+    /// What you hid in Mission Control (JSON: key to until), kept beside the settings but not one
+    /// of them, so it never shows in Settings.
+    pub fn hidden(&self) -> Result<String> {
+        let sql = "SELECT value FROM settings WHERE key = 'mission.hidden'";
+        let saved: Option<String> = self.conn.query_row(sql, [], |r| r.get(0)).optional().map_err(err)?;
+        Ok(saved.unwrap_or_else(|| "{}".into()))
+    }
+
+    pub fn set_hidden(&self, json: &str) -> Result<()> {
+        let sql = "INSERT INTO settings (key, value) VALUES ('mission.hidden', ?1)
+                   ON CONFLICT(key) DO UPDATE SET value = excluded.value";
+        self.conn.execute(sql, [json]).map(|_| ()).map_err(err)
     }
 
     /// Each project's last git facts for Mission Control, as saved (JSON).

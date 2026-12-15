@@ -70,6 +70,10 @@ enum Ask: Equatable, Sendable {
     case installCheck(tool: String, packages: [InstallPackage])
     /// Mission Control's facts (F19); `mission` events follow as git is read again.
     case missionGet
+    /// Hides one thing by its key: a notes item until `until`, or a finished task. Never an approval.
+    case missionHide(key: String, until: UInt64? = nil)
+    /// Run tests (F19): answered when the check ends; `testing` events say what it waits for.
+    case projectCheck(project: UInt64)
     case taskStop(message: UInt64)
     case taskStopAll
     /// Typed while the task works (F12); with `steer`, a new text for one still waiting.
@@ -109,6 +113,8 @@ enum Ask: Equatable, Sendable {
         case .chatSummarise: "chat.summarise"
         case .installCheck: "install.check"
         case .missionGet: "mission.get"
+        case .missionHide: "mission.hide"
+        case .projectCheck: "project.check"
         case .taskStop, .taskStopAll: "task.stop"
         case .taskSteer: "task.steer"
         case .taskUnsteer: "task.unsteer"
@@ -211,8 +217,11 @@ struct Request: Encodable, Equatable, Sendable {
             try c.encodeIfPresent(name, forKey: "name")
             try c.encodeIfPresent(notes, forKey: "notes")
             try c.encodeIfPresent(secrets, forKey: "secrets")
-        case .projectRemove(let project):
+        case .projectRemove(let project), .projectCheck(let project):
             try c.encode(project, forKey: "project")
+        case .missionHide(let key, let until):
+            try c.encode(key, forKey: "key")
+            try c.encodeIfPresent(until, forKey: "until")
         case .undoPreview(let message):
             try c.encode(message, forKey: "message")
         case .undoApply(let message, let take):
@@ -314,11 +323,27 @@ struct MissionProject: Codable, Equatable, Sendable {
     /// When uncommitted or unpushed work was first seen; `warning`: the one shown, if any.
     var dirty: UInt64? = nil
     var warning: String? = nil
+    var tests: ProjectTests? = nil
+    var quiet: Bool? = nil
+}
+
+/// The last Run tests in a project; `result.stale`: files changed since.
+struct ProjectTests: Codable, Equatable, Sendable {
+    let result: Evidence.Check
+    let output: String
+    let at: UInt64
+}
+
+struct TestsDone: Codable, Equatable, Sendable {
+    let project: UInt64
+    let tests: ProjectTests
 }
 
 /// One thing in the order of importance, most important first. `rank`: 1 approval, 2 failed,
 /// 3 your notes, 4 not seen, 5 left for 3 days; `kind` names it.
 struct Attention: Codable, Equatable, Sendable {
+    /// What `missionHide` takes.
+    let key: String
     let rank: UInt8
     let kind, title: String
     var project: UInt64? = nil
@@ -356,6 +381,12 @@ struct MissionFacts: Codable, Equatable, Sendable {
     let projects: [MissionProject]
     let order: [Attention]
     let heading: String
+}
+
+/// Run tests is `waiting` for a task to stop changing the project, or `running`.
+struct TestingEvent: Codable, Equatable, Sendable {
+    let project: UInt64
+    let state: String
 }
 
 struct MissionEvent: Codable, Equatable, Sendable {
@@ -494,6 +525,7 @@ enum Reply: Equatable, Sendable {
     case listed([Entry], more: Bool)
     case opened(content: String, size: UInt64)
     case checked([PackageFacts])
+    case tests(TestsDone)
     case mission(MissionFacts)
     case done
 }
@@ -607,8 +639,9 @@ extension Incoming {
             return .opened(content: o.content, size: o.size)
         case .installCheck: return .checked(try ok(line, Checked.self).facts)
         case .missionGet: return .mission(try ok(line, MissionFacts.self))
+        case .projectCheck: return .tests(try ok(line, TestsDone.self))
         case .chatSet, .chatDelete, .chatExport, .taskStop, .taskStopAll, .modelUnload, .memoryWatch, .settingsSet,
-            .dataDelete, .answer, .projectRemove, .taskUnsteer, .chatSummarise:
+            .dataDelete, .answer, .projectRemove, .taskUnsteer, .chatSummarise, .missionHide:
             _ = try ok(line, Nothing.self)
             return .done
         }
@@ -732,6 +765,7 @@ enum Event: Decodable, Equatable, Sendable {
     case steer(SteerEvent)
     case tasks(TasksEvent)
     case mission(MissionEvent)
+    case testing(TestingEvent)
     case unknown(String)
 
     init(from decoder: Decoder) throws {
@@ -749,6 +783,7 @@ enum Event: Decodable, Equatable, Sendable {
         case "steer": self = .steer(try SteerEvent(from: decoder))
         case "tasks": self = .tasks(try TasksEvent(from: decoder))
         case "mission": self = .mission(try MissionEvent(from: decoder))
+        case "testing": self = .testing(try TestingEvent(from: decoder))
         default: self = .unknown(kind)
         }
     }

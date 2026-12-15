@@ -2,10 +2,12 @@
 //! page shows. Gathering reads the database, read-only git and the project's notes files only: it
 //! never loads a model, never asks the Guard for anything, and never changes a project.
 
-use crate::db::{self, Db, ProjectRow};
+use crate::db::{self, Activity, Db, ProjectRow};
 use crate::paths::Project;
 use crate::project::{self, Git};
-use crate::proto::{Attention, Id, MissionNotes, MissionProject, MissionTask, NoteItem, NoteSource, Reply};
+use crate::proto::{
+    Attention, CheckEnd, Id, MissionNotes, MissionProject, MissionTask, NoteItem, NoteSource, ProjectTests, Reply,
+};
 use crate::run;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
@@ -19,8 +21,8 @@ static REFRESHING: AtomicBool = AtomicBool::new(false);
 /// and the order of importance they make.
 pub fn get(db: &Db) -> Result<Reply, String> {
     let [needs, running, failed, done] = db.mission_tasks()?;
-    let activity = db.project_activity()?;
-    let saved = db.mission_git()?;
+    let (activity, now) = (db.project_activity()?, db::now());
+    let (saved, tests) = (db.mission_git()?, db.project_tests()?);
     let mut projects: Vec<MissionProject> = db
         .projects()?
         .into_iter()
@@ -30,10 +32,14 @@ pub fn get(db: &Db) -> Result<Reply, String> {
         })
         .collect();
     for p in &mut projects {
-        p.warning = warning(p, activity.get(&p.id).and_then(|a| a.1));
+        let t = tests.get(&p.id).and_then(|t| serde_json::from_str(t).ok());
+        decorate(p, activity.get(&p.id).copied().unwrap_or_default(), t, now);
     }
+    let hidden = hidden(db, now)?;
+    let done: Vec<MissionTask> =
+        done.into_iter().filter(|d| !hidden.contains_key(&format!("done:{}", d.message))).collect();
     let tasks = Tasks { needs: &needs, running: &running, failed: &failed, done: &done };
-    let (order, heading) = sort(&tasks, &projects, &db.unseen_chats()?, &activity, db::now());
+    let (order, heading) = sort(&tasks, &projects, &db.unseen_chats()?, &activity, &hidden, now);
     Ok(Reply::Mission { needs, running, failed, done, projects, order, heading })
 }
 
@@ -58,7 +64,48 @@ fn unread(row: &ProjectRow) -> MissionProject {
         notes: None,
         dirty: None,
         warning: None,
+        tests: None,
+        quiet: None,
     }
+}
+
+/// A project goes quiet after 14 days with no task, commit, notes change or Run tests (D17).
+const QUIET: u64 = 14 * 24 * 3600;
+
+/// What `get` adds to the saved facts: the last Run tests, the one warning, and quiet.
+fn decorate(p: &mut MissionProject, a: Activity, tests: Option<ProjectTests>, now: u64) {
+    // Failed tests: the newest check, in a chat or by Run tests, failed and still current.
+    let run = tests.as_ref().map(|t| (t.at, t.result.end == CheckEnd::Failed && !t.result.stale));
+    let newest = [a.check, run].into_iter().flatten().max_by_key(|c| c.0);
+    p.warning = warning(p, newest.is_some_and(|c| c.1));
+    let notes = p.notes.iter().flat_map(|n| &n.files).map(|f| f.changed);
+    let last =
+        [a.updated, p.committed.unwrap_or(0), run.map_or(0, |r| r.0)].into_iter().chain(notes).max().unwrap_or(0);
+    p.quiet = (last > 0 && last + QUIET <= now).then_some(true);
+    p.tests = tests;
+}
+
+/// What you hid that's still hidden: key to until.
+fn hidden(db: &Db, now: u64) -> Result<BTreeMap<String, u64>, String> {
+    let all: BTreeMap<String, u64> = serde_json::from_str(&db.hidden()?).unwrap_or_default();
+    Ok(all.into_iter().filter(|(_, until)| *until > now).collect())
+}
+
+/// Hides one thing (UI section 5): a notes item until `until` (at most two days on) or until
+/// its text changes, which gives it a new key; a finished task for good. Approvals can't be
+/// hidden, and nothing else is hidden here: a queued task is removed with `task.stop`.
+pub fn hide(db: &Db, key: &str, until: Option<u64>, now: u64) -> Result<(), String> {
+    let until = match key.split(':').next() {
+        Some("approval") => return Err("Approvals can't be hidden".into()),
+        Some("notes") => {
+            until.filter(|u| *u > now && *u <= now + 2 * 86_400).ok_or("A notes item hides until tomorrow")?
+        }
+        Some("done") if until.is_none() => now + 8 * 86_400, // the Done list shows 7 days
+        _ => return Err("Only your notes' items and finished tasks can be hidden".into()),
+    };
+    let mut all = hidden(db, now)?;
+    all.insert(key.into(), until);
+    db.set_hidden(&serde_json::to_string(&all).map_err(|e| e.to_string())?)
 }
 
 /// Reads every project's git facts again, one after another, 3 seconds at most each, saving
@@ -81,8 +128,13 @@ fn refresh_all(db: &Db, tools: &[PathBuf], each: Each) -> Result<(), String> {
     for row in db.projects()? {
         let read = db::now();
         let last = saved.get(&row.id).and_then(|f| serde_json::from_str::<MissionProject>(f).ok());
-        let mut p = match facts(&row, db.dir(), tools) {
-            Ok((g, notes)) => {
+        let tests = db.project_tests()?.get(&row.id).and_then(|t| serde_json::from_str::<ProjectTests>(t).ok());
+        let mut p = match facts(&row, db.dir(), tools, tests.as_ref()) {
+            Ok((g, notes, stale)) => {
+                if let Some(mut t) = tests.clone().filter(|_| stale) {
+                    t.result.stale = true; // files changed since Run tests: it no longer counts
+                    db.set_project_tests(row.id, &serde_json::to_string(&t).map_err(|e| e.to_string())?)?;
+                }
                 let p = MissionProject { notes, ..of_git(&row, g, read) };
                 // Work not committed or pushed: since the first refresh that saw it, while it lasts.
                 let dirty = |p: &MissionProject| p.uncommitted.unwrap_or(0) + p.unpushed.unwrap_or(0) > 0;
@@ -102,15 +154,17 @@ fn refresh_all(db: &Db, tools: &[PathBuf], each: Each) -> Result<(), String> {
         p.name = row.name.clone();
         let json = serde_json::to_string(&p).map_err(|e| e.to_string())?;
         db.set_mission_git(row.id, &json)?;
-        p.warning = warning(&p, db.project_activity()?.get(&row.id).and_then(|a| a.1));
+        let tests = db.project_tests()?.get(&row.id).and_then(|t| serde_json::from_str(t).ok());
+        decorate(&mut p, db.project_activity()?.get(&row.id).copied().unwrap_or_default(), tests, db::now());
         each(p, order_now(db)?);
     }
     Ok(())
 }
 
-type Facts = (Option<Git>, Option<MissionNotes>);
+/// Git's facts, the notes, and whether files changed since a Run tests that still counts.
+type Facts = (Option<Git>, Option<MissionNotes>, bool);
 
-fn facts(row: &ProjectRow, data: &Path, tools: &[PathBuf]) -> Result<Facts, String> {
+fn facts(row: &ProjectRow, data: &Path, tools: &[PathBuf], tests: Option<&ProjectTests>) -> Result<Facts, String> {
     let p = Project::open_saved(&row.path, &row.file_id)?.named(row.secrets.clone());
     let home = data.join("homes").join(row.id.to_string());
     let setup = run::Setup {
@@ -123,7 +177,9 @@ fn facts(row: &ProjectRow, data: &Path, tools: &[PathBuf]) -> Result<Facts, Stri
     };
     let g = project::git_facts(&p, &setup)?;
     let committed = g.as_ref().and_then(|g| g.commit.as_ref()).and_then(|(t, _)| u64::try_from(*t).ok());
-    Ok((g, notes(&p, committed, db::now())))
+    let fresh = tests.filter(|t| !t.result.stale && !t.result.files.is_empty());
+    let stale = fresh.is_some_and(|t| run::files_state(&p, p.names()).is_ok_and(|now| now != t.result.files));
+    Ok((g, notes(&p, committed, db::now()), stale))
 }
 
 fn of_git(row: &ProjectRow, g: Option<Git>, read: u64) -> MissionProject {
@@ -163,46 +219,28 @@ fn sort(
     t: &Tasks,
     projects: &[MissionProject],
     unseen: &BTreeSet<Id>,
-    activity: &BTreeMap<Id, (u64, Option<bool>)>,
+    activity: &BTreeMap<Id, Activity>,
+    hidden: &BTreeMap<String, u64>,
     now: u64,
 ) -> (Vec<Attention>, String) {
-    let task = |rank: u8, kind: &str, m: &MissionTask| Attention {
-        rank,
-        kind: kind.into(),
-        title: m.title.clone(),
-        project: m.project,
-        chat: Some(m.chat),
-        message: Some(m.message),
-        approval: m.approval,
-        at: Some(m.at),
-        source: (rank == 2).then(|| m.state.clone()),
-        date: None,
-    };
     let mut out: Vec<Attention> = t.needs.iter().map(|m| task(1, "approval", m)).collect();
     out.extend(t.failed.iter().map(|m| task(2, "failed", m)));
-    for p in projects {
-        for w in p.notes.iter().flat_map(|n| &n.waiting) {
-            out.push(Attention {
-                project: Some(p.id),
-                source: Some(format!("{}, line {}", w.file, w.line)),
-                date: w.date.clone(),
-                ..blank(3, "notes", &w.text)
-            });
-        }
-    }
+    out.extend(projects.iter().flat_map(waiting_notes));
     out.extend(t.done.iter().filter(|m| unseen.contains(&m.chat)).map(|m| task(4, "unseen", m)));
     let mut left: Vec<&MissionProject> = projects
         .iter()
         .filter(|p| p.dirty.is_some_and(|d| d + LEFT <= now))
-        .filter(|p| activity.get(&p.id).is_none_or(|a| a.0 + LEFT <= now))
+        .filter(|p| activity.get(&p.id).is_none_or(|a| a.updated + LEFT <= now))
         .collect();
     left.sort_by_key(|p| p.dirty);
     out.extend(left.into_iter().map(|p| Attention {
         project: Some(p.id),
         at: p.dirty,
         source: Some("git".into()),
+        key: format!("left:{}", p.id),
         ..blank(5, "left", &changes(p))
     }));
+    out.retain(|a| a.rank == 1 || !hidden.contains_key(&a.key)); // approvals are never hidden
     let needs = out.iter().filter(|a| a.rank <= 3).count();
     let heading = match needs {
         0 if out.is_empty() && t.running.is_empty() => "All clear".to_string(),
@@ -213,8 +251,42 @@ fn sort(
     (out, heading)
 }
 
+fn task(rank: u8, kind: &str, m: &MissionTask) -> Attention {
+    let key = match rank {
+        1 => format!("approval:{}", m.approval.unwrap_or_default()),
+        2 => format!("failed:{}", m.message),
+        _ => format!("done:{}", m.message),
+    };
+    Attention {
+        key,
+        project: m.project,
+        chat: Some(m.chat),
+        message: Some(m.message),
+        approval: m.approval,
+        at: Some(m.at),
+        source: (rank == 2).then(|| m.state.clone()),
+        ..blank(rank, kind, &m.title)
+    }
+}
+
+/// A project's notes items waiting on you. The key holds the text's fingerprint, so a changed
+/// item shows again even if hidden.
+fn waiting_notes(p: &MissionProject) -> Vec<Attention> {
+    let items = p.notes.iter().flat_map(|n| &n.waiting);
+    items
+        .map(|w| Attention {
+            project: Some(p.id),
+            source: Some(format!("{}, line {}", w.file, w.line)),
+            date: w.date.clone(),
+            key: format!("notes:{}:{}:{}", p.id, w.file, &crate::files::fingerprint(w.text.as_bytes())[..16]),
+            ..blank(3, "notes", &w.text)
+        })
+        .collect()
+}
+
 fn blank(rank: u8, kind: &str, title: &str) -> Attention {
     Attention {
+        key: String::new(),
         rank,
         kind: kind.into(),
         title: title.into(),
@@ -237,8 +309,8 @@ fn changes(p: &MissionProject) -> String {
 }
 
 /// A project's one warning (UI section 5): failed tests before uncommitted or unpushed work.
-fn warning(p: &MissionProject, failed_check: Option<bool>) -> Option<String> {
-    if failed_check == Some(true) {
+fn warning(p: &MissionProject, failed_tests: bool) -> Option<String> {
+    if failed_tests {
         return Some("Tests failed".into());
     }
     Some(changes(p)).filter(|c| !c.is_empty())
@@ -398,7 +470,7 @@ fn date(s: &str, now: u64) -> Option<String> {
         };
         let (y_now, ..) = civil(now);
         let y = num(words.get(after), 1970, 2999).unwrap_or_else(|| {
-            let this = days(y_now, m as u32 + 1, d) * 86_400;
+            let this = crate::install::day(&format!("{y_now:04}-{:02}-{d:02}", m + 1)).unwrap_or(0) as u64 * 86_400;
             if this > now + 86_400 { y_now - 1 } else { y_now }
         });
         return Some(format!("{y:04}-{:02}-{d:02}", m + 1));
@@ -412,16 +484,7 @@ fn day(t: u64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-/// Days since 1970 of a date, and back (Howard Hinnant's method, UTC).
-fn days(y: u32, m: u32, d: u32) -> u64 {
-    let y = if m <= 2 { y - 1 } else { y } as u64;
-    let (era, yoe) = (y / 400, y % 400);
-    let mp = (m as u64 + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d as u64 - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    (era * 146_097 + doe).saturating_sub(719_468)
-}
-
+/// A time's date, UTC (Howard Hinnant's method; `install::day` goes the other way).
 fn civil(t: u64) -> (u32, u32, u32) {
     let z = t / 86_400 + 719_468;
     let (era, doe) = (z / 146_097, z % 146_097);
@@ -510,7 +573,7 @@ mod tests {
         assert_eq!(date("on 2026-03-05 we", NOW).as_deref(), Some("2026-03-05"));
         assert_eq!(date("may we 40 marches", NOW), None, "a month needs a day beside it");
         assert_eq!(day(NOW), "2026-12-15");
-        assert_eq!(days(2026, 12, 15) * 86_400 + 43_200, NOW);
+        assert_eq!(crate::install::day("2026-12-15").unwrap() as u64 * 86_400 + 43_200, NOW);
     }
 
     fn set_changed(p: &Project, file: &str, t: u64) {
@@ -603,8 +666,8 @@ mod tests {
         a.notes = Some(notes);
         let projects = [a, proj(2, 0, 1, Some(NOW - 10 * day)), proj(3, 1, 0, Some(NOW - 2 * day))];
         let tasks = Tasks { needs: &[older, asking], running: &[], failed: &failed, done: &done };
-        let activity = BTreeMap::from([(1, (NOW - 4 * day, None))]);
-        let (order, heading) = sort(&tasks, &projects, &BTreeSet::from([5]), &activity, NOW);
+        let activity = BTreeMap::from([(1, Activity { updated: NOW - 4 * day, check: None })]);
+        let (order, heading) = sort(&tasks, &projects, &BTreeSet::from([5]), &activity, &BTreeMap::new(), NOW);
         assert_eq!(
             ranks(&order),
             [
@@ -626,8 +689,8 @@ mod tests {
             (Some(1), Some("PROGRESS.md, line 7"), Some("2026-11-20"))
         );
         assert_eq!((order[0].approval, order[2].source.as_deref()), (Some(40), Some("interrupted")));
-        let busy = BTreeMap::from([(1, (NOW - day, None))]);
-        let (order, _) = sort(&tasks, &projects, &BTreeSet::new(), &busy, NOW);
+        let busy = BTreeMap::from([(1, Activity { updated: NOW - day, check: None })]);
+        let (order, _) = sort(&tasks, &projects, &BTreeSet::new(), &busy, &BTreeMap::new(), NOW);
         assert_eq!(
             order.iter().filter(|a| a.rank == 5).count(),
             1,
@@ -642,30 +705,39 @@ mod tests {
         let empty = Tasks { needs: &none, running: &none, failed: &none, done: &none };
         let quiet = [proj(1, 3, 0, Some(NOW))];
         assert_eq!(
-            sort(&empty, &quiet, &BTreeSet::new(), &BTreeMap::new(), NOW).1,
+            sort(&empty, &quiet, &BTreeSet::new(), &BTreeMap::new(), &BTreeMap::new(), NOW).1,
             "All clear",
             "fresh uncommitted work isn't news"
         );
         let running = Tasks { running: &run, ..empty };
-        assert_eq!(sort(&running, &[], &BTreeSet::new(), &BTreeMap::new(), NOW).1, "Nothing needs you");
+        assert_eq!(
+            sort(&running, &[], &BTreeSet::new(), &BTreeMap::new(), &BTreeMap::new(), NOW).1,
+            "Nothing needs you"
+        );
         let done = [task(2, "Done", "done", NOW)];
         let unseen = Tasks { done: &done, ..empty };
-        assert_eq!(sort(&unseen, &[], &BTreeSet::from([2]), &BTreeMap::new(), NOW).1, "Nothing needs you");
         assert_eq!(
-            sort(&unseen, &[], &BTreeSet::new(), &BTreeMap::new(), NOW).1,
+            sort(&unseen, &[], &BTreeSet::from([2]), &BTreeMap::new(), &BTreeMap::new(), NOW).1,
+            "Nothing needs you"
+        );
+        assert_eq!(
+            sort(&unseen, &[], &BTreeSet::new(), &BTreeMap::new(), &BTreeMap::new(), NOW).1,
             "All clear",
             "seen work is just done"
         );
         let failed = Tasks { failed: &done, ..empty };
-        assert_eq!(sort(&failed, &[], &BTreeSet::new(), &BTreeMap::new(), NOW).1, "1 thing needs you");
+        assert_eq!(
+            sort(&failed, &[], &BTreeSet::new(), &BTreeMap::new(), &BTreeMap::new(), NOW).1,
+            "1 thing needs you"
+        );
     }
 
     #[test]
     fn a_project_shows_one_warning_failed_tests_first() {
-        assert_eq!(warning(&proj(1, 2, 1, None), Some(true)).as_deref(), Some("Tests failed"));
-        assert_eq!(warning(&proj(1, 2, 1, None), Some(false)).as_deref(), Some("2 uncommitted, 1 unpushed"));
-        assert_eq!(warning(&proj(1, 0, 1, None), None).as_deref(), Some("1 unpushed"));
-        assert_eq!(warning(&proj(1, 0, 0, None), Some(false)), None);
+        assert_eq!(warning(&proj(1, 2, 1, None), true).as_deref(), Some("Tests failed"));
+        assert_eq!(warning(&proj(1, 2, 1, None), false).as_deref(), Some("2 uncommitted, 1 unpushed"));
+        assert_eq!(warning(&proj(1, 0, 1, None), false).as_deref(), Some("1 unpushed"));
+        assert_eq!(warning(&proj(1, 0, 0, None), false), None);
     }
 
     #[test]
@@ -697,6 +769,115 @@ mod tests {
         let mut last = vec![];
         refreshed(&db, &mut |p, (o, _)| last.push((p, o)));
         assert!(last[0].0.dirty.is_none() && last[0].1.is_empty(), "cleared once committed");
+    }
+
+    #[test]
+    fn approvals_cant_be_hidden_notes_hide_until_tomorrow_or_a_change_and_done_tasks_go() {
+        let (_t, db) = db();
+        assert_eq!(hide(&db, "approval:41", None, NOW).unwrap_err(), "Approvals can't be hidden");
+        for k in ["failed:3", "left:1", "anything"] {
+            assert!(hide(&db, k, None, NOW).is_err(), "{k}");
+        }
+        assert!(hide(&db, "notes:1:TODO.md:ab", None, NOW).is_err(), "a notes item needs its until");
+        assert!(hide(&db, "notes:1:TODO.md:ab", Some(NOW + 3 * 86_400), NOW).is_err(), "at most two days");
+        assert!(hide(&db, "done:7", Some(NOW + 60), NOW).is_err(), "a finished task goes for good");
+        let (chat, m) = db.create_chat("tax", None, None).unwrap();
+        state(&db, m, "done");
+        let (_, asking) = db.create_chat("ask", None, None).unwrap();
+        state(&db, asking, "waiting");
+        db.wait_action(asking, None, "command", "make", "fp").unwrap();
+        let Reply::Mission { order, .. } = get(&db).unwrap() else { panic!() };
+        assert_eq!(order.iter().map(|a| a.key.split(':').next().unwrap()).collect::<Vec<_>>(), ["approval", "done"]);
+        hide(&db, &order[1].key, None, db::now()).unwrap();
+        let mut forced = BTreeMap::from([(order[0].key.clone(), u64::MAX)]);
+        forced.insert("done:x".into(), 0); // past: ignored
+        let mut all: BTreeMap<String, u64> = serde_json::from_str(&db.hidden().unwrap()).unwrap();
+        all.append(&mut forced);
+        db.set_hidden(&serde_json::to_string(&all).unwrap()).unwrap();
+        let Reply::Mission { order, done, .. } = get(&db).unwrap() else { panic!() };
+        assert_eq!(ranks(&order), [(1, "ask")], "an approval shows even if somehow hidden");
+        assert!(done.iter().all(|d| d.chat != chat), "a cleared task leaves Done too");
+        let mut all: BTreeMap<String, u64> = serde_json::from_str(&db.hidden().unwrap()).unwrap();
+        all.insert(format!("done:{m}"), 1);
+        db.set_hidden(&serde_json::to_string(&all).unwrap()).unwrap();
+        let Reply::Mission { done, .. } = get(&db).unwrap() else { panic!() };
+        assert!(done.iter().any(|d| d.chat == chat), "once its time is past it shows again");
+        let p = MissionProject {
+            notes: Some(MissionNotes {
+                files: vec![],
+                open: 1,
+                next: None,
+                waiting: vec![NoteItem { text: "Ask Sam".into(), file: "TODO.md".into(), line: 1, date: None }],
+                conflicts: vec![],
+            }),
+            ..proj(1, 0, 0, None)
+        };
+        let none: [MissionTask; 0] = [];
+        let t = Tasks { needs: &none, running: &none, failed: &none, done: &none };
+        let (order, _) = sort(&t, std::slice::from_ref(&p), &BTreeSet::new(), &BTreeMap::new(), &BTreeMap::new(), NOW);
+        let key = order[0].key.clone();
+        let hidden = BTreeMap::from([(key.clone(), NOW + 3600)]);
+        assert!(sort(&t, std::slice::from_ref(&p), &BTreeSet::new(), &BTreeMap::new(), &hidden, NOW).0.is_empty());
+        let mut changed = p.clone();
+        changed.notes.as_mut().unwrap().waiting[0].text = "Ask Sam again".into();
+        let (order, _) = sort(&t, &[changed], &BTreeSet::new(), &BTreeMap::new(), &hidden, NOW);
+        assert_eq!(order.len(), 1, "changed text shows again");
+    }
+
+    fn tests_at(at: u64, end: CheckEnd, stale: bool) -> ProjectTests {
+        let result = crate::proto::CheckResult {
+            command: "make test".into(),
+            end,
+            why: String::new(),
+            tries: 1,
+            tests: vec![],
+            stale,
+            files: "f".into(),
+        };
+        ProjectTests { result, output: String::new(), at }
+    }
+
+    #[test]
+    fn the_newest_current_check_decides_tests_failed_and_a_project_goes_quiet_after_14_days() {
+        let day = 86_400;
+        let w = |a: Activity, t: Option<ProjectTests>| {
+            let mut p = proj(1, 2, 0, None);
+            decorate(&mut p, a, t, NOW);
+            (p.warning, p.quiet)
+        };
+        let recent = Activity { updated: NOW - day, check: Some((NOW - 3600, true)) };
+        assert_eq!(w(recent, None).0.as_deref(), Some("Tests failed"));
+        let passed = Some(tests_at(NOW - 60, CheckEnd::Passed, false));
+        assert_eq!(w(recent, passed).0.as_deref(), Some("2 uncommitted"), "a newer Run tests passed");
+        let failed = Activity { check: None, ..recent };
+        assert_eq!(w(failed, Some(tests_at(NOW, CheckEnd::Failed, false))).0.as_deref(), Some("Tests failed"));
+        assert_eq!(
+            w(failed, Some(tests_at(NOW, CheckEnd::Failed, true))).0.as_deref(),
+            Some("2 uncommitted"),
+            "out of date"
+        );
+        let old = Activity { updated: NOW - 15 * day, check: None };
+        assert_eq!(w(old, None).1, Some(true));
+        assert_eq!(w(old, Some(tests_at(NOW - 13 * day, CheckEnd::Passed, false))).1, None, "Run tests counts");
+        assert_eq!(w(Activity::default(), None).1, None, "nothing known isn't quiet");
+    }
+
+    #[test]
+    fn a_change_after_run_tests_makes_it_out_of_date_at_the_next_refresh() {
+        let (t, db) = db();
+        let (id, root) = add(&db, &t, "shop");
+        db.set_check(id, Some("true")).unwrap();
+        let sh = crate::task::Shared::default();
+        let tests = crate::queue::run_tests(&db, &sh, id, &|_| {}).unwrap();
+        let mut seen = vec![];
+        refreshed(&db, &mut |p, _| seen.push(p));
+        assert_eq!(seen[0].tests.as_ref().map(|t| t.result.stale), Some(false), "nothing changed");
+        std::fs::write(root.join("src/a.txt"), "changed\n").unwrap();
+        seen.clear();
+        refreshed(&db, &mut |p, _| seen.push(p));
+        assert_eq!(seen[0].tests.as_ref().map(|t| (t.result.stale, t.at)), Some((true, tests.at)));
+        let Reply::Mission { projects, .. } = get(&db).unwrap() else { panic!() };
+        assert!(projects[0].tests.as_ref().unwrap().result.stale, "saved");
     }
 
     #[test]

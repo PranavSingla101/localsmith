@@ -468,7 +468,7 @@ pub mod tests {
     use crate::proto::ProjectAdd;
     use std::os::unix::fs::symlink;
 
-    fn fresh_db() -> (Tmp, Db) {
+    pub fn fresh_db() -> (Tmp, Db) {
         let t = Tmp::new();
         std::fs::create_dir_all(t.0.join("data")).unwrap();
         let db = Db::open(&t.0.join("data")).unwrap().0;
