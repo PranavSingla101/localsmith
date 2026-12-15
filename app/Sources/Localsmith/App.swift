@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var window: NSWindow?
     private var link: CoreLink?
     private let model = AppModel(link: nil)
+    private var alerts: Alerts?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let window = NSWindow(
@@ -54,10 +55,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 element: NSApp as Any, notification: .announcementRequested,
                 userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
         }
+        startAlerts()
         NSApp.appearance = Theme(rawValue: UserDefaults.standard.string(forKey: "theme") ?? "")?.appearance
         NSApp.activate()
         model.open(.mission)  // the opening page (F19); asked once the core runs
         startCore()
+    }
+
+    /// Notifications and the Dock badge (F21). Notifications need an app bundle: without one,
+    /// in a development run, asking for the center stops the program.
+    private func startAlerts() {
+        model.badge = { n in NSApp.dockTile.badgeLabel = n > 0 ? "\(n)" : nil }
+        guard Bundle.main.bundleIdentifier != nil else { return }
+        let alerts = Alerts { [weak self] chat in
+            NSApp.activate()
+            self?.window?.makeKeyAndOrderFront(nil)
+            self?.model.alertClicked(chat)
+        }
+        model.inFront = { NSApp.isActive }
+        model.alertsOn = { UserDefaults.standard.object(forKey: "notifications") as? Bool ?? true }
+        model.notify = { alerts.post($0) }
+        model.withdraw = { alerts.withdraw($0) }
+        self.alerts = alerts
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -176,7 +195,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             model.coreStarted()
             model.refresh()
             model.loadModels()
-            model.missionChanged()  // read again after the core restarts
+            model.loadMission()  // so the Dock badge is right after the core restarts too
         }
     }
 

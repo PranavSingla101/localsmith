@@ -3501,5 +3501,77 @@
   "file": "core/src/prompt.rs",
   "old": ".split(|c| \"—–.,;:(!\".contains(c)).next()?",
   "new": ""
+ },
+ {
+  "stage": "5.6",
+  "file": "app/Sources/Localsmith/Alerts.swift",
+  "old": "guard let a, !inFront(), alertsOn() else { return }",
+  "new": "guard let a, alertsOn() else { return }"
+ },
+ {
+  "stage": "5.6",
+  "file": "app/Sources/Localsmith/Alerts.swift",
+  "old": "guard let a, !inFront(), alertsOn() else { return }",
+  "new": "guard let a, !inFront() else { return }"
+ },
+ {
+  "stage": "5.6",
+  "file": "app/Sources/Localsmith/Alerts.swift",
+  "old": "default: \"It needs your answer to go on\"",
+  "new": "default: a.kind"
+ },
+ {
+  "stage": "5.6",
+  "file": "app/Sources/Localsmith/Alerts.swift",
+  "old": "body: \"\\(what). Click to review it.\"",
+  "new": "body: a.shows.what"
+ },
+ {
+  "stage": "5.6",
+  "file": "app/Sources/Localsmith/Alerts.swift",
+  "old": "body: \"Click to see why.\"",
+  "new": "body: t.why ?? \"\""
+ },
+ {
+  "stage": "5.6",
+  "file": "app/Sources/Localsmith/Alerts.swift",
+  "old": "chats.first { $0.chat == chat }?.project.flatMap(project)?.name",
+  "new": "chats.first { $0.chat == chat }?.title"
+ },
+ {
+  "stage": "5.6",
+  "file": "app/Sources/Localsmith/Alerts.swift",
+  "old": "id.hasPrefix(\"chat:\") ? UInt64(id.dropFirst(5)) : nil",
+  "new": "UInt64(id.split(separator: \":\").last ?? \"\")"
+ },
+ {
+  "stage": "5.6",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "badge(needsYou)",
+  "new": "badge(mission?.order.count ?? 0)"
+ },
+ {
+  "stage": "5.6",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "            withdraw(e.chat)  // nothing left to answer\n",
+  "new": ""
+ },
+ {
+  "stage": "5.6",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "        withdraw(chat)  // you're looking at it now\n",
+  "new": ""
+ },
+ {
+  "stage": "5.6",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "        mission = nil\n        screen = .new",
+  "new": "        screen = .new"
+ },
+ {
+  "stage": "5.6",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "for c in chats { withdraw(c.chat) }",
+  "new": ""
  }
 ]

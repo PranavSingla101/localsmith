@@ -81,7 +81,9 @@ final class AppModel {
     var problem: String?
     /// Mission Control's facts, once asked for; each project's Run tests while it waits or runs;
     /// and whether a `mission.get` is out, with another wanted after it (Mission.swift).
-    var mission: MissionFacts?
+    var mission: MissionFacts? {
+        didSet { badge(needsYou) }  // the Dock's number is the page's
+    }
     var testing: [UInt64: String] = [:]
     var missionAsking = false
     var missionAgain = false
@@ -121,6 +123,13 @@ final class AppModel {
     var sidebarShown = true
     /// Tells VoiceOver something once, such as a reply that ended (UI.md section 17).
     var announce: @MainActor (String) -> Void = { _ in }
+    /// Notifications and the Dock badge (Alerts.swift), set by the app: whether Localsmith is in
+    /// front, whether you want them, showing one, taking back a chat's, and the badge's number.
+    var inFront: @MainActor () -> Bool = { true }
+    var alertsOn: @MainActor () -> Bool = { true }
+    var notify: @MainActor (Alert) -> Void = { _ in }
+    var withdraw: @MainActor (UInt64) -> Void = { _ in }
+    var badge: @MainActor (Int) -> Void = { _ in }
 
     private weak var link: Asking?
 
@@ -149,6 +158,7 @@ final class AppModel {
         self.screen = screen
         if screen == .mission { loadMission() }  // read again each time it's opened
         guard case .chat(let chat) = screen else { return }
+        withdraw(chat)  // you're looking at it now
         newProject = chats.first { $0.chat == chat }?.project  // New starts in the project you were in
         ask(.chatOpen(chat: chat)) { [weak self] r in
             guard case .messages(let list, let more, let tasks) = r else { return }
@@ -292,6 +302,7 @@ final class AppModel {
             if [.done, .stopped, .failed, .interrupted].contains(t.state) {
                 if let why = t.why, [.failed, .stopped].contains(t.state) { problem = why }  // a limit says why
                 announce(ending(t))
+                alert(.failure(t, project: projectName(of: t.chat)))
                 summariseAsked.remove(t.chat)
                 refresh()
                 reload(t.chat, clearing: t.message)
@@ -310,9 +321,11 @@ final class AppModel {
         case .ask(let a):
             approvals[a.chat] = Approval(a, shown: now())
             announce("Approval needed in \(chats.first { $0.chat == a.chat }?.title ?? "a chat"): \(a.shows.what)")
+            alert(.approval(a, project: projectName(of: a.chat)))
             missionChanged()
         case .ended(let e) where approvals[e.chat]?.ask.approval == e.approval:
             approvals[e.chat] = nil
+            withdraw(e.chat)  // nothing left to answer
             missionChanged()
         case .step(let s):
             var l = live[s.message] ?? Live()
@@ -354,6 +367,7 @@ final class AppModel {
         ask(.chatDelete(chat: chat)) { [weak self] _ in
             guard let self else { return }
             (messages[chat], more[chat], context[chat], drafts[.chat(chat)]) = (nil, nil, nil, nil)
+            withdraw(chat)
             if screen == .chat(chat) { screen = .new }
             refresh()
         }
@@ -361,9 +375,11 @@ final class AppModel {
 
     /// After deleting everything: nothing is kept on screen either.
     func forgetAll() {
+        for c in chats { withdraw(c.chat) }
         (chats, messages, more, live, context, drafts, log) = ([], [:], [:], [:], [:], [:], [])
         (attached, found, choosing) = ([:], [], nil)
         (projects, newProject, adding) = ([], nil, nil)
+        mission = nil
         screen = .new
     }
 

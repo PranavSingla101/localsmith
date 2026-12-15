@@ -227,3 +227,13 @@ F19 gives the order; how "seen" and "left for 3 days" are measured wasn't writte
 - It changes no other fact: git's warning, the order and the heading are worked out without it.
 - **Fixed on the way (5.1):** once a steering message was read, the chat's finished or failed task no longer showed in Mission Control, because the steering message was taken for the last task.
 - File limit raised: `db.rs` 1360 to 1370. `mission.rs` stays within 500.
+
+## 15 Dec: Stage 5.6, notifications and the Dock badge
+
+- **When:** approval is needed, or a task failed or was interrupted, and only while Localsmith isn't in front. A task stopped by a limit, a finished one and a failed Run tests send none.
+- **What it says:** the kind of thing and the project's name, such as "Approval needed in shop: It wants to run a command". Never the chat's title, which is the start of your own message and can hold code or a secret, nor a command, path or reason.
+- **A click opens the chat.** There are no buttons on it, so nothing can be approved from one (GUARDRAILS section 11 and F21).
+- **One per chat:** a newer one takes the older one's place. It's taken back when you open the chat, when the approval ends, and when the chat is deleted.
+- **macOS asks for permission** the first time one is due, not at launch. Settings, General has a switch, on at first, kept by the app like the theme.
+- **Dock badge:** the number Mission Control's heading counts (approvals, failed tasks, your notes' items), none at zero. It shows even while Localsmith is in front, and the switch doesn't change it.
+- Closing the window quits Localsmith, so nothing arrives after that.

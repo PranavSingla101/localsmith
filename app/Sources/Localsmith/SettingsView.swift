@@ -34,6 +34,7 @@ enum Theme: String, CaseIterable {
 
 private struct General: View {
     @AppStorage("theme") private var theme = Theme.mac.rawValue
+    @AppStorage("notifications") private var notifications = true
 
     var body: some View {
         Form {
@@ -43,7 +44,12 @@ private struct General: View {
                 Text("Light").tag(Theme.light.rawValue)
             }
             .onChange(of: theme, initial: true) { _, t in NSApp.appearance = Theme(rawValue: t)?.appearance }
-            Text("Editor, notifications and sleep come with the stages that use them.")
+            Toggle("Notifications for approvals and failed tasks", isOn: $notifications)
+            Text(
+                "Only while Localsmith isn't in front. They name the project, never code. macOS has its own switch too."
+            )
+            .foregroundStyle(Color(Look.quiet)).font(.callout)
+            Text("Editor and sleep come with the stages that use them.")
                 .foregroundStyle(Color(Look.quiet)).font(.callout)
         }
         .formStyle(.grouped)
