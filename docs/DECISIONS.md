@@ -237,3 +237,20 @@ F19 gives the order; how "seen" and "left for 3 days" are measured wasn't writte
 - **macOS asks for permission** the first time one is due, not at launch. Settings, General has a switch, on at first, kept by the app like the theme.
 - **Dock badge:** the number Mission Control's heading counts (approvals, failed tasks, your notes' items), none at zero. It shows even while Localsmith is in front, and the switch doesn't change it.
 - Closing the window quits Localsmith, so nothing arrives after that.
+
+## 15 Dec: Stage 5.7, hostile git settings and notes
+
+Tests first, against the code as it was. What got through, now fixed:
+
+- **Mission Control's git ran a project's own program in 7 of 10 tries:** four kinds of filter, a signature checker, a partial clone's server, and a submodule's filter. Each test first shows the trick works with plain git. The sandbox held them to no network and no writing in the project, but GUARDRAILS section 10 says such programs are turned off, so this makes the code match the rule. No rule changed.
+- **Letters that hide or reverse** showed as they are in notes, commit messages and branch names. They now show as codes, as on approval cards.
+- **A key in notes or a commit message** was shown and saved. It's hidden now, as in command output: a best effort, so some will be missed.
+- **Large notes took 70 seconds** (four files of 22,000 items), holding up the side thread. Comparing files is now one pass.
+- **A project could make git write commits in another text form,** which lost the last commit. Git is now told to use UTF-8.
+
+What these cost:
+
+- **Submodules:** unsaved edits inside one aren't counted as uncommitted. A submodule on a different commit still is.
+- **Filters off (Git LFS, for one):** a file touched since git last looked may count as uncommitted until you run git in that project yourself.
+
+Limits: `project.rs` 470 to 490 lines. Two second-layer removals from 5.1 are now caught by a test, so they're ordinary ones.

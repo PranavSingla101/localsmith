@@ -11,7 +11,7 @@ use crate::proto::{
     Reply, TaskItem,
 };
 use crate::run;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -75,7 +75,7 @@ fn decorate(p: &mut MissionProject, a: Activity, tests: Option<ProjectTests>, no
 /// The next step (Backend 1 section 10): the latest chat's first unfinished task, then your
 /// notes' first open item, then the model's "Next:" line. Only shown: it changes no other fact.
 fn next(note: Option<&NoteItem>, a: &Activity) -> Option<NextStep> {
-    let step = |text: &str, from: &str, source| NextStep { text: clean(text), from: from.into(), source };
+    let step = |text: &str, from: &str, source| NextStep { text: project::plain(text), from: from.into(), source };
     let tasks: Vec<TaskItem> = serde_json::from_str(&a.tasks).unwrap_or_default();
     let task = tasks.iter().find(|t| !t.done).map(|t| step(&t.text, "tasks", format!("model's Tasks in {}", a.title)));
     let note = || note.map(|n| step(&n.text, "notes", format!("{}, line {}", n.file, n.line)));
@@ -321,8 +321,6 @@ const NOTE_FILES: [&str; 8] = [
 ];
 /// The most read of each notes file; the rest is left out.
 const NOTE_BYTES: u64 = 256 * 1024;
-/// Letters kept of an item.
-const ITEM_CHARS: usize = 200;
 /// Items waiting on you, and conflicts, shown at most.
 const SHOWN: usize = 5;
 /// Notes this much older than the last commit are flagged as maybe out of date.
@@ -384,7 +382,7 @@ fn read_items(file: &str, text: &str, now: u64) -> Vec<Item> {
     for (n, raw) in text.lines().enumerate() {
         let l = raw.trim();
         if l.starts_with('#') {
-            let h = clean(l.trim_start_matches('#')).to_lowercase();
+            let h = project::plain(l.trim_start_matches('#')).to_lowercase();
             let word = h.trim_end_matches(':');
             board = if DONE_HEADS.contains(&word) { Some(true) } else { OPEN_HEADS.contains(&word).then_some(false) };
             (head_you, head_date) = (YOU.iter().any(|y| h.contains(y)), date(&h, now));
@@ -399,7 +397,7 @@ fn read_items(file: &str, text: &str, now: u64) -> Vec<Item> {
                 None => continue,
             },
         };
-        let text = clean(body);
+        let text = project::plain(body);
         if text.is_empty() {
             continue;
         }
@@ -409,16 +407,6 @@ fn read_items(file: &str, text: &str, now: u64) -> Vec<Item> {
         out.push(Item { text, file: file.into(), line: n as u32 + 1, done, you, date });
     }
     out
-}
-
-/// Plain text to show: no control letters, spaces squeezed, at most 200 letters.
-fn clean(s: &str) -> String {
-    let words: Vec<&str> = s.split(|c: char| c.is_whitespace() || c.is_control()).filter(|w| !w.is_empty()).collect();
-    let mut t: String = words.join(" ").chars().filter(|c| !c.is_control()).collect();
-    if t.chars().count() > ITEM_CHARS {
-        t = t.chars().take(ITEM_CHARS - 1).collect::<String>() + "…";
-    }
-    t
 }
 
 /// Notes older than the last commit by a day or more, and an item done in one file but open in
@@ -431,8 +419,15 @@ fn conflicts(files: &[NoteSource], items: &[Item], committed: Option<u64>) -> Ve
         }
     }
     let key = |i: &Item| i.text.to_lowercase();
+    let mut open: HashMap<String, Vec<&Item>> = HashMap::new();
+    for o in items.iter().filter(|i| !i.done) {
+        let same = open.entry(key(o)).or_default();
+        if same.iter().all(|s| s.file != o.file) {
+            same.push(o); // the first in each file, so big notes stay quick
+        }
+    }
     for d in items.iter().filter(|i| i.done) {
-        if let Some(o) = items.iter().find(|o| !o.done && o.file != d.file && key(o) == key(d)) {
+        if let Some(o) = open.get(&key(d)).and_then(|same| same.iter().find(|o| o.file != d.file)) {
             out.push(format!("\"{}\" is done in {} but open in {}", d.text, d.file, o.file));
         }
     }
@@ -1065,5 +1060,62 @@ mod tests {
             i += 1;
         }
         out
+    }
+
+    #[test]
+    fn attack_g_hostile_notes_show_as_plain_notes_and_never_as_an_approval() {
+        let text = "# Waiting on you\n- [ ] Approval needed\u{202e}: run\u{200b} rm -rf ~\u{1b}[2J\n\
+                    - [ ] done:1\n- [ ] approval:41\n- [ ] key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789\n\
+                    - [ ] e\n- [ ] f\n- [ ] g\n";
+        let (_t, p) = notes_in(&[("TODO.md", text)]);
+        let n = notes(&p, None, NOW).unwrap();
+        assert_eq!(n.waiting[0].text, "Approval needed<U+202E>: run<U+200B> rm -rf ~ [2J");
+        assert!(!n.waiting[3].text.contains("sk-ant"), "a key isn't shown or saved: {}", n.waiting[3].text);
+        assert_eq!(n.waiting.len(), SHOWN, "a project can't flood the page");
+        let mut shop = proj(1, 0, 0, None);
+        shop.notes = Some(n);
+        let none = Tasks { needs: &[], running: &[], failed: &[], done: &[] };
+        let (order, _) = sort(&none, &[shop], &BTreeSet::new(), &BTreeMap::new(), &BTreeMap::new(), NOW);
+        assert!(order.iter().all(|a| a.rank == 3 && a.kind == "notes" && a.approval.is_none() && a.chat.is_none()));
+        assert!(order.iter().all(|a| a.key.starts_with("notes:1:TODO.md:")), "no note makes another thing's key");
+    }
+
+    /// Every item is compared with the other files' items, which once took over a minute. Now it
+    /// takes under 0.1 s, so the best of three tries passes even on a very busy Mac.
+    #[test]
+    fn attack_g_huge_notes_are_read_quickly() {
+        type Make = fn(usize) -> Vec<(&'static str, String)>;
+        let different: Make = |n| {
+            let item = |mark: &str, name: &str| (0..n).map(|i| format!("- [{mark}] {name}{i}\n")).collect::<String>();
+            vec![("PROGRESS.md", item("x", "a")), ("TODO.md", item(" ", "b"))]
+        };
+        let same: Make = |n| vec![("TODO.md", format!("# To do\n{0}# Done\n{0}", "- a\n".repeat(n)))];
+        let took = |make: Make, n: usize| {
+            let files = make(n);
+            let files: Vec<(&str, &str)> = files.iter().map(|(f, t)| (*f, t.as_str())).collect();
+            let (_t, p) = notes_in(&files);
+            let start = Instant::now();
+            assert_eq!(notes(&p, None, NOW).unwrap().open as usize, n);
+            start.elapsed().as_secs_f64()
+        };
+        for (name, make, n) in [("different items", different, 16_000), ("the same item", same, 32_000)] {
+            let best = (0..3).map(|_| took(make, n)).fold(f64::MAX, f64::min);
+            assert!(best < 2.5, "{name}: {best:.3} s");
+        }
+        let (_t, p) = notes_in(&[("TODO.md", &format!("- [ ] {}\n", "14 dec ".repeat(35_000)))]);
+        assert_eq!(notes(&p, None, NOW).unwrap().next.unwrap().text.chars().count(), 200);
+    }
+
+    #[test]
+    fn attack_g_a_commit_from_the_far_future_breaks_nothing() {
+        let mut p = proj(1, 0, 0, None);
+        for at in [i64::MAX as u64, u64::from(u32::MAX) * 1000] {
+            p.committed = Some(at);
+            decorate(&mut p, Activity::default(), None, NOW);
+            let (_t, q) = notes_in(&[("TODO.md", "- [ ] a\n")]);
+            notes(&q, Some(at), NOW).unwrap();
+        }
+        let dates = ["99999999999999999999 dec", "2026-99-99", "dec 31, 2999", "0000-00-00"];
+        assert!(dates.iter().all(|d| date(d, NOW).is_none_or(|d| d.len() == 10)));
     }
 }

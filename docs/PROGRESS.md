@@ -14,7 +14,7 @@ The soak passed on 7 Dec.
 
 **Stage 2, agent and guardrails**, started 7 Dec on `stage-2`, branched from `stage-1` at your choice; `stage-1` merges into `main` once its checks are done.
 
-**Stage 5, Mission Control**, started 14 Dec on `stage-5`, branched from `stage-4`. 5.1 to 5.6 committed.
+**Stage 5, Mission Control**, started 14 Dec on `stage-5`, branched from `stage-4`. 5.1 to 5.7 committed.
 
 **Stage 4, coding comfort**, started 11 Dec on `stage-4`, branched from `stage-3`; committed and pushed 14 Dec. Every item, 4.1 to 4.7, is built and checked. Before Stage 4 is done, you use it for a small real feature in a copied project, and try 4.3, 4.5 and the install card by hand.
 
@@ -31,6 +31,7 @@ The soak passed on 7 Dec.
 | 5.4b Mission Control's page (app) | Built, 15 Dec | Opening page and `⌘0`; Needs you, Running, Done, Projects; Review opens the chat; Continue puts a brief in the box; Run tests; `×` hides; quiet projects under Show N more. Removals: 14 of 14 caught |
 | 5.5 "Next" line | Built, 15 Dec | Tasks, then your notes, then the model's "Next:" line, one per project, each with its source. Steered chats now show as done or failed. Removals: 13 of 13 caught. Inkling wrote the line in 5 of 6 tasks with something left, and no step in 6 of 6 with nothing left (one after a fix). Other models not tried |
 | 5.6 Notifications and Dock badge | Built, 15 Dec | Approvals and failures, only while not in front; project name and kind only; a click opens the chat; badge counts what needs you. Removals: 12 of 12 caught. Tried by hand: the notification, its click and the badge worked |
+| 5.7 Hostile git and notes | Built, 15 Dec | A project's own programs ran in 7 of 10 tries before, 0 of 10 now. Hidden letters, keys, huge notes and a commit-encoding trick fixed. Core 461 tests, app 150, group G 16 of 16. Removals: 16 of 16 caught, plus 3 second layers |
 
 ## Stage 4
 

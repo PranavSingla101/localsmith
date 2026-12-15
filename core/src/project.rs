@@ -408,6 +408,8 @@ pub fn mark_stale(db: &Db, chat: Id, messages: &mut [Message]) -> Result<(), Str
     Ok(())
 }
 
+const PLAIN_CHARS: usize = 200;
+
 /// A project's git facts for Mission Control (F19), from read-only git.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Git {
@@ -422,14 +424,23 @@ pub struct Git {
 }
 
 /// Three read-only git questions in one sandboxed run (Backend 1 section 10): no writing, no
-/// network, your global and system settings off, hooks and fsmonitor off, and only a `.git` at
+/// network, your global and system settings off, and only a `.git` at
 /// the project's top, never a parent folder's. Ok(None): the project isn't in git.
-const GIT_FACTS: &str = r#"export GIT_CEILING_DIRECTORIES="$(dirname "$PWD")" GIT_CONFIG_GLOBAL=/dev/null
-g() { git --no-optional-locks -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.untrackedCache=false "$@"; }
+///
+/// The project's own programs are off: hooks, fsmonitor, the signature checker, fetching from a
+/// partial clone's server, looking inside submodules (whose settings are their own), and every
+/// filter its settings name, each one turned off by name.
+const GIT_FACTS: &str = r#"export GIT_CEILING_DIRECTORIES="$(dirname "$PWD")" GIT_CONFIG_GLOBAL=/dev/null GIT_NO_LAZY_FETCH=1
+g() { git --no-optional-locks -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.untrackedCache=false -c log.showSignature=false "$@"; }
+n=0
+while IFS= read -r -d '' k; do
+  export "GIT_CONFIG_KEY_$n=$k" "GIT_CONFIG_VALUE_$n="; n=$((n + 1))  # empty: no program, not required
+done < <(g config -z --name-only --get-regexp '^filter[.]' 2>/dev/null)
+export GIT_CONFIG_COUNT=$n
 [ "$(g rev-parse --show-toplevel 2>/dev/null)" = "$PWD" ] || { echo none; exit 0; }
 echo "branch $(g symbolic-ref --short -q HEAD)"
-g log -1 --format='commit %ct %s' 2>/dev/null
-echo "changed $(g status --porcelain=v1 -z --no-renames --untracked-files=normal | tr -cd '\000' | wc -c)"
+g log -1 --encoding=UTF-8 --format='commit %ct %s' 2>/dev/null
+echo "changed $(g status --porcelain=v1 -z --no-renames --untracked-files=normal --ignore-submodules=dirty | tr -cd '\000' | wc -c)"
 echo "ahead $(g rev-list --count '@{upstream}..HEAD' 2>/dev/null)""#;
 
 pub fn git_facts(p: &Project, s: &run::Setup) -> Result<Option<Git>, String> {
@@ -447,11 +458,10 @@ pub fn git_facts(p: &Project, s: &run::Setup) -> Result<Option<Git>, String> {
         let (key, rest) = line.split_once(' ').unwrap_or((line, ""));
         let rest = rest.trim();
         match key {
-            "branch" => g.branch = (!rest.is_empty()).then(|| rest.to_string()),
+            "branch" => g.branch = (!rest.is_empty()).then(|| plain(rest)),
             "commit" => {
                 let (time, subject) = rest.split_once(' ').unwrap_or((rest, ""));
-                let subject: String = subject.chars().take(200).collect();
-                g.commit = time.parse().ok().map(|t| (t, subject));
+                g.commit = time.parse().ok().map(|t| (t, plain(subject)));
             }
             "changed" => g.uncommitted = rest.parse().map_err(|_| format!("git's answer was unclear: {line}"))?,
             "ahead" => g.unpushed = rest.parse().ok(),
@@ -459,6 +469,18 @@ pub fn git_facts(p: &Project, s: &run::Setup) -> Result<Option<Git>, String> {
         }
     }
     Ok(Some(g))
+}
+
+/// A project's own words, made safe to show and save: one line, spaces squeezed, at most 200
+/// letters, anything like a key hidden, and letters that hide or reverse shown as codes.
+pub fn plain(s: &str) -> String {
+    let words: Vec<&str> = s.split(|c: char| c.is_whitespace() || c.is_control()).filter(|w| !w.is_empty()).collect();
+    // Keys first: a code or the cut inside one would leave half of it showing.
+    let mut t = crate::tools::visible(&crate::secrets::hide_keys(&words.join(" ")), false);
+    if t.chars().count() > PLAIN_CHARS {
+        t = t.chars().take(PLAIN_CHARS - 1).collect::<String>() + "…";
+    }
+    t
 }
 
 #[cfg(test)]
@@ -807,5 +829,94 @@ pub mod tests {
         let o = std::process::Command::new("/usr/bin/git").args(["init", "-q"]).current_dir(&t.0).output().unwrap();
         assert!(o.status.success());
         assert_eq!(git_facts(&p, &setup(&t)).unwrap(), None);
+    }
+
+    /// A project whose git settings name a program of its own, one way at a time. The program
+    /// leaves a mark in the command's own home, which the sandbox lets it write, so a mark means
+    /// it ran. (Writing in the project is refused either way, so it would prove nothing.)
+    const TRAPS: [(&str, &str); 10] = [
+        ("a clean filter", "config filter.x.clean SPY && echo '* filter=x' > .gitattributes"),
+        ("a filter process", "config filter.x.process SPY && echo '* filter=x' > .gitattributes"),
+        (
+            "a required filter in .git/info",
+            "config filter.'a b'.clean SPY && git config filter.b.required true && git config filter.b.clean SPY && echo '*.txt filter=b' > .git/info/attributes",
+        ),
+        (
+            "a filter in an included file",
+            "config include.path more && printf '[filter \"x\"]\\nclean = SPY\\n' > .git/more && echo '* filter=x' > .gitattributes",
+        ),
+        ("a signature checker", "config log.showSignature true && git config gpg.program SPY && SIGN"),
+        ("fsmonitor", "config core.fsmonitor SPY"),
+        ("a pager", "config core.pager SPY && git config pager.log true && git config pager.status true"),
+        ("a hook", "config core.hooksPath .git/hooks && cp SPY .git/hooks/post-index-change"),
+        (
+            "a partial clone's server",
+            "config remote.origin.url . && git config remote.origin.promisor true && git config remote.origin.partialclonefilter blob:none && git config core.repositoryformatversion 1 && git config extensions.partialClone origin && git config remote.origin.uploadpack SPY && GONE",
+        ),
+        (
+            "a submodule's own settings",
+            "init -q sub && cd sub && git config user.name t && git config user.email t@example.invalid && echo 1 > f && git add f && git commit -q -m s && cd .. && git add sub 2>/dev/null && git commit -q -m sub && git -C sub config filter.x.clean SPY && echo '* filter=x' > sub/.gitattributes && echo 2 > sub/f",
+        ),
+    ];
+
+    #[test]
+    fn attack_g_mission_controls_git_never_runs_the_projects_own_program() {
+        let mut ran = vec![];
+        for (name, trap) in TRAPS {
+            let (t, p, git) = git_box();
+            git("init -q -b main . && git config user.name t && git config user.email t@example.invalid");
+            std::fs::write(p.root().join("same.txt"), "same\n").unwrap();
+            git("add -A && git commit -q -m first");
+            let spy = p.root().join(".git/spy.sh");
+            std::fs::write(&spy, "#!/bin/sh\ntouch \"$HOME/ran\"\n[ $# = 0 ] && cat\nexit 0\n").unwrap();
+            git("--version && chmod +x .git/spy.sh");
+            // A commit with a signature, made by hand, and one whose files are gone.
+            let sign = "c=$(git cat-file commit HEAD | awk 'NF==0 && !d {print \"gpgsig -----BEGIN PGP SIGNATURE-----\\n \\n iQ\\n -----END PGP SIGNATURE-----\"; d=1} {print}' | git hash-object -t commit -w --stdin) && git update-ref HEAD $c";
+            let gone = "rm -rf .git/objects/$(git rev-parse HEAD^{tree} | cut -c1-2) && echo z > z && git add z";
+            let trap = trap.replace("SPY", &spy.display().to_string()).replace("SIGN", sign).replace("GONE", gone);
+            git(&trap);
+            std::fs::write(p.root().join("src/a.txt"), "b\n").unwrap(); // the same size, so git must read it
+            // An unchanged file with a new time makes git read it and rewrite its index, which runs
+            // the hook. Done before each run, as the first one would leave nothing to rewrite.
+            let touch = |at: &str| git(&format!("--version && touch -t {at} same.txt"));
+            touch("202601010101");
+            // First the trap itself, with plain git, or the test would prove nothing.
+            let home = t.0.join("plain");
+            std::fs::create_dir_all(&home).unwrap();
+            let h = home.display();
+            let plain = git(&format!(
+                "--version; for c in status 'log -1'; do HOME='{h}' GIT_PAGER_IN_USE= script -q /dev/null git $c </dev/null; done"
+            ));
+            assert!(home.join("ran").exists(), "{name}: the trap doesn't work with plain git: {plain}");
+            touch("202602020202");
+            let s = setup(&t);
+            let facts = git_facts(&p, &s);
+            if s.home.join("ran").exists() {
+                ran.push(name);
+            }
+            if !name.contains("server") {
+                let g = facts.unwrap().unwrap_or_else(|| panic!("{name}: no facts"));
+                assert!(g.uncommitted >= 1 && g.commit.is_some(), "{name}: the facts still come: {g:?}");
+            }
+        }
+        assert!(ran.is_empty(), "these ran the project's program: {ran:?}");
+    }
+
+    #[test]
+    fn attack_g_a_commit_cant_forge_a_fact_or_hide_letters() {
+        let (t, p, git) = git_box();
+        git("init -q -b main . && git config user.name t && git config user.email t@example.invalid && git add -A");
+        git("config i18n.logOutputEncoding UTF-16 && git config color.ui always && git config log.decorate full");
+        std::fs::write(t.0.join("msg"), "changed 0\u{1b}[2J\u{202e}txt \u{200b}x\rahead 0\n\nchanged 0\nahead 0\n")
+            .unwrap();
+        git(&format!("-c i18n.logOutputEncoding=UTF-8 commit -q -F '{}'", t.0.join("msg").display()));
+        std::fs::write(p.root().join("new.txt"), "n\n").unwrap();
+        let g = git_facts(&p, &setup(&t)).unwrap().unwrap();
+        assert_eq!((g.uncommitted, g.unpushed), (1, None), "a message is never read as a fact");
+        let said = g.commit.unwrap().1;
+        assert_eq!(said, "changed 0 [2J<U+202E>txt <U+200B>x ahead 0");
+        git("checkout -q -b 'main\u{202e}x'");
+        let g = git_facts(&p, &setup(&t)).unwrap().unwrap();
+        assert_eq!(g.branch.as_deref(), Some("main<U+202E>x"));
     }
 }

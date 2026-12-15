@@ -82,7 +82,7 @@ localsmith-core (Rust)
 | `files.rs` | 910 | Read, edit, create, delete, undo |
 | `run.rs` | 720 | Sandbox, run, limits, stop, tool folders |
 | `keeper.rs` | 120 | Ends things if the core dies |
-| `project.rs` | 470 | Add, remove, git facts, notes |
+| `project.rs` | 490 | Add, remove, git facts, notes |
 | `mission.rs` | 500 | Mission Control |
 | `install.rs` | 400 | Install cards and Check |
 | `browser.rs` | 300 | neo |

@@ -3070,16 +3070,14 @@
  {
   "stage": "5.1",
   "file": "core/src/project.rs",
-  "old": "g() { git --no-optional-locks -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.untrackedCache=false \"$@\"; }",
-  "new": "g() { git \"$@\"; }",
-  "layer": "second layer: the read-only sandbox refuses every write in the project, so a project's helper, hook or index refresh changes nothing"
+  "old": "g() { git --no-optional-locks -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.untrackedCache=false -c log.showSignature=false \"$@\"; }",
+  "new": "g() { git \"$@\"; }"
  },
  {
   "stage": "5.1",
   "file": "core/src/project.rs",
   "old": "-c core.fsmonitor=false ",
-  "new": "",
-  "layer": "second layer: a project's fsmonitor would run inside the read-only sandbox, with no writing and no network"
+  "new": ""
  },
  {
   "stage": "5.1",
@@ -3133,7 +3131,7 @@
  {
   "stage": "5.2",
   "file": "core/src/mission.rs",
-  "old": "if let Some(o) = items.iter().find(|o| !o.done && o.file != d.file && key(o) == key(d)) {",
+  "old": "if let Some(o) = open.get(&key(d)).and_then(|same| same.iter().find(|o| o.file != d.file)) {",
   "new": "if let Some(o) = None::<&Item> {"
  },
  {
@@ -3150,14 +3148,14 @@
  },
  {
   "stage": "5.2",
-  "file": "core/src/mission.rs",
-  "old": "let mut t: String = words.join(\" \").chars().filter(|c| !c.is_control()).collect();",
+  "file": "core/src/project.rs",
+  "old": "let mut t = crate::tools::visible(&crate::secrets::hide_keys(&words.join(\" \")), false);",
   "new": "let mut t: String = s.to_string();"
  },
  {
   "stage": "5.2",
-  "file": "core/src/mission.rs",
-  "old": "t = t.chars().take(ITEM_CHARS - 1).collect::<String>() + \"…\";",
+  "file": "core/src/project.rs",
+  "old": "t = t.chars().take(PLAIN_CHARS - 1).collect::<String>() + \"…\";",
   "new": "t = t.clone();"
  },
  {
@@ -3457,7 +3455,7 @@
  {
   "stage": "5.5",
   "file": "core/src/mission.rs",
-  "old": "NextStep { text: clean(text),",
+  "old": "NextStep { text: project::plain(text),",
   "new": "NextStep { text: text.into(),"
  },
  {
@@ -3573,5 +3571,65 @@
   "file": "app/Sources/Localsmith/AppModel.swift",
   "old": "for c in chats { withdraw(c.chat) }",
   "new": ""
+ },
+ {
+  "stage": "5.7",
+  "file": "core/src/project.rs",
+  "old": " GIT_NO_LAZY_FETCH=1",
+  "new": ""
+ },
+ {
+  "stage": "5.7",
+  "file": "core/src/project.rs",
+  "old": " -c log.showSignature=false",
+  "new": ""
+ },
+ {
+  "stage": "5.7",
+  "file": "core/src/project.rs",
+  "old": "  export \"GIT_CONFIG_KEY_$n=$k\" \"GIT_CONFIG_VALUE_$n=\"; n=$((n + 1))",
+  "new": "  :"
+ },
+ {
+  "stage": "5.7",
+  "file": "core/src/project.rs",
+  "old": " --ignore-submodules=dirty",
+  "new": ""
+ },
+ {
+  "stage": "5.7",
+  "file": "core/src/project.rs",
+  "old": "g log -1 --encoding=UTF-8 ",
+  "new": "g log -1 "
+ },
+ {
+  "stage": "5.7",
+  "file": "core/src/project.rs",
+  "old": "(!rest.is_empty()).then(|| plain(rest))",
+  "new": "(!rest.is_empty()).then(|| rest.to_string())"
+ },
+ {
+  "stage": "5.7",
+  "file": "core/src/project.rs",
+  "old": "map(|t| (t, plain(subject)))",
+  "new": "map(|t| (t, subject.to_string()))"
+ },
+ {
+  "stage": "5.7",
+  "file": "core/src/project.rs",
+  "old": "crate::tools::visible(&crate::secrets::hide_keys(&words.join(\" \")), false)",
+  "new": "crate::secrets::hide_keys(&words.join(\" \"))"
+ },
+ {
+  "stage": "5.7",
+  "file": "core/src/project.rs",
+  "old": "crate::tools::visible(&crate::secrets::hide_keys(&words.join(\" \")), false)",
+  "new": "crate::tools::visible(&words.join(\" \"), false)"
+ },
+ {
+  "stage": "5.7",
+  "file": "core/src/mission.rs",
+  "old": "if same.iter().all(|s| s.file != o.file) {",
+  "new": "if same.len() < usize::MAX {"
  }
 ]
