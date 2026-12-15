@@ -14,6 +14,7 @@ struct MainView: View {
                 switch model.screen {
                 case .new: NewChat(model: model)
                 case .chat(let id): ChatScreen(model: model, chat: id)
+                case .mission: MissionView(model: model)
                 }
             }
             .background(Color(Look.background))
@@ -51,6 +52,16 @@ struct Sidebar: View {
     var body: some View {
         List(selection: selected) {
             Label("New", systemImage: "plus").tag(AppModel.Screen.new)
+            HStack {
+                Label("Mission Control", systemImage: "square.grid.2x2")
+                Spacer()
+                if model.needsYou > 0 {  // the number that need you (UI.md section 3)
+                    Text("\(model.needsYou)").font(.caption.bold()).foregroundStyle(Color(Look.onButton))
+                        .padding(.horizontal, 6).background(Capsule().fill(Color(Look.amber)))
+                        .accessibilityLabel("\(model.needsYou) need you")
+                }
+            }
+            .tag(AppModel.Screen.mission)
             Section {
                 ForEach(model.projects, id: \.project) { p in
                     DisclosureGroup {

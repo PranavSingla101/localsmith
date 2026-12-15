@@ -121,6 +121,7 @@ extension AppModel {
         case .chat(let id):
             guard let c = chats.first(where: { $0.chat == id }), c.project != nil else { return nil }
             return c.mode ?? .manual
+        case .mission: return nil
         }
     }
 
@@ -130,6 +131,7 @@ extension AppModel {
         switch screen {
         case .new: newMode = mode
         case .chat(let id): ask(.chatSet(chat: id, mode: mode)) { [weak self] _ in self?.refresh() }
+        case .mission: break
         }
     }
 

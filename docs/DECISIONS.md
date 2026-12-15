@@ -205,3 +205,14 @@ F19 gives the order; how "seen" and "left for 3 days" are measured wasn't writte
 - **Quiet** (D17): no task, commit, notes change or Run tests for 14 days. A project with nothing known isn't quiet.
 - `not_yet` is gone: every ask in the map is now built, so nothing is answered "later".
 - File limits raised: `db.rs` 1310 to 1360, `mission.rs` 450 to 500, `pipe.rs` 370 to 390, `proto.rs` 720 to 740. `mission.rs` is now at the 500-line cap: it uses `install::day` instead of its own date code, and anything more for 5.5 goes elsewhere.
+
+## 15 Dec: Stage 5.4b, Mission Control's page (the app)
+
+- **The opening page:** the app opens on Mission Control (F19); `⌘0` and a sidebar row under New bring it back. The row shows the count of things that need you (ranks 1 to 3).
+- **Sections** follow UI.md section 5: Needs you (approvals, failed tasks, your notes' items, in the core's order), Running, Done, Projects. Finished work you haven't seen stays in Done, in bold with "not seen", rather than in Needs you, since the heading doesn't count it. Projects with work left for 3 days come first; quiet ones go under "Show N more".
+- **Buttons:** Review on an approval and Open on a failed task only open the chat; nothing is answered from the page. A notes item has no button, only `×` (UI.md drew an Open: not built, since there is no chat to open); its file and line show on hover.
+- **`×`:** a notes item until the next local midnight, a finished task for good, a queued task stops (`task.stop`). Approvals, failed tasks and running ones have none.
+- **Continue** puts a short brief in the project's latest chat, or New in that project if it has none: the branch and uncommitted or unpushed counts from git, the first open item from your notes, and a failed Run tests that still counts. Your notes' text reaches the model only this way, in your own message box where you read it before sending; nothing is sent until you do. Text already in the box stays.
+- **Details** (click a project): Last (commit), Next (notes, with file and line), Changes (git), conflicts in amber, and Tests with Run tests. Each says where it came from. Run tests is off until a check command is set; while it waits for a task it says so.
+- **Kept current:** the page is read again when opened, and on each task, approval and approval-ended event once it has been read; while one read is out, one more at most is asked after it. The core already reads git once at a time.
+- **Seen:** a task ending in a chat that isn't in front no longer reads that chat again (which counted as seeing it); the chat is read when you next open it.

@@ -16,6 +16,7 @@ final class AppModel {
     enum Screen: Hashable {
         case new
         case chat(UInt64)
+        case mission
     }
 
     /// A reply as it streams in, keyed by the task (your message) it answers.
@@ -78,6 +79,12 @@ final class AppModel {
     var found: [Found] = []
     var choosing: Found?
     var problem: String?
+    /// Mission Control's facts, once asked for; each project's Run tests while it waits or runs;
+    /// and whether a `mission.get` is out, with another wanted after it (Mission.swift).
+    var mission: MissionFacts?
+    var testing: [UInt64: String] = [:]
+    var missionAsking = false
+    var missionAgain = false
     /// The Settings tab shown, and how to open the Settings window (set by the app).
     var settingsTab: SettingsTab = .general
     var showSettings: (() -> Void)?
@@ -140,6 +147,7 @@ final class AppModel {
 
     func open(_ screen: Screen) {
         self.screen = screen
+        if screen == .mission { loadMission() }  // read again each time it's opened
         guard case .chat(let chat) = screen else { return }
         newProject = chats.first { $0.chat == chat }?.project  // New starts in the project you were in
         ask(.chatOpen(chat: chat)) { [weak self] r in
@@ -165,6 +173,8 @@ final class AppModel {
             attached[place] = files
         }
         switch place {
+        case .mission:
+            return  // no message box on Mission Control
         case .new:
             let mode = newProject == nil || newMode == .manual ? nil : newMode
             let new = Ask.chatCreate(
@@ -288,6 +298,7 @@ final class AppModel {
             } else {
                 refresh()
             }
+            missionChanged()
         case .error(let e):
             problem = e.text
         case .model(let e) where [.ready, .unloaded, .failed].contains(e.state):
@@ -299,8 +310,10 @@ final class AppModel {
         case .ask(let a):
             approvals[a.chat] = Approval(a, shown: now())
             announce("Approval needed in \(chats.first { $0.chat == a.chat }?.title ?? "a chat"): \(a.shows.what)")
+            missionChanged()
         case .ended(let e) where approvals[e.chat]?.ask.approval == e.approval:
             approvals[e.chat] = nil
+            missionChanged()
         case .step(let s):
             var l = live[s.message] ?? Live()
             if let i = l.steps.firstIndex(where: { $0.step == s.step }) { l.steps[i] = s } else { l.steps.append(s) }
@@ -316,7 +329,11 @@ final class AppModel {
                 l.read.append(Read(id: e.saved, text: text, after: l.steps.count))
                 live[task] = l
             }
-        case .model, .ended, .mission, .testing, .unknown:  // Mission Control's page comes in 5.4b
+        case .mission(let e):
+            applyMission(e)
+        case .testing(let e):
+            testing[e.project] = e.state
+        case .model, .ended, .unknown:
             break
         }
     }
@@ -366,9 +383,11 @@ final class AppModel {
     }
 
     /// Reads the saved chat again once a reply ends; the streamed copy is dropped after.
+    /// A chat not in front is forgotten instead, and read when next opened: reading it counts
+    /// as seeing it in Mission Control.
     func reload(_ chat: UInt64, clearing message: UInt64) {
-        guard messages[chat] != nil else {
-            live[message] = nil
+        guard messages[chat] != nil, screen == .chat(chat) else {
+            (messages[chat], more[chat], live[message]) = (nil, nil, nil)
             return
         }
         ask(.chatOpen(chat: chat)) { [weak self] r in

@@ -56,6 +56,7 @@ extension AppModel {
             newEffort = effort
         case .chat(let id):
             ask(.chatSet(chat: id, model: model, effort: effort)) { [weak self] _ in self?.refresh() }
+        case .mission: break
         }
     }
 
@@ -68,6 +69,7 @@ extension AppModel {
         switch screen {
         case .new: newEffort = effort
         case .chat(let id): ask(.chatSet(chat: id, effort: effort)) { [weak self] _ in self?.refresh() }
+        case .mission: break
         }
     }
 }

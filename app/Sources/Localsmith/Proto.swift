@@ -377,10 +377,10 @@ struct NoteItem: Codable, Equatable, Sendable {
 }
 
 struct MissionFacts: Codable, Equatable, Sendable {
-    let needs, running, failed, done: [MissionTask]
-    let projects: [MissionProject]
-    let order: [Attention]
-    let heading: String
+    var needs, running, failed, done: [MissionTask]
+    var projects: [MissionProject]
+    var order: [Attention]
+    var heading: String
 }
 
 /// Run tests is `waiting` for a task to stop changing the project, or `running`.

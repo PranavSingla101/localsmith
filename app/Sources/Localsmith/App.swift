@@ -56,6 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         NSApp.appearance = Theme(rawValue: UserDefaults.standard.string(forKey: "theme") ?? "")?.appearance
         NSApp.activate()
+        model.open(.mission)  // the opening page (F19); asked once the core runs
         startCore()
     }
 
@@ -65,6 +66,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func newChat() {
         model.open(.new)
+    }
+
+    @objc func openMission() {
+        model.open(.mission)
     }
 
     @objc func openNumbered(_ sender: NSMenuItem) {
@@ -119,6 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.target = self
         chat.addItem(withTitle: "Stop Everything", action: #selector(stopEverything), keyEquivalent: ".").target = self
         let view = NSMenu(title: "View")
+        view.addItem(withTitle: "Mission Control", action: #selector(openMission), keyEquivalent: "0").target = self
         view.addItem(withTitle: "Show or Hide Sidebar", action: #selector(toggleSidebar), keyEquivalent: "\\").target =
             self
         let edit = NSMenu(title: "Edit")
@@ -170,6 +176,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             model.coreStarted()
             model.refresh()
             model.loadModels()
+            model.missionChanged()  // read again after the core restarts
         }
     }
 

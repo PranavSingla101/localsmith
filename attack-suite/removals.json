@@ -3339,5 +3339,89 @@
   "file": "core/src/task.rs",
   "old": "        if message.is_none() {\n            for stop in hold(&self.testing).values() {",
   "new": "        if false {\n            for stop in hold(&self.testing).values() {"
+ },
+ {
+  "stage": "5.4b",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "guard !missionAsking else {",
+  "new": "guard false else {"
+ },
+ {
+  "stage": "5.4b",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "if mission != nil { loadMission() }",
+  "new": "loadMission()"
+ },
+ {
+  "stage": "5.4b",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "needs: f.order.filter { $0.rank <= 3 }",
+  "new": "needs: f.order"
+ },
+ {
+  "stage": "5.4b",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "case \"notes\": hide(key: a.key, until: Self.tomorrow(after: now()))",
+  "new": "case \"notes\": hide(key: a.key, until: nil)"
+ },
+ {
+  "stage": "5.4b",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "        default: return\n        }\n    }\n\n    func clearDone",
+  "new": "        default: hide(key: a.key, until: nil)\n        }\n    }\n\n    func clearDone"
+ },
+ {
+  "stage": "5.4b",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "if (drafts[.chat(c.chat)] ?? \"\").isEmpty { drafts[.chat(c.chat)] = brief }",
+  "new": "drafts[.chat(c.chat)] = brief"
+ },
+ {
+  "stage": "5.4b",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "!t.result.stale, t.result.end == .failed",
+  "new": "t.result.end == .failed"
+ },
+ {
+  "stage": "5.4b",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "guard testing[project] == nil else { return }",
+  "new": "// any number at once"
+ },
+ {
+  "stage": "5.4b",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "page.projects = first + rest.filter { $0.quiet != true }",
+  "new": "page.projects = f.projects.filter { $0.quiet != true }"
+ },
+ {
+  "stage": "5.4b",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "cal.startOfDay(for: date)",
+  "new": "date"
+ },
+ {
+  "stage": "5.4b",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "(f.order, f.heading) = (e.order, e.heading)",
+  "new": "f.order = e.order"
+ },
+ {
+  "stage": "5.4b",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "guard messages[chat] != nil, screen == .chat(chat) else {",
+  "new": "guard messages[chat] != nil else {"
+ },
+ {
+  "stage": "5.4b",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "                refresh()\n            }\n            missionChanged()",
+  "new": "                refresh()\n            }"
+ },
+ {
+  "stage": "5.4b",
+  "file": "app/Sources/Localsmith/MissionView.swift",
+  "old": "return t.result.stale ? \"\\(word), out of date: files changed since\" : word",
+  "new": "return word"
  }
 ]

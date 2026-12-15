@@ -1,0 +1,175 @@
+import Foundation
+
+/// Mission Control (UI.md section 5, F19): the opening page. What it shows comes from the core,
+/// already in order; the app only lays it out. It can't approve anything: Review opens the chat.
+extension AppModel {
+    /// Asks for the page. While one ask is out, another waits for its answer, so a burst of
+    /// task events asks twice at most.
+    func loadMission() {
+        guard !missionAsking else {
+            missionAgain = true
+            return
+        }
+        missionAsking = coreRunning
+        let failed: @MainActor (Problem) -> Void = { [weak self] p in
+            self?.problem = p.text
+            self?.missionAnswered(nil)
+        }
+        ask(.missionGet, failed: failed) { [weak self] r in
+            if case .mission(let f) = r { self?.missionAnswered(f) } else { self?.missionAnswered(nil) }
+        }
+    }
+
+    private func missionAnswered(_ facts: MissionFacts?) {
+        if let facts { mission = facts }
+        missionAsking = false
+        if missionAgain {
+            missionAgain = false
+            loadMission()
+        }
+    }
+
+    /// A task or approval changed: the page is read again, once it has been read at all.
+    func missionChanged() {
+        if mission != nil { loadMission() }
+    }
+
+    /// Git read again for one project: its facts, and the order as it now stands.
+    func applyMission(_ e: MissionEvent) {
+        guard var f = mission else { return }
+        if let i = f.projects.firstIndex(where: { $0.id == e.project.id }) {
+            f.projects[i] = e.project
+        } else {
+            f.projects.append(e.project)
+        }
+        (f.order, f.heading) = (e.order, e.heading)
+        mission = f
+    }
+
+    /// How many things need you: approvals, failed tasks and your notes' items (ranks 1–3).
+    var needsYou: Int { mission?.order.filter { $0.rank <= 3 }.count ?? 0 }
+
+    // MARK: Buttons
+
+    /// Review and Open: the chat, at its approval panel if one waits. No answer is given here.
+    func openItem(_ a: Attention) {
+        if let chat = a.chat { open(.chat(chat)) }
+    }
+
+    /// `×`: a notes item until tomorrow (or until it changes), a finished task for good.
+    /// Approvals and failed tasks have none.
+    func hide(_ a: Attention) {
+        switch a.kind {
+        case "notes": hide(key: a.key, until: Self.tomorrow(after: now()))
+        case "unseen": hide(key: a.key, until: nil)
+        default: return
+        }
+    }
+
+    func clearDone(_ t: MissionTask) {
+        hide(key: "done:\(t.message)", until: nil)
+    }
+
+    private func hide(key: String, until: UInt64?) {
+        mission?.order.removeAll { $0.key == key }  // gone at once; the core's order follows
+        if key.hasPrefix("done:") { mission?.done.removeAll { "done:\($0.message)" == key } }
+        ask(.missionHide(key: key, until: until)) { [weak self] _ in self?.loadMission() }
+    }
+
+    /// Local midnight after `date`, as the core's clock counts.
+    static func tomorrow(after date: Date) -> UInt64 {
+        let cal = Calendar.current
+        let next = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: date)) ?? date
+        return UInt64(next.timeIntervalSince1970)
+    }
+
+    /// Continue: the project's last chat, or New in it, with a short brief in the message box.
+    /// Nothing runs until you send; text you were writing there stays.
+    func continueProject(_ p: MissionProject) {
+        let brief = Self.brief(p)
+        if let c = chats.first(where: { $0.project == p.id }) {
+            if (drafts[.chat(c.chat)] ?? "").isEmpty { drafts[.chat(c.chat)] = brief }
+            open(.chat(c.chat))
+        } else {
+            newProject = p.id
+            if (drafts[.new] ?? "").isEmpty { drafts[.new] = brief }
+            open(.new)
+        }
+    }
+
+    /// The brief: only facts the page shows, each from git, your notes or Run tests.
+    static func brief(_ p: MissionProject) -> String {
+        var lines = ["Let's continue in \(p.name)."]
+        if let b = p.branch {
+            let work = [
+                p.uncommitted.flatMap { $0 > 0 ? "\($0) uncommitted" : nil },
+                p.unpushed.flatMap { $0 > 0 ? "\($0) unpushed" : nil },
+            ].compactMap { $0 }
+            lines.append(
+                "On \(b)" + (work.isEmpty ? ", nothing uncommitted." : ": " + work.joined(separator: ", ") + "."))
+        }
+        if let n = p.notes?.next { lines.append("Next in \(n.file): \(n.text)") }
+        if let t = p.tests, !t.result.stale, t.result.end == .failed {
+            lines.append("Tests failed last time (\(t.result.command)).")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// Run tests: the check command, in the sandbox, with no model. Off until one is set.
+    func runTests(_ project: UInt64) {
+        guard testing[project] == nil else { return }
+        testing[project] = "waiting"
+        let failed: @MainActor (Problem) -> Void = { [weak self] p in
+            self?.testing[project] = nil
+            self?.problem = p.text
+        }
+        ask(.projectCheck(project: project), failed: failed) { [weak self] r in
+            guard let self else { return }
+            testing[project] = nil
+            guard case .tests(let done) = r, let i = mission?.projects.firstIndex(where: { $0.id == project })
+            else { return }
+            mission?.projects[i].tests = done.tests
+            loadMission()  // the warning may change
+        }
+    }
+
+    func checkCommand(_ project: UInt64) -> String? {
+        projects.first { $0.project == project }?.check
+    }
+
+    // MARK: Layout
+
+    /// The page's sections, each in the core's order. Projects: work left for 3 days first,
+    /// then the rest; quiet ones go under "Show N more".
+    struct MissionPage: Equatable {
+        var needs: [Attention] = []
+        var running: [MissionTask] = []
+        var done: [MissionTask] = []
+        var unseen: Set<UInt64> = []
+        var projects: [MissionProject] = []
+        var quiet: [MissionProject] = []
+    }
+
+    static func page(_ f: MissionFacts) -> MissionPage {
+        var page = MissionPage(
+            needs: f.order.filter { $0.rank <= 3 }, running: f.running, done: f.done,
+            unseen: Set(f.order.filter { $0.kind == "unseen" }.compactMap(\.message)))
+        let left = f.order.filter { $0.kind == "left" }.compactMap(\.project)
+        let first = left.compactMap { id in f.projects.first { $0.id == id } }
+        let rest = f.projects.filter { !left.contains($0.id) }
+        page.projects = first + rest.filter { $0.quiet != true }
+        page.quiet = rest.filter { $0.quiet == true }
+        return page
+    }
+
+    /// "now", "12 min", "3 h", "2 days": how long ago, short.
+    static func ago(_ at: UInt64, now: Date) -> String {
+        let s = max(0, Int(now.timeIntervalSince1970) - Int(at))
+        switch s {
+        case ..<60: return "now"
+        case ..<3600: return "\(s / 60) min"
+        case ..<86400: return "\(s / 3600) h"
+        default: return s / 86400 == 1 ? "1 day" : "\(s / 86400) days"
+        }
+    }
+}
