@@ -30,14 +30,31 @@ pub const NEXT: &str = "When you finish and something is left to do, end your re
 /// The model's "Next:" line: the last line of a reply, with or without Markdown bold. `None` if
 /// it's missing, empty or says there is nothing.
 pub fn next_line(reply: &str) -> Option<&str> {
-    let mark = |c: char| "*_#>-` ".contains(c);
-    let line = reply.trim_end().lines().last()?.trim().trim_start_matches(mark);
+    let text = next_text(reply.trim_end().lines().last()?)?;
+    (!text.is_empty() && !nothing(text)).then_some(text)
+}
+
+/// What may stand between "Next" and its colon: "Next steps:", "Next, in order:". Nothing else,
+/// as "Next, run the tests: make test" or "Next sitting:" would give the wrong words.
+const NEXT_HEADS: [&str; 7] = ["", "step", "steps", "up", "action", "actions", "in order"];
+
+/// What follows "Next:" on a line, or `None` if it isn't such a line. May be empty.
+pub fn next_text(line: &str) -> Option<&str> {
+    let line = line.trim().trim_start_matches(|c| "*_#>-` ".contains(c));
     let word = line.get(..4).filter(|w| w.eq_ignore_ascii_case("next"))?;
-    let text = line[word.len()..].trim_start_matches(mark).strip_prefix(':')?.trim_matches(|c| "*_ ".contains(c));
-    // "none — the rename is complete.": what comes before the first stop says there is nothing.
-    let first = text.split(" - ").next()?.split(|c| "—–.,;:(!".contains(c)).next()?.trim().to_lowercase();
-    let nothing = ["none", "nothing", "n/a", "nothing left", "nothing else", "nothing to do"].contains(&first.as_str());
-    (!text.is_empty() && !nothing).then_some(text)
+    let (head, text) = line[word.len()..].split_once(':')?;
+    let head = head.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+    NEXT_HEADS.contains(&head.as_str()).then(|| text.trim_matches(|c| "*_ ".contains(c)))
+}
+
+/// Whether some text says there is nothing: "none — the rename is complete." What comes before
+/// its first stop decides.
+pub fn nothing(text: &str) -> bool {
+    let text = text.trim_start_matches(|c| "(*_ ".contains(c));
+    let first = text.split(" - ").next().unwrap_or("").split(|c| "—–.,;:(!)*_".contains(c)).next().unwrap_or("");
+    let said = first.trim().to_lowercase();
+    let words = ["none", "nothing", "n/a", "nothing left", "nothing else", "nothing to do", "none yet", "nothing yet"];
+    words.contains(&said.as_str())
 }
 
 /// The special tokens in a model's list: the ones the engine reads as markers.

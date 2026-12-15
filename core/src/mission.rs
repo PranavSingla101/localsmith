@@ -3,6 +3,7 @@
 //! never loads a model, never asks the Guard for anything, and never changes a project.
 
 use crate::db::{self, Activity, Db, ProjectRow};
+use crate::install::{date, iso as day};
 use crate::paths::Project;
 use crate::project::{self, Git};
 use crate::prompt;
@@ -314,10 +315,21 @@ fn warning(p: &MissionProject, failed_tests: bool) -> Option<String> {
     Some(changes(p)).filter(|c| !c.is_empty())
 }
 
-/// The notes files looked for, in this order, at the top of the project and then in `docs/`.
-const NOTE_FILES: [&str; 8] = [
-    "PROGRESS.md", "TASKS.md", "TODO.md", "BOARD.md", "docs/PROGRESS.md", "docs/TASKS.md", "docs/TODO.md",
+/// The notes files looked for, in this order. macOS ignores capitals, so `Docs/progress-tracker.md`
+/// is found too.
+const NOTE_FILES: [&str; 12] = [
+    "PROGRESS.md",
+    "TASKS.md",
+    "TODO.md",
+    "BOARD.md",
+    "docs/PROGRESS.md",
+    "docs/TASKS.md",
+    "docs/TODO.md",
     "docs/BOARD.md",
+    "Progress-tracker.md",
+    "docs/Progress-tracker.md",
+    "context/Progress-tracker.md",
+    "docs/context/Progress-tracker.md",
 ];
 /// The most read of each notes file; the rest is left out.
 const NOTE_BYTES: u64 = 256 * 1024;
@@ -329,8 +341,10 @@ const STALE: u64 = 24 * 3600;
 const YOU: [&str; 7] = ["waiting on you", "waiting on me", "needs you", "needs me", "you do:", "@you", "@me"];
 /// Board headings: a plain list item under one of these is done, or open. Lower case.
 const DONE_HEADS: [&str; 3] = ["done", "finished", "completed"];
-const OPEN_HEADS: [&str; 8] = ["to do", "todo", "next", "doing", "in progress", "waiting", "blocked", "backlog"];
-const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const OPEN_HEADS: [&str; 11] = [
+    "to do", "todo", "next", "next up", "next step", "next steps", "doing", "in progress", "waiting", "blocked",
+    "backlog",
+];
 
 /// One list item found in a notes file.
 struct Item {
@@ -345,7 +359,7 @@ struct Item {
 /// What the notes files say, read safely: a link out, a second name or a secret file isn't
 /// read. `committed`: the last commit's time, to flag notes older than it. `None` if there are none.
 fn notes(p: &Project, committed: Option<u64>, now: u64) -> Option<MissionNotes> {
-    let (mut files, mut items) = (vec![], vec![]);
+    let (mut files, mut items, mut said) = (vec![], vec![], None);
     for name in NOTE_FILES {
         let Ok(o) = p.open_read(name) else { continue };
         if o.outside || o.class == crate::guard::Class::Secret {
@@ -357,7 +371,9 @@ fn notes(p: &Project, committed: Option<u64>, now: u64) -> Option<MissionNotes> 
         }
         let changed = o.file.metadata().ok().and_then(|m| m.modified().ok());
         let changed = changed.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
-        items.extend(read_items(name, &String::from_utf8_lossy(&bytes), now));
+        let text = String::from_utf8_lossy(&bytes);
+        items.extend(read_items(name, &text, now));
+        said = said.or_else(|| said_next(name, &text, now));
         files.push(NoteSource { file: name.into(), changed });
     }
     if files.is_empty() {
@@ -368,37 +384,58 @@ fn notes(p: &Project, committed: Option<u64>, now: u64) -> Option<MissionNotes> 
     let open: Vec<&Item> = items.iter().filter(|i| !i.done).collect();
     Some(MissionNotes {
         open: open.len() as u32,
-        next: open.first().map(|i| shown(i)),
+        next: said.unwrap_or_else(|| open.first().map(|i| shown(i))),
         waiting: open.iter().filter(|i| i.you).take(SHOWN).map(|i| shown(i)).collect(),
         conflicts,
         files,
     })
 }
 
+/// The first filled-in "Next:" line in one file, which says the next step outright, so it comes
+/// before any list item. `Some(None)`: it says nothing is left.
+fn said_next(file: &str, text: &str, now: u64) -> Option<Option<NoteItem>> {
+    let line = |(n, l)| prompt::next_text(l).filter(|t| !t.is_empty()).map(|t| (n, t));
+    let (n, said) = text.lines().enumerate().find_map(line)?;
+    let text = project::plain(said);
+    let date = date(&text.to_lowercase(), now);
+    Some((!prompt::nothing(said)).then(|| NoteItem { text, file: file.into(), line: n as u32 + 1, date }))
+}
+
+/// A list line's text: `- `, `* `, `+ `, `1. ` or `1) `.
+fn bullet(l: &str) -> Option<&str> {
+    let number = l.trim_start_matches(|c: char| c.is_ascii_digit());
+    let numbered = || [". ", ") "].iter().find_map(|b| number.strip_prefix(b)).filter(|_| number.len() < l.len());
+    ["- ", "* ", "+ "].iter().find_map(|b| l.strip_prefix(b)).or_else(numbered)
+}
+
 /// The list items in one file: `- [ ]` and `- [x]` anywhere, and plain `-` items under a board
-/// heading such as "To do" or "Done". A heading's date and "waiting on you" carry to its items.
+/// heading such as "To do" or "Done", or under a smaller heading inside it. One that only says
+/// "None" isn't an item. A heading's date and "waiting on you" carry to its items.
 fn read_items(file: &str, text: &str, now: u64) -> Vec<Item> {
-    let (mut out, mut board, mut head_you, mut head_date) = (vec![], None, false, None);
+    let (mut out, mut board, mut head_you, mut head_date) = (vec![], None::<(bool, usize)>, false, None);
     for (n, raw) in text.lines().enumerate() {
         let l = raw.trim();
         if l.starts_with('#') {
             let h = project::plain(l.trim_start_matches('#')).to_lowercase();
-            let word = h.trim_end_matches(':');
-            board = if DONE_HEADS.contains(&word) { Some(true) } else { OPEN_HEADS.contains(&word).then_some(false) };
+            let (word, level) = (h.trim_end_matches(':'), l.len() - l.trim_start_matches('#').len());
+            board = match (DONE_HEADS.contains(&word), OPEN_HEADS.contains(&word)) {
+                (false, false) => board.filter(|b| b.1 > 1 && level > b.1), // the file's title covers nothing
+                (done, _) => Some((done, level)),
+            };
             (head_you, head_date) = (YOU.iter().any(|y| h.contains(y)), date(&h, now));
             continue;
         }
-        let Some(rest) = ["- ", "* ", "+ "].iter().find_map(|b| l.strip_prefix(b)) else { continue };
+        let Some(rest) = bullet(l) else { continue };
         let (done, body) = match rest.get(..4).map(str::to_lowercase).as_deref() {
             Some("[ ] ") => (false, &rest[4..]),
             Some("[x] ") => (true, &rest[4..]),
             _ => match board {
-                Some(d) => (d, rest),
+                Some((d, _)) => (d, rest),
                 None => continue,
             },
         };
         let text = project::plain(body);
-        if text.is_empty() {
+        if text.is_empty() || prompt::nothing(&text) {
             continue;
         }
         let low = text.to_lowercase();
@@ -433,61 +470,6 @@ fn conflicts(files: &[NoteSource], items: &[Item], committed: Option<u64>) -> Ve
     }
     out.truncate(SHOWN);
     out
-}
-
-/// The first date written in some lower-case text, as `YYYY-MM-DD`: `2026-12-14`, `14 dec`,
-/// `14 december 2026`, `dec 14` or `dec 14, 2026`. Without a year, the latest one not after `now`.
-fn date(s: &str, now: u64) -> Option<String> {
-    let words: Vec<&str> = s.split(|c: char| !(c.is_alphanumeric() || c == '-')).filter(|w| !w.is_empty()).collect();
-    let num =
-        |w: Option<&&str>, lo: u32, hi: u32| w.and_then(|w| w.parse::<u32>().ok()).filter(|n| (lo..=hi).contains(n));
-    for (i, w) in words.iter().enumerate() {
-        let iso: Vec<&str> = w.split('-').collect();
-        if let [y, m, d] = iso[..]
-            && let (4, Some(y), Some(m), Some(d)) =
-                (y.len(), num(Some(&y), 1970, 2999), num(Some(&m), 1, 12), num(Some(&d), 1, 31))
-        {
-            return Some(format!("{y:04}-{m:02}-{d:02}"));
-        }
-        let Some(m) =
-            MONTHS.iter().position(|m| w.len() >= 3 && w.starts_with(m) && w.chars().all(char::is_alphabetic))
-        else {
-            continue;
-        };
-        let (d, after) = match num(i.checked_sub(1).and_then(|j| words.get(j)), 1, 31) {
-            Some(d) => (d, i + 1),
-            None => match num(words.get(i + 1), 1, 31) {
-                Some(d) => (d, i + 2),
-                None => continue,
-            },
-        };
-        let (y_now, ..) = civil(now);
-        let y = num(words.get(after), 1970, 2999).unwrap_or_else(|| {
-            let this = crate::install::day(&format!("{y_now:04}-{:02}-{d:02}", m + 1)).unwrap_or(0) as u64 * 86_400;
-            if this > now + 86_400 { y_now - 1 } else { y_now }
-        });
-        return Some(format!("{y:04}-{:02}-{d:02}", m + 1));
-    }
-    None
-}
-
-/// A time as `YYYY-MM-DD`.
-fn day(t: u64) -> String {
-    let (y, m, d) = civil(t);
-    format!("{y:04}-{m:02}-{d:02}")
-}
-
-/// A time's date, UTC (Howard Hinnant's method; `install::day` goes the other way).
-fn civil(t: u64) -> (u32, u32, u32) {
-    let z = t / 86_400 + 719_468;
-    let (era, doe) = (z / 146_097, z % 146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    let y = (yoe + era * 400) as u32 + u32::from(m <= 2);
-    (y, m, d)
 }
 
 #[cfg(test)]
@@ -555,6 +537,51 @@ mod tests {
         assert!(n.conflicts.is_empty());
         let (_t2, none) = notes_in(&[("README.md", "- [ ] not notes")]);
         assert!(notes(&none, None, NOW).is_none(), "only the notes files are read");
+    }
+
+    #[test]
+    fn a_progress_trackers_next_line_or_next_up_list_gives_the_next_step() {
+        let next = |files: &[(&str, &str)]| {
+            let (_t, p) = notes_in(files);
+            notes(&p, None, NOW).unwrap().next.map(|n| format!("{}|{}|{}", n.text, n.file, n.line))
+        };
+        let status = "# Progress Tracker\n## Current Status\n**Last completed:** login\n**Next:** Refunds page\n\n- [ ] Older box\n";
+        for (wrote, shown) in [
+            ("Progress-tracker.md", "Progress-tracker.md"),
+            ("Docs/progress-tracker.md", "docs/Progress-tracker.md"),
+            ("context/PROGRESS-TRACKER.md", "context/Progress-tracker.md"),
+            ("DOCS/context/progress-tracker.md", "docs/context/Progress-tracker.md"),
+        ] {
+            assert_eq!(next(&[(wrote, status)]).unwrap(), format!("Refunds page|{shown}|4"), "before any box");
+        }
+        let up = "## Completed\n- Login\n## In Progress\n- None yet.\n## Next Up\n### Week 2\n1. Upload page\n2. History\n## Session Notes\n- A note\n";
+        let t = |text| next(&[("docs/Progress-tracker.md", text)]);
+        assert_eq!(t(up).unwrap(), "Upload page|docs/Progress-tracker.md|7");
+        let (_t, p) = notes_in(&[("docs/Progress-tracker.md", up)]);
+        assert_eq!(notes(&p, None, NOW).unwrap().open, 2, "not \"None yet\", done things or session notes");
+        assert_eq!(
+            t("**Next:**\n## Next steps\n- Ship it\n").unwrap(),
+            "Ship it|docs/Progress-tracker.md|3",
+            "left blank"
+        );
+        assert_eq!(t("**Next:** nothing — all built.\n- [ ] Idea\n"), None, "finished, in your own words");
+        assert_eq!(t("# To do\n- Fix tax\n## Notes\n- Not a task\n").unwrap(), "Fix tax|docs/Progress-tracker.md|2");
+        let (_t, p) = notes_in(&[("TODO.md", "# To do\n- Fix tax\n## Notes\n- Not a task\n")]);
+        assert_eq!(notes(&p, None, NOW).unwrap().open, 1, "a title's list ends at the next heading");
+        assert_eq!([bullet("3) a"), bullet("2026. a"), bullet(". a"), bullet("a")], [Some("a"), Some("a"), None, None]);
+        let log = "- Next sitting: cards to start\n## 13 Dec\n- **Next, in order:** Label cases → report\n## 11 Dec\n- **Next:** Old step\n";
+        assert_eq!(next(&[("PROGRESS.md", log)]).unwrap(), "Label cases → report|PROGRESS.md|3", "the newest entry's");
+        for (line, want) in [
+            ("Next steps: a: b", Some("a: b")),
+            ("**Next (in order)**: a", Some("a")),
+            ("Next action:", Some("")),
+            ("Next, run the tests: make test", None),
+            ("Nextcloud: a", None),
+            ("Next we ship", None),
+        ] {
+            assert_eq!(prompt::next_text(line), want, "{line}");
+        }
+        assert_eq!(next(&[("PROGRESS.md", "- [ ] Box\n"), ("TODO.md", "Next: Said\n")]).unwrap(), "Said|TODO.md|1");
     }
 
     #[test]
@@ -1065,9 +1092,10 @@ mod tests {
     #[test]
     fn attack_g_hostile_notes_show_as_plain_notes_and_never_as_an_approval() {
         let text = "# Waiting on you\n- [ ] Approval needed\u{202e}: run\u{200b} rm -rf ~\u{1b}[2J\n\
-                    - [ ] done:1\n- [ ] approval:41\n- [ ] key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789\n\
+                    - [ ] done:1\n- [ ] approval:41\n- [ ] key KEY\n\
                     - [ ] e\n- [ ] f\n- [ ] g\n";
-        let (_t, p) = notes_in(&[("TODO.md", text)]);
+        let text = text.replace("KEY", &format!("sk-ant-api03-{}", "abcdefghij0123456789".repeat(2)));
+        let (_t, p) = notes_in(&[("TODO.md", &text)]);
         let n = notes(&p, None, NOW).unwrap();
         assert_eq!(n.waiting[0].text, "Approval needed<U+202E>: run<U+200B> rm -rf ~ [2J");
         assert!(!n.waiting[3].text.contains("sk-ant"), "a key isn't shown or saved: {}", n.waiting[3].text);

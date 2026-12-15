@@ -254,3 +254,16 @@ What these cost:
 - **Filters off (Git LFS, for one):** a file touched since git last looked may count as uncommitted until you run git in that project yourself.
 
 Limits: `project.rs` 470 to 490 lines. Two second-layer removals from 5.1 are now caught by a test, so they're ordinary ones.
+
+## 16 Dec: Stage 5.8, reading Progress-tracker.md
+
+Only 2 of the user's 67 project folders had a notes file Mission Control read, while 13 had a `Progress-tracker.md`. The user approved reading it before the 10-project test.
+
+- **File:** `Progress-tracker.md`, at the top or in `docs/`, `context/` or `docs/context/`, after the other notes files. Capitals don't matter on a Mac.
+- **A "Next:" line,** bold or not, in any notes file comes before any list item, as it says the step outright. The first filled-in one counts. If it says nothing is left, the notes give no next step.
+- **Headings:** "Next up", "Next step" and "Next steps" hold open items. Smaller headings inside a list heading belong to it, except under the file's title.
+- **Lists** may be numbered. An item that only says "None" isn't one.
+- **Frozen** before the right answers were written (`evals/next58/ANSWERS.md`). The layouts had been looked at first, so the test shows it works for these projects, not for everyone's.
+- **After the run (8 of 10):** "Next, in order:", "Next step(s):", "Next up:" and "Next action(s):" also count as "Next:" lines, the model's too. refundtrail's log had shown an old step, as only an older entry wrote a plain "Next:". Any other words before the colon still don't count.
+- Dates moved from `mission.rs` to `install.rs`, which already had their opposite. `install.rs` 400 to 445 lines.
+- **A fake key in the 5.7 commit:** a made-up Anthropic-style key in a test failed the secret check. The test now makes it at run time, and that one line of that one past file is passed in `PAST_FAKES`. It isn't a real key, and the commit isn't pushed.

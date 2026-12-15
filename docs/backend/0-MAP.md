@@ -84,7 +84,7 @@ localsmith-core (Rust)
 | `keeper.rs` | 120 | Ends things if the core dies |
 | `project.rs` | 490 | Add, remove, git facts, notes |
 | `mission.rs` | 500 | Mission Control |
-| `install.rs` | 400 | Install cards and Check |
+| `install.rs` | 445 | Install cards and Check |
 | `browser.rs` | 300 | neo |
 | `mac.rs` | 200 | The only file with unsafe code: memory and process calls |
 | **Total** | **about 8,500** | |

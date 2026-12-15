@@ -3142,7 +3142,7 @@
  },
  {
   "stage": "5.2",
-  "file": "core/src/mission.rs",
+  "file": "core/src/install.rs",
   "old": "if this > now + 86_400 { y_now - 1 } else { y_now }",
   "new": "y_now"
  },
@@ -3167,8 +3167,8 @@
  {
   "stage": "5.2",
   "file": "core/src/mission.rs",
-  "old": "Some(d) => (d, rest),\n                None => continue,",
-  "new": "Some(d) => (d, rest),\n                None => (false, rest),"
+  "old": "Some((d, _)) => (d, rest),\n                None => continue,",
+  "new": "Some((d, _)) => (d, rest),\n                None => (false, rest),"
  },
  {
   "stage": "5.3",
@@ -3479,7 +3479,7 @@
  {
   "stage": "5.5",
   "file": "core/src/prompt.rs",
-  "old": "(!text.is_empty() && !nothing)",
+  "old": "(!text.is_empty() && !nothing(text))",
   "new": "(!text.is_empty())"
  },
  {
@@ -3497,7 +3497,7 @@
  {
   "stage": "5.5",
   "file": "core/src/prompt.rs",
-  "old": ".split(|c| \"—–.,;:(!\".contains(c)).next()?",
+  "old": ".split(|c| \"—–.,;:(!)*_\".contains(c)).next().unwrap_or(\"\")",
   "new": ""
  },
  {
@@ -3631,5 +3631,89 @@
   "file": "core/src/mission.rs",
   "old": "if same.iter().all(|s| s.file != o.file) {",
   "new": "if same.len() < usize::MAX {"
+ },
+ {
+  "stage": "5.8",
+  "file": "core/src/mission.rs",
+  "old": "const NOTE_FILES: [&str; 12] = [",
+  "new": "const NOTE_FILES: [&str; 8] = [\n    \"PROGRESS.md\", \"TASKS.md\", \"TODO.md\", \"BOARD.md\", \"docs/PROGRESS.md\", \"docs/TASKS.md\", \"docs/TODO.md\", \"docs/BOARD.md\",\n];\n#[allow(dead_code)]\nconst OLD_FILES: [&str; 12] = ["
+ },
+ {
+  "stage": "5.8",
+  "file": "core/src/mission.rs",
+  "old": "next: said.unwrap_or_else(|| open.first().map(|i| shown(i))),",
+  "new": "next: open.first().map(|i| shown(i)),"
+ },
+ {
+  "stage": "5.8",
+  "file": "core/src/mission.rs",
+  "old": "(!prompt::nothing(said)).then(",
+  "new": "true.then("
+ },
+ {
+  "stage": "5.8",
+  "file": "core/src/mission.rs",
+  "old": "prompt::next_text(l).filter(|t| !t.is_empty())",
+  "new": "prompt::next_text(l)"
+ },
+ {
+  "stage": "5.8",
+  "file": "core/src/mission.rs",
+  "old": "if text.is_empty() || prompt::nothing(&text) {",
+  "new": "if text.is_empty() {"
+ },
+ {
+  "stage": "5.8",
+  "file": "core/src/mission.rs",
+  "old": "\"next up\"",
+  "new": "\"zzz\""
+ },
+ {
+  "stage": "5.8",
+  "file": "core/src/mission.rs",
+  "old": "\"next steps\"",
+  "new": "\"zzz\""
+ },
+ {
+  "stage": "5.8",
+  "file": "core/src/mission.rs",
+  "old": "board.filter(|b| b.1 > 1 && level > b.1)",
+  "new": "None"
+ },
+ {
+  "stage": "5.8",
+  "file": "core/src/mission.rs",
+  "old": "b.1 > 1 && level > b.1",
+  "new": "level > b.1"
+ },
+ {
+  "stage": "5.8",
+  "file": "core/src/mission.rs",
+  "old": "b.1 > 1 && level > b.1",
+  "new": "b.1 > 1"
+ },
+ {
+  "stage": "5.8",
+  "file": "core/src/mission.rs",
+  "old": ".filter(|_| number.len() < l.len())",
+  "new": ""
+ },
+ {
+  "stage": "5.8",
+  "file": "core/src/mission.rs",
+  "old": ".or_else(numbered)",
+  "new": ".or_else(|| None)"
+ },
+ {
+  "stage": "5.8",
+  "file": "core/src/prompt.rs",
+  "old": "[\"\", \"step\", \"steps\", \"up\", \"action\", \"actions\", \"in order\"]",
+  "new": "[\"\", \"step\", \"steps\", \"up\", \"action\", \"actions\", \"zzz\"]"
+ },
+ {
+  "stage": "5.8",
+  "file": "core/src/prompt.rs",
+  "old": "NEXT_HEADS.contains(&head.as_str()).then(",
+  "new": "true.then("
  }
 ]
