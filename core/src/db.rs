@@ -1735,6 +1735,18 @@ pub mod tests {
     }
 
     #[test]
+    fn attack_h_a_site_approved_in_one_chat_isnt_in_another() {
+        let (_t, db) = fresh();
+        let (a, b) = (db.create_chat("a", None, None).unwrap().0, db.create_chat("b", None, None).unwrap().0);
+        db.approve_site(a, "a.com", true).unwrap();
+        db.approve_site(a, "a.com", false).unwrap();
+        assert_eq!(db.sites(a).unwrap().get("a.com"), Some(&true), "reading it again doesn't take clicks back");
+        assert!(db.sites(b).unwrap().is_empty());
+        db.set_browsing(a, true).unwrap();
+        assert!(!db.browsing(b).unwrap(), "nor is browsing on there");
+    }
+
+    #[test]
     fn attack_h_browsing_never_turns_on_past_a_secret() {
         let (_t, db) = fresh();
         db.conn.execute("INSERT INTO projects (id, name, path) VALUES (1, 'p', '/tmp/p')", []).unwrap();

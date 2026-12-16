@@ -85,7 +85,7 @@ localsmith-core (Rust)
 | `project.rs` | 490 | Add, remove, git facts, notes |
 | `mission.rs` | 500 | Mission Control |
 | `install.rs` | 445 | Install cards and Check |
-| `browser.rs` | 1200 | neo: its tools, addresses, tabs, redirects; the model's web tools; names that always ask or are refused; quote checking |
+| `browser.rs` | 1250 | neo: its tools, addresses, tabs, redirects; the model's web tools; names that always ask or are refused; quote checking |
 | `mac.rs` | 225 | The only file with unsafe code: memory and process calls |
 | **Total** | **about 8,500** | |
 

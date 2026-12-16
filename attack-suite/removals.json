@@ -4447,5 +4447,83 @@
   "file": "core/src/task.rs",
   "old": "        db.save_evidence(message, &e).ok()?;\n        return Some(e);",
   "new": "        return Some(e);"
+ },
+ {
+  "stage": "6.6",
+  "file": "core/src/browser.rs",
+  "old": "        no_file(&to)?;\n        let known =",
+  "new": "        let known ="
+ },
+ {
+  "stage": "6.6",
+  "file": "core/src/browser.rs",
+  "old": "        no_file(&to)?;\n        Ok(Some(to))",
+  "new": "        Ok(Some(to))"
+ },
+ {
+  "stage": "6.6",
+  "file": "core/src/browser.rs",
+  "old": "decoded(path.split(['?', '#']).next().unwrap_or_default()).to_lowercase()",
+  "new": "path.split(['?', '#']).next().unwrap_or_default().to_lowercase()"
+ },
+ {
+  "stage": "6.6",
+  "file": "core/src/browser.rs",
+  "old": "decoded(path.split(['?', '#']).next().unwrap_or_default()).to_lowercase()",
+  "new": "decoded(path.split(['?', '#']).next().unwrap_or_default())"
+ },
+ {
+  "stage": "6.6",
+  "file": "core/src/browser.rs",
+  "old": "decoded(path.split(['?', '#']).next().unwrap_or_default()).to_lowercase()",
+  "new": "decoded(path).to_lowercase()"
+ },
+ {
+  "stage": "6.6",
+  "file": "core/src/browser.rs",
+  "old": "path.trim_end_matches('/').rsplit('/')",
+  "new": "path.rsplit('/')"
+ },
+ {
+  "stage": "6.6",
+  "file": "core/src/browser.rs",
+  "old": "CHANGES.iter().any(|w| name.starts_with(w)) && has(&OF_ACCOUNT)",
+  "new": "false"
+ },
+ {
+  "stage": "6.6",
+  "file": "core/src/browser.rs",
+  "old": "return Err(\"The browser couldn't do that\".into());",
+  "new": "return Err(text);"
+ },
+ {
+  "stage": "6.6",
+  "file": "core/src/browser.rs",
+  "old": "None => Err(format!(\"neo refused {method}\")),",
+  "new": "None => Err(reply[\"error\"][\"message\"].to_string()),"
+ },
+ {
+  "stage": "6.6",
+  "file": "core/src/db.rs",
+  "old": "was.is_some_and(|c| c || !clicks)",
+  "new": "false"
+ },
+ {
+  "stage": "6.6",
+  "file": "core/src/browser.rs",
+  "old": "save guarda speicher",
+  "new": "guarda speicher"
+ },
+ {
+  "stage": "6.6",
+  "file": "core/src/browser.rs",
+  "old": "\" attach \",",
+  "new": ""
+ },
+ {
+  "stage": "6.6",
+  "file": "core/src/browser.rs",
+  "old": "\" add file\",",
+  "new": ""
  }
 ]

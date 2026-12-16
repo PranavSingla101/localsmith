@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-WANT = 52
+WANT = 60
 
 out = subprocess.run(['cargo', 'test', '--', 'attack_h_', '--test-threads', '4'], cwd=ROOT / 'core',
                      capture_output=True, text=True)

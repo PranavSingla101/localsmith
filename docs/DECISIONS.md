@@ -352,3 +352,15 @@ This carries out GUARDRAILS section 13's last rule.
 - **Not checked:** facts stated without quotes, and whether a quote supports what's said about it. A quote that runs over two separate reads of a long page shows as not found.
 - Limits: `browser.rs` 1200 lines (from 980), `proto.rs` 770.
 - A crash test failed once in CI: it needed the last of 20 tasks to be unfinished when the core was killed, and that time all had ended. It now sets that state itself. Run alone, the old one passed 60 of 60.
+
+## 17 Dec: Stage 6.6, the rest of attack group H
+
+Each rule in GUARDRAILS section 13 was matched to a test. Three rules written there weren't kept in the code; now they are. None is loosened.
+
+- **Downloads:** an address that ends like a file (zip, dmg, pkg, exe, docx, csv and similar) is never opened or clicked, even if you typed it. Pages ending in `.pdf` open, since a browser shows them. **Still open:** a site can answer any address with a file, and a page can start a download itself. Localsmith can't see that coming, and neo may save the file.
+- **Account settings:** a button that starts with change, reset, update, delete, close, turn off and the like, and names a password, email, account or second sign-in step, is refused. Only in English. Save, edit, apply, reset, enable, invite and some translations now always ask. A button with another name can't be told apart.
+- **Uploads:** more names for file buttons are refused, such as "Attach" and "Add a photo".
+- **neo's error texts:** the 6.3 entry said none are passed on. One kind was: when neo itself refused a call, its words reached the model. Not any more.
+- **Addresses may be refused wrongly:** a page whose address ends in `.zip` or `.csv` but isn't a file.
+- **Pop-ups that ask something:** neo's `act` tool can accept a page's dialog. Localsmith only ever sends it `click`, `focus`, `press` (Return) and `fill`, so the model can't ask for that. How neo itself treats a browser permission pop-up (camera, location) wasn't tested.
+- Limit: `browser.rs` 1250 lines (from 1200).
