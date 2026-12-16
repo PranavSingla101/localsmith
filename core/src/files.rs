@@ -566,7 +566,7 @@ fn put_back(db: &Db, plan: &Plan, divider: Id, take: &[String]) -> Result<(u32, 
             let was = seen.clone();
             let target = to.as_deref().map(fingerprint).unwrap_or_default();
             // Saved first, so after a crash the file is checked and you're told (Backend 1 section 7).
-            let action = db.start_action(divider, plan.project, "undo", &pt.path, (&was, &target))?;
+            let action = db.start_action(divider, Some(plan.project), "undo", &pt.path, (&was, &target))?;
             let put = restore(&plan.p, &pt.path, &was, to.as_deref(), &undo)?;
             for folder in &put.made {
                 db.add_copy(divider, folder, "folder", ("", ""), None)?;

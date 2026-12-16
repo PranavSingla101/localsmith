@@ -33,15 +33,7 @@ struct MessageBox: View {
     private var line: some View {
         let empty = draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return HStack(alignment: .bottom, spacing: 8) {
-            if model.hereProject == nil {  // Recents: files come from the Mac's file window (F6)
-                Button {
-                    model.attachText(chooseFiles())
-                } label: {
-                    Image(systemName: "paperclip")
-                }
-                .buttonStyle(.plain).foregroundStyle(Color(Look.quiet)).frame(height: 26)
-                .help("Attach files").accessibilityLabel("Attach files")
-            }
+            PlusMenu(model: model) { model.attachText(chooseFiles()) }
             TextField(prompt, text: draft, axis: .vertical)
                 .textFieldStyle(.plain).lineLimit(1...8).focused($focused)
                 .onKeyPress(.return, phases: .down) { press in

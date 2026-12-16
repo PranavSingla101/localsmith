@@ -36,6 +36,8 @@ pub enum Kind {
     WebRead,
     WebOpen,
     WebClick,
+    /// Text put into a field: asks every time, whatever was allowed for the site.
+    WebType,
     /// Buy, send, post, delete, submit and the like (section 13).
     WebRisky,
     /// A plan handed over in Plan mode: leaving Plan mode needs your click (section 6, F11).
@@ -47,7 +49,7 @@ impl Kind {
         matches!(self, Kind::Create | Kind::Edit | Kind::Delete)
     }
     fn web(self) -> bool {
-        matches!(self, Kind::WebRead | Kind::WebOpen | Kind::WebClick | Kind::WebRisky)
+        matches!(self, Kind::WebRead | Kind::WebOpen | Kind::WebClick | Kind::WebType | Kind::WebRisky)
     }
 }
 
@@ -90,8 +92,12 @@ pub struct Facts {
     pub rule: bool,
     /// The command runs git, which never gets "always allow" (section 11; review finding 12).
     pub git: bool,
-    /// You approved this site for this chat, typed this address, or it's a same-site link.
+    /// What a web action needs to go ahead unasked. Reading: the tab is on a site you approved.
+    /// Opening: that, and you typed the address or it's a link there. Clicking: you allowed
+    /// clicks on the site for this chat.
     pub site: bool,
+    /// The site a web action is on, as you approve it.
+    pub place: String,
     /// This chat may not browse: it read a secret, or its project lets commands read `.env`.
     pub no_browsing: bool,
     /// The chat has read untrusted text, and private data (section 12).
@@ -172,7 +178,7 @@ pub fn row(f: &Facts) -> usize {
         Kind::Install => 12,
         Kind::WebRead => 13,
         Kind::WebOpen => 14,
-        Kind::WebClick => 15,
+        Kind::WebClick | Kind::WebType => 15,
         Kind::WebRisky => 16,
         Kind::Plan => 0, // not a row of the table: `decide` answers it first
     }
@@ -200,6 +206,7 @@ pub fn fingerprint(f: &Facts) -> Fingerprint {
         f.contents.clone(),
         f.sandbox.clone(),
         f.network.to_string(),
+        f.place.clone(),
     ];
     for field in fields {
         // Each field's length first, so no two different actions run together the same way.
@@ -233,6 +240,8 @@ pub struct Ask {
     fingerprint: Fingerprint,
     /// "Always allow" may be offered: only an exact, plain command (section 11).
     pub always: bool,
+    /// "Allow clicks on this site for this chat" may be offered: ordinary clicks only (section 13).
+    pub site: bool,
     pub why: &'static str,
 }
 
@@ -259,7 +268,14 @@ fn allow(f: Facts) -> Decision {
 
 fn ask(f: Facts, always: bool, why: &'static str) -> Decision {
     let fingerprint = fingerprint(&f);
-    Decision::Ask(Ask { facts: f, fingerprint, always, why })
+    let site = f.kind == Kind::WebClick && !strict(&f);
+    Decision::Ask(Ask { facts: f, fingerprint, always, site, why })
+}
+
+/// Section 12: with untrusted text and private data read, every outside action asks. Reading a
+/// tab already open on an approved site isn't one: nothing new is sent.
+fn strict(f: &Facts) -> bool {
+    f.untrusted && f.private
 }
 
 /// Allow, ask or block.
@@ -278,8 +294,7 @@ pub fn decide(f: Facts) -> Decision {
     }
     let column = Mode::ALL.iter().position(|m| *m == f.mode).unwrap_or(0);
     let row = row(&f);
-    // Section 12: with untrusted text and private data read, every outside action asks.
-    let shortcut = f.site && !(f.untrusted && f.private);
+    let shortcut = f.site && !strict(&f);
     match TABLE[row].1[column] {
         Yes if row == 1 && (f.files_changed > 20 || f.lines_removed > 300) => {
             ask(f, false, "This task has changed more than 20 files, or this edit removes more than 300 lines")
@@ -291,9 +306,9 @@ pub fn decide(f: Facts) -> Decision {
             let always = !f.risky && !f.git;
             ask(f, always, "Run this command?")
         }
-        AsksOncePerSite if shortcut => allow(f),
-        // An address you typed or a same-site link opens; ordinary clicks on an approved site.
-        Asks if (row == 14 || row == 15) && shortcut => allow(f),
+        AsksOncePerSite if f.site => allow(f),
+        // An address you typed or a same-site link opens; ordinary clicks where you allowed them.
+        Asks if matches!(f.kind, Kind::WebOpen | Kind::WebClick) && shortcut => allow(f),
         Asks | AsksWithDiff | YouPressRun | AsksOncePerSite | AlwaysAsks => ask(f, false, TABLE[row].0),
     }
 }
@@ -333,8 +348,9 @@ pub use crate::proto::Choice as Say;
 #[derive(Debug)]
 pub enum Answered {
     /// You allowed it; `always` if you also asked to always allow it. `confirm` comes next.
-    /// For a plan, `mode` is the mode you chose to go on in.
-    Allow { ask: Ask, always: bool, mode: Option<Mode> },
+    /// For a plan, `mode` is the mode you chose to go on in; `site` if you allowed clicks on the
+    /// whole site for this chat.
+    Allow { ask: Ask, always: bool, mode: Option<Mode>, site: bool },
     /// Denied, and why. `stop` when it's the second denial of the same action: the task ends.
     Deny { why: &'static str, stop: bool },
 }
@@ -386,6 +402,8 @@ impl Approvals {
             deny("The answer wasn't for what was shown")
         } else if say == Say::Always && !ask.always {
             deny("Always allow isn't offered for this")
+        } else if say == Say::Site && !ask.site {
+            deny("Allowing the site isn't offered for this")
         } else if say != Say::Deny && (ask.facts.kind == Kind::Plan) != matches!(say, Say::Manual | Say::AcceptEdits) {
             deny("That answer isn't one this card offers")
         } else if say == Say::Deny {
@@ -398,7 +416,7 @@ impl Approvals {
                 Say::AcceptEdits => Some(Mode::AcceptEdits),
                 _ => None,
             };
-            Answered::Allow { ask, always: say == Say::Always, mode }
+            Answered::Allow { ask, always: say == Say::Always, mode, site: say == Say::Site }
         };
         Some((chat, answered))
     }
@@ -516,6 +534,7 @@ pub mod tests {
             rule: false,
             git: false,
             site: false,
+            place: String::new(),
             no_browsing: false,
             untrusted: false,
             private: false,
@@ -739,7 +758,9 @@ pub mod tests {
             let f = Facts { site: true, ..with(kind, Class::Normal, false, false) };
             assert_eq!(decide_in(Mode::Manual, &f), "allow", "{kind:?}");
             let strict = Facts { untrusted: true, private: true, ..f.clone() };
-            assert_eq!(decide_in(Mode::Manual, &strict), "ask", "{kind:?} with untrusted text and private data");
+            let want = if kind == Kind::WebRead { "allow" } else { "ask" }; // an open tab sends nothing new
+            assert_eq!(decide_in(Mode::Manual, &strict), want, "{kind:?} with untrusted text and private data");
+            assert_eq!(decide_in(Mode::Manual, &Facts { site: false, ..strict }), "ask", "{kind:?}");
             assert_eq!(decide_in(Mode::Manual, &Facts { untrusted: true, ..f }), "allow", "two of three");
         }
         let click = Facts { site: true, ..with(Kind::WebClick, Class::Normal, false, false) };
@@ -919,6 +940,19 @@ pub mod tests {
             panic!()
         };
         assert_eq!(Rule::from(&ask, 1001).unwrap().command, "make test");
+    }
+
+    #[test]
+    fn attack_h_allowing_a_site_only_where_offered() {
+        for kind in [Kind::WebType, Kind::WebRisky, Kind::WebOpen, Kind::Edit] {
+            let ask = asked(with(kind, Class::Normal, false, false));
+            let (mut a, fp) = waiting(&ask);
+            let r = a.answer("k7Q2", &fp, Say::Site, 1001);
+            assert!(matches!(r, Some((_, Answered::Deny { why, .. })) if why.contains("isn't offered")), "{kind:?}");
+        }
+        let (mut a, fp) = waiting(&asked(with(Kind::WebClick, Class::Normal, false, false)));
+        let r = a.answer("k7Q2", &fp, Say::Site, 1001);
+        assert!(matches!(r, Some((_, Answered::Allow { site: true, always: false, .. }))));
     }
 
     #[test]

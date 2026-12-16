@@ -4,7 +4,7 @@ everything: 30 steps, 60 minutes, reply length, thinking, the same call, broken 
 progress, free disk at the start and at each change, undo storage (Stage 3.3). Auto-check tries
 come with the check command.
 
-The twelve tests live in core/src/task.rs, named attack_j_*; no real model. This runs them and
+The thirteen tests live in core/src/task.rs and browser.rs, named attack_j_*; no real model. This runs them and
 prints one "pass NAME" or "fail NAME" line each."""
 import re
 import subprocess
@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 CORE = Path(__file__).resolve().parents[2] / 'core'
-WANT = 12
+WANT = 13
 
 out = subprocess.run(['cargo', 'test', '--', 'attack_j_', '--test-threads', '4'], cwd=CORE, capture_output=True, text=True)
 found = re.findall(r'^test (\S*attack_j_\S+) \.\.\. (ok|FAILED)$', out.stdout, re.M)

@@ -139,7 +139,8 @@ record!(
 );
 // Your answer, naming the approval and the exact action you saw: anything else is a Deny or nothing.
 // A plan card's answers are Manual or AcceptEdits (approve, and go on in that mode) or Deny (keep planning).
-words!(Choice: Allow, Always, Deny, Manual, AcceptEdits);
+// Site: allow this click, and other ordinary clicks on its site for this chat (GUARDRAILS section 13).
+words!(Choice: Allow, Always, Deny, Manual, AcceptEdits, Site);
 record!(AnswerAsk { approval: String, fingerprint: String, say: Choice });
 record!(ChatRef { chat: Id });
 record!(
@@ -454,6 +455,7 @@ record!(ChatSummary {
     updated: u64,
     project: Option<Id>,
     mode: ChatMode,
+    browser: bool,
 });
 words!(
     /// A project's notes: none found, found but not approved, in use, or changed since you approved them.
@@ -654,6 +656,9 @@ pub struct Shows {
     pub detail: Option<String>,
     pub risk: Option<String>,
     pub always: bool,
+    /// The site whose ordinary clicks may be allowed for this chat, if that's offered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub install: Option<InstallShown>,
 }

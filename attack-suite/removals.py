@@ -3,8 +3,9 @@
 
 removals.json lists every rule removed on purpose since Stage 2.2: the file, the exact text,
 and what it becomes. For each, this changes a copy of the repository, runs that side's tests
-(the core's or the app's), and puts the text back. A test that fails, or tests still running
-after 300 seconds, means the removal was caught. Copies are cloned (APFS), so the real folders
+(the core's or the app's), and puts the text back. A test that fails means the removal was caught;
+so do tests still running after 300 seconds, or three times what they took untouched in these
+same copies if that's longer, so a slow Mac never counts as a catch. Copies are cloned (APFS), so the real folders
 are never changed, and four run at a time.
 
     attack-suite/removals.py            all of them
@@ -25,11 +26,12 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-TIMEOUT = 300
+TIMEOUT = 300  # at least; see baseline
 WORKERS = 4
 
 
@@ -63,15 +65,20 @@ def tests(cmd: list[str], cwd: Path, timeout: int, copy: Path) -> subprocess.Com
         raise
 
 
-def baseline(where: Path) -> None:
-    """Each copy builds and passes as it is first, so a test failing later is the removal's."""
+def baseline(where: Path) -> float:
+    """Each copy builds and passes as it is first, so a test failing later is the removal's.
+    Returns how long its slower side took, with the other copies running too."""
+    slowest = 0.0
     for side, cmd in [('core', ['cargo', 'test', '-q', '--', '--test-threads', '4']), ('app', ['swift', 'test'])]:
+        start = time.monotonic()
         r = tests(cmd, where / side, 900, where)
+        slowest = max(slowest, time.monotonic() - start)
         if r.returncode != 0:
             raise SystemExit(f'{where / side} fails before any removal:\n{(r.stdout + r.stderr)[-3000:]}')
+    return slowest
 
 
-def run(where: Path, e: dict) -> tuple[str, str]:
+def run(where: Path, e: dict, timeout: int) -> tuple[str, str]:
     p = where / e['file']
     before = p.read_text()
     if before.count(e['old']) != 1:
@@ -80,7 +87,7 @@ def run(where: Path, e: dict) -> tuple[str, str]:
     app = e['file'].startswith('app/')
     cmd = ['swift', 'test'] if app else ['cargo', 'test', '-q', '--', '--test-threads', '4']
     try:
-        r = tests(cmd, where / ('app' if app else 'core'), TIMEOUT, where)
+        r = tests(cmd, where / ('app' if app else 'core'), timeout, where)
         if r.returncode == 0:
             return ('layer', e['layer']) if e.get('layer') else ('MISSED', '')
         out = r.stdout + r.stderr
@@ -90,7 +97,7 @@ def run(where: Path, e: dict) -> tuple[str, str]:
             return 'nobuild', 'it no longer builds, so no test was run; not counted as caught'
         return 'caught', ', '.join(dict.fromkeys(f.split('::')[-1] for f in failed))[:200]
     except subprocess.TimeoutExpired:
-        return 'caught', f'by the {TIMEOUT} s time-out'
+        return 'caught', f'by the {timeout} s time-out'
     finally:
         p.write_text(before)
 
@@ -105,7 +112,8 @@ def main() -> int:
         copy(tmp / str(i))
         free.append(tmp / str(i))
     with ThreadPoolExecutor(WORKERS) as pool:
-        list(pool.map(baseline, free))
+        timeout = max(TIMEOUT, round(3 * max(pool.map(baseline, free))))
+    print(f'time limit {timeout} s', flush=True)
     for where in free:  # once more, after the tests ran in it
         if not (where / 'GUARDRAILS.md').exists():
             raise SystemExit(f'{where}/GUARDRAILS.md went missing during the baseline')
@@ -114,7 +122,7 @@ def main() -> int:
         with lock:
             where = free.pop()
         try:
-            state, why = run(where, todo[i])
+            state, why = run(where, todo[i], timeout)
         finally:
             with lock:
                 free.append(where)

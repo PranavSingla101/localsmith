@@ -3,6 +3,7 @@
 //! (GUARDRAILS section 14). One request per connection. A `Stopper` closes the connection from
 //! another thread, which is how Stop ends a reply.
 
+use crate::engine::Stop;
 use serde_json::Value;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, TcpStream, ToSocketAddrs};
@@ -191,7 +192,7 @@ fn head_line(r: &mut BufReader<Stream>) -> io::Result<String> {
 pub fn request(addr: &Addr, path: &str, key: Option<&str>, body: Option<&Value>, t: Duration) -> Answer {
     let key = key.map(|k| format!("Authorization: Bearer {k}\r\n")).unwrap_or_default();
     let method = if body.is_some() { "POST" } else { "GET" };
-    exchange(addr, (method, path), &key, body, t).map(|(_, body, stopper)| (body, stopper))
+    exchange(addr, (method, path), &key, body, (t, None)).map(|(_, body, stopper)| (body, stopper))
 }
 
 /// What the head said, apart from how long the body is.
@@ -203,17 +204,21 @@ struct Head {
     events: bool,
 }
 
-/// One request and its answer. `extra` is whole header lines. Only 200 and 202 pass.
+/// One request and its answer. `extra` is whole header lines. Only 200 and 202 pass. `stop`, if
+/// given, can end it while it waits.
 fn exchange(
     addr: &Addr,
     (method, path): (&str, &str),
     extra: &str,
     body: Option<&Value>,
-    t: Duration,
+    (t, stop): (Duration, Option<&Stop>),
 ) -> Result<(Head, Body, Stopper), String> {
     let fail = |e: io::Error| format!("{path}: {e}");
     let mut s = open(addr, t).map_err(fail)?;
     let stopper = Stopper(s.copy().map_err(fail)?);
+    if let Some(stop) = stop {
+        stop.watch(Stopper(s.copy().map_err(fail)?)); // Stop needn't wait for a slow page
+    }
     let data = body.map(|b| b.to_string()).unwrap_or_default();
     let mut head = format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{extra}");
     if body.is_some() {
@@ -283,14 +288,14 @@ pub fn mcp(
     path: &str,
     session: Option<&str>,
     body: Option<&Value>,
-    t: Duration,
+    (t, stop): (Duration, Option<&Stop>),
 ) -> Result<(Option<String>, Option<Value>), String> {
     let mut extra = "Accept: application/json, text/event-stream\r\n".to_string();
     if let Some(s) = session {
         extra += &format!("Mcp-Session-Id: {s}\r\n");
     }
     let method = if body.is_some() { "POST" } else { "DELETE" };
-    let (head, answer, _) = exchange(addr, (method, path), &extra, body, t)?;
+    let (head, answer, _) = exchange(addr, (method, path), &extra, body, (t, stop))?;
     let Some(id) = body.and_then(|b| b.get("id")) else { return Ok((head.session, None)) };
     let ours = |v: &Value| v.get("id") == Some(id);
     if !head.events {
@@ -586,7 +591,7 @@ pub mod tests {
                       : a comment\ndata: {\"id\":7,\ndata: \"result\":\"ours\"}\n\ndata: {\"id\":7}\n\n";
         let (port, t) = serve(format!("{EVENTS}Mcp-Session-Id: s-1\r\n\r\n{events}").into_bytes());
         let ask = json!({"id": 7, "method": "x"});
-        let (session, reply) = mcp(&Addr::Local(port), "/mcp", Some("s-0"), Some(&ask), T).unwrap();
+        let (session, reply) = mcp(&Addr::Local(port), "/mcp", Some("s-0"), Some(&ask), (T, None)).unwrap();
         assert_eq!((session.as_deref(), reply), (Some("s-1"), Some(json!({"id": 7, "result": "ours"}))));
         let req = t.join().unwrap();
         assert!(req.starts_with("POST /mcp ") && req.contains("\r\nMcp-Session-Id: s-0\r\n"), "{req}");
@@ -597,7 +602,7 @@ pub mod tests {
     fn neos_other_answers_plain_json_none_and_the_end() {
         let one = |answer: &str, body: Option<Value>| {
             let (port, t) = serve(answer.as_bytes().to_vec());
-            let got = mcp(&Addr::Local(port), "/mcp", Some("s"), body.as_ref(), T);
+            let got = mcp(&Addr::Local(port), "/mcp", Some("s"), body.as_ref(), (T, None));
             (got, t.join().unwrap())
         };
         let ask = Some(json!({"id": 1}));
@@ -626,7 +631,7 @@ pub mod tests {
             }
         });
         let started = Instant::now();
-        let e = mcp(&addr, "/mcp", None, Some(&json!({"id": 1})), Duration::from_millis(300)).unwrap_err();
+        let e = mcp(&addr, "/mcp", None, Some(&json!({"id": 1})), (Duration::from_millis(300), None)).unwrap_err();
         assert!(e.contains("too big or too slow") && started.elapsed() < Duration::from_secs(3), "{e}");
     }
 

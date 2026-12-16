@@ -79,6 +79,16 @@ struct ApprovalPanel: View {
                 model.answer(.allow, in: chat)
             }
             .fixedSize().accessibilityHint("Allow once, or always allow this exact command")
+        } else if let site = card.site {
+            Menu {
+                Button("Allow once") { model.answer(.allow, in: chat) }
+                Button("Allow clicks on \(site) in this chat") { model.answer(.site, in: chat) }
+            } label: {
+                Text("Allow")
+            } primaryAction: {
+                model.answer(.allow, in: chat)
+            }
+            .fixedSize().accessibilityHint("Allow once, or ordinary clicks on this site for this chat")
         } else {
             Button("Allow") { model.answer(.allow, in: chat) }
         }

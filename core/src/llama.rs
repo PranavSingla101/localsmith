@@ -481,9 +481,10 @@ mod tests {
 
     #[test]
     fn folders_of_a_core_that_is_gone_are_tidied_and_others_kept() {
-        let gone = Path::new("/private/tmp/lsm-eng-999999-test");
+        let gone = PathBuf::from(format!("/private/tmp/lsm-eng-999999-test{}", std::process::id()));
         let alive = PathBuf::from(format!("/private/tmp/lsm-eng-{}-tidytest", std::process::id()));
-        fs::create_dir_all(gone.join("work")).unwrap();
+        fs::create_dir(&gone).unwrap();
+        let _ = fs::create_dir(gone.join("work")); // gone already, if another core's tests tidied it
         fs::create_dir_all(&alive).unwrap();
         tidy(); // another core running tests at the same time may tidy it first, so no count
         assert!(!gone.exists() && alive.exists());

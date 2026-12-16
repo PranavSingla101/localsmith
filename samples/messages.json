@@ -14,6 +14,7 @@
     { "expect": "ok", "line": { "id": 21, "ask": "answer", "approval": "k7Q2", "fingerprint": "b41c", "say": "always" } },
     { "expect": "ok", "line": { "id": 22, "ask": "answer", "approval": "k7Q2", "fingerprint": "b41c", "say": "deny" } },
     { "expect": "ok", "line": { "id": 30, "ask": "answer", "approval": "p3R8", "fingerprint": "e07a", "say": "manual" } },
+    { "expect": "ok", "line": { "id": 33, "ask": "answer", "approval": "w2B7", "fingerprint": "a83d", "say": "site" } },
     { "expect": "ok", "line": { "id": 31, "ask": "answer", "approval": "p3R8", "fingerprint": "e07a", "say": "accept_edits" } },
     { "expect": "ok", "line": { "id": 9, "ask": "chat.delete", "chat": 12 } },
     { "expect": "ok", "line": { "id": 10, "ask": "chat.export", "chat": 12, "path": "/Users/me/Desktop/Rounding bug.md" } },
@@ -106,8 +107,8 @@
   ],
   "answers": [
     { "for": "chat.list", "line": { "id": 1, "ok": { "chats": [
-      { "chat": 12, "title": "Rounding bug", "model": "inkling-2-mini", "effort": "low", "state": "done", "updated": 1796342400, "mode": "manual" },
-      { "chat": 13, "title": "New chat", "model": "qwen3.6:27b", "state": "working", "updated": 1796342460, "project": 3, "mode": "accept_edits" } ],
+      { "chat": 12, "title": "Rounding bug", "model": "inkling-2-mini", "effort": "low", "state": "done", "updated": 1796342400, "mode": "manual", "browser": true },
+      { "chat": 13, "title": "New chat", "model": "qwen3.6:27b", "state": "working", "updated": 1796342460, "project": 3, "mode": "accept_edits", "browser": false } ],
       "projects": [ { "project": 3, "name": "orderledger", "path": "/Users/me/Code/orderledger", "missing": false, "env": false, "notes": "on", "secrets": [], "check": "make test" },
         { "project": 4, "name": "old", "path": "/Users/me/old", "missing": true, "env": true, "notes": "changed", "secrets": [] } ] } } },
     { "for": "chat.list", "line": { "id": 1, "ok": { "chats": [], "projects": [] } } },
@@ -168,6 +169,7 @@
     { "line": { "event": "ask", "chat": 12, "message": 322, "approval": "k7Q2", "kind": "command", "fingerprint": "b41c", "shows": { "what": "Run make test", "always": true } } },
     { "line": { "event": "ask", "chat": 12, "message": 322, "approval": "x9P1", "kind": "edit", "fingerprint": "c52d", "shows": { "what": "Edit src/cart.py", "detail": "- total = round(x)\n+ total = round(x, 2)\n", "risk": "a control file: it can make things run", "always": false } } },
     { "line": { "event": "ask", "chat": 12, "message": 322, "approval": "p3R8", "kind": "plan", "fingerprint": "e07a", "shows": { "what": "Approve this plan?", "detail": "1. Fix the rounding in cart.py\n2. Run the tests", "always": false } } },
+    { "line": { "event": "ask", "chat": 12, "message": 322, "approval": "w2B7", "kind": "web", "fingerprint": "a83d", "shows": { "what": "Click the button \"More\" on example.com", "detail": "On the page https://example.com/docs", "always": false, "site": "example.com" } } },
     { "line": { "event": "ask", "chat": 12, "message": 322, "approval": "m4N2", "kind": "install", "fingerprint": "f19b", "shows": { "what": "Install with npm install --save-exact --ignore-scripts 'zod@4.1.0'", "detail": "Why, in the model's words (unverified): Validate form input", "risk": "uses the internet, for this command only; changes the manifest, a control file", "always": false, "install": { "tool": "npm", "packages": [{ "name": "zod", "version": "4.1.0" }], "files": ["package.json", "package-lock.json"] } } } },
     { "line": { "event": "ended", "chat": 12, "approval": "k7Q2", "why": "Allowed" } },
     { "line": { "event": "steer", "chat": 12, "steer": 3, "saved": 333, "state": "done" } },

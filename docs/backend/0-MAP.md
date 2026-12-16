@@ -66,17 +66,17 @@ localsmith-core (Rust)
 | `main.rs` | 160 | Start, check, quit |
 | `pipe.rs` | 400 | Messages with the app |
 | `proto.rs` | 760 | The message types |
-| `db.rs` | 1400 | All database reads and writes |
+| `db.rs` | 1440 | All database reads and writes |
 | `queue.rs` | 200 | Whose turn; one writer per project, Run tests included; the 60-second rule |
-| `task.rs` | 1760 | The loop and `act()` |
+| `task.rs` | 1870 | The loop and `act()` |
 | `prompt.rs` | 400 | Build, count, summarise, fake markers |
 | `engine.rs` | 150 | The `Engine` interface and reply events |
 | `llama.rs` | 350 | llama.cpp |
 | `ollama.rs` | 320 | Ollama |
 | `models.rs` | 300 | Find, read headers, will it fit |
-| `http.rs` | 430 | Small local HTTP reader, also used for neo; which addresses are public |
-| `tools.rs` | 390 | The model's tools: check input, call `act()` |
-| `guard.rs` | 500 | Every rule. No reading, writing or network |
+| `http.rs` | 440 | Small local HTTP reader, also used for neo; which addresses are public |
+| `tools.rs` | 440 | The model's tools: check input, call `act()` |
+| `guard.rs` | 510 | Every rule. No reading, writing or network |
 | `paths.rs` | 350 | Safe file opening |
 | `secrets.rs` | 235 | Secret and control files, hiding keys |
 | `files.rs` | 910 | Read, edit, create, delete, undo |
@@ -85,7 +85,7 @@ localsmith-core (Rust)
 | `project.rs` | 490 | Add, remove, git facts, notes |
 | `mission.rs` | 500 | Mission Control |
 | `install.rs` | 445 | Install cards and Check |
-| `browser.rs` | 470 | neo: its tools, addresses, tabs, redirects |
+| `browser.rs` | 980 | neo: its tools, addresses, tabs, redirects; the model's web tools; names that always ask or are refused |
 | `mac.rs` | 225 | The only file with unsafe code: memory and process calls |
 | **Total** | **about 8,500** | |
 

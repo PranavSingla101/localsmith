@@ -40,7 +40,7 @@ enum ChatMode: String, Codable, Sendable {
 /// Your answer to an approval. A plan card's are manual or acceptEdits (approve, and go on in
 /// that mode) or deny (keep planning).
 enum Choice: String, Codable, Sendable {
-    case allow, always, deny, manual
+    case allow, always, deny, manual, site
     case acceptEdits = "accept_edits"
 }
 
@@ -270,6 +270,8 @@ struct ChatSummary: Codable, Equatable, Sendable {
     var project: UInt64? = nil
     /// The chat's mode; only a chat in a project has one that matters.
     var mode: ChatMode? = nil
+    /// Browsing is on (F22).
+    var browser = false
 }
 
 /// A project's notes: none found, not approved, in use, or changed since you approved them.
@@ -730,6 +732,8 @@ struct Shows: Codable, Equatable, Sendable {
     let what: String
     let detail, risk: String?
     let always: Bool
+    /// The site whose ordinary clicks may be allowed for this chat, if that's offered.
+    var site: String? = nil
     /// On an install card only: the tool, packages and files, as the core built them.
     var install: InstallShown? = nil
 }

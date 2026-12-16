@@ -109,6 +109,10 @@ ALTER TABLE chats ADD COLUMN seen INTEGER;
     r#"
 ALTER TABLE projects ADD COLUMN tests TEXT;
 "#,
+    // The sites you approved in each chat, and whether ordinary clicks there are allowed (F22).
+    r#"
+ALTER TABLE chats ADD COLUMN sites TEXT NOT NULL DEFAULT '{}';
+"#,
 ];
 
 /// Why a chat can't browse (GUARDRAILS section 8).
@@ -288,7 +292,7 @@ impl Db {
             .prepare(
                 "SELECT c.id, c.title, c.model, c.effort, c.updated, c.project, c.mode,
                    (SELECT state FROM messages m WHERE m.chat = c.id AND m.role = 'you' AND m.state <> 'steer'
-                    ORDER BY m.id DESC LIMIT 1)
+                    ORDER BY m.id DESC LIMIT 1), c.browser
                  FROM chats c
                  ORDER BY (SELECT MAX(id) FROM messages m WHERE m.chat = c.id) DESC, c.id DESC",
             )
@@ -305,6 +309,7 @@ impl Db {
                 updated: r.get(4)?,
                 project: r.get(5)?,
                 mode: word(&r.get::<_, String>(6)?).unwrap_or(crate::proto::ChatMode::Manual),
+                browser: r.get(8)?,
             })
         });
         rows.map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)
@@ -924,6 +929,42 @@ impl Db {
         self.log("browser", &format!("chat {chat}: browsing {}", if on { "on" } else { "off" }))
     }
 
+    /// Whether the chat browses now: it's on, and still may be.
+    pub fn browsing(&self, chat: Id) -> Result<bool> {
+        let on: bool =
+            self.conn.query_row("SELECT browser FROM chats WHERE id = ?1", [chat], |r| r.get(0)).map_err(err)?;
+        Ok(on && !self.no_browsing(chat)?)
+    }
+
+    /// The sites you approved in this chat, each with whether ordinary clicks there are allowed.
+    pub fn sites(&self, chat: Id) -> Result<BTreeMap<String, bool>> {
+        let json: String =
+            self.conn.query_row("SELECT sites FROM chats WHERE id = ?1", [chat], |r| r.get(0)).map_err(err)?;
+        serde_json::from_str(&json).map_err(err)
+    }
+
+    /// You approved a site for this chat: to read, or also for ordinary clicks, never fewer.
+    pub fn approve_site(&self, chat: Id, site: &str, clicks: bool) -> Result<()> {
+        let mut sites = self.sites(chat)?;
+        let was = sites.get(site).copied();
+        if was.is_some_and(|c| c || !clicks) {
+            return Ok(());
+        }
+        sites.insert(site.into(), clicks);
+        let json = serde_json::to_string(&sites).map_err(err)?;
+        self.conn.execute("UPDATE chats SET sites = ?2 WHERE id = ?1", params![chat, json]).map_err(err)?;
+        self.log(
+            "browser",
+            &format!("chat {chat}: {site} approved{}", if clicks { ", with ordinary clicks" } else { "" }),
+        )
+    }
+
+    /// What you wrote in this chat, for telling an address you typed from one the model made up.
+    pub fn yours(&self, chat: Id) -> Result<Vec<String>> {
+        let mut q = self.conn.prepare("SELECT text FROM messages WHERE chat = ?1 AND role = 'you'").map_err(err)?;
+        q.query_map([chat], |r| r.get(0)).map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)
+    }
+
     /// You saw how neo's tools changed and accepted them, by fingerprint.
     pub fn accept_neo(&self, fingerprint: &str) -> Result<()> {
         self.conn.execute("INSERT OR REPLACE INTO settings VALUES ('neo_accepted', ?1)", [fingerprint]).map_err(err)?;
@@ -1069,7 +1110,7 @@ impl Db {
 
     /// "Starting", saved before a change happens (Backend 1 section 6), on the tool row it
     /// belongs to, with the file's fingerprints before and after ("" for no file). Its row.
-    pub fn start_action(&self, row: Id, project: Id, kind: &str, target: &str, fp: (&str, &str)) -> Result<Id> {
+    pub fn start_action(&self, row: Id, project: Option<Id>, kind: &str, target: &str, fp: (&str, &str)) -> Result<Id> {
         let sql = "INSERT INTO actions (message, project, kind, target, state, \"before\", \"after\", started)
                    VALUES (?1, ?2, ?3, ?4, 'starting', ?5, ?6, ?7)";
         self.conn.execute(sql, params![row, project, kind, target, fp.0, fp.1, now()]).map_err(err)?;

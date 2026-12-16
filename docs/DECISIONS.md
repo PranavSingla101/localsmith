@@ -298,3 +298,33 @@ Started on `stage-6`, from `stage-5`, whose pull request isn't merged yet.
 - **Links** count as "on a page you approved" only when read with neo's list of links, whole, and on the same site.
 - Limits: `browser.rs` 470 lines (from 300), `http.rs` 430.
 - **Listing and closing tabs give up after 5 seconds,** not 60, and closing stops once the link breaks. The removals showed that a neo that hangs could otherwise hold up the end of a task for minutes.
+
+## 16 Dec: one fence around page text (guardrail change, you approved it)
+
+- GUARDRAILS section 13 said neo's page fence is kept inside ours. It now says only the text inside neo's fence is kept, inside Localsmith's own. Ours also ends with random letters the page can't guess, and no words written by neo reach the model.
+
+## 16 Dec: reading an open page doesn't ask again (guardrail change, you approved it)
+
+- In a project chat, the Guard counted every search and read of a page as an outside action, so one page could take three or four approvals. Reading a tab already open on a site you approved no longer asks, as nothing new is sent. Opening any address, clicking and typing still ask every time there. GUARDRAILS section 12 says so now.
+
+## 16 Dec: Stage 6.3, approvals in the browser
+
+- **Two levels for a site:** approving it to read doesn't allow clicks. "Allow clicks on example.com in this chat" is a separate choice on a click's card, kept with the chat, and not offered in a project chat, where every click asks anyway.
+- **A new site always asks once,** even if you typed the address. Typing it saves the question about the address, not the one about the site.
+- **A button is known by its number, name, link and page.** neo numbers buttons afresh when a page changes, so after you allow a click they're all read again; any difference asks again. A page could still swap a button in the instant between that check and the click.
+- **A link to another site isn't clicked.** The model must open its address, which asks and shows it whole. Otherwise a click would get around the address question.
+- **After a redirect** to a site you haven't approved, the model is told the new address and to open it, and that asks you. The card doesn't appear by itself.
+- **Names that always ask** also include any with letters beyond plain English ones, since those can imitate others, and anything in a frame, which may belong to another site.
+- **Refused outright:** robot checks, uploads and sign-ups by name, and fields named like a password, code, card or ID. "Code" includes "Postal code" and "Promo code": you fill those in. A file button with an ordinary name can't be told apart from any other.
+- **Return:** neo presses a key in whichever field was used last, not the one it's given (found with the real neo). Localsmith moves to the named field first.
+- **Long pages:** neo gives only the first 15,000 letters and says so; the model is told, and that a search covers the whole page. neo keeps its own copy of such pages in `~/.browseros/tool-output` for a while.
+- **neo's error texts** aren't passed on either, only Localsmith's own words.
+- **Tabs while a card waits:** a task set aside keeps its tabs open until it ends. If the core crashes, they stay open in neo.
+- **Stop** closes the connection to neo, so a slow page doesn't hold it up. A click cut off this way is recorded as "may have happened".
+- **Long text on a card:** the app now counts a long line as the lines it takes up, so it must be read to its end too. A long address or name is given whole below the first line.
+- Limits: `browser.rs` 980 lines (from 470: it holds all eight tools and the name lists, since the 24 files are fixed), `task.rs` 1870, `db.rs` 1440, `tools.rs` 440, `http.rs` 440, `guard.rs` 510.
+
+## 16 Dec: the rule-removal runner's time limit follows the Mac's speed
+
+- The runner counted tests still going after 300 seconds as a catch. With four copies at once, untouched tests took 200 seconds on one run, and four of 6.3's removals were "caught" side by side that way. The limit is now at least three times what the same copies took untouched. Earlier stages' time-outs weren't run again; the next full `make removals` will.
+- A test of tidying old engine folders used one shared folder name, so two copies could trip over each other. Each now has its own.

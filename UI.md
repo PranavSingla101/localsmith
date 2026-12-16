@@ -195,7 +195,7 @@ Fixed the discount calculation.
 - Each screen keeps its own unsent text.
 - Return sends; Shift-Return adds a line.
 - While the agent works, the button is **■ Stop**. Typing and sending **steers**: "Will be read after this step", with edit and delete.
-- `+` opens files and a **Browser** switch, which lets this chat use websites. Browser shows in the row only while it's on; click to turn it off.
+- `+` opens files and a **Browser** switch, which lets this chat use websites. The switch needs a chat, so it isn't on New yet. Browser shows in the row only while it's on; click to turn it off.
 - `@` opens the file picker. Dropping a file does the same.
 - "This Mac · Private" sits beside the chat's title. It becomes **Browser on** in amber while browsing is on.
 
