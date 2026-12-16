@@ -4115,14 +4115,14 @@
  {
   "stage": "6.3",
   "file": "core/src/browser.rs",
-  "old": "known && (typed(&to, &yours.said) || self.linked(&to))",
+  "old": "known && (typed || linked)",
   "new": "known"
  },
  {
   "stage": "6.3",
   "file": "core/src/browser.rs",
-  "old": "known && (typed(&to, &yours.said) || self.linked(&to))",
-  "new": "typed(&to, &yours.said) || self.linked(&to)"
+  "old": "known && (typed || linked)",
+  "new": "typed || linked"
  },
  {
   "stage": "6.3",
@@ -4229,7 +4229,7 @@
  {
   "stage": "6.3",
   "file": "core/src/task.rs",
-  "old": "private: project.is_some(),",
+  "old": "private: files,",
   "new": "private: false,"
  },
  {
@@ -4273,5 +4273,71 @@
   "file": "app/Sources/Localsmith/Browsing.swift",
   "old": "return browsing(chat) ?",
   "new": "return false ?"
+ },
+ {
+  "stage": "6.4",
+  "file": "core/src/secrets.rs",
+  "old": "hide_keys(text) != text",
+  "new": "false"
+ },
+ {
+  "stage": "6.4",
+  "file": "core/src/secrets.rs",
+  "old": "any(|n| is_card(&n))",
+  "new": "any(|n| false && is_card(&n))"
+ },
+ {
+  "stage": "6.4",
+  "file": "core/src/secrets.rs",
+  "old": "any(|n| is_iban(&n))",
+  "new": "any(|n| false && is_iban(&n))"
+ },
+ {
+  "stage": "6.4",
+  "file": "core/src/secrets.rs",
+  "old": "sizes == [3, 2, 4] ||",
+  "new": "false ||"
+ },
+ {
+  "stage": "6.4",
+  "file": "core/src/secrets.rs",
+  "old": "(sizes == [4, 4, 4] &&",
+  "new": "(false &&"
+ },
+ {
+  "stage": "6.4",
+  "file": "core/src/secrets.rs",
+  "old": "words.iter().any(|(w, _)| is_pan(w))",
+  "new": "words.iter().any(|(w, _)| false && is_pan(w))"
+ },
+ {
+  "stage": "6.4",
+  "file": "core/src/browser.rs",
+  "old": "secrets::private(&decoded(&to.whole))",
+  "new": "None::<&str>"
+ },
+ {
+  "stage": "6.4",
+  "file": "core/src/browser.rs",
+  "old": "secrets::private(&decoded(&to.whole))",
+  "new": "secrets::private(&to.whole)"
+ },
+ {
+  "stage": "6.4",
+  "file": "core/src/browser.rs",
+  "old": "if let Some(what) = secrets::private(text) {",
+  "new": "if let Some(what) = None::<&str> {"
+ },
+ {
+  "stage": "6.4",
+  "file": "core/src/task.rs",
+  "old": "untrusted: files,",
+  "new": "untrusted: project.is_some(),"
+ },
+ {
+  "stage": "6.4",
+  "file": "core/src/task.rs",
+  "old": "private: files,",
+  "new": "private: project.is_some(),"
  }
 ]

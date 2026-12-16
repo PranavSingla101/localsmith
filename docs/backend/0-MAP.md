@@ -78,7 +78,7 @@ localsmith-core (Rust)
 | `tools.rs` | 440 | The model's tools: check input, call `act()` |
 | `guard.rs` | 510 | Every rule. No reading, writing or network |
 | `paths.rs` | 350 | Safe file opening |
-| `secrets.rs` | 235 | Secret and control files, hiding keys |
+| `secrets.rs` | 350 | Secret and control files, hiding keys, and keys, cards and IDs that never go to a website |
 | `files.rs` | 910 | Read, edit, create, delete, undo |
 | `run.rs` | 720 | Sandbox, run, limits, stop, tool folders |
 | `keeper.rs` | 120 | Ends things if the core dies |

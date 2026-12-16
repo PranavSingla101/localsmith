@@ -328,3 +328,14 @@ Started on `stage-6`, from `stage-5`, whose pull request isn't merged yet.
 
 - The runner counted tests still going after 300 seconds as a catch. With four copies at once, untouched tests took 200 seconds on one run, and four of 6.3's removals were "caught" side by side that way. The limit is now at least three times what the same copies took untouched. Earlier stages' time-outs weren't run again; the next full `make removals` will.
 - A test of tidying old engine folders used one shared folder name, so two copies could trip over each other. Each now has its own.
+
+## 16 Dec: Stage 6.4, secrets and private data in the browser
+
+These carry out rules already in GUARDRAILS sections 12 and 13; none is loosened.
+
+- **Typed text is checked by shape:** the keys hidden elsewhere, card numbers (first digits, length and check digit), bank accounts (IBAN), US Social Security numbers, and India's Aadhaar (only when written 4-4-4) and PAN. A match is refused, even if you asked: you type it yourself.
+- **It misses some:** plain passwords, other countries' IDs, and numbers written oddly or split over two fields. The card still shows the exact text. It can also refuse an ordinary number that happens to fit.
+- **Addresses:** the same check, on any address you didn't type and that wasn't a link on a page it read there. Those two give the site nothing new from this Mac.
+- **Files attached in Recents** are private data, and text that may be hostile, so from then on every opening, click and typed text asks in that chat, and "Allow clicks on this site" isn't offered. It lasts as long as the chat, since the file's text stays in it.
+- **Not tracked:** whether a page shows your own data because neo is signed in there. Localsmith can't tell. In Recents, clicks you allowed for a site don't ask again after the model reads such a page on another site.
+- Limit: `secrets.rs` 350 lines (from 235).

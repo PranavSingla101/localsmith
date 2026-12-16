@@ -959,6 +959,12 @@ impl Db {
         )
     }
 
+    /// Whether a file came with any of your messages. In Recents its text stays with the message.
+    pub fn has_files(&self, chat: Id) -> Result<bool> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM messages WHERE chat = ?1 AND role = 'you' AND output IS NOT NULL)";
+        self.conn.query_row(sql, [chat], |r| r.get(0)).map_err(err)
+    }
+
     /// What you wrote in this chat, for telling an address you typed from one the model made up.
     pub fn yours(&self, chat: Id) -> Result<Vec<String>> {
         let mut q = self.conn.prepare("SELECT text FROM messages WHERE chat = ?1 AND role = 'you'").map_err(err)?;

@@ -19,6 +19,7 @@ use crate::guard::{Authorized, Facts, Kind};
 use crate::http::{self, Addr, Reach};
 use crate::project::plain;
 use crate::proto::{Id, Reply};
+use crate::secrets;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -581,7 +582,7 @@ impl Browser {
         }
         let read = yours.read();
         let (tab, at) = match call {
-            Web::Open { address } => return Ok(self.opening((self.rules.address)(address)?, yours, f)),
+            Web::Open { address } => return self.opening((self.rules.address)(address)?, yours, f),
             Web::Find { tab, .. } | Web::Read { tab, .. } | Web::Links { tab } | Web::Close { tab } => {
                 let page = self.where_is(*tab, &read)?;
                 (f.kind, f.site, f.target, f.place) = (Kind::WebRead, true, page.whole, page.site);
@@ -625,10 +626,16 @@ impl Browser {
 
     /// An address opens unasked only on a site you approved, and only if you typed it or it's a
     /// link read there (GUARDRAILS section 13).
-    fn opening(&self, to: Address, yours: &Yours, f: &mut Facts) -> Option<String> {
+    fn opening(&self, to: Address, yours: &Yours, f: &mut Facts) -> Result<Option<String>, Stop> {
         let known = yours.sites.keys().any(|s| covers(s, &to.site));
+        let (typed, linked) = (typed(&to, &yours.said), self.linked(&to));
+        if let Some(what) = secrets::private(&decoded(&to.whole)).filter(|_| !typed && !linked) {
+            return Err(Stop::Refused(format!(
+                "That address holds what looks like {what}, which never goes to a website"
+            )));
+        }
         f.kind = Kind::WebOpen;
-        f.site = known && (typed(&to, &yours.said) || self.linked(&to));
+        f.site = known && (typed || linked);
         let mut detail = vec![];
         if to.whole.len() > MOST_SHOWN {
             detail.push(format!("The whole address:\n{}", to.whole));
@@ -637,7 +644,7 @@ impl Browser {
             detail.push(format!("This chat can then read pages on {} in tabs it opens", to.site));
         }
         (f.target, f.place) = (to.whole, to.site);
-        (!detail.is_empty()).then(|| detail.join("\n"))
+        Ok((!detail.is_empty()).then(|| detail.join("\n")))
     }
 
     /// A link goes only where its own address may: a click can't get around `Open`'s question.
@@ -927,6 +934,18 @@ fn secret_field(name: &str) -> bool {
         || SECRET_OTHER.iter().any(|p| low.contains(p))
 }
 
+/// An address with its `%41` codes read as the letters they stand for.
+fn decoded(address: &str) -> String {
+    let b = address.as_bytes();
+    let (mut out, mut i) = (Vec::with_capacity(b.len()), 0);
+    while i < b.len() {
+        let code = address.get(i + 1..i + 3).filter(|_| b[i] == b'%').and_then(|h| u8::from_str_radix(h, 16).ok());
+        out.push(code.unwrap_or(b[i]));
+        i += if code.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// Typing goes only into a text field that doesn't look secret.
 fn may_type(e: &Element, text: &str) -> Result<(), Stop> {
     let no = |why: &str| Err(Stop::Refused(why.into()));
@@ -935,6 +954,9 @@ fn may_type(e: &Element, text: &str) -> Result<(), Stop> {
     }
     if secret_field(&e.name) || (!e.value.is_empty() && e.value.chars().all(|c| c == '•')) {
         return no("That field looks like one for a password, code, card or ID, which the person fills in themselves");
+    }
+    if let Some(what) = secrets::private(text) {
+        return no(&format!("The text holds what looks like {what}, which only the person may type into a website"));
     }
     if text.chars().count() > MOST_TYPED {
         return no("That's over 2,000 letters, the most that can be typed at once");
@@ -1709,6 +1731,29 @@ pub mod tests {
         assert!(refused(facts(&mut b, &write(tab, "e4", &"x".repeat(2001)), &y)).contains("2,000"));
         w.lock().unwrap().outline = "- textbox \"Words\" [ref=e1]: \"•••\"".into();
         refused(facts(&mut b, &write(tab, "e1", "x"), &y));
+    }
+
+    #[test]
+    fn attack_h_a_key_or_card_never_goes_in_an_address_or_a_field() {
+        let (_w, mut b, tab, _) = on_page();
+        let key = format!("AKIA{}", "Z".repeat(16));
+        let y = yours(&[("a.com", true)], "");
+        let open = |address: &str| Web::Open { address: address.into() };
+        for (bad, what) in [
+            (format!("https://a.com/?q={key}"), "a key"),
+            (format!("https://a.com/{}", key.replace('K', "%4B")), "a key"),
+            ("https://new.com/4111-1111-1111-1111".into(), "a card number"),
+            ("https://a.com/?q=4111%201111%201111%201111".into(), "a card number"),
+        ] {
+            assert!(refused(facts(&mut b, &open(&bad), &y)).contains(what), "{bad}");
+            let you = yours(&[], &format!("open {bad}"));
+            assert_eq!(facts(&mut b, &open(&bad), &you).unwrap().0.kind, Kind::WebOpen, "you typed it");
+        }
+        for (bad, what) in [(key.as_str(), "a key"), ("card 4111 1111 1111 1111", "a card number")] {
+            let y = yours(&[("a.com", true)], &format!("type {bad}"));
+            assert!(refused(facts(&mut b, &write(tab, "e4", bad), &y)).contains(what), "even if you said it");
+        }
+        assert!(facts(&mut b, &open("https://a.com/100%25?q=%zz%"), &y).is_ok(), "odd codes are left as they are");
     }
 
     #[test]

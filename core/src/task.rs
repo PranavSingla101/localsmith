@@ -1685,15 +1685,16 @@ impl Cx<'_> {
         result
     }
 
-    /// The facts of a web call. A project chat holds private data and web text, so there every
-    /// opening and click asks (GUARDRAILS section 12).
+    /// The facts of a web call. A project's files, or one you attached in Recents, are both private
+    /// data and text that may be hostile, so there every opening and click asks (section 12).
     fn web_facts(&self, w: &Web) -> Result<(guard::Facts, Prep), String> {
         let project = self.project.as_ref().map(|p| p.1.root().display().to_string());
+        let files = project.is_some() || self.db.has_files(self.chat)?;
         let mut f = guard::Facts {
             mode: self.db.mode(self.chat)?,
             no_browsing: self.db.no_browsing(self.chat)?,
-            untrusted: project.is_some(),
-            private: project.is_some(),
+            untrusted: files,
+            private: files,
             project,
             ..Default::default()
         };
@@ -5674,6 +5675,23 @@ mod tests {
         assert!(cards[2]["shows"]["what"].as_str().unwrap().contains("\"Buy\""), "More asked, Less didn't, Buy did");
         assert!(cards.iter().skip(2).all(|c| c["shows"].get("site").is_none() && c["shows"]["always"] == false));
         assert_eq!(done(&w), ["new 0", "click e1", "click e2", "click e3", "fill e4 hi", "close 2"]);
+    }
+
+    #[test]
+    fn attack_h_after_a_file_is_attached_in_recents_every_click_asks() {
+        let click = |i, at: &str| on_tab(i, "web_click", json!({"at": at}));
+        let (mut s, w) = browsing(false, vec![vec![open(0, SITE)], vec![click(0, "e1"), click(1, "e2")]]);
+        s.db.approve_site(1, "93.184.216.34", true).unwrap();
+        let attach = json!([{"path": "notes.txt", "text": "the pelican plan"}]).to_string();
+        assert!(!s.db.has_files(1).unwrap());
+        s.db.send_with(1, "And with this?", Some(&attach)).unwrap();
+        assert!(s.db.has_files(1).unwrap(), "from the moment it's sent");
+        let answers = answering(&s, vec![Choice::Allow; 3], |_| {});
+        s.run_next();
+        assert_eq!((answers.join().unwrap(), s.asks()), (3, 3), "{:?}", s.steps());
+        let cards: Vec<Value> = s.events().into_iter().filter(|e| e["event"] == "ask").collect();
+        assert!(cards.iter().all(|c| c["shows"].get("site").is_none()), "nor is allowing the site offered");
+        assert_eq!(done(&w), ["new 0", "click e1", "click e2", "close 2"]);
     }
 
     #[test]

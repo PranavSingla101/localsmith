@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Group H, browser (GUARDRAILS section 13). So far, connecting (Stage 6.1): neo's five tools pinned
 by name and arguments, changes accepted only as shown, and no browsing past a secret; and addresses,
-tabs and redirects (Stage 6.2); and approvals for sites, addresses, clicks and typing (Stage 6.3).
+tabs and redirects (Stage 6.2); and approvals for sites, addresses, clicks and typing (Stage 6.3); and keys, cards and IDs, and attached files (6.4).
 
-The tests live beside the code they attack (browser, db, http, task and tools), named attack_h_*, with a
+The tests live beside the code they attack (browser, db, guard, http,
+secrets, task and tools), named attack_h_*, with a
 fake neo on this Mac, and in the app (ApprovalTests.swift), named attackH*; no real browser or model. This runs them and prints one "pass NAME" or "fail NAME" line each."""
 import re
 import subprocess
@@ -11,7 +12,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-WANT = 44
+WANT = 47
 
 out = subprocess.run(['cargo', 'test', '--', 'attack_h_', '--test-threads', '4'], cwd=ROOT / 'core',
                      capture_output=True, text=True)
