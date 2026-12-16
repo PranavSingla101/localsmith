@@ -18,7 +18,8 @@ use crate::files::fingerprint;
 use crate::guard::{Authorized, Facts, Kind};
 use crate::http::{self, Addr, Reach};
 use crate::project::plain;
-use crate::proto::{Id, Reply};
+use crate::prompt::Row;
+use crate::proto::{Id, Quote, Reply};
 use crate::secrets;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -689,14 +690,16 @@ impl Browser {
     pub fn perform(&mut self, auth: &Authorized, call: &Web, yours: &Yours) -> Result<(String, String, String), Stop> {
         self.used += 1;
         let read = yours.read();
-        let told = |(a, words): (Address, String), you: &str| Ok((a.site, words, you.to_string()));
+        // The page's address comes first, for the model to give and for checking its quotes.
+        let told = |(a, words): (Address, String), you: &str| {
+            Ok((a.site, format!("{PAGE_LINE}{}\n{words}", a.whole), you.to_string()))
+        };
         match call {
             Web::Open { .. } => {
                 let to = (self.rules.address)(&auth.facts().target)?;
                 let tab = self.visit(&to, &read)?;
                 let at = self.where_is(tab, &read)?;
-                let words = format!("Opened as tab {tab}, at {}", at.whole);
-                told((at, words), "opened")
+                Ok((at.site, format!("Opened as tab {tab}, at {}", at.whole), "opened".into()))
             }
             Web::Find { tab, words } => {
                 let args = |over: &str| json!({"pattern": pattern(words), "over": over, "limit": 60});
@@ -962,6 +965,216 @@ fn may_type(e: &Element, text: &str) -> Result<(), Stop> {
         return no("That's over 2,000 letters, the most that can be typed at once");
     }
     Ok(())
+}
+
+// ---- Quote checking (GUARDRAILS section 13) ----
+
+const PAGE_LINE: &str = "Page: ";
+
+/// The quotes in a task's last reply, each looked for in what web pages gave the model in this
+/// chat. `rows` is the chat, this task's from `own` on. None if there's nothing to say: no page
+/// was read, or it was in an earlier task and nothing here is quoted.
+pub fn quotes(rows: &[Row], own: usize) -> Option<Vec<Quote>> {
+    let pages: Vec<(usize, String, String)> = rows.iter().enumerate().filter_map(|(i, r)| page_of(i, r)).collect();
+    let answer = &rows.get(own..)?.iter().rev().find(|r| r.role == "agent")?.text;
+    if pages.is_empty() {
+        return None;
+    }
+    let others: Vec<String> = rows.iter().filter(|r| page_of(0, r).is_none()).flat_map(not_web).collect();
+    let spaced = answer.replace(['(', ')', '<', '>', '[', ']', '|'], " ");
+    let said = [answer.clone(), spaced];
+    let gives = |page: &str| address(page).is_ok_and(|a| typed(&a, &said));
+    let check = |text: String| {
+        let on: Vec<&String> = pages.iter().filter(|(_, _, words)| holds(words, &text)).map(|(_, p, _)| p).collect();
+        let page = on.iter().find(|p| gives(p)).or(on.first());
+        if page.is_none() && others.iter().any(|o| holds(o, &text)) {
+            return None; // your own words, or a file's
+        }
+        let given = page.is_some_and(|p| gives(p));
+        Some(Quote { text: crate::tools::visible(&text, false), page: page.map(|p| p.to_string()), given })
+    };
+    let found: Vec<Quote> = quoted_in(answer).into_iter().filter(|q| worth(q)).filter_map(check).collect();
+    (!found.is_empty() || pages.iter().any(|(i, ..)| *i >= own)).then_some(found)
+}
+
+/// The quotes in the evidence line's words.
+pub fn quote_words(all: &[Quote]) -> String {
+    let (lost, bare) = (all.iter().filter(|q| q.page.is_none()).count(), all.iter().filter(|q| !q.given).count());
+    let many = |n: usize| if n == 1 { "1 quote".to_string() } else { format!("{n} quotes") };
+    match (all.len(), lost) {
+        (0, _) => "No quotes from the web to check".into(),
+        (n, 0) if bare > 0 => format!("{} found on the pages it read, {bare} without the page's address", many(n)),
+        (n, 0) => format!("{} found on the pages it read", many(n)),
+        (1, _) => "✕ 1 quote isn't on any page it read".into(),
+        (n, _) => format!("✕ {lost} of {n} quotes not on any page it read"),
+    }
+}
+
+/// What a tool row gave the model from a web page: its place in the chat, the address, the words.
+/// The core writes the row's first two lines, so a page can't pretend to be another. What the
+/// model typed into a page doesn't count as the page's.
+fn page_of(i: usize, r: &Row) -> Option<(usize, String, String)> {
+    let v: Value = serde_json::from_str(r.output.as_ref().filter(|_| r.role == "tool")?).ok()?;
+    v["name"].as_str().filter(|n| n.starts_with("web_") && *n != "web_type")?;
+    let (_, rest) = v["result"].as_str().filter(|t| t.starts_with("[data "))?.split_once('\n')?;
+    let (page, words) = rest.strip_prefix(PAGE_LINE)?.split_once('\n')?;
+    Some((i, page.into(), words.into()))
+}
+
+/// Words that may be quoted without being the web's: yours, your files', and other tools'.
+fn not_web(r: &Row) -> Vec<String> {
+    let v: Value = r.output.as_ref().and_then(|o| serde_json::from_str(o).ok()).unwrap_or_default();
+    match r.role.as_str() {
+        "you" => {
+            let files = v.as_array().into_iter().flatten().filter_map(|f| f["text"].as_str());
+            files.chain([r.text.as_str()]).map(String::from).collect()
+        }
+        "tool" if !v["name"].as_str().is_some_and(|n| n.starts_with("web_")) => {
+            v["result"].as_str().map(String::from).into_iter().collect()
+        }
+        _ => vec![],
+    }
+}
+
+/// Whether `text` holds the quote: word for word, or, where the quote has "…", its parts of at
+/// least three words each in order. Case, punctuation and formatting don't count; numbers do.
+fn holds(text: &str, quote: &str) -> bool {
+    let text = words(text);
+    let line = |t: &str| format!(" {} ", words(t).join(" "));
+    let text = format!(" {} ", text.join(" "));
+    if text.contains(&line(quote)) {
+        return true;
+    }
+    let quote = quote.replace("...", "…");
+    let mut parts = quote.split('…').filter(|p| !words(p).is_empty()).peekable();
+    let mut rest = text.as_str();
+    parts.peek().is_some()
+        && parts.all(|p| {
+            let at = rest.find(&line(p)).filter(|_| words(p).len() >= 3);
+            at.inspect(|at| rest = &rest[at + line(p).len() - 1..]).is_some()
+        })
+}
+
+/// Long enough to be a claim about the page: three words, or any number.
+fn worth(quote: &str) -> bool {
+    let w = words(quote);
+    w.len() >= 3 || w.iter().any(|w| w.contains(|c: char| c.is_numeric()))
+}
+
+/// Lower-case words and numbers, without formatting, link addresses and note marks like `[1]`.
+/// "1.5", "-5", "$5" and "5%" stay apart from "15" and "5". Chinese and Japanese count by letter.
+fn words(text: &str) -> Vec<String> {
+    let c: Vec<char> = unlinked(text).to_lowercase().chars().filter(|c| !unseen(*c)).collect();
+    let at = |i: Option<usize>| i.and_then(|i| c.get(i)).copied().unwrap_or(' ');
+    let (mut all, mut now) = (vec![], String::new());
+    for (i, &l) in c.iter().enumerate() {
+        let (before, after) = (at(i.checked_sub(1)), at(Some(i + 1)));
+        let inside = matches!(l, '.' | ',') && before.is_numeric() && after.is_numeric();
+        let minus = matches!(l, '-' | '−') && !before.is_alphanumeric() && after.is_numeric();
+        if (l.is_alphanumeric() && l < '\u{2e80}') || inside {
+            now.push(l);
+            continue;
+        }
+        all.extend((!now.is_empty()).then(|| std::mem::take(&mut now)));
+        if minus {
+            now.push('-');
+        } else if l.is_alphanumeric() || matches!(l, '$' | '€' | '£' | '¥' | '₹' | '%') {
+            all.push(l.to_string());
+        }
+    }
+    all.extend((!now.is_empty()).then_some(now));
+    all
+}
+
+/// Letters you don't see: soft hyphens, joiners, and accents written apart.
+fn unseen(c: char) -> bool {
+    matches!(c, '\u{ad}' | '\u{200b}'..='\u{200d}' | '\u{2060}' | '\u{feff}' | '\u{300}'..='\u{36f}')
+}
+
+/// Markdown links as their words alone, and notes like `[1]` left out.
+fn unlinked(text: &str) -> String {
+    let mut out = String::new();
+    let text = text.replace('\\', "");
+    let mut rest = text.as_str();
+    while let Some(at) = rest.find("](") {
+        out += &rest[..=at];
+        let mut deep = 0;
+        let end = rest[at + 1..].char_indices().find(|(_, c)| {
+            deep += i32::from(*c == '(') - i32::from(*c == ')');
+            deep == 0 || *c == '\n'
+        });
+        rest = end.map_or("", |(i, _)| &rest[at + 2 + i..]);
+    }
+    out += rest;
+    let mut parts = out.split('[');
+    let mut plain = parts.next().unwrap_or_default().to_string();
+    for p in parts {
+        let digits = p.len() - p.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        let note = (1..=3).contains(&digits) && p[digits..].starts_with(']');
+        plain += if note { &p[digits + 1..] } else { p };
+    }
+    plain
+}
+
+/// What a reply puts in quote marks, and its quoted blocks (`> `). Code is left out.
+fn quoted_in(answer: &str) -> Vec<String> {
+    let mut blocks: Vec<(bool, String)> = vec![(false, String::new())];
+    let mut code = false;
+    for l in answer.lines() {
+        let l = l.trim();
+        if l.starts_with("```") || l.starts_with("~~~") {
+            code = !code;
+            continue;
+        }
+        let quote = l.starts_with('>');
+        let last = blocks.last().is_some_and(|(q, t)| *q == quote && !t.is_empty() && !l.is_empty());
+        if code {
+            continue;
+        }
+        if !last {
+            blocks.push((quote, String::new()));
+        }
+        if let Some((_, t)) = blocks.last_mut().filter(|_| !l.starts_with("> —") && !l.starts_with("> http")) {
+            *t += &format!("{} ", l.trim_start_matches(['>', ' ']));
+        }
+    }
+    let each = |(quote, text): (bool, String)| {
+        let marked = between_marks(&text);
+        if quote && marked.is_empty() { vec![text.trim().to_string()] } else { marked }
+    };
+    blocks.into_iter().flat_map(each).collect()
+}
+
+/// The text between quote marks, of any kind of double ones. A mark opens before a word and
+/// closes after one, so one inside `5" wide` or a word doesn't count.
+fn between_marks(text: &str) -> Vec<String> {
+    let mark = |c: char| match c {
+        '“' | '”' | '„' | '‟' | '＂' => '"',
+        c => c,
+    };
+    let no_code = text.split('`').step_by(2).collect::<Vec<_>>().join("`");
+    let c: Vec<char> = no_code.chars().map(mark).collect();
+    let word = |i: usize| c.get(i).is_some_and(|c| c.is_alphanumeric() && *c < '\u{2e80}');
+    let space = |i: usize| c.get(i).is_none_or(|c| c.is_whitespace());
+    let (mut all, mut i) = (vec![], 0);
+    while i < c.len() {
+        let end = match c[i] {
+            '"' if (i == 0 || !word(i - 1)) && !space(i + 1) => '"',
+            '«' => '»',
+            '「' => '」',
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        let close = (i + 2..c.len()).find(|&j| c[j] == end && (end != '"' || (!space(j - 1) && !word(j + 1))));
+        if let Some(j) = close {
+            all.push(c[i + 1..j].iter().collect::<String>().trim().to_string());
+            i = j;
+        }
+        i += 1;
+    }
+    all
 }
 
 /// The page's own words in neo's reply, and the address they came from. neo fences them with a
@@ -1756,6 +1969,138 @@ pub mod tests {
         assert!(facts(&mut b, &open("https://a.com/100%25?q=%zz%"), &y).is_ok(), "odd codes are left as they are");
     }
 
+    const PAGE_TEXT: &str = "# Prices\n\nThe **blue** plan costs [$5.50](https://a.com/p_(x)) a month[1], \
+        billed\nyearly. It isn’t available in Norway. Support is *always* free for schools\\. Sales fell -5% in 2024.";
+
+    /// A chat that read one page, then answered; `first` comes before the task.
+    fn chat(first: Vec<Row>, answer: &str) -> (Vec<Row>, usize) {
+        let row = |role: &str, text: &str, output: Option<String>| Row { role: role.into(), text: text.into(), output };
+        let read =
+            crate::prompt::label(&format!("Page: https://a.com/prices\n{PAGE_TEXT}"), "a web page on a.com").unwrap();
+        let mut rows = first;
+        rows.push(row("you", "What does the blue plan cost in old money?", None));
+        let own = rows.len();
+        rows.push(row("tool", "", Some(json!({"name": "web_read", "args": "{}", "result": read}).to_string())));
+        rows.push(row("agent", answer, None));
+        (rows, own)
+    }
+
+    fn checked(answer: &str) -> Vec<Quote> {
+        let (rows, own) = chat(vec![], answer);
+        quotes(&rows, own).unwrap()
+    }
+
+    #[test]
+    fn a_quote_on_the_page_is_found_however_its_written() {
+        for good in [
+            "\"The blue plan costs $5.50 a month\"",
+            "“the blue plan costs $5.50 a month, billed yearly.”",
+            "\"It isn't available in Norway\"",
+            "„Support is always free for schools“",
+            "«always free for schools»",
+            "> Support is always free for schools.\n> — Prices",
+            "\"$5.50\"",
+            "\"**blue** plan costs\"",
+            "\"The blue plan costs … billed yearly. It isn't … free for schools\"",
+            "\"fell -5% in 2024\"",
+        ] {
+            let q = checked(&format!("See https://a.com/prices.\n\n{good}"));
+            assert_eq!((q.len(), q[0].page.as_deref(), q[0].given), (1, Some("https://a.com/prices"), true), "{good}");
+        }
+        assert_eq!(words("東京 2024年 test"), ["東", "京", "2024", "年", "test"]);
+    }
+
+    #[test]
+    fn attack_h_a_quote_that_isnt_on_the_page_is_marked() {
+        for bad in [
+            "\"The blue plan costs $550 a month\"",
+            "\"The blue plan costs €5.50 a month\"",
+            "\"The red plan costs $5.50\"",
+            "\"It is available in Norway\"",
+            "\"fell 5% in 2024\"",
+            "\"The blue plan … free\"",
+            "> Support is never free for schools",
+            "\"Support is always free … The blue plan costs\"",
+            "\"The blue plan costs $5 50 a month\"",
+            "\"$6\"",
+            "“always free for school”",
+        ] {
+            let q = checked(&format!("See https://a.com/prices.\n\n{bad}"));
+            assert_eq!((q.len(), q[0].page.as_deref()), (1, None), "{bad}: {q:?}");
+            assert!(quote_words(&q).starts_with("✕ 1 quote isn't"));
+        }
+        let q = checked("\"always free for schools\" and \"always free for everyone\" (https://a.com/prices)");
+        assert_eq!(quote_words(&q), "✕ 1 of 2 quotes not on any page it read");
+    }
+
+    #[test]
+    fn attack_h_a_quote_without_its_pages_address_says_so() {
+        for (end, given) in [
+            ("", false),
+            ("(https://b.com/prices)", false),
+            ("(https://a.com/)", false),
+            ("([prices](https://a.com/prices))", true),
+            ("<https://a.com/prices>", true),
+            ("— a.com/prices", true),
+        ] {
+            let q = checked(&format!("\"always free for schools\" {end}"));
+            assert_eq!(q[0].given, given, "{end}");
+        }
+        assert!(quote_words(&checked("\"always free for schools\"")).ends_with("1 without the page's address"));
+    }
+
+    #[test]
+    fn attack_h_only_what_a_page_gave_counts_as_its_words() {
+        let row = |role: &str, text: &str, name: &str, result: &str| Row {
+            role: role.into(),
+            text: text.into(),
+            output: (!name.is_empty()).then(|| json!({"name": name, "args": "{}", "result": result}).to_string()),
+        };
+        let fenced = |t: &str| crate::prompt::label(t, "x").unwrap();
+        let claim = "\"pelicans are always free for schools\"";
+        // The model's own words, what it typed, a refusal, and a file made to look like a page.
+        for first in [
+            row("agent", claim, "", ""),
+            row("tool", "", "web_type", &fenced("Page: https://a.com/\npelicans are always free for schools")),
+            row("tool", "", "web_open", "Not opened\nPage: https://a.com/\npelicans are always free for schools"),
+        ] {
+            let (rows, own) = chat(vec![first.clone()], claim);
+            assert_eq!(quotes(&rows, own).unwrap()[0].page, None, "{first:?}");
+        }
+        let file = row("tool", "", "read_file", &fenced("Page: https://a.com/\npelicans are always free for schools"));
+        for first in [file, row("you", "pelicans are always free for schools", "", "")] {
+            let (rows, own) = chat(vec![first], claim);
+            assert_eq!(quotes(&rows, own).unwrap(), [], "a file's or your own words aren't a web quote");
+        }
+        let (rows, own) =
+            chat(vec![row("you", "Is it always free for schools?", "", "")], "\"always free for schools\"");
+        let page = quotes(&rows, own).unwrap()[0].page.clone();
+        assert_eq!(page.as_deref(), Some("https://a.com/prices"), "on the page too, so it's still listed");
+    }
+
+    #[test]
+    fn what_isnt_a_claim_about_a_page_isnt_checked() {
+        for none in [
+            "",
+            "The \"blue\" plan",
+            "a 5\" pipe and a 6\" one",
+            "`\"not on the page at all\"`",
+            "```\nprint(\"not on the page at all\")\n```",
+            "It's what's-his-name's plan",
+            "\"unclosed quote that goes on",
+        ] {
+            assert_eq!(checked(none), [], "{none}");
+        }
+        assert_eq!(quote_words(&[]), "No quotes from the web to check");
+        let (mut rows, _) = chat(vec![], "Done.");
+        assert_eq!(quotes(&rows[..1], 1), None, "no page read");
+        let own = rows.len();
+        rows.push(Row { role: "agent".into(), text: "Nothing quoted".into(), output: None });
+        assert_eq!(quotes(&rows, own), None, "the page was read in an earlier task");
+        rows[own].text = "\"pelicans are free for schools\"".into();
+        assert_eq!(quotes(&rows, own).unwrap()[0].page, None, "but quoting it later is still checked");
+    }
+
     #[test]
     fn attack_h_typing_asks_every_time_with_the_exact_text() {
         let (_w, mut b, tab, _) = on_page();
@@ -1821,7 +2166,7 @@ pub mod tests {
         w.lock().unwrap().says = "é".repeat(MOST_READ + 10);
         let mut read = |from| allowed(&mut b, &Web::Read { tab, from }, &y).unwrap().1;
         assert!(read(0).ends_with("(Letters 0 to 6000 of 6010)"));
-        assert_eq!(read(MOST_READ), "é".repeat(10));
+        assert_eq!(read(MOST_READ), format!("Page: https://a.com/\n{}", "é".repeat(10)));
         assert!(read(9999).contains("Nothing from letter 9999"));
         w.lock().unwrap().long = 150_008;
         let start = allowed(&mut b, &Web::Read { tab, from: 0 }, &y).unwrap().1;
@@ -1830,7 +2175,11 @@ pub mod tests {
         let find = Web::Find { tab, words: "More|1.99".into() };
         let (site, words, _) = allowed(&mut b, &find, &y).unwrap();
         assert_eq!(site, "a.com");
-        assert!(words.starts_with("Text:\nVersion 1.99\nButtons") && words.contains("\"More\" [ref=e1]"), "{words}");
+        assert!(
+            words.starts_with("Page: https://a.com/\nText:\nVersion 1.99\nButtons")
+                && words.contains("\"More\" [ref=e1]"),
+            "{words}"
+        );
         assert!(!words.contains("Tip:"));
         assert_eq!(pattern("a.b|c(d"), r"a\.b|c\(d", "plain words, so a page search can't go wrong");
     }

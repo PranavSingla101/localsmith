@@ -339,3 +339,16 @@ These carry out rules already in GUARDRAILS sections 12 and 13; none is loosened
 - **Files attached in Recents** are private data, and text that may be hostile, so from then on every opening, click and typed text asks in that chat, and "Allow clicks on this site" isn't offered. It lasts as long as the chat, since the file's text stays in it.
 - **Not tracked:** whether a page shows your own data because neo is signed in there. Localsmith can't tell. In Recents, clicks you allowed for a site don't ask again after the model reads such a page on another site.
 - Limit: `secrets.rs` 350 lines (from 235).
+
+## 17 Dec: Stage 6.5, quote checking
+
+This carries out GUARDRAILS section 13's last rule.
+
+- **Where it shows:** on Localsmith's own evidence line, not inside the answer, since the model can't write there. Recents chats now get that line after browsing; a quote that isn't found makes it red.
+- **What's checked:** the last reply of a task, against what web pages gave the model anywhere in that chat. Text in any double quote marks, and quoted blocks, count if they have three words or a number. Shorter ones, code and single quote marks don't. So a quoted block used as a note shows as not found.
+- **What must match:** the words in order, and every number, currency, percent and minus sign. Case, punctuation, links, bold and note marks like `[1]` don't count. With "…", each part needs three words and the parts must come in order on one page; what was left out between them can still change the meaning.
+- **Your own words and files' words** in quote marks aren't flagged. Text the model typed into a page isn't counted as the page's, though a page read afterwards may repeat it.
+- **The address:** the model is now given each page's address with its words. If the answer leaves it out, the line says so and lists it.
+- **Not checked:** facts stated without quotes, and whether a quote supports what's said about it. A quote that runs over two separate reads of a long page shows as not found.
+- Limits: `browser.rs` 1200 lines (from 980), `proto.rs` 770.
+- A crash test failed once in CI: it needed the last of 20 tasks to be unfinished when the core was killed, and that time all had ended. It now sets that state itself. Run alone, the old one passed 60 of 60.

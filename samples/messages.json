@@ -157,6 +157,7 @@
     { "line": { "event": "task", "chat": 12, "message": 322, "state": "working" } },
     { "line": { "event": "task", "chat": 12, "message": 322, "state": "done", "why": "end of reply", "tokens": { "read": 9120, "reused": 8800, "written": 412 } } },
     { "line": { "event": "task", "chat": 12, "message": 324, "state": "done", "evidence": { "files": [], "commands": [], "line": "No files changed · No commands run · No check was run" } } },
+    { "line": { "event": "task", "chat": 12, "message": 326, "state": "done", "evidence": { "files": [], "commands": [], "line": "✕ 1 of 2 quotes not on any page it read", "quotes": [ { "text": "free for schools", "page": "https://example.com/prices", "given": true }, { "text": "free for all", "given": false } ] } } },
     { "line": { "event": "task", "chat": 12, "message": 325, "state": "done", "evidence": { "files": [ { "path": "tests/test_cart.py", "how": "edited" } ], "commands": [], "line": "1 file changed · No commands run · Check passed, but tests were changed", "check": { "command": "make test", "end": "passed", "why": "exit code 0", "tries": 2, "tests": ["tests/test_cart.py (edited)"], "stale": false, "files": "9f2c" } } } },
     { "line": { "event": "task", "chat": 12, "message": 323, "state": "stopped", "why": "reply limit: 4,096 tokens" } },
     { "line": { "event": "model", "model": "inkling-2-mini", "state": "loading", "percent": 40 } },

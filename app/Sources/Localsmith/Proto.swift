@@ -492,10 +492,19 @@ struct Evidence: Codable, Equatable, Sendable {
         let stale: Bool
         let files: String
     }
+    /// A quote in the answer: `page` is a page read in this chat that has its words, if any
+    /// does; `given`, whether the answer gives that address.
+    struct Quote: Codable, Equatable, Sendable {
+        let text: String
+        var page: String? = nil
+        let given: Bool
+    }
     let files: [FileChange]
     let commands: [RanCommand]
     let line: String
     var check: Check? = nil
+    /// Only if it browsed.
+    var quotes: [Quote]? = nil
 }
 
 struct ModelInfo: Codable, Equatable, Sendable {

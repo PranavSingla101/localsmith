@@ -65,7 +65,7 @@ localsmith-core (Rust)
 |---|---|---|
 | `main.rs` | 160 | Start, check, quit |
 | `pipe.rs` | 400 | Messages with the app |
-| `proto.rs` | 760 | The message types |
+| `proto.rs` | 770 | The message types |
 | `db.rs` | 1440 | All database reads and writes |
 | `queue.rs` | 200 | Whose turn; one writer per project, Run tests included; the 60-second rule |
 | `task.rs` | 1870 | The loop and `act()` |
@@ -85,7 +85,7 @@ localsmith-core (Rust)
 | `project.rs` | 490 | Add, remove, git facts, notes |
 | `mission.rs` | 500 | Mission Control |
 | `install.rs` | 445 | Install cards and Check |
-| `browser.rs` | 980 | neo: its tools, addresses, tabs, redirects; the model's web tools; names that always ask or are refused |
+| `browser.rs` | 1200 | neo: its tools, addresses, tabs, redirects; the model's web tools; names that always ask or are refused; quote checking |
 | `mac.rs` | 225 | The only file with unsafe code: memory and process calls |
 | **Total** | **about 8,500** | |
 

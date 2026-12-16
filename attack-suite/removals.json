@@ -1563,8 +1563,8 @@
  {
   "stage": "2.6c",
   "file": "core/src/task.rs",
-  "old": "    db.chat_project(chat).ok()??;\n",
-  "new": ""
+  "old": "line: quoted?, check: None,",
+  "new": "line: quoted.unwrap_or_default(), check: None,"
  },
  {
   "stage": "2.6c",
@@ -1587,8 +1587,8 @@
  {
   "stage": "2.6c",
   "file": "core/src/task.rs",
-  "old": "    db.save_evidence(message, &e).ok()?;\n",
-  "new": ""
+  "old": "line, check, quotes };\n    db.save_evidence(message, &e).ok()?;\n",
+  "new": "line, check, quotes };\n"
  },
  {
   "stage": "2.6c",
@@ -4339,5 +4339,113 @@
   "file": "core/src/task.rs",
   "old": "private: files,",
   "new": "private: project.is_some(),"
+ },
+ {
+  "stage": "6.5",
+  "file": "core/src/browser.rs",
+  "old": "if text.contains(&line(quote)) {",
+  "new": "if true {"
+ },
+ {
+  "stage": "6.5",
+  "file": "core/src/browser.rs",
+  "old": ".filter(|_| words(p).len() >= 3)",
+  "new": ""
+ },
+ {
+  "stage": "6.5",
+  "file": "core/src/browser.rs",
+  "old": "rest = &rest[at + line(p).len() - 1..]",
+  "new": "rest = &rest[at * 0..]"
+ },
+ {
+  "stage": "6.5",
+  "file": "core/src/browser.rs",
+  "old": "n.starts_with(\"web_\") && *n != \"web_type\"",
+  "new": "n.starts_with(\"web_\")"
+ },
+ {
+  "stage": "6.5",
+  "file": "core/src/browser.rs",
+  "old": "n.starts_with(\"web_\") && *n != \"web_type\"",
+  "new": "*n != \"web_type\""
+ },
+ {
+  "stage": "6.5",
+  "file": "core/src/browser.rs",
+  "old": "filter(|t| t.starts_with(\"[data \"))?",
+  "new": "filter(|_| true)?"
+ },
+ {
+  "stage": "6.5",
+  "file": "core/src/browser.rs",
+  "old": "let given = page.is_some_and(|p| gives(p));",
+  "new": "let given = page.is_some();"
+ },
+ {
+  "stage": "6.5",
+  "file": "core/src/browser.rs",
+  "old": "if page.is_none() && others",
+  "new": "if others"
+ },
+ {
+  "stage": "6.5",
+  "file": "core/src/browser.rs",
+  "old": "let inside = matches!(l, '.' | ',') && before",
+  "new": "let inside = false && before"
+ },
+ {
+  "stage": "6.5",
+  "file": "core/src/browser.rs",
+  "old": "let minus = matches!(l, '-' | '−') &&",
+  "new": "let minus = false &&"
+ },
+ {
+  "stage": "6.5",
+  "file": "core/src/browser.rs",
+  "old": " || matches!(l, '$' | '€' | '£' | '¥' | '₹' | '%')",
+  "new": ""
+ },
+ {
+  "stage": "6.5",
+  "file": "core/src/browser.rs",
+  "old": "if quote && marked.is_empty()",
+  "new": "if false && marked.is_empty()"
+ },
+ {
+  "stage": "6.5",
+  "file": "core/src/browser.rs",
+  "old": "w.len() >= 3 || w.iter()",
+  "new": "w.len() >= 30 || w.iter()"
+ },
+ {
+  "stage": "6.5",
+  "file": "core/src/browser.rs",
+  "old": "(1, _) => \"✕ 1 quote isn't on any page it read\".into(),",
+  "new": "(1, _) => \"1 quote found on the pages it read\".into(),"
+ },
+ {
+  "stage": "6.5",
+  "file": "core/src/task.rs",
+  "old": "line: quoted?, check: None, quotes }",
+  "new": "line: quoted?, check: None, quotes: None }"
+ },
+ {
+  "stage": "6.5",
+  "file": "core/src/task.rs",
+  "old": "let own = db.rows(chat, message)?.len();",
+  "new": "let own = db.rows(chat, message)?.len() + 999;"
+ },
+ {
+  "stage": "6.5",
+  "file": "app/Sources/Localsmith/ChatRows.swift",
+  "old": "checkProblem || unfound",
+  "new": "checkProblem"
+ },
+ {
+  "stage": "6.5",
+  "file": "core/src/task.rs",
+  "old": "        db.save_evidence(message, &e).ok()?;\n        return Some(e);",
+  "new": "        return Some(e);"
  }
 ]

@@ -497,8 +497,14 @@ record!(Message {
 });
 record!(
     /// The app's own account of a finished task (GUARDRAILS section 16), from what it recorded,
-    /// never from the model's words: files changed, commands run, and the line you see.
-    Evidence { files: Vec<FileChange>, commands: Vec<RanCommand>, line: String, check: Option<CheckResult> }
+    /// never from the model's words: files changed, commands run, and the line you see. `quotes`:
+    /// those in its answer, if it browsed.
+    Evidence { files: Vec<FileChange>, commands: Vec<RanCommand>, line: String, check: Option<CheckResult>, quotes: Option<Vec<Quote>> }
+);
+record!(
+    /// `page`: the address of a page read in this chat that has these words; none if none does.
+    /// `given`: the answer gives that address.
+    Quote { text: String, page: Option<String>, given: bool }
 );
 words!(
     /// How the check command ended (ARCHITECTURE section 9): a timeout or a command that

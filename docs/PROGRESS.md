@@ -14,7 +14,7 @@ The soak passed on 7 Dec.
 
 **Stage 2, agent and guardrails**, started 7 Dec on `stage-2`, branched from `stage-1` at your choice; `stage-1` merges into `main` once its checks are done.
 
-**Stage 6, browser**, started 16 Dec on `stage-6`, branched from `stage-5` while its pull request is open. 6.1 to 6.4 are built: the model has browser tools, each behind the approvals, and the app has the Browser switch. Still to come: quote checking (6.5) and the rest of the attack tests (6.6).
+**Stage 6, browser**, started 16 Dec on `stage-6`, branched from `stage-5` while its pull request is open. 6.1 to 6.5 are built: the model has browser tools, each behind the approvals, and the app has the Browser switch. Still to come: the rest of the attack tests (6.6) and trying it with real models (6.7).
 
 **Stage 5, Mission Control**, started 14 Dec on `stage-5`, branched from `stage-4`. 5.1 to 5.8 committed. Left: the user's week of opening Mission Control each morning.
 
@@ -30,6 +30,7 @@ The soak passed on 7 Dec.
 | 6.2 Address, redirect and private-network rules | Built in the core, 16 Dec | `Browser` in `browser.rs`: strict addresses, no private networks, own tabs only, the site checked before and after each read, neo's own words dropped. Real neo: redirects stopped 3 of 3, all its tabs closed. Tests: 493 core, 150 app; attack group H 20, past the 16 planned. Rule removals: 34 of 34 caught, 2 of them after adding tests. Not used by the model yet |
 | 6.3 Approvals for sites, addresses, clicks and typing | Built, 16 Dec | Eight `web_*` tools for the model, each through the Guard; the Browser switch, label and cards in the app. Real neo: 3 of 3. No real model has used it, and the screens weren't tried by hand. Rule removals 51 of 51 caught, after tests were added for four no test noticed; attack suite 231 passed, 0 failed (H 44). |
 | 6.4 Secret and private-data rules | Built, 16 Dec | Keys, cards, bank and ID numbers are never typed into a page or put in an address the model made up; a Recents chat with an attached file asks every time. Rule removals 12 of 12 caught; attack suite 234 passed, 0 failed (H 47). |
+| 6.5 Quote checking | Built, 17 Dec | Each quote in an answer is looked for on the pages read; ones not found show in red on the evidence line. Rule removals 20 of 20 caught, 5 of them after adding tests; attack suite 239 passed, 0 failed (H 52). |
 
 ## Stage 5
 
