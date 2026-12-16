@@ -74,7 +74,7 @@ localsmith-core (Rust)
 | `llama.rs` | 350 | llama.cpp |
 | `ollama.rs` | 320 | Ollama |
 | `models.rs` | 300 | Find, read headers, will it fit |
-| `http.rs` | 370 | Small local HTTP reader, also used for neo |
+| `http.rs` | 430 | Small local HTTP reader, also used for neo; which addresses are public |
 | `tools.rs` | 390 | The model's tools: check input, call `act()` |
 | `guard.rs` | 500 | Every rule. No reading, writing or network |
 | `paths.rs` | 350 | Safe file opening |
@@ -85,7 +85,7 @@ localsmith-core (Rust)
 | `project.rs` | 490 | Add, remove, git facts, notes |
 | `mission.rs` | 500 | Mission Control |
 | `install.rs` | 445 | Install cards and Check |
-| `browser.rs` | 300 | neo |
+| `browser.rs` | 470 | neo: its tools, addresses, tabs, redirects |
 | `mac.rs` | 225 | The only file with unsafe code: memory and process calls |
 | **Total** | **about 8,500** | |
 

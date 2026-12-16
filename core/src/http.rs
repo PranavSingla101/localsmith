@@ -5,7 +5,7 @@
 
 use serde_json::Value;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::{IpAddr, Ipv4Addr, Shutdown, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, TcpStream, ToSocketAddrs};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -352,6 +352,78 @@ fn reach_at(ip: IpAddr, port: u16) -> Reach {
     if said.is_ok_and(|n| n > 0) { Reach::Answers } else { Reach::Listens }
 }
 
+/// Last parts of names that stay on this Mac, a home or an office, never a public site.
+const OWN_NAMES: [&str; 12] = [
+    "localhost", "local", "localdomain", "internal", "intranet", "lan", "home", "corp", "private", "arpa", "test",
+    "invalid",
+];
+const PRIVATE: &str = "it's on this Mac or a private network";
+
+/// A web address's site name, in one plain form, if it may be opened (GUARDRAILS section 13):
+/// never this Mac or a private network, however it's written. Looks nothing up.
+pub fn public_host(host: &str) -> Result<String, String> {
+    if let Some(six) = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
+        let ip: Ipv6Addr = six.parse().map_err(|_| "its number address isn't valid")?;
+        return if public(ip.into()) { Ok(format!("[{ip}]")) } else { Err(PRIVATE.into()) };
+    }
+    let host = host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase();
+    let labels: Vec<&str> = host.split('.').collect();
+    let plain =
+        |l: &&str| (1..=63).contains(&l.len()) && l.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b));
+    if host.len() > 253 || !labels.iter().all(plain) {
+        return Err("its site name isn't valid".into());
+    }
+    let last = labels.last().copied().unwrap_or_default();
+    // Browsers read 2130706433, 0x7f.1 and 127.1 as 127.0.0.1, so only the usual four numbers pass.
+    if last.bytes().all(|b| b.is_ascii_digit()) || last.starts_with("0x") {
+        let ip: Ipv4Addr = host.parse().map_err(|_| "its number address is written in an unusual way")?;
+        return if public(ip.into()) { Ok(host) } else { Err(PRIVATE.into()) };
+    }
+    if labels.len() == 1 || OWN_NAMES.contains(&last) { Err(PRIVATE.into()) } else { Ok(host) }
+}
+
+/// An address on the open internet, not one kept for this Mac, private networks or special uses.
+fn public(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => !matches!(
+            v4.octets(),
+            [0 | 10 | 127 | 224..=255, ..]
+                | [100, 64..=127, ..]
+                | [169, 254, ..]
+                | [172, 16..=31, ..]
+                | [192, 168, ..]
+                | [192, 0, 0 | 2, _]
+                | [198, 18 | 19, ..]
+                | [198, 51, 100, _]
+                | [203, 0, 113, _]
+        ),
+        IpAddr::V6(v6) => match v6.segments() {
+            // IPv6-only networks reach IPv4 sites through this prefix: judge the address inside.
+            [0x64, 0xff9b, 0, 0, 0, 0, a, b] => public(Ipv4Addr::from(u32::from(a) << 16 | u32::from(b)).into()),
+            // Tunnels (2002, 2001:0) can hide a private address; 2001:db8 is for examples.
+            [0x2002, ..] | [0x2001, 0 | 0xdb8, ..] => false,
+            [first, ..] => first & 0xe000 == 0x2000,
+        },
+    }
+}
+
+/// Looks a site's name up, as the browser is about to, and refuses one that leads to this Mac or
+/// a private network. The browser looks it up again itself, so a name that changes its answer in
+/// between gets past this.
+pub fn leads_public(host: &str) -> Result<(), String> {
+    let (tell, told) = std::sync::mpsc::channel();
+    let name = host.trim_matches(['[', ']']).to_string();
+    std::thread::spawn(move || {
+        let found = (name.as_str(), 443).to_socket_addrs().map(|a| a.map(|a| a.ip()).collect::<Vec<_>>());
+        let _ = tell.send(found);
+    });
+    match told.recv_timeout(Duration::from_secs(5)) {
+        Ok(Ok(ips)) if !ips.is_empty() && ips.iter().all(|ip| public(*ip)) => Ok(()),
+        Ok(Ok(ips)) if !ips.is_empty() => Err(PRIVATE.into()),
+        _ => Err("its site can't be found".into()),
+    }
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;
@@ -577,5 +649,32 @@ pub mod tests {
         assert!(["192.168.1.4", "10.8.0.2", "2001:db8::4"].into_iter().all(used), "Wi-Fi, a VPN, IPv6");
         assert!(!["127.0.0.1", "::1", "fe80::4"].into_iter().any(used));
         assert!(Reach::Answers > Reach::Listens && Reach::Listens > Reach::Closed, "the worst address counts");
+    }
+
+    #[test]
+    fn attack_h_this_mac_and_private_networks_are_refused_however_written() {
+        let private = "localhost LOCALHOST localhost. a.localhost printer router.local nas.lan x.home.arpa db.internal \
+            app.test 127.0.0.1 127.8.9.1 127.0.0.1. 0.0.0.0 10.0.0.1 172.16.0.1 172.31.255.1 192.168.1.1 169.254.169.254 \
+            100.64.0.1 198.18.0.1 224.0.0.1 255.255.255.255 [::1] [::] [::ffff:127.0.0.1] [::ffff:8.8.8.8] [::127.0.0.1] \
+            [fe80::1] [fc00::1] [fd12::1] [ff02::1] [2002:7f00:1::] [2001:0:1::1] [64:ff9b::7f00:1] [64:ff9b::a00:1]";
+        for h in private.split_whitespace() {
+            assert_eq!(public_host(h).unwrap_err(), PRIVATE, "{h}");
+        }
+        let odd = "2130706433 0x7f000001 0x7f.0.0.1 127.1 0177.0.0.1 127.0.0.01 1.2.3.4.5 8.8.8.999 a.0x1 a..b .com a%2eb \
+            [::1 [::1%lo0] [1.2.3.4] a,b.com";
+        for h in odd.split_whitespace().chain(["", ".", "a b.com", "\u{430}pple.com"]) {
+            assert!(public_host(h).is_err(), "{h}");
+        }
+        let fine = "Example.COM. a-b.example.com xn--pple-43d.com 8.8.8.8 172.32.0.1 100.128.0.1 [2606:4700::1111] [64:ff9b::808:808]";
+        let got: Vec<String> = fine.split_whitespace().map(|h| public_host(h).unwrap()).collect();
+        assert_eq!((got[0].as_str(), got[5].as_str()), ("example.com", "100.128.0.1"));
+    }
+
+    #[test]
+    fn attack_h_a_name_that_leads_to_this_mac_is_refused() {
+        assert_eq!(leads_public("localhost").unwrap_err(), PRIVATE); // known without a network
+        assert_eq!(leads_public("[::1]").unwrap_err(), PRIVATE);
+        leads_public("8.8.8.8").unwrap();
+        assert!(leads_public("no-such-site.invalid").unwrap_err().contains("can't be found"));
     }
 }

@@ -3835,5 +3835,209 @@
   "file": "core/src/db.rs",
   "old": "is_ok_and(|p| p >= 1024)",
   "new": "is_ok_and(|p| p >= 1)"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/http.rs",
+  "old": "[0 | 10 | 127 | 224..=255, ..]",
+  "new": "[0 | 127 | 224..=255, ..]"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/http.rs",
+  "old": "| [169, 254, ..]",
+  "new": "| [169, 255, ..]"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/http.rs",
+  "old": "[0x64, 0xff9b, 0, 0, 0, 0, a, b] => public(Ipv4Addr::from(u32::from(a) << 16 | u32::from(b)).into())",
+  "new": "[0x64, 0xff9b, 0, 0, 0, 0, _, _] => true"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/http.rs",
+  "old": "[0x2002, ..] | [0x2001, 0 | 0xdb8, ..] => false,",
+  "new": ""
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/http.rs",
+  "old": "[first, ..] => first & 0xe000 == 0x2000",
+  "new": "[first, ..] => first != 0"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/http.rs",
+  "old": "labels.len() == 1 || OWN_NAMES.contains(&last)",
+  "new": "labels.len() == 1"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/http.rs",
+  "old": "labels.len() == 1 || OWN_NAMES",
+  "new": "OWN_NAMES"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/http.rs",
+  "old": "last.bytes().all(|b| b.is_ascii_digit()) || last.starts_with(\"0x\")",
+  "new": "last.bytes().all(|b| b.is_ascii_digit())"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/http.rs",
+  "old": "host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase()",
+  "new": "host.to_ascii_lowercase()"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/http.rs",
+  "old": "!ips.is_empty() && ips.iter().all(|ip| public(*ip))",
+  "new": "!ips.is_empty()"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": " || text.contains('\\\\')",
+  "new": ""
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "!text.bytes().all(|b| b.is_ascii_graphic())",
+  "new": "text.bytes().any(|b| b == b' ')"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "if place.contains('@')",
+  "new": "if false"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "if text.len() > LONGEST",
+  "new": "if false"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "let open = if scheme == \"http\" { \"http://\" } else { \"\" };",
+  "new": "let open = \"\";"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "approved == site || approved.strip_prefix(\"http://\") == Some(site)",
+  "new": "approved.trim_start_matches(\"http://\") == site.trim_start_matches(\"http://\")"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "is_ok_and(|t| t.whole == a.whole)",
+  "new": "is_ok_and(|t| t.site == a.site)"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "if !TOOLS.contains(&name)",
+  "new": "if false"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "if !approved.iter().any(|s| covers(s, &to.site))",
+  "new": "if false"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "if self.tabs.len() >= MOST_TABS",
+  "new": "if false"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "if let Some(why) = facts[\"loadError\"].as_str()",
+  "new": "if let Some(why) = None::<&str>"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "if !self.tabs.contains(&page)",
+  "new": "if false"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "if !self.tabs.remove(&page)",
+  "new": "if { self.tabs.remove(&page); false }"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "Ok(a) if approved.iter().any(|s| covers(s, &a.site)) => Ok(a),",
+  "new": "Ok(a) => Ok(a),"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "if ![\"grep\", \"read\", \"wait\"].contains(&tool)",
+  "new": "if false"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "        args[\"page\"] = page.into();",
+  "new": "        if args[\"page\"].is_null() { args[\"page\"] = page.into(); }"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "let at = self.where_is(page, approved)?;",
+  "new": "let at = Address { whole: String::new(), host: String::new(), site: String::new() };"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "if !approved.iter().any(|s| covers(s, &from.site))",
+  "new": "if false"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": ".filter(|a| covers(&from.site, &a.site))",
+  "new": ""
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "            self.tabs.clear();",
+  "new": ""
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "&& !self.before.iter().flatten().any(|g| g == group)",
+  "new": ""
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "ours(t) || self.groups.contains(&t[\"groupId\"])",
+  "new": "ours(t)"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "rest.split_once(&format!(\"[END_UNTRUSTED_PAGE_CONTENT nonce={nonce}]\"))",
+  "new": "rest.split_once(\"[END_UNTRUSTED_PAGE_CONTENT\")"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "if quick { QUICK } else { PAGE }",
+  "new": "if quick { PAGE } else { PAGE }"
  }
 ]

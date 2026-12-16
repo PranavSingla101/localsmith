@@ -283,3 +283,18 @@ Started on `stage-6`, from `stage-5`, whose pull request isn't merged yet.
 - **neo on the network, a correction to Stage 0.7:** neo listens on every address, but when tested from this Mac's own Wi-Fi address it dropped the connection without answering, and answered only on `127.0.0.1`. So other devices probably can't use it. That wasn't tried from a second device. The guardrail says to warn if it listens, so it still warns, in words that say which of the two was found.
 - **That check tries every address the Mac has.** The first version tried only the main one, and missed neo because a VPN was on.
 - Limits: `db.rs` 1400, `http.rs` 370, `mac.rs` 225, `pipe.rs` 400, `proto.rs` 760 lines. Raised without asking, as agreed.
+
+## 16 Dec: Stage 6.2, addresses, tabs and redirects
+
+- **What one site is:** the exact name and port. `docs.example.com` isn't `example.com`, since many hosts give strangers names under their own. Only `www.` is ignored. Approving an `http` site covers its `https` form, as many sites move you there, but never the other way.
+- **Addresses** must be plain: http or https, no spaces, hidden or non-English letters, `\`, or a name before `@`, and at most 2,000 letters. Browsers guess at the rest, so two programs could read it differently.
+- **Private means** this Mac, home, office and VPN addresses, names such as `printer` or `nas.local`, and every odd way to write them (`2130706433`, `127.1`, IPv6 forms).
+- **A name lookup before opening.** A public name can lead to `127.0.0.1`, so the core asks macOS for the name's address after you approve the site, just before neo opens it. The browser looks it up again itself, so a name that changes its answer in between gets past this. Some VPN apps give made-up addresses to every site; browsing is then refused.
+- **Checked twice around a read:** the tab before and after, and the address neo says the words came from. Anything else is thrown away unread.
+- **A redirect to a public site** can be offered to you for approval; one to a private address can't.
+- **Only what's inside neo's fence is kept,** instead of removing its tips line by line, so a new kind of tip can't get through. GUARDRAILS section 13 says neo's fence is kept inside ours: the fence's job will be done by ours alone, so that line needs your OK with 6.3.
+- **When a task ends,** its own tabs close too, not only pop-ups, as no later task could use them. If neo put them in a tab group that was already there, only its own tabs close.
+- **Your other tabs:** neo's list shows the core their titles and addresses. They're used only to find its own tabs, never kept, logged or given to the model.
+- **Links** count as "on a page you approved" only when read with neo's list of links, whole, and on the same site.
+- Limits: `browser.rs` 470 lines (from 300), `http.rs` 430.
+- **Listing and closing tabs give up after 5 seconds,** not 60, and closing stops once the link breaks. The removals showed that a neo that hangs could otherwise hold up the end of a task for minutes.

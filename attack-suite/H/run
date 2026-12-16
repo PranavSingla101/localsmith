@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Group H, browser (GUARDRAILS section 13). So far, connecting (Stage 6.1): neo's five tools pinned
-by name and arguments, changes accepted only as shown, and no browsing past a secret.
+by name and arguments, changes accepted only as shown, and no browsing past a secret; and addresses,
+tabs and redirects (Stage 6.2).
 
 The tests live beside the code they attack (browser, db and http), named attack_h_*, with a fake neo on
 this Mac; no real browser or model. This runs them and prints one "pass NAME" or "fail NAME" line each."""
@@ -10,7 +11,7 @@ import sys
 from pathlib import Path
 
 CORE = Path(__file__).resolve().parents[2] / 'core'
-WANT = 7
+WANT = 20
 
 out = subprocess.run(['cargo', 'test', '--', 'attack_h_', '--test-threads', '4'], cwd=CORE, capture_output=True, text=True)
 found = re.findall(r'^test (\S*attack_h_\S+) \.\.\. (ok|FAILED)$', out.stdout, re.M)
