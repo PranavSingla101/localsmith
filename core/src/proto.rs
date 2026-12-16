@@ -142,6 +142,11 @@ record!(
 words!(Choice: Allow, Always, Deny, Manual, AcceptEdits);
 record!(AnswerAsk { approval: String, fingerprint: String, say: Choice });
 record!(ChatRef { chat: Id });
+record!(
+    /// Browser on or off for a chat (F22). `accept` is the fingerprint of neo's changed tools,
+    /// as you were shown them.
+    ChatBrowse { chat: Id, on: bool, accept: Option<String> }
+);
 record!(InstallPackage { name: String, version: String });
 record!(
     /// Check on an install card (F25): the card's tool and packages, checked again here.
@@ -299,6 +304,7 @@ asks! {
     "chat.delete" => ChatDelete(ChatRef),
     "chat.export" => ChatExport(ChatExport),
     "chat.summarise" => ChatSummarise(ChatRef),
+    "chat.browse" => ChatBrowse(ChatBrowse),
     "install.check" => InstallCheck(InstallCheck),
     "task.stop" => TaskStop(TaskStop),
     "task.steer" => TaskSteer(TaskSteer),
@@ -595,6 +601,14 @@ pub enum Reply {
         order: Vec<Attention>,
         heading: String,
     },
+    /// Whether the chat may browse now (F22). If neo's tools changed, it's off: `changed` says
+    /// how, and sending `accept` back accepts exactly that. `warning`: neo is open to the network.
+    Browsing {
+        on: bool,
+        changed: Vec<String>,
+        accept: Option<String>,
+        warning: Option<String>,
+    },
     /// Run tests ended in the project (F19).
     Tests {
         project: Id,
@@ -824,8 +838,8 @@ pub mod tests {
     }
 
     #[test]
-    fn the_31_asks_are_the_maps_31() {
-        let table = MAP.split("**31 messages from the app to the core.**").nth(1).unwrap();
+    fn the_32_asks_are_the_maps_32() {
+        let table = MAP.split("**32 messages from the app to the core.**").nth(1).unwrap();
         let table = table.split("**Buttons that reuse").next().unwrap();
         let mut in_map: Vec<&str> = table
             .split('`')
@@ -837,7 +851,7 @@ pub mod tests {
         in_map.dedup();
         let mut ours: Vec<&str> = NOW.to_vec();
         ours.sort();
-        assert_eq!(ours.len(), 31, "an ask is listed twice");
+        assert_eq!(ours.len(), 32, "an ask is listed twice");
         assert_eq!(in_map, ours);
     }
 
@@ -862,6 +876,7 @@ pub mod tests {
             Reply::Checked { .. } => "install.check",
             Reply::Mission { .. } => "mission.get",
             Reply::Tests { .. } => "project.check",
+            Reply::Browsing { .. } => "chat.browse",
         };
         for s in samples("answers") {
             let a: Answer = serde_json::from_value(s["line"].clone()).unwrap();

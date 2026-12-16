@@ -267,3 +267,19 @@ Only 2 of the user's 67 project folders had a notes file Mission Control read, w
 - **After the run (8 of 10):** "Next, in order:", "Next step(s):", "Next up:" and "Next action(s):" also count as "Next:" lines, the model's too. refundtrail's log had shown an old step, as only an older entry wrote a plain "Next:". Any other words before the colon still don't count.
 - Dates moved from `mission.rs` to `install.rs`, which already had their opposite. `install.rs` 400 to 445 lines.
 - **A fake key in the 5.7 commit:** a made-up Anthropic-style key in a test failed the secret check. The test now makes it at run time, and that one line of that one past file is passed in `PAST_FAKES`. It isn't a real key, and the commit isn't pushed.
+
+## 16 Dec: Stage 6.1, connecting to neo
+
+Started on `stage-6`, from `stage-5`, whose pull request isn't merged yet.
+
+- **`chat.browse`, not `chat.set`,** turns Browser on and off, as the answer has to say what changed in neo and any warning. 32 messages now, not 31.
+- **What is compared:** each of the five tools' argument rules, whole, with descriptions and titles left out. Any difference counts, even a new optional argument or another order. The reviewed copy is `core/src/neo_tools.json`, from Stage 0.7.
+- **Accepting a change** names the fingerprint you were shown, so a change made while you read is asked about again. It's kept for all chats until neo changes again.
+- **A missing tool, or one listed twice, can't be accepted.** There is nothing sensible to accept.
+- **Only the port is a setting,** 1024 or higher. The core always connects to `127.0.0.1`, and checks the program there calls itself BrowserOS neo. Another program could lie about that (GUARDRAILS threat T4).
+- **neo's own instructions and tool descriptions are never kept or shown to the model.** They tell agents to run scripts first and to use your signed-in accounts.
+- **Nothing browses yet.** The model gets no browser tools, and the app no switch, until the site rules (6.2) and approvals (6.3) are there.
+- **Moving a chat** that browses into a project whose commands may read `.env` turns its browsing off.
+- **neo on the network, a correction to Stage 0.7:** neo listens on every address, but when tested from this Mac's own Wi-Fi address it dropped the connection without answering, and answered only on `127.0.0.1`. So other devices probably can't use it. That wasn't tried from a second device. The guardrail says to warn if it listens, so it still warns, in words that say which of the two was found.
+- **That check tries every address the Mac has.** The first version tried only the main one, and missed neo because a VPN was on.
+- Limits: `db.rs` 1400, `http.rs` 370, `mac.rs` 225, `pipe.rs` 400, `proto.rs` 760 lines. Raised without asking, as agreed.

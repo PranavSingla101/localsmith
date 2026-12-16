@@ -3715,5 +3715,125 @@
   "file": "core/src/prompt.rs",
   "old": "NEXT_HEADS.contains(&head.as_str()).then(",
   "new": "true.then("
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/browser.rs",
+  "old": "    if db.no_browsing(chat)? {",
+  "new": "    if false {"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/browser.rs",
+  "old": "(Some(t), None) =>",
+  "new": "(Some(t), _) =>"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/browser.rs",
+  "old": "WORDS.contains(&k.as_str()) && v.is_string()",
+  "new": "WORDS.contains(&k.as_str())"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/browser.rs",
+  "old": "if now != reviewed && db.setting",
+  "new": "if false && db.setting"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/browser.rs",
+  "old": "if accept != Some(print.as_str())",
+  "new": "if accept.is_none()"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/browser.rs",
+  "old": "db.setting(\"neo_accepted\")? != print",
+  "new": "db.setting(\"neo_accepted\")?.is_empty()"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/browser.rs",
+  "old": "(Some(\"browseros-neo\"), Some(session))",
+  "new": "(Some(_), Some(session))"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/browser.rs",
+  "old": "new argument `{}`\", plain(arg)",
+  "new": "new argument `{}`\", arg"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/browser.rs",
+  "old": "for _ in 0..PAGES",
+  "new": "for _ in 0..PAGES * 50"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/http.rs",
+  "old": "value.bytes().all(|b| b.is_ascii_graphic())",
+  "new": "true"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/http.rs",
+  "old": "Some(answer.json()?).filter(ours)",
+  "new": "Some(answer.json()?)"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/http.rs",
+  "old": "serde_json::from_str(&data).ok().filter(ours)",
+  "new": "serde_json::from_str(&data).ok()"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/http.rs",
+  "old": "size > MAX_BODY || Instant::now() > until",
+  "new": "size > MAX_BODY"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/http.rs",
+  "old": "(!ip.is_loopback() && !local)",
+  "new": "(!local)"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/http.rs",
+  "old": "{ Reach::Answers } else { Reach::Listens }",
+  "new": "{ Reach::Answers } else { Reach::Closed }"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/db.rs",
+  "old": "(read_secret = 0 AND NOT EXISTS",
+  "new": "(1 = 1 AND NOT EXISTS"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/db.rs",
+  "old": "p.id = chats.project AND p.env_on != 0",
+  "new": "p.id = chats.project AND 0"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/db.rs",
+  "old": "p.id = ?2 AND p.env_on != 0",
+  "new": "p.id = ?2 AND 0"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/db.rs",
+  "old": "\"neo_accepted\" => return Err",
+  "new": "\"neo_other\" => return Err"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/db.rs",
+  "old": "is_ok_and(|p| p >= 1024)",
+  "new": "is_ok_and(|p| p >= 1)"
  }
 ]

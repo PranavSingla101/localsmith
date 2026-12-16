@@ -14,11 +14,19 @@ The soak passed on 7 Dec.
 
 **Stage 2, agent and guardrails**, started 7 Dec on `stage-2`, branched from `stage-1` at your choice; `stage-1` merges into `main` once its checks are done.
 
+**Stage 6, browser**, started 16 Dec on `stage-6`, branched from `stage-5` while its pull request is open. 6.1 is built in the core. The model has no browser tools yet, and the app has no Browser switch yet: both come with the site and approval rules (6.2, 6.3).
+
 **Stage 5, Mission Control**, started 14 Dec on `stage-5`, branched from `stage-4`. 5.1 to 5.8 committed. Left: the user's week of opening Mission Control each morning.
 
 **Stage 4, coding comfort**, started 11 Dec on `stage-4`, branched from `stage-3`; committed and pushed 14 Dec. Every item, 4.1 to 4.7, is built and checked. Before Stage 4 is done, you use it for a small real feature in a copied project, and try 4.3, 4.5 and the install card by hand.
 
 **Stage 3, undo, steer, auto-check**, started 9 Dec on `stage-3`, branched from `stage-2` (committed, not pushed). Stage 2's own check (two bugs fixed in a copied project, in each mode) was run in the real app on 10 Dec with Inkling: passed in Manual, Accept edits and Plan, after building the missing mode menu.
+
+## Stage 6
+
+| Item | State | Notes |
+|---|---|---|
+| 6.1 Connect five tools, refuse changed ones | Built in the core, 16 Dec | `chat.browse`; the five tools' names and arguments compared with Stage 0.7's; a change keeps Browser off until you accept exactly what was shown; a warning when neo listens on the network. Real neo 0.0.104: all five match. Tests: 477 core, 150 app; attack group H 7 of 16. Rule removals: 20 of 20 caught. Not in the app yet |
 
 ## Stage 5
 

@@ -46,6 +46,7 @@ private func ask(_ f: [String: Any]) -> Ask? {
             project: n("project"))
     case "chat.delete": return .chatDelete(chat: n("chat")!)
     case "chat.summarise": return .chatSummarise(chat: n("chat")!)
+    case "chat.browse": return .chatBrowse(chat: n("chat")!, on: f["on"] as! Bool, accept: s("accept"))
     case "install.check":
         let list = (f["packages"] as! [[String: String]]).map {
             InstallPackage(name: $0["name"]!, version: $0["version"]!)
@@ -100,7 +101,7 @@ private func anyAsk(_ name: String) -> Ask {
         .projectRemove(project: 0), .undoPreview(message: 0), .undoApply(message: 0, take: []),
         .taskSteer(chat: 0, text: ""), .taskUnsteer(steer: 0), .filesFind(project: 0, text: ""),
         .filesList(project: 0, path: ""), .filesRead(project: 0, path: ""), .installCheck(tool: "", packages: []),
-        .missionGet, .missionHide(key: ""), .projectCheck(project: 0),
+        .missionGet, .missionHide(key: ""), .projectCheck(project: 0), .chatBrowse(chat: 0, on: false),
     ]
     return all.first { $0.name == name }!
 }
@@ -124,6 +125,7 @@ private func replyJSON(_ r: Reply) -> Any {
     case .listed(let e, let more): ["entries": json(e), "more": more]
     case .opened(let content, let size): ["content": content, "size": size]
     case .checked(let f): ["facts": json(f)]
+    case .browsing(let b): json(b)
     case .mission(let m): json(m)
     case .tests(let t): json(t)
     case .done: [String: Any]()
@@ -164,7 +166,7 @@ private func eventJSON(_ e: Event) -> Any {
         #expect(same(back, line), "\(line)")
         names.insert(request.ask.name)
     }
-    #expect(names.count == 31, "every ask so far has a sample")
+    #expect(names.count == 32, "every ask so far has a sample")
 }
 
 @Test func sampleAnswersReadAsTheirAsk() throws {

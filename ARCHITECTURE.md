@@ -226,7 +226,7 @@ If loading fails, the app shows the reason in plain words and offers the previou
 
 ## 12. Browser
 
-- The core connects to neo only when a chat turns browsing on. The address is a setting, because neo's docs say 9200 and your project uses 9010.
+- The core connects to neo only when a chat turns browsing on. The port is a setting (9010 at first), because neo's docs say 9200 and your project uses 9010. It is always on this Mac.
 - About 200 lines of our own, no library. It connects five tools and checks their names and arguments against what was reviewed. neo updates itself and rewords descriptions, so those aren't checked. If a name or argument changed, the switch shows the change and asks once.
 - Each call is checked, sent, and its result cleaned and shortened. Checking includes the page id (only tabs the core opened) and the tab's current site (GUARDRAILS section 13). Cleaning removes neo's tips and notes.
 - It ends when the chat turns browsing off, the task stops, or neo closes.

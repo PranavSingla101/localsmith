@@ -165,6 +165,35 @@ fn args(pid: i32) -> Vec<String> {
     parts.skip(1).take(argc).map(|s| String::from_utf8_lossy(s).into_owned()).collect()
 }
 
+/// Every network address this Mac has, its own `127.0.0.1` too, as bytes: 4 for IPv4, 16 for IPv6.
+pub fn addresses() -> Vec<Vec<u8>> {
+    let (mut first, mut found) = (std::ptr::null_mut::<libc::ifaddrs>(), vec![]);
+    // SAFETY: macOS makes the list and puts its start in `first`; it's freed once, below.
+    if unsafe { libc::getifaddrs(&mut first) } != 0 {
+        return found;
+    }
+    let mut at = first;
+    // SAFETY: each entry and its address live until freeifaddrs. The family says which kind of
+    // address it is, and it's copied out, wherever it lies.
+    while let Some(entry) = unsafe { at.as_ref() } {
+        match unsafe { entry.ifa_addr.as_ref() }.map(|a| i32::from(a.sa_family)) {
+            Some(libc::AF_INET) => {
+                let v4 = unsafe { entry.ifa_addr.cast::<libc::sockaddr_in>().read_unaligned() };
+                found.push(v4.sin_addr.s_addr.to_ne_bytes().to_vec());
+            }
+            Some(libc::AF_INET6) => {
+                let v6 = unsafe { entry.ifa_addr.cast::<libc::sockaddr_in6>().read_unaligned() };
+                found.push(v6.sin6_addr.s6_addr.to_vec());
+            }
+            _ => {}
+        }
+        at = entry.ifa_next;
+    }
+    // SAFETY: the list from getifaddrs, not used again.
+    unsafe { libc::freeifaddrs(first) };
+    found
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Fit {
     Loads,
@@ -193,6 +222,14 @@ pub fn fit(need: u64, m: &Memory, ours: u64) -> Fit {
 mod tests {
     use super::*;
     use crate::models::GB;
+
+    #[test]
+    fn finds_this_macs_network_addresses() {
+        let all = addresses();
+        assert!(all.contains(&vec![127, 0, 0, 1]), "{all:?}");
+        assert!(all.contains(&[vec![0; 15], vec![1]].concat()), "{all:?}");
+        assert!(all.iter().all(|a| a.len() == 4 || a.len() == 16), "{all:?}");
+    }
 
     #[test]
     fn reads_this_macs_memory() {

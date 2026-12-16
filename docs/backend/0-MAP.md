@@ -64,9 +64,9 @@ localsmith-core (Rust)
 | File | Lines, at most | Job |
 |---|---|---|
 | `main.rs` | 160 | Start, check, quit |
-| `pipe.rs` | 390 | Messages with the app |
-| `proto.rs` | 740 | The message types |
-| `db.rs` | 1370 | All database reads and writes |
+| `pipe.rs` | 400 | Messages with the app |
+| `proto.rs` | 760 | The message types |
+| `db.rs` | 1400 | All database reads and writes |
 | `queue.rs` | 200 | Whose turn; one writer per project, Run tests included; the 60-second rule |
 | `task.rs` | 1760 | The loop and `act()` |
 | `prompt.rs` | 400 | Build, count, summarise, fake markers |
@@ -74,7 +74,7 @@ localsmith-core (Rust)
 | `llama.rs` | 350 | llama.cpp |
 | `ollama.rs` | 320 | Ollama |
 | `models.rs` | 300 | Find, read headers, will it fit |
-| `http.rs` | 260 | Small local HTTP reader, also used for neo |
+| `http.rs` | 370 | Small local HTTP reader, also used for neo |
 | `tools.rs` | 390 | The model's tools: check input, call `act()` |
 | `guard.rs` | 500 | Every rule. No reading, writing or network |
 | `paths.rs` | 350 | Safe file opening |
@@ -86,7 +86,7 @@ localsmith-core (Rust)
 | `mission.rs` | 500 | Mission Control |
 | `install.rs` | 445 | Install cards and Check |
 | `browser.rs` | 300 | neo |
-| `mac.rs` | 200 | The only file with unsafe code: memory and process calls |
+| `mac.rs` | 225 | The only file with unsafe code: memory and process calls |
 | **Total** | **about 8,500** | |
 
 The Swift app should be about 5,000 lines.
@@ -135,7 +135,7 @@ Versions and licences were checked on crates.io on 24 Nov 2026, and again with e
 
 ## 7. Every button, mapped
 
-**31 messages from the app to the core.**
+**32 messages from the app to the core.**
 
 | You do | Message | Code | Saved in |
 |---|---|---|---|
@@ -143,7 +143,8 @@ Versions and licences were checked on crates.io on 24 Nov 2026, and again with e
 | New chat, first send (also `+` on a project) | `chat.create` | queue → task | chats, messages |
 | Send | `chat.send` | queue → task | messages |
 | Scroll up | `chat.open` (50 at a time) | db | — |
-| Rename, move, model, effort, mode, browser | `chat.set` | db | chats |
+| Rename, move, model, effort, mode | `chat.set` | db | chats |
+| Browser on or off, accept neo's changed tools | `chat.browse` | browser, http | chats, settings |
 | Delete chat | `chat.delete` | db, files | Removes rows and files |
 | Export | `chat.export` | db | A file you choose |
 | Summarise older messages | `chat.summarise` | prompt | messages |

@@ -111,6 +111,10 @@ ALTER TABLE projects ADD COLUMN tests TEXT;
 "#,
 ];
 
+/// Why a chat can't browse (GUARDRAILS section 8).
+pub const NO_BROWSING: &str =
+    "This chat can't browse: it has read a secret file, or its project's commands may read .env files";
+
 const DB: &str = "localsmith.db";
 const BACKUP: &str = "backup.db";
 const DAY: u64 = 86_400;
@@ -705,7 +709,10 @@ impl Db {
     /// Links a Recents chat to a project. Not while one of its tasks is unfinished.
     pub fn move_chat(&self, chat: Id, project: Id) -> Result<()> {
         self.project(project)?.ok_or_else(|| format!("no project {project}"))?;
-        let sql = "UPDATE chats SET project = ?2 WHERE id = ?1 AND project IS NULL AND NOT EXISTS
+        // Browsing stops if the project's commands may read .env files (GUARDRAILS section 8).
+        let sql = "UPDATE chats SET project = ?2,
+                   browser = browser AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = ?2 AND p.env_on != 0)
+                   WHERE id = ?1 AND project IS NULL AND NOT EXISTS
                    (SELECT 1 FROM messages m WHERE m.chat = ?1 AND m.role = 'you' AND m.state IN ('queued', 'loading', 'working', 'waiting'))";
         if self.conn.execute(sql, params![chat, project]).map_err(err)? == 0 {
             return Err("Only a Recents chat with no task running can move into a project".into());
@@ -839,6 +846,8 @@ impl Db {
             "busy_files" | "tool_folders" => value.len() <= 4000,
             "engine_program" => value.starts_with('/') && value.len() <= 1000,
             "engine_trusted" => return Err("the engine is trusted by choosing it".into()),
+            "neo_accepted" => return Err("neo's changed tools are accepted by turning Browser on".into()),
+            "neo_port" => value.parse::<u16>().is_ok_and(|p| p >= 1024),
             _ => !value.trim().is_empty() && value.len() <= 200,
         };
         if !fits {
@@ -901,6 +910,24 @@ impl Db {
                    FROM chats c LEFT JOIN projects p ON p.id = c.project WHERE c.id = ?1";
         let found = self.conn.query_row(sql, [chat], |r| r.get::<_, bool>(0)).optional().map_err(err)?;
         Ok(found.unwrap_or(true))
+    }
+
+    /// Turns browsing on or off for a chat. On is refused, in the same step as the check, for a
+    /// chat that may not browse.
+    pub fn set_browsing(&self, chat: Id, on: bool) -> Result<()> {
+        self.exists(chat)?;
+        let sql = "UPDATE chats SET browser = ?2 WHERE id = ?1 AND (?2 = 0 OR (read_secret = 0 AND NOT EXISTS
+                   (SELECT 1 FROM projects p WHERE p.id = chats.project AND p.env_on != 0)))";
+        if self.conn.execute(sql, params![chat, on]).map_err(err)? == 0 {
+            return Err(NO_BROWSING.into());
+        }
+        self.log("browser", &format!("chat {chat}: browsing {}", if on { "on" } else { "off" }))
+    }
+
+    /// You saw how neo's tools changed and accepted them, by fingerprint.
+    pub fn accept_neo(&self, fingerprint: &str) -> Result<()> {
+        self.conn.execute("INSERT OR REPLACE INTO settings VALUES ('neo_accepted', ?1)", [fingerprint]).map_err(err)?;
+        self.log("browser", &format!("neo's changed tools accepted; fingerprint {fingerprint:.12}"))
     }
 
     /// Records an undo copy, kept 24 hours. `before` and `after` are fingerprints.
@@ -1309,6 +1336,8 @@ const SETTINGS: &[(&str, &str)] = &[
     ("engine_program", ""),
     ("engine_trusted", ""),
     ("tool_folders", ""),
+    ("neo_port", "9010"),
+    ("neo_accepted", ""),
 ];
 
 fn connect(path: &Path) -> rusqlite::Result<Connection> {
@@ -1652,6 +1681,50 @@ pub mod tests {
         db.mark_secret_read(d).unwrap();
         assert!(db.no_browsing(d).unwrap(), "a chat that read a secret");
         assert!(db.no_browsing(9999).unwrap(), "an unknown chat");
+    }
+
+    pub fn browsing(db: &Db, chat: Id) -> bool {
+        db.conn.query_row("SELECT browser FROM chats WHERE id = ?1", [chat], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn attack_h_browsing_never_turns_on_past_a_secret() {
+        let (_t, db) = fresh();
+        db.conn.execute("INSERT INTO projects (id, name, path) VALUES (1, 'p', '/tmp/p')", []).unwrap();
+        let chat = || db.create_chat("hi", None, None).unwrap().0;
+        let (a, b, c) = (chat(), chat(), chat());
+        db.stop(None).unwrap(); // only a chat with no task running can move
+        for x in [a, b] {
+            db.set_browsing(x, true).unwrap();
+            assert!(browsing(&db, x));
+        }
+        db.set_browsing(b, false).unwrap();
+        assert!(!browsing(&db, b));
+        db.mark_secret_read(b).unwrap();
+        assert_eq!(db.set_browsing(b, true).unwrap_err(), NO_BROWSING, "it read a secret");
+        db.set_env(1, true).unwrap();
+        db.move_chat(a, 1).unwrap();
+        assert!(!browsing(&db, a), "moving into a project whose commands read .env stops it");
+        assert!(db.set_browsing(a, true).is_err(), "and it can't come back on there");
+        db.set_env(1, false).unwrap();
+        assert!(db.set_browsing(a, true).is_err(), "nor before you confirm copies may remain");
+        db.confirm_env_off(1).unwrap();
+        db.set_browsing(c, true).unwrap();
+        db.move_chat(c, 1).unwrap();
+        assert!(browsing(&db, c), "a project with nothing to hide leaves it on");
+        assert!(db.set_browsing(999, true).is_err());
+    }
+
+    #[test]
+    fn neos_port_is_checked_and_its_accepted_tools_arent_a_setting() {
+        let (_t, db) = fresh();
+        assert_eq!(db.setting("neo_port").unwrap(), "9010");
+        for bad in ["80", "0", "65536", "-1", "example.com", "127.0.0.1:9010", ""] {
+            assert!(db.set_setting("neo_port", bad).is_err(), "{bad}");
+        }
+        db.set_setting("neo_port", "9200").unwrap();
+        assert!(db.set_setting("neo_accepted", "abc").is_err());
+        assert_eq!(db.setting("neo_accepted").unwrap(), "");
     }
 
     #[test]

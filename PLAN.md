@@ -312,7 +312,7 @@ All tests use fake secrets in temporary folders. **The sandbox test was declined
 
 Starts only if 0.7 passed.
 
-- [ ] 6.1 Connect five tools, and refuse changed ones
+- [x] 6.1 Connect five tools, and refuse changed ones *(16 Dec, in the core. `chat.browse` turns browsing on for a chat: it connects to neo on this Mac, compares the five tools' names and arguments with those reviewed in Stage 0.7 (descriptions left out), and stays off if any changed, saying how, until you accept exactly that. A missing or doubled tool can't be accepted. Never on in a chat that read a secret or whose project lets commands read `.env`, also after a move. It warns if neo listens on your network. Nothing opens or reads a page yet, and the model gets no browser tools until 6.2 and 6.3. Checked against the real neo 0.0.104: all five match. Not yet: the app's Browser switch, with 6.3. Tests: 477 core, 150 app; attack group H 7 of 16. Rule removals: 20 of 20 caught.)*
 - [ ] 6.2 Address, redirect and private-network rules
 - [ ] 6.3 Approvals for sites, addresses, clicks and typing
 - [ ] 6.4 Secret and private-data rules
