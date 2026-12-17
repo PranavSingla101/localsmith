@@ -379,3 +379,4 @@ Each rule in GUARDRAILS section 13 was matched to a test. Three rules written th
 - **The fix:** the disk is now named by its volume UUID, which stays the same across restarts, read from the open folder (`mac::volume`). The folder number is still checked, so a folder swapped in at the same path is still refused (attack A, new test). Checks inside one session still use the disk number, which can't change while the core runs.
 - **Old projects:** ones saved the old way ask once to be chosen again. Taking the folder number alone would have trusted any disk mounted at that path.
 - Limits: `paths.rs` 380 lines, `mac.rs` 250.
+- **Second bug, found choosing them again:** "Choose Folder Again" said "is already added" when the folder was still at its path. The app's first look didn't say which project it was for. It does now, and the core refuses only when another project already has that folder.

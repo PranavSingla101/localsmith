@@ -210,7 +210,7 @@ pub fn add(db: &Db, a: &ProjectAdd, home: &Path) -> Result<Reply, String> {
         return Err(why);
     }
     let path = real.to_string_lossy().to_string();
-    if a.again.is_none() && db.projects()?.iter().any(|r| r.path == path) {
+    if db.projects()?.iter().any(|r| r.path == path && Some(r.id) != a.again) {
         return Err(format!("{path} is already added"));
     }
     let id = paths::identity(&real)?;
@@ -700,6 +700,33 @@ pub mod tests {
             !now[0].missing && now.len() == 1 && now[0].notes == NotesState::Off,
             "chosen again; notes need approving"
         );
+    }
+
+    #[test]
+    fn a_project_can_be_chosen_again_at_its_own_path_but_not_at_anothers() {
+        let (t, db) = fresh_db();
+        let home = t.0.join("home");
+        let (shop, cart) = (t.0.join("shop"), t.0.join("cart"));
+        for r in [&shop, &cart] {
+            std::fs::create_dir_all(r).unwrap();
+        }
+        let added = |r: &Path| {
+            let Reply::Project { project: Some(i), .. } = add(&db, &add_ask(r, true, None), &home).unwrap() else {
+                panic!()
+            };
+            i.project
+        };
+        let (one, _two) = (added(&shop), added(&cart));
+        assert!(add(&db, &add_ask(&shop, false, None), &home).unwrap_err().contains("already added"));
+        db.repoint_project(one, &shop.canonicalize().unwrap().to_string_lossy(), "1:2").unwrap();
+        assert!(list(&db).unwrap()[0].missing, "saved the old way");
+        for save in [false, true] {
+            let again = ProjectAdd { again: Some(one), ..add_ask(&shop, save, None) };
+            assert!(add(&db, &again, &home).is_ok(), "its own path, save {save}");
+        }
+        assert!(!list(&db).unwrap()[0].missing);
+        let onto_other = ProjectAdd { again: Some(one), ..add_ask(&cart, false, None) };
+        assert!(add(&db, &onto_other, &home).unwrap_err().contains("already added"), "two projects, one folder");
     }
 
     #[test]
