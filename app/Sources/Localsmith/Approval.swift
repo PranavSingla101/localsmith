@@ -28,6 +28,8 @@ struct Approval: Equatable {
     var detail: String? { ask.shows.detail.map { Approval.codes($0, strict: false) } }
     var risk: String? { ask.shows.risk.map { Approval.codes($0, strict: false) } }
     var offersAlways: Bool { ask.shows.always && ask.kind == "command" }
+    /// The site whose ordinary clicks you may allow for this chat, where the core offers it.
+    var site: String? { ask.kind == "web" ? ask.shows.site.map { Approval.codes($0, strict: true) } : nil }
     /// A plan (F11): Keep planning, Approve in Manual, or Approve in Accept edits.
     var isPlan: Bool { ask.kind == "plan" }
 
@@ -43,6 +45,7 @@ struct Approval: Equatable {
         case .deny: return .deny
         case .allow: return ready(at: now) && !isPlan ? .allow : nil
         case .always: return ready(at: now) && offersAlways ? .always : nil
+        case .site: return ready(at: now) && site != nil ? .site : nil
         case .manual, .acceptEdits: return ready(at: now) && isPlan ? choice : nil
         }
     }
@@ -58,8 +61,9 @@ struct Approval: Equatable {
         }
     }
 
+    /// Lines as drawn: a long one wraps, about every 90 letters.
     static func lines(_ text: String) -> Int {
-        text.split(separator: "\n", omittingEmptySubsequences: false).count
+        text.split(separator: "\n", omittingEmptySubsequences: false).reduce(0) { $0 + 1 + max(0, $1.count - 1) / 90 }
     }
 
     /// `<U+200B>` for each hidden, reversing or formatting letter; with `strict`, for every

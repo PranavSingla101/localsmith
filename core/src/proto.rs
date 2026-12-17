@@ -139,9 +139,15 @@ record!(
 );
 // Your answer, naming the approval and the exact action you saw: anything else is a Deny or nothing.
 // A plan card's answers are Manual or AcceptEdits (approve, and go on in that mode) or Deny (keep planning).
-words!(Choice: Allow, Always, Deny, Manual, AcceptEdits);
+// Site: allow this click, and other ordinary clicks on its site for this chat (GUARDRAILS section 13).
+words!(Choice: Allow, Always, Deny, Manual, AcceptEdits, Site);
 record!(AnswerAsk { approval: String, fingerprint: String, say: Choice });
 record!(ChatRef { chat: Id });
+record!(
+    /// Browser on or off for a chat (F22). `accept` is the fingerprint of neo's changed tools,
+    /// as you were shown them.
+    ChatBrowse { chat: Id, on: bool, accept: Option<String> }
+);
 record!(InstallPackage { name: String, version: String });
 record!(
     /// Check on an install card (F25): the card's tool and packages, checked again here.
@@ -299,6 +305,7 @@ asks! {
     "chat.delete" => ChatDelete(ChatRef),
     "chat.export" => ChatExport(ChatExport),
     "chat.summarise" => ChatSummarise(ChatRef),
+    "chat.browse" => ChatBrowse(ChatBrowse),
     "install.check" => InstallCheck(InstallCheck),
     "task.stop" => TaskStop(TaskStop),
     "task.steer" => TaskSteer(TaskSteer),
@@ -448,6 +455,7 @@ record!(ChatSummary {
     updated: u64,
     project: Option<Id>,
     mode: ChatMode,
+    browser: bool,
 });
 words!(
     /// A project's notes: none found, found but not approved, in use, or changed since you approved them.
@@ -489,8 +497,14 @@ record!(Message {
 });
 record!(
     /// The app's own account of a finished task (GUARDRAILS section 16), from what it recorded,
-    /// never from the model's words: files changed, commands run, and the line you see.
-    Evidence { files: Vec<FileChange>, commands: Vec<RanCommand>, line: String, check: Option<CheckResult> }
+    /// never from the model's words: files changed, commands run, and the line you see. `quotes`:
+    /// those in its answer, if it browsed.
+    Evidence { files: Vec<FileChange>, commands: Vec<RanCommand>, line: String, check: Option<CheckResult>, quotes: Option<Vec<Quote>> }
+);
+record!(
+    /// `page`: the address of a page read in this chat that has these words; none if none does.
+    /// `given`: the answer gives that address.
+    Quote { text: String, page: Option<String>, given: bool }
 );
 words!(
     /// How the check command ended (ARCHITECTURE section 9): a timeout or a command that
@@ -595,6 +609,14 @@ pub enum Reply {
         order: Vec<Attention>,
         heading: String,
     },
+    /// Whether the chat may browse now (F22). If neo's tools changed, it's off: `changed` says
+    /// how, and sending `accept` back accepts exactly that. `warning`: neo is open to the network.
+    Browsing {
+        on: bool,
+        changed: Vec<String>,
+        accept: Option<String>,
+        warning: Option<String>,
+    },
     /// Run tests ended in the project (F19).
     Tests {
         project: Id,
@@ -640,6 +662,9 @@ pub struct Shows {
     pub detail: Option<String>,
     pub risk: Option<String>,
     pub always: bool,
+    /// The site whose ordinary clicks may be allowed for this chat, if that's offered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub install: Option<InstallShown>,
 }
@@ -824,8 +849,8 @@ pub mod tests {
     }
 
     #[test]
-    fn the_31_asks_are_the_maps_31() {
-        let table = MAP.split("**31 messages from the app to the core.**").nth(1).unwrap();
+    fn the_32_asks_are_the_maps_32() {
+        let table = MAP.split("**32 messages from the app to the core.**").nth(1).unwrap();
         let table = table.split("**Buttons that reuse").next().unwrap();
         let mut in_map: Vec<&str> = table
             .split('`')
@@ -837,7 +862,7 @@ pub mod tests {
         in_map.dedup();
         let mut ours: Vec<&str> = NOW.to_vec();
         ours.sort();
-        assert_eq!(ours.len(), 31, "an ask is listed twice");
+        assert_eq!(ours.len(), 32, "an ask is listed twice");
         assert_eq!(in_map, ours);
     }
 
@@ -862,6 +887,7 @@ pub mod tests {
             Reply::Checked { .. } => "install.check",
             Reply::Mission { .. } => "mission.get",
             Reply::Tests { .. } => "project.check",
+            Reply::Browsing { .. } => "chat.browse",
         };
         for s in samples("answers") {
             let a: Answer = serde_json::from_value(s["line"].clone()).unwrap();

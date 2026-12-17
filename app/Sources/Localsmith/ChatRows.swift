@@ -99,8 +99,15 @@ enum ChatRow: Hashable, Identifiable {
             check += c.tests.map { "Test or control file changed: \($0)" }
         }
         let checkProblem = e.check.map { $0.end != .passed || !$0.tests.isEmpty } ?? false
-        let problem = e.commands.contains { !$0.ok } || checkProblem
-        return .evidence(id: id, line: e.line, details: files + commands + check, problem: problem)
+        // The ones not found first; a page can write anything, so odd letters show as codes.
+        let quotes = (e.quotes ?? []).sorted { $0.page == nil && $1.page != nil }.map { q in
+            let text = "“\(Approval.codes(q.text, strict: false))”"
+            guard let page = q.page else { return "✕ Not on any page it read: \(text)" }
+            return "\(text) · \(page)\(q.given ? "" : ", an address the answer doesn't give")"
+        }
+        let unfound = e.quotes?.contains { $0.page == nil } ?? false
+        let problem = e.commands.contains { !$0.ok } || checkProblem || unfound
+        return .evidence(id: id, line: e.line, details: files + commands + check + quotes, problem: problem)
     }
 
     /// A step as it streams: what, then its state or result.

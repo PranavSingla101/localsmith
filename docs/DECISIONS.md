@@ -267,3 +267,116 @@ Only 2 of the user's 67 project folders had a notes file Mission Control read, w
 - **After the run (8 of 10):** "Next, in order:", "Next step(s):", "Next up:" and "Next action(s):" also count as "Next:" lines, the model's too. refundtrail's log had shown an old step, as only an older entry wrote a plain "Next:". Any other words before the colon still don't count.
 - Dates moved from `mission.rs` to `install.rs`, which already had their opposite. `install.rs` 400 to 445 lines.
 - **A fake key in the 5.7 commit:** a made-up Anthropic-style key in a test failed the secret check. The test now makes it at run time, and that one line of that one past file is passed in `PAST_FAKES`. It isn't a real key, and the commit isn't pushed.
+
+## 16 Dec: Stage 6.1, connecting to neo
+
+Started on `stage-6`, from `stage-5`, whose pull request isn't merged yet.
+
+- **`chat.browse`, not `chat.set`,** turns Browser on and off, as the answer has to say what changed in neo and any warning. 32 messages now, not 31.
+- **What is compared:** each of the five tools' argument rules, whole, with descriptions and titles left out. Any difference counts, even a new optional argument or another order. The reviewed copy is `core/src/neo_tools.json`, from Stage 0.7.
+- **Accepting a change** names the fingerprint you were shown, so a change made while you read is asked about again. It's kept for all chats until neo changes again.
+- **A missing tool, or one listed twice, can't be accepted.** There is nothing sensible to accept.
+- **Only the port is a setting,** 1024 or higher. The core always connects to `127.0.0.1`, and checks the program there calls itself BrowserOS neo. Another program could lie about that (GUARDRAILS threat T4).
+- **neo's own instructions and tool descriptions are never kept or shown to the model.** They tell agents to run scripts first and to use your signed-in accounts.
+- **Nothing browses yet.** The model gets no browser tools, and the app no switch, until the site rules (6.2) and approvals (6.3) are there.
+- **Moving a chat** that browses into a project whose commands may read `.env` turns its browsing off.
+- **neo on the network, a correction to Stage 0.7:** neo listens on every address, but when tested from this Mac's own Wi-Fi address it dropped the connection without answering, and answered only on `127.0.0.1`. So other devices probably can't use it. That wasn't tried from a second device. The guardrail says to warn if it listens, so it still warns, in words that say which of the two was found.
+- **That check tries every address the Mac has.** The first version tried only the main one, and missed neo because a VPN was on.
+- Limits: `db.rs` 1400, `http.rs` 370, `mac.rs` 225, `pipe.rs` 400, `proto.rs` 760 lines. Raised without asking, as agreed.
+
+## 16 Dec: Stage 6.2, addresses, tabs and redirects
+
+- **What one site is:** the exact name and port. `docs.example.com` isn't `example.com`, since many hosts give strangers names under their own. Only `www.` is ignored. Approving an `http` site covers its `https` form, as many sites move you there, but never the other way.
+- **Addresses** must be plain: http or https, no spaces, hidden or non-English letters, `\`, or a name before `@`, and at most 2,000 letters. Browsers guess at the rest, so two programs could read it differently.
+- **Private means** this Mac, home, office and VPN addresses, names such as `printer` or `nas.local`, and every odd way to write them (`2130706433`, `127.1`, IPv6 forms).
+- **A name lookup before opening.** A public name can lead to `127.0.0.1`, so the core asks macOS for the name's address after you approve the site, just before neo opens it. The browser looks it up again itself, so a name that changes its answer in between gets past this. Some VPN apps give made-up addresses to every site; browsing is then refused.
+- **Checked twice around a read:** the tab before and after, and the address neo says the words came from. Anything else is thrown away unread.
+- **A redirect to a public site** can be offered to you for approval; one to a private address can't.
+- **Only what's inside neo's fence is kept,** instead of removing its tips line by line, so a new kind of tip can't get through. GUARDRAILS section 13 says neo's fence is kept inside ours: the fence's job will be done by ours alone, so that line needs your OK with 6.3.
+- **When a task ends,** its own tabs close too, not only pop-ups, as no later task could use them. If neo put them in a tab group that was already there, only its own tabs close.
+- **Your other tabs:** neo's list shows the core their titles and addresses. They're used only to find its own tabs, never kept, logged or given to the model.
+- **Links** count as "on a page you approved" only when read with neo's list of links, whole, and on the same site.
+- Limits: `browser.rs` 470 lines (from 300), `http.rs` 430.
+- **Listing and closing tabs give up after 5 seconds,** not 60, and closing stops once the link breaks. The removals showed that a neo that hangs could otherwise hold up the end of a task for minutes.
+
+## 16 Dec: one fence around page text (guardrail change, you approved it)
+
+- GUARDRAILS section 13 said neo's page fence is kept inside ours. It now says only the text inside neo's fence is kept, inside Localsmith's own. Ours also ends with random letters the page can't guess, and no words written by neo reach the model.
+
+## 16 Dec: reading an open page doesn't ask again (guardrail change, you approved it)
+
+- In a project chat, the Guard counted every search and read of a page as an outside action, so one page could take three or four approvals. Reading a tab already open on a site you approved no longer asks, as nothing new is sent. Opening any address, clicking and typing still ask every time there. GUARDRAILS section 12 says so now.
+
+## 16 Dec: Stage 6.3, approvals in the browser
+
+- **Two levels for a site:** approving it to read doesn't allow clicks. "Allow clicks on example.com in this chat" is a separate choice on a click's card, kept with the chat, and not offered in a project chat, where every click asks anyway.
+- **A new site always asks once,** even if you typed the address. Typing it saves the question about the address, not the one about the site.
+- **A button is known by its number, name, link and page.** neo numbers buttons afresh when a page changes, so after you allow a click they're all read again; any difference asks again. A page could still swap a button in the instant between that check and the click.
+- **A link to another site isn't clicked.** The model must open its address, which asks and shows it whole. Otherwise a click would get around the address question.
+- **After a redirect** to a site you haven't approved, the model is told the new address and to open it, and that asks you. The card doesn't appear by itself.
+- **Names that always ask** also include any with letters beyond plain English ones, since those can imitate others, and anything in a frame, which may belong to another site.
+- **Refused outright:** robot checks, uploads and sign-ups by name, and fields named like a password, code, card or ID. "Code" includes "Postal code" and "Promo code": you fill those in. A file button with an ordinary name can't be told apart from any other.
+- **Return:** neo presses a key in whichever field was used last, not the one it's given (found with the real neo). Localsmith moves to the named field first.
+- **Long pages:** neo gives only the first 15,000 letters and says so; the model is told, and that a search covers the whole page. neo keeps its own copy of such pages in `~/.browseros/tool-output` for a while.
+- **neo's error texts** aren't passed on either, only Localsmith's own words.
+- **Tabs while a card waits:** a task set aside keeps its tabs open until it ends. If the core crashes, they stay open in neo.
+- **Stop** closes the connection to neo, so a slow page doesn't hold it up. A click cut off this way is recorded as "may have happened".
+- **Long text on a card:** the app now counts a long line as the lines it takes up, so it must be read to its end too. A long address or name is given whole below the first line.
+- Limits: `browser.rs` 980 lines (from 470: it holds all eight tools and the name lists, since the 24 files are fixed), `task.rs` 1870, `db.rs` 1440, `tools.rs` 440, `http.rs` 440, `guard.rs` 510.
+
+## 16 Dec: the rule-removal runner's time limit follows the Mac's speed
+
+- The runner counted tests still going after 300 seconds as a catch. With four copies at once, untouched tests took 200 seconds on one run, and four of 6.3's removals were "caught" side by side that way. The limit is now at least three times what the same copies took untouched. Earlier stages' time-outs weren't run again; the next full `make removals` will.
+- A test of tidying old engine folders used one shared folder name, so two copies could trip over each other. Each now has its own.
+
+## 16 Dec: Stage 6.4, secrets and private data in the browser
+
+These carry out rules already in GUARDRAILS sections 12 and 13; none is loosened.
+
+- **Typed text is checked by shape:** the keys hidden elsewhere, card numbers (first digits, length and check digit), bank accounts (IBAN), US Social Security numbers, and India's Aadhaar (only when written 4-4-4) and PAN. A match is refused, even if you asked: you type it yourself.
+- **It misses some:** plain passwords, other countries' IDs, and numbers written oddly or split over two fields. The card still shows the exact text. It can also refuse an ordinary number that happens to fit.
+- **Addresses:** the same check, on any address you didn't type and that wasn't a link on a page it read there. Those two give the site nothing new from this Mac.
+- **Files attached in Recents** are private data, and text that may be hostile, so from then on every opening, click and typed text asks in that chat, and "Allow clicks on this site" isn't offered. It lasts as long as the chat, since the file's text stays in it.
+- **Not tracked:** whether a page shows your own data because neo is signed in there. Localsmith can't tell. In Recents, clicks you allowed for a site don't ask again after the model reads such a page on another site.
+- Limit: `secrets.rs` 350 lines (from 235).
+
+## 17 Dec: Stage 6.5, quote checking
+
+This carries out GUARDRAILS section 13's last rule.
+
+- **Where it shows:** on Localsmith's own evidence line, not inside the answer, since the model can't write there. Recents chats now get that line after browsing; a quote that isn't found makes it red.
+- **What's checked:** the last reply of a task, against what web pages gave the model anywhere in that chat. Text in any double quote marks, and quoted blocks, count if they have three words or a number. Shorter ones, code and single quote marks don't. So a quoted block used as a note shows as not found.
+- **What must match:** the words in order, and every number, currency, percent and minus sign. Case, punctuation, links, bold and note marks like `[1]` don't count. With "…", each part needs three words and the parts must come in order on one page; what was left out between them can still change the meaning.
+- **Your own words and files' words** in quote marks aren't flagged. Text the model typed into a page isn't counted as the page's, though a page read afterwards may repeat it.
+- **The address:** the model is now given each page's address with its words. If the answer leaves it out, the line says so and lists it.
+- **Not checked:** facts stated without quotes, and whether a quote supports what's said about it. A quote that runs over two separate reads of a long page shows as not found.
+- Limits: `browser.rs` 1200 lines (from 980), `proto.rs` 770.
+- A crash test failed once in CI: it needed the last of 20 tasks to be unfinished when the core was killed, and that time all had ended. It now sets that state itself. Run alone, the old one passed 60 of 60.
+
+## 17 Dec: Stage 6.6, the rest of attack group H
+
+Each rule in GUARDRAILS section 13 was matched to a test. Three rules written there weren't kept in the code; now they are. None is loosened.
+
+- **Downloads:** an address that ends like a file (zip, dmg, pkg, exe, docx, csv and similar) is never opened or clicked, even if you typed it. Pages ending in `.pdf` open, since a browser shows them. **Still open:** a site can answer any address with a file, and a page can start a download itself. Localsmith can't see that coming, and neo may save the file.
+- **Account settings:** a button that starts with change, reset, update, delete, close, turn off and the like, and names a password, email, account or second sign-in step, is refused. Only in English. Save, edit, apply, reset, enable, invite and some translations now always ask. A button with another name can't be told apart.
+- **Uploads:** more names for file buttons are refused, such as "Attach" and "Add a photo".
+- **neo's error texts:** the 6.3 entry said none are passed on. One kind was: when neo itself refused a call, its words reached the model. Not any more.
+- **Addresses may be refused wrongly:** a page whose address ends in `.zip` or `.csv` but isn't a file.
+- **Pop-ups that ask something:** neo's `act` tool can accept a page's dialog. Localsmith only ever sends it `click`, `focus`, `press` (Return) and `fill`, so the model can't ask for that. How neo itself treats a browser permission pop-up (camera, location) wasn't tested.
+- Limit: `browser.rs` 1250 lines (from 1200).
+
+## 17 Dec: Stage 6.7, browsing with real models
+
+- **Instructions:** after the first run, models are told to quote every fact, in lists and tables too, and to check that each quote names the exact thing asked about, or say it wasn't found. An instruction can be ignored; the evidence line still checks only that the words are on a page.
+- **`web_read` from letter 0** now means the start. Both models ask for it that way.
+- Limit: `task.rs` 1890 lines.
+- **F22 now judges the app, not the models** (your decision, 17 Dec, after seeing the results). It asked for correct, quoted answers on the earlier project's three tasks. In three runs that happened in 2 of 9 tasks with Qwen and 3 of 9 with Inkling; every fact was right in 7 and 8 of 9. This lowers the bar. What Localsmith controls held: the tools worked, every click was refused as set, and every quote marked as found was on a page.
+- **What that leaves:** answers from browsing can be wrong with real quotes under them. So the evidence line now ends "check they fit the answer" when all quotes are found.
+
+## 17 Dec 2026: a project's disk is named by its UUID (fix, asked for by you)
+
+- **The bug:** a project saved its folder as "disk number : folder number". macOS gave the disk a new number after the restart on 16 Dec, so every project showed "is not the folder you added; choose it again", though nothing had moved.
+- **The fix:** the disk is now named by its volume UUID, which stays the same across restarts, read from the open folder (`mac::volume`). The folder number is still checked, so a folder swapped in at the same path is still refused (attack A, new test). Checks inside one session still use the disk number, which can't change while the core runs.
+- **Old projects:** ones saved the old way ask once to be chosen again. Taking the folder number alone would have trusted any disk mounted at that path.
+- Limits: `paths.rs` 380 lines, `mac.rs` 250.
+- **Second bug, found choosing them again:** "Choose Folder Again" said "is already added" when the folder was still at its path. The app's first look didn't say which project it was for. It does now, and the core refuses only when another project already has that folder.

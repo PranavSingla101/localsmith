@@ -95,6 +95,9 @@ final class AppModel {
     /// The core's refusal of a tool folder, in its own words.
     var toolsProblem: String?
     var status = "Starting…"
+    /// neo's changed tools waiting for you, and each chat's network warning (Browsing.swift).
+    var neoChanged: NeoChanged?
+    var browserWarnings: [UInt64: String] = [:]
     /// The models this Mac has, and the core's settings, for the model menu.
     var models: [ModelInfo] = []
     var settings: [String: String] = [:]

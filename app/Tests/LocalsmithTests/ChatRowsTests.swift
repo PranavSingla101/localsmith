@@ -214,3 +214,27 @@ private func checkedTask(_ end: Evidence.Check.End, tests: [String] = [], stale:
     }
     #expect(shown == stale && !shown.contains("✓"))
 }
+
+@Test func attackHAQuoteNotOnThePageIsAProblemAndListedFirst() {
+    var m = Message(message: 1, role: .user, text: "q", thinking: nil, state: .done, model: "m", time: 1)
+    func row(_ quotes: [Evidence.Quote]) -> ChatRow? {
+        m.evidence = Evidence(files: [], commands: [], line: "from the core", quotes: quotes)
+        return ChatRow.build([m], live: [:], names: [:]).last
+    }
+    let found = Evidence.Quote(text: "free for schools", page: "https://a.com/p", given: true)
+    let bare = Evidence.Quote(text: "billed yearly", page: "https://a.com/p", given: false)
+    let lost = Evidence.Quote(text: "free for all", given: false)
+    #expect(
+        row([found, bare])
+            == .evidence(
+                id: 1, line: "from the core",
+                details: [
+                    "“free for schools” · https://a.com/p",
+                    "“billed yearly” · https://a.com/p, an address the answer doesn't give",
+                ], problem: false))
+    guard case .evidence(_, _, let details, let problem) = row([found, lost]) else {
+        Issue.record("no evidence line")
+        return
+    }
+    #expect(problem && details.first == "✕ Not on any page it read: “free for all”")
+}

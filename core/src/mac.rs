@@ -147,6 +147,28 @@ pub fn unique(pid: i32) -> u64 {
     if n == 56 { b[2] } else { 0 }
 }
 
+/// The lasting id of the disk an open file is on, its volume UUID. Unlike the disk number, which
+/// macOS may change when it mounts the disk again (after a restart), this stays the same.
+pub fn volume(fd: std::os::fd::BorrowedFd) -> Option<[u8; 16]> {
+    use std::os::fd::AsRawFd;
+    let mut a = libc::attrlist {
+        bitmapcount: libc::ATTR_BIT_MAP_COUNT,
+        reserved: 0,
+        commonattr: 0,
+        volattr: libc::ATTR_VOL_INFO | libc::ATTR_VOL_UUID,
+        dirattr: 0,
+        fileattr: 0,
+        forkattr: 0,
+    };
+    let mut b = [0u8; 20];
+    // SAFETY: `a` is a whole attrlist; `b` has 20 bytes: the length macOS writes, then the
+    // 16-byte UUID. The length is checked before the UUID is used.
+    let ok = unsafe { libc::fgetattrlist(fd.as_raw_fd(), (&raw mut a).cast(), b.as_mut_ptr().cast(), 20, 0) };
+    let len = u32::from_ne_bytes([b[0], b[1], b[2], b[3]]);
+    let uuid: [u8; 16] = b[4..].try_into().ok()?;
+    (ok == 0 && len == 20 && uuid != [0; 16]).then_some(uuid)
+}
+
 /// Stops reads from downloading files kept only in iCloud, for this whole program (Backend 2
 /// section 2): such a read fails instead, and you're asked.
 pub fn no_icloud_downloads() -> bool {
@@ -163,6 +185,35 @@ fn args(pid: i32) -> Vec<String> {
     let argc = i32::from_ne_bytes([count[0], count[1], count[2], count[3]]).max(0) as usize;
     let parts = buf[4..len.min(buf.len())].split(|&b| b == 0).filter(|s| !s.is_empty()); // the path, then padding
     parts.skip(1).take(argc).map(|s| String::from_utf8_lossy(s).into_owned()).collect()
+}
+
+/// Every network address this Mac has, its own `127.0.0.1` too, as bytes: 4 for IPv4, 16 for IPv6.
+pub fn addresses() -> Vec<Vec<u8>> {
+    let (mut first, mut found) = (std::ptr::null_mut::<libc::ifaddrs>(), vec![]);
+    // SAFETY: macOS makes the list and puts its start in `first`; it's freed once, below.
+    if unsafe { libc::getifaddrs(&mut first) } != 0 {
+        return found;
+    }
+    let mut at = first;
+    // SAFETY: each entry and its address live until freeifaddrs. The family says which kind of
+    // address it is, and it's copied out, wherever it lies.
+    while let Some(entry) = unsafe { at.as_ref() } {
+        match unsafe { entry.ifa_addr.as_ref() }.map(|a| i32::from(a.sa_family)) {
+            Some(libc::AF_INET) => {
+                let v4 = unsafe { entry.ifa_addr.cast::<libc::sockaddr_in>().read_unaligned() };
+                found.push(v4.sin_addr.s_addr.to_ne_bytes().to_vec());
+            }
+            Some(libc::AF_INET6) => {
+                let v6 = unsafe { entry.ifa_addr.cast::<libc::sockaddr_in6>().read_unaligned() };
+                found.push(v6.sin6_addr.s6_addr.to_vec());
+            }
+            _ => {}
+        }
+        at = entry.ifa_next;
+    }
+    // SAFETY: the list from getifaddrs, not used again.
+    unsafe { libc::freeifaddrs(first) };
+    found
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -193,6 +244,14 @@ pub fn fit(need: u64, m: &Memory, ours: u64) -> Fit {
 mod tests {
     use super::*;
     use crate::models::GB;
+
+    #[test]
+    fn finds_this_macs_network_addresses() {
+        let all = addresses();
+        assert!(all.contains(&vec![127, 0, 0, 1]), "{all:?}");
+        assert!(all.contains(&[vec![0; 15], vec![1]].concat()), "{all:?}");
+        assert!(all.iter().all(|a| a.len() == 4 || a.len() == 16), "{all:?}");
+    }
 
     #[test]
     fn reads_this_macs_memory() {

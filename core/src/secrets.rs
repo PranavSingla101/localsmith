@@ -222,6 +222,106 @@ pub fn hide_values(text: &str, values: &[String]) -> String {
     hide_keys(&text)
 }
 
+// ---- What may never go to a website (GUARDRAILS section 13) ----
+
+/// What `text` seems to hold that only you may give a website: a key, a card, bank or ID number.
+/// A best effort: it goes by shape, so it misses some and can be wrong about an ordinary number.
+pub fn private(text: &str) -> Option<&'static str> {
+    if hide_keys(text) != text {
+        return Some("a key");
+    }
+    let (digits, words) = (groups(text, |c| c.is_ascii_digit()), groups(text, |c| c.is_ascii_alphanumeric()));
+    if joined(&digits, 19).any(|n| is_card(&n)) {
+        return Some("a card number");
+    }
+    if joined(&words, 34).any(|n| is_iban(&n)) {
+        return Some("a bank account number");
+    }
+    let id = |w: &[(String, bool)]| {
+        let near = w.iter().skip(1).all(|(_, near)| *near);
+        let sizes: Vec<usize> = w.iter().map(|(g, _)| g.len()).collect();
+        let number = w.iter().all(|(g, _)| g.bytes().all(|b| b.is_ascii_digit()));
+        near && number && (sizes == [3, 2, 4] || (sizes == [4, 4, 4] && w[0].0.as_bytes()[0] > b'1'))
+    };
+    let found = words.windows(3).enumerate().any(|(i, w)| {
+        let next = words.get(i + 3).is_some_and(|(g, near)| *near && g.bytes().all(|b| b.is_ascii_digit()));
+        id(w) && !next && (i == 0 || !w[0].1 || !words[i - 1].0.bytes().all(|b| b.is_ascii_digit()))
+    });
+    (found || words.iter().any(|(w, _)| is_pan(w))).then_some("an ID number")
+}
+
+/// Runs of letters `keep` wants, each with whether only one space or `-` parts it from the last.
+fn groups(text: &str, keep: fn(char) -> bool) -> Vec<(String, bool)> {
+    let mut all: Vec<(String, bool)> = vec![];
+    let (mut gap, mut inside) = (String::new(), false);
+    for c in text.chars() {
+        if !keep(c) {
+            gap.push(c);
+            inside = false;
+            continue;
+        }
+        if !inside {
+            all.push((String::new(), matches!(gap.as_str(), " " | "-" | "\u{a0}" | "." | "+")));
+            (inside, gap) = (true, String::new());
+        }
+        if let Some((g, _)) = all.last_mut() {
+            g.push(c);
+        }
+    }
+    all
+}
+
+/// Every run of neighbouring groups written together, up to `most` letters: "4111 1111" is one
+/// number. Cards and accounts start with a group of at least four, which a list "4 5 6" doesn't.
+fn joined(groups: &[(String, bool)], most: usize) -> impl Iterator<Item = String> + '_ {
+    (0..groups.len()).filter(|from| groups[*from].0.len() >= 4).flat_map(move |from| {
+        let near = groups[from..].iter().enumerate().take_while(|(i, (_, near))| *i == 0 || *near);
+        near.scan(String::new(), move |n, (_, (g, _))| {
+            n.push_str(g);
+            (n.len() <= most).then(|| n.clone())
+        })
+    })
+}
+
+/// A card's first digits and length, and its check digit (Luhn).
+fn is_card(n: &str) -> bool {
+    let first = |len: usize| n.get(..len).and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+    let shape = match n.len() {
+        13 | 19 => first(1) == 4 || matches!(first(2), 62 | 65),
+        14 => matches!(first(2), 30 | 36 | 38),
+        15 => matches!(first(2), 34 | 37),
+        16 => first(1) == 4 || matches!(first(2), 35 | 51..=55 | 60 | 62 | 65) || matches!(first(4), 2221..=2720),
+        _ => false,
+    };
+    let sum: u32 = n.bytes().rev().enumerate().fold(0, |sum, (i, b)| {
+        let d = u32::from(b - b'0') * (1 + i as u32 % 2);
+        sum + d / 10 + d % 10
+    });
+    shape && sum.is_multiple_of(10)
+}
+
+/// Two letters, two check digits and the account, most of it digits (ISO 13616).
+fn is_iban(n: &str) -> bool {
+    let b = n.as_bytes();
+    let shape = b.len() >= 15
+        && b[..2].iter().all(u8::is_ascii_alphabetic)
+        && b[2..4].iter().all(u8::is_ascii_digit)
+        && b.iter().filter(|c| c.is_ascii_digit()).count() >= 10;
+    let value = |c: char| c.to_digit(36).unwrap_or(0);
+    let rest = |r: u32, c: char| (r * if value(c) > 9 { 100 } else { 10 } + value(c)) % 97;
+    shape && n[4..].chars().chain(n[..4].chars()).fold(0, rest) == 1
+}
+
+/// An Indian tax number, such as ABCPE1234F: the fourth letter is the kind of holder.
+fn is_pan(w: &str) -> bool {
+    let b = w.as_bytes();
+    b.len() == 10
+        && b.iter()
+            .enumerate()
+            .all(|(i, c)| if (5..9).contains(&i) { c.is_ascii_digit() } else { c.is_ascii_uppercase() })
+        && b"ABCFGHJLPT".contains(&b[3])
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -311,6 +411,51 @@ mod tests {
     fn env_values_are_read_whole() {
         let env = "# comment=ignored\nexport TOKEN=\"abcdefgh12\"\nSHORT=abc\nKEY='longvalue1'\nPLAIN=plainvalue99\n";
         assert_eq!(env_values(env), vec!["plainvalue99", "abcdefgh12", "longvalue1"]);
+    }
+
+    #[test]
+    fn attack_h_keys_cards_bank_and_id_numbers_are_told_from_other_text() {
+        // All made up, or the card companies' and IBAN registry's own published examples.
+        for (kind, all) in [
+            (
+                "a card number",
+                "4111111111111111|4111 1111 1111 1111|pay 2 4111-1111-1111-1111 now|378282246310005|5555555555554444|2223003122003222|30569309025904|6011111111111117|4222222222222|card:4111.1111.1111.1111",
+            ),
+            (
+                "a bank account number",
+                "GB29NWBK60161331926819|gb29 nwbk 6016 1331 9268 19|to DE89 3704 0044 0532 0130 00 please|NO9386011117947",
+            ),
+            ("an ID number", "078-05-1120|my ssn 078 05 1120.|2345 6789 0123|ABCPE1234F"),
+        ] {
+            for text in all.split('|') {
+                assert_eq!(private(text), Some(kind), "{text}");
+            }
+        }
+        assert_eq!(private(&format!("use AKIA{} here", "Z".repeat(16))), Some("a key"));
+        for text in [
+            "",
+            "rust book chapter 12",
+            "4111111111111112",
+            "call 020 7946 0958",
+            "+91 98765 43210",
+            "555-867-5309",
+            "2026-12-16 13:44:57",
+            "1797371273795",
+            "1.2.3-45-6789",
+            "ISBN 978-0-306-40615-7",
+            "GB29NWBK60161331926818",
+            "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16",
+            "1999 2024 2025",
+            "2021 2022 2023 2024",
+            "45645b3 and 6b4340d",
+            "HELLOWORLD",
+            "AB12 is a room on floor 3",
+            "1200 x 1600",
+            "10.0.0.1",
+            "12-12-2026",
+        ] {
+            assert_eq!(private(text), None, "{text}");
+        }
     }
 
     #[test]

@@ -2,6 +2,7 @@
 //! docs/backend/0-MAP.md section 4. Started by the app with a private pipe on stdin and stdout;
 //! `localsmith-core keeper ...` is the same program as a keeper, `--version` names it.
 
+mod browser;
 mod db;
 mod engine;
 mod files;

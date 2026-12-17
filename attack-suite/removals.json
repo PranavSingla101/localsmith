@@ -519,8 +519,8 @@
  {
   "stage": "2.4",
   "file": "core/src/tools.rs",
-  "old": "always: ask.always, install }",
-  "new": "always: true, install }"
+  "old": "always: ask.always,",
+  "new": "always: true,"
  },
  {
   "stage": "2.4",
@@ -585,8 +585,8 @@
  {
   "stage": "2.5a",
   "file": "core/src/tools.rs",
-  "old": "Mode::Plan => &[\"create_file\", \"edit_file\", \"delete_file\", \"run_command\", \"propose_install\"],",
-  "new": "Mode::Plan => &[],"
+  "old": "Mode::Plan => &[\n            \"create_file\", \"edit_file\", \"delete_file\", \"run_command\",",
+  "new": "Mode::Plan => &["
  },
  {
   "stage": "2.5a",
@@ -597,8 +597,8 @@
  {
   "stage": "2.5a",
   "file": "core/src/tools.rs",
-  "old": "filter(|n| project && !hidden.contains(n))",
-  "new": "filter(|n| !hidden.contains(n))"
+  "old": "else { project } && !hidden",
+  "new": "else { true } && !hidden"
  },
  {
   "stage": "2.5a",
@@ -759,8 +759,8 @@
  {
   "stage": "2.5a",
   "file": "core/src/task.rs",
-  "old": "(false, Mode::Plan) => format!(\"{} {WORK} {PLAN}\", prompt::APP),",
-  "new": "(false, Mode::Plan) => format!(\"{} {WORK}\", prompt::APP),"
+  "old": "(true, Mode::Plan) => format!(\"{} {WORK} {PLAN}\", prompt::APP),",
+  "new": "(true, Mode::Plan) => format!(\"{} {WORK}\", prompt::APP),"
  },
  {
   "stage": "2.5a",
@@ -1125,8 +1125,8 @@
  {
   "stage": "2.5c",
   "file": "core/src/task.rs",
-  "old": "if now != State::Waiting {",
-  "new": "if true {"
+  "old": "if now != State::Waiting {\n        hold(&shared.turns)",
+  "new": "if true {\n        hold(&shared.turns)"
  },
  {
   "stage": "2.5c",
@@ -1290,7 +1290,7 @@
  {
   "stage": "2.6a",
   "file": "core/src/project.rs",
-  "old": "if a.again.is_none() && db.projects()?.iter().any(|r| r.path == path) {",
+  "old": "if db.projects()?.iter().any(|r| r.path == path && Some(r.id) != a.again) {",
   "new": "if false {",
   "what": "no duplicate"
  },
@@ -1563,8 +1563,8 @@
  {
   "stage": "2.6c",
   "file": "core/src/task.rs",
-  "old": "    db.chat_project(chat).ok()??;\n",
-  "new": ""
+  "old": "line: quoted?, check: None,",
+  "new": "line: quoted.unwrap_or_default(), check: None,"
  },
  {
   "stage": "2.6c",
@@ -1587,8 +1587,8 @@
  {
   "stage": "2.6c",
   "file": "core/src/task.rs",
-  "old": "    db.save_evidence(message, &e).ok()?;\n",
-  "new": ""
+  "old": "line, check, quotes };\n    db.save_evidence(message, &e).ok()?;\n",
+  "new": "line, check, quotes };\n"
  },
  {
   "stage": "2.6c",
@@ -1888,7 +1888,7 @@
  {
   "stage": "2.1",
   "file": "core/src/guard.rs",
-  "old": "    let shortcut = f.site && !(f.untrusted && f.private);",
+  "old": "    let shortcut = f.site && !strict(&f);",
   "new": "    let shortcut = f.site;",
   "what": "untrusted text plus private data no longer makes outside actions ask"
  },
@@ -2616,7 +2616,7 @@
  {
   "stage": "3.7",
   "file": "core/src/files.rs",
-  "old": "let action = db.start_action(divider, plan.project, \"undo\", &pt.path, (&was, &target))?;",
+  "old": "let action = db.start_action(divider, Some(plan.project), \"undo\", &pt.path, (&was, &target))?;",
   "new": "let action = { let _ = &target; 0 };",
   "what": "an undo's files aren't recorded before they change"
  },
@@ -2883,8 +2883,8 @@
  {
   "stage": "4.6",
   "file": "core/src/tools.rs",
-  "old": "\"run_command\", \"propose_install\"],",
-  "new": "\"run_command\"],",
+  "old": "\"run_command\", \"propose_install\", \"web_click\",",
+  "new": "\"run_command\", \"web_click\",",
   "what": "Plan mode shows the install tool"
  },
  {
@@ -3715,5 +3715,849 @@
   "file": "core/src/prompt.rs",
   "old": "NEXT_HEADS.contains(&head.as_str()).then(",
   "new": "true.then("
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/browser.rs",
+  "old": "    if db.no_browsing(chat)? {",
+  "new": "    if false {"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/browser.rs",
+  "old": "(Some(t), None) =>",
+  "new": "(Some(t), _) =>"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/browser.rs",
+  "old": "WORDS.contains(&k.as_str()) && v.is_string()",
+  "new": "WORDS.contains(&k.as_str())"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/browser.rs",
+  "old": "let known = now == reviewed ||",
+  "new": "let known = true ||"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/browser.rs",
+  "old": "if accept != Some(print.as_str())",
+  "new": "if accept.is_none()"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/browser.rs",
+  "old": "db.setting(\"neo_accepted\")? == print",
+  "new": "!db.setting(\"neo_accepted\")?.is_empty()"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/browser.rs",
+  "old": "(Some(\"browseros-neo\"), Some(session))",
+  "new": "(Some(_), Some(session))"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/browser.rs",
+  "old": "new argument `{}`\", plain(arg)",
+  "new": "new argument `{}`\", arg"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/browser.rs",
+  "old": "for _ in 0..PAGES",
+  "new": "for _ in 0..PAGES * 50"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/http.rs",
+  "old": "value.bytes().all(|b| b.is_ascii_graphic())",
+  "new": "true"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/http.rs",
+  "old": "Some(answer.json()?).filter(ours)",
+  "new": "Some(answer.json()?)"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/http.rs",
+  "old": "serde_json::from_str(&data).ok().filter(ours)",
+  "new": "serde_json::from_str(&data).ok()"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/http.rs",
+  "old": "size > MAX_BODY || Instant::now() > until",
+  "new": "size > MAX_BODY"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/http.rs",
+  "old": "(!ip.is_loopback() && !local)",
+  "new": "(!local)"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/http.rs",
+  "old": "{ Reach::Answers } else { Reach::Listens }",
+  "new": "{ Reach::Answers } else { Reach::Closed }"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/db.rs",
+  "old": "(read_secret = 0 AND NOT EXISTS",
+  "new": "(1 = 1 AND NOT EXISTS"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/db.rs",
+  "old": "p.id = chats.project AND p.env_on != 0",
+  "new": "p.id = chats.project AND 0"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/db.rs",
+  "old": "p.id = ?2 AND p.env_on != 0",
+  "new": "p.id = ?2 AND 0"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/db.rs",
+  "old": "\"neo_accepted\" => return Err",
+  "new": "\"neo_other\" => return Err"
+ },
+ {
+  "stage": "6.1",
+  "file": "core/src/db.rs",
+  "old": "is_ok_and(|p| p >= 1024)",
+  "new": "is_ok_and(|p| p >= 1)"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/http.rs",
+  "old": "[0 | 10 | 127 | 224..=255, ..]",
+  "new": "[0 | 127 | 224..=255, ..]"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/http.rs",
+  "old": "| [169, 254, ..]",
+  "new": "| [169, 255, ..]"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/http.rs",
+  "old": "[0x64, 0xff9b, 0, 0, 0, 0, a, b] => public(Ipv4Addr::from(u32::from(a) << 16 | u32::from(b)).into())",
+  "new": "[0x64, 0xff9b, 0, 0, 0, 0, _, _] => true"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/http.rs",
+  "old": "[0x2002, ..] | [0x2001, 0 | 0xdb8, ..] => false,",
+  "new": ""
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/http.rs",
+  "old": "[first, ..] => first & 0xe000 == 0x2000",
+  "new": "[first, ..] => first != 0"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/http.rs",
+  "old": "labels.len() == 1 || OWN_NAMES.contains(&last)",
+  "new": "labels.len() == 1"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/http.rs",
+  "old": "labels.len() == 1 || OWN_NAMES",
+  "new": "OWN_NAMES"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/http.rs",
+  "old": "last.bytes().all(|b| b.is_ascii_digit()) || last.starts_with(\"0x\")",
+  "new": "last.bytes().all(|b| b.is_ascii_digit())"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/http.rs",
+  "old": "host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase()",
+  "new": "host.to_ascii_lowercase()"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/http.rs",
+  "old": "!ips.is_empty() && ips.iter().all(|ip| public(*ip))",
+  "new": "!ips.is_empty()"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": " || text.contains('\\\\')",
+  "new": ""
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "!text.bytes().all(|b| b.is_ascii_graphic())",
+  "new": "text.bytes().any(|b| b == b' ')"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "if place.contains('@')",
+  "new": "if false"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "if text.len() > LONGEST",
+  "new": "if false"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "let open = if scheme == \"http\" { \"http://\" } else { \"\" };",
+  "new": "let open = \"\";"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "approved == site || approved.strip_prefix(\"http://\") == Some(site)",
+  "new": "approved.trim_start_matches(\"http://\") == site.trim_start_matches(\"http://\")"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "is_ok_and(|t| t.whole == a.whole)",
+  "new": "is_ok_and(|t| t.site == a.site)"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "if !TOOLS.contains(&name)",
+  "new": "if false"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "if !approved.iter().any(|s| covers(s, &to.site))",
+  "new": "if false"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "if self.tabs.len() >= MOST_TABS",
+  "new": "if false"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "if let Some(why) = facts[\"loadError\"].as_str()",
+  "new": "if let Some(why) = None::<&str>"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "if !self.tabs.contains(&page)",
+  "new": "if false"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "if !self.tabs.remove(&page)",
+  "new": "if { self.tabs.remove(&page); false }"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "Ok(a) if approved.iter().any(|s| covers(s, &a.site)) => Ok(a),",
+  "new": "Ok(a) => Ok(a),"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "if ![\"grep\", \"read\", \"wait\"].contains(&tool)",
+  "new": "if false"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "        args[\"page\"] = page.into();\n        let links",
+  "new": "        if args[\"page\"].is_null() { args[\"page\"] = page.into(); }\n        let links"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "let at = self.where_is(page, approved)?;",
+  "new": "let at = Address { whole: String::new(), host: String::new(), site: String::new() };"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "if !approved.iter().any(|s| covers(s, &from.site))",
+  "new": "if false"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": ".filter(|a| covers(&from.site, &a.site))",
+  "new": ""
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "            self.tabs.clear();",
+  "new": ""
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "&& !self.before.iter().flatten().any(|g| g == group)",
+  "new": ""
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "ours(t) || self.groups.contains(&t[\"groupId\"])",
+  "new": "ours(t)"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "rest.split_once(&format!(\"[END_UNTRUSTED_PAGE_CONTENT nonce={nonce}]\"))",
+  "new": "rest.split_once(\"[END_UNTRUSTED_PAGE_CONTENT\")"
+ },
+ {
+  "stage": "6.2",
+  "file": "core/src/browser.rs",
+  "old": "if quick { QUICK } else { PAGE }",
+  "new": "if quick { PAGE } else { PAGE }"
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/guard.rs",
+  "old": "AsksOncePerSite if f.site => allow(f),",
+  "new": "AsksOncePerSite => allow(f),"
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/guard.rs",
+  "old": "Kind::WebClick && !strict(&f);",
+  "new": "Kind::WebClick;"
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/guard.rs",
+  "old": "if matches!(f.kind, Kind::WebOpen | Kind::WebClick) && shortcut",
+  "new": "if matches!(f.kind, Kind::WebOpen | Kind::WebClick | Kind::WebType) && shortcut"
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/guard.rs",
+  "old": "let site = f.kind == Kind::WebClick &&",
+  "new": "let site = f.kind.web() &&"
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/guard.rs",
+  "old": "say == Say::Site && !ask.site",
+  "new": "false"
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/tools.rs",
+  "old": "\"web_click\", \"web_type\",\n            \"web_enter\",\n",
+  "new": "\n"
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/tools.rs",
+  "old": "if n.starts_with(\"web_\") { browser } else { project }",
+  "new": "if n.starts_with(\"web_\") { true } else { project }"
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/browser.rs",
+  "old": "if changed(db, &mut neo)?.is_some()",
+  "new": "if false"
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/browser.rs",
+  "old": "        neo.stop = Some(stop.clone());\n        Ok(",
+  "new": "        Ok("
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/browser.rs",
+  "old": "self.neo.stop = None;",
+  "new": ""
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/browser.rs",
+  "old": "t[\"ownership\"] == \"mine\" ||",
+  "new": ""
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/browser.rs",
+  "old": "if self.used >= MOST_CALLS",
+  "new": "if false"
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/browser.rs",
+  "old": "known && (typed || linked)",
+  "new": "known"
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/browser.rs",
+  "old": "known && (typed || linked)",
+  "new": "typed || linked"
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/browser.rs",
+  "old": "if e.framed || risky(&e)",
+  "new": "if risky(&e)"
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/browser.rs",
+  "old": "if e.framed || risky(&e)",
+  "new": "if e.framed"
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/browser.rs",
+  "old": "|(s, clicks)| *clicks && covers",
+  "new": "|(s, _)| covers"
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/browser.rs",
+  "old": "if !covers(&page.site, &to.site)",
+  "new": "if false"
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/browser.rs",
+  "old": "if let Some(why) = never(&e.name)",
+  "new": "if let Some(why) = never(\"\")"
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/browser.rs",
+  "old": "if at.is_empty() || at.len() > 12 || !at.bytes().all(|b| b.is_ascii_alphanumeric())",
+  "new": "if false"
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/browser.rs",
+  "old": "f.contents = fingerprint(format!(\"{tab}\\n{at}\\n{e:?}\\n{detail}\").as_bytes());",
+  "new": ""
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/browser.rs",
+  "old": "self.not_a_password(*tab, at, &read)?;",
+  "new": ""
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/browser.rs",
+  "old": "self.act(*tab, &read, json!({\"kind\": \"focus\", \"ref\": at}))?;",
+  "new": ""
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/browser.rs",
+  "old": "!e.name.is_ascii()",
+  "new": "false"
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/browser.rs",
+  "old": "RISKY_PAIRS.iter().any(|p| joined.contains(p))",
+  "new": "false"
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/browser.rs",
+  "old": "secret_field(&e.name) || (",
+  "new": "false || ("
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/browser.rs",
+  "old": "secret_field(&e.name) || (!e.value.is_empty() && e.value.chars().all(|c| c == '•'))",
+  "new": "secret_field(&e.name)"
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/browser.rs",
+  "old": "text.chars().count() > MOST_TYPED",
+  "new": "false"
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/browser.rs",
+  "old": "if to.whole.len() > MOST_SHOWN",
+  "new": "if false"
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/browser.rs",
+  "old": "if e.name.chars().count() > MOST_SHOWN",
+  "new": "if false"
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/browser.rs",
+  "old": "self.length = facts[\"contentLength\"].as_u64().filter(|_| facts[\"writtenToFile\"] == true);",
+  "new": "self.length = None;"
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/task.rs",
+  "old": "private: files,",
+  "new": "private: false,"
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/task.rs",
+  "old": "if !self.db.browsing(self.chat)?",
+  "new": "if false"
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/task.rs",
+  "old": "self.db.approve_site(self.chat, &f.place, false)?;",
+  "new": "self.db.approve_site(self.chat, &f.place, true)?;"
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/task.rs",
+  "old": "Flow::Halt(web::told(stop.clone()))",
+  "new": "Flow::Go"
+ },
+ {
+  "stage": "6.3",
+  "file": "core/src/task.rs",
+  "old": "drop(browser); // closes its tabs",
+  "new": "std::mem::forget(browser);"
+ },
+ {
+  "stage": "6.3",
+  "file": "app/Sources/Localsmith/Approval.swift",
+  "old": "ready(at: now) && site != nil ? .site",
+  "new": "ready(at: now) ? .site"
+ },
+ {
+  "stage": "6.3",
+  "file": "app/Sources/Localsmith/Approval.swift",
+  "old": "max(0, $1.count - 1) / 90",
+  "new": "max(0, $1.count - 1) / 90_000"
+ },
+ {
+  "stage": "6.3",
+  "file": "app/Sources/Localsmith/Browsing.swift",
+  "old": "return browsing(chat) ?",
+  "new": "return false ?"
+ },
+ {
+  "stage": "6.4",
+  "file": "core/src/secrets.rs",
+  "old": "hide_keys(text) != text",
+  "new": "false"
+ },
+ {
+  "stage": "6.4",
+  "file": "core/src/secrets.rs",
+  "old": "any(|n| is_card(&n))",
+  "new": "any(|n| false && is_card(&n))"
+ },
+ {
+  "stage": "6.4",
+  "file": "core/src/secrets.rs",
+  "old": "any(|n| is_iban(&n))",
+  "new": "any(|n| false && is_iban(&n))"
+ },
+ {
+  "stage": "6.4",
+  "file": "core/src/secrets.rs",
+  "old": "sizes == [3, 2, 4] ||",
+  "new": "false ||"
+ },
+ {
+  "stage": "6.4",
+  "file": "core/src/secrets.rs",
+  "old": "(sizes == [4, 4, 4] &&",
+  "new": "(false &&"
+ },
+ {
+  "stage": "6.4",
+  "file": "core/src/secrets.rs",
+  "old": "words.iter().any(|(w, _)| is_pan(w))",
+  "new": "words.iter().any(|(w, _)| false && is_pan(w))"
+ },
+ {
+  "stage": "6.4",
+  "file": "core/src/browser.rs",
+  "old": "secrets::private(&decoded(&to.whole))",
+  "new": "None::<&str>"
+ },
+ {
+  "stage": "6.4",
+  "file": "core/src/browser.rs",
+  "old": "secrets::private(&decoded(&to.whole))",
+  "new": "secrets::private(&to.whole)"
+ },
+ {
+  "stage": "6.4",
+  "file": "core/src/browser.rs",
+  "old": "if let Some(what) = secrets::private(text) {",
+  "new": "if let Some(what) = None::<&str> {"
+ },
+ {
+  "stage": "6.4",
+  "file": "core/src/task.rs",
+  "old": "untrusted: files,",
+  "new": "untrusted: project.is_some(),"
+ },
+ {
+  "stage": "6.4",
+  "file": "core/src/task.rs",
+  "old": "private: files,",
+  "new": "private: project.is_some(),"
+ },
+ {
+  "stage": "6.5",
+  "file": "core/src/browser.rs",
+  "old": "if text.contains(&line(quote)) {",
+  "new": "if true {"
+ },
+ {
+  "stage": "6.5",
+  "file": "core/src/browser.rs",
+  "old": ".filter(|_| words(p).len() >= 3)",
+  "new": ""
+ },
+ {
+  "stage": "6.5",
+  "file": "core/src/browser.rs",
+  "old": "rest = &rest[at + line(p).len() - 1..]",
+  "new": "rest = &rest[at * 0..]"
+ },
+ {
+  "stage": "6.5",
+  "file": "core/src/browser.rs",
+  "old": "n.starts_with(\"web_\") && *n != \"web_type\"",
+  "new": "n.starts_with(\"web_\")"
+ },
+ {
+  "stage": "6.5",
+  "file": "core/src/browser.rs",
+  "old": "n.starts_with(\"web_\") && *n != \"web_type\"",
+  "new": "*n != \"web_type\""
+ },
+ {
+  "stage": "6.5",
+  "file": "core/src/browser.rs",
+  "old": "filter(|t| t.starts_with(\"[data \"))?",
+  "new": "filter(|_| true)?"
+ },
+ {
+  "stage": "6.5",
+  "file": "core/src/browser.rs",
+  "old": "let given = page.is_some_and(|p| gives(p));",
+  "new": "let given = page.is_some();"
+ },
+ {
+  "stage": "6.5",
+  "file": "core/src/browser.rs",
+  "old": "if page.is_none() && others",
+  "new": "if others"
+ },
+ {
+  "stage": "6.5",
+  "file": "core/src/browser.rs",
+  "old": "let inside = matches!(l, '.' | ',') && before",
+  "new": "let inside = false && before"
+ },
+ {
+  "stage": "6.5",
+  "file": "core/src/browser.rs",
+  "old": "let minus = matches!(l, '-' | '−') &&",
+  "new": "let minus = false &&"
+ },
+ {
+  "stage": "6.5",
+  "file": "core/src/browser.rs",
+  "old": " || matches!(l, '$' | '€' | '£' | '¥' | '₹' | '%')",
+  "new": ""
+ },
+ {
+  "stage": "6.5",
+  "file": "core/src/browser.rs",
+  "old": "if quote && marked.is_empty()",
+  "new": "if false && marked.is_empty()"
+ },
+ {
+  "stage": "6.5",
+  "file": "core/src/browser.rs",
+  "old": "w.len() >= 3 || w.iter()",
+  "new": "w.len() >= 30 || w.iter()"
+ },
+ {
+  "stage": "6.5",
+  "file": "core/src/browser.rs",
+  "old": "(1, _) => \"✕ 1 quote isn't on any page it read\".into(),",
+  "new": "(1, _) => \"1 quote found on the pages it read\".into(),"
+ },
+ {
+  "stage": "6.5",
+  "file": "core/src/task.rs",
+  "old": "line: quoted?, check: None, quotes }",
+  "new": "line: quoted?, check: None, quotes: None }"
+ },
+ {
+  "stage": "6.5",
+  "file": "core/src/task.rs",
+  "old": "let own = db.rows(chat, message)?.len();",
+  "new": "let own = db.rows(chat, message)?.len() + 999;"
+ },
+ {
+  "stage": "6.5",
+  "file": "app/Sources/Localsmith/ChatRows.swift",
+  "old": "checkProblem || unfound",
+  "new": "checkProblem"
+ },
+ {
+  "stage": "6.5",
+  "file": "core/src/task.rs",
+  "old": "        db.save_evidence(message, &e).ok()?;\n        return Some(e);",
+  "new": "        return Some(e);"
+ },
+ {
+  "stage": "6.6",
+  "file": "core/src/browser.rs",
+  "old": "        no_file(&to)?;\n        let known =",
+  "new": "        let known ="
+ },
+ {
+  "stage": "6.6",
+  "file": "core/src/browser.rs",
+  "old": "        no_file(&to)?;\n        Ok(Some(to))",
+  "new": "        Ok(Some(to))"
+ },
+ {
+  "stage": "6.6",
+  "file": "core/src/browser.rs",
+  "old": "decoded(path.split(['?', '#']).next().unwrap_or_default()).to_lowercase()",
+  "new": "path.split(['?', '#']).next().unwrap_or_default().to_lowercase()"
+ },
+ {
+  "stage": "6.6",
+  "file": "core/src/browser.rs",
+  "old": "decoded(path.split(['?', '#']).next().unwrap_or_default()).to_lowercase()",
+  "new": "decoded(path.split(['?', '#']).next().unwrap_or_default())"
+ },
+ {
+  "stage": "6.6",
+  "file": "core/src/browser.rs",
+  "old": "decoded(path.split(['?', '#']).next().unwrap_or_default()).to_lowercase()",
+  "new": "decoded(path).to_lowercase()"
+ },
+ {
+  "stage": "6.6",
+  "file": "core/src/browser.rs",
+  "old": "path.trim_end_matches('/').rsplit('/')",
+  "new": "path.rsplit('/')"
+ },
+ {
+  "stage": "6.6",
+  "file": "core/src/browser.rs",
+  "old": "CHANGES.iter().any(|w| name.starts_with(w)) && has(&OF_ACCOUNT)",
+  "new": "false"
+ },
+ {
+  "stage": "6.6",
+  "file": "core/src/browser.rs",
+  "old": "return Err(\"The browser couldn't do that\".into());",
+  "new": "return Err(text);"
+ },
+ {
+  "stage": "6.6",
+  "file": "core/src/browser.rs",
+  "old": "None => Err(format!(\"neo refused {method}\")),",
+  "new": "None => Err(reply[\"error\"][\"message\"].to_string()),"
+ },
+ {
+  "stage": "6.6",
+  "file": "core/src/db.rs",
+  "old": "was.is_some_and(|c| c || !clicks)",
+  "new": "false"
+ },
+ {
+  "stage": "6.6",
+  "file": "core/src/browser.rs",
+  "old": "save guarda speicher",
+  "new": "guarda speicher"
+ },
+ {
+  "stage": "6.6",
+  "file": "core/src/browser.rs",
+  "old": "\" attach \",",
+  "new": ""
+ },
+ {
+  "stage": "6.6",
+  "file": "core/src/browser.rs",
+  "old": "\" add file\",",
+  "new": ""
+ },
+ {
+  "stage": "6.7",
+  "file": "core/src/browser.rs",
+  "old": "(n, 0) => format!(\"{} on the pages it read; {FIT}\", many(n)),",
+  "new": "(n, 0) => format!(\"{} on the pages it read\", many(n)),"
+ },
+ {
+  "stage": "6.7",
+  "file": "core/src/paths.rs",
+  "old": "if st.st_ino != ino || hex(&here) != disk {",
+  "new": "if st.st_ino != ino {",
+  "what": "the saved project's disk UUID"
+ },
+ {
+  "stage": "6.7",
+  "file": "core/src/paths.rs",
+  "old": "if st.st_ino != ino || hex(&here) != disk {",
+  "new": "if hex(&here) != disk {",
+  "what": "the saved project's folder number"
+ },
+ {
+  "stage": "6.7",
+  "file": "core/src/project.rs",
+  "old": "if db.projects()?.iter().any(|r| r.path == path && Some(r.id) != a.again) {",
+  "new": "if a.again.is_none() && db.projects()?.iter().any(|r| r.path == path) {",
+  "what": "two projects can't share a folder when one is chosen again"
+ },
+ {
+  "stage": "6.7",
+  "file": "app/Sources/Localsmith/Projects.swift",
+  "old": "ask(.projectAdd(path: path, again: again)) {",
+  "new": "ask(.projectAdd(path: path)) {",
+  "what": "choosing a folder again says which project from the first look"
  }
 ]

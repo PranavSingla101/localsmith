@@ -28,8 +28,9 @@ extension AppModel {
     }
 
     /// The folder you chose in the Mac's folder window is looked at first; nothing is saved.
+    /// Choosing a project's folder again says which project, so its own path isn't "already added".
     func lookAt(_ path: String, again: UInt64? = nil) {
-        ask(.projectAdd(path: path)) { [weak self] r in
+        ask(.projectAdd(path: path, again: again)) { [weak self] r in
             guard case .project(_, let look) = r else { return }
             self?.adding = Adding(path: path, look: look, again: again)
         }

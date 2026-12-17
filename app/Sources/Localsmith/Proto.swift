@@ -40,7 +40,7 @@ enum ChatMode: String, Codable, Sendable {
 /// Your answer to an approval. A plan card's are manual or acceptEdits (approve, and go on in
 /// that mode) or deny (keep planning).
 enum Choice: String, Codable, Sendable {
-    case allow, always, deny, manual
+    case allow, always, deny, manual, site
     case acceptEdits = "accept_edits"
 }
 
@@ -66,6 +66,8 @@ enum Ask: Equatable, Sendable {
     case chatDelete(chat: UInt64)
     case chatExport(chat: UInt64, path: String)
     case chatSummarise(chat: UInt64)
+    /// Browser on or off (F22); `accept` is the fingerprint of neo's changed tools you were shown.
+    case chatBrowse(chat: UInt64, on: Bool, accept: String? = nil)
     /// Check on an install card (F25).
     case installCheck(tool: String, packages: [InstallPackage])
     /// Mission Control's facts (F19); `mission` events follow as git is read again.
@@ -111,6 +113,7 @@ enum Ask: Equatable, Sendable {
         case .chatDelete: "chat.delete"
         case .chatExport: "chat.export"
         case .chatSummarise: "chat.summarise"
+        case .chatBrowse: "chat.browse"
         case .installCheck: "install.check"
         case .missionGet: "mission.get"
         case .missionHide: "mission.hide"
@@ -179,6 +182,10 @@ struct Request: Encodable, Equatable, Sendable {
             try c.encodeIfPresent(project, forKey: "project")
         case .chatDelete(let chat), .chatSummarise(let chat):
             try c.encode(chat, forKey: "chat")
+        case .chatBrowse(let chat, let on, let accept):
+            try c.encode(chat, forKey: "chat")
+            try c.encode(on, forKey: "on")
+            try c.encodeIfPresent(accept, forKey: "accept")
         case .installCheck(let tool, let packages):
             try c.encode(tool, forKey: "tool")
             try c.encode(packages, forKey: "packages")
@@ -263,6 +270,8 @@ struct ChatSummary: Codable, Equatable, Sendable {
     var project: UInt64? = nil
     /// The chat's mode; only a chat in a project has one that matters.
     var mode: ChatMode? = nil
+    /// Browsing is on (F22).
+    var browser = false
 }
 
 /// A project's notes: none found, not approved, in use, or changed since you approved them.
@@ -483,10 +492,19 @@ struct Evidence: Codable, Equatable, Sendable {
         let stale: Bool
         let files: String
     }
+    /// A quote in the answer: `page` is a page read in this chat that has its words, if any
+    /// does; `given`, whether the answer gives that address.
+    struct Quote: Codable, Equatable, Sendable {
+        let text: String
+        var page: String? = nil
+        let given: Bool
+    }
     let files: [FileChange]
     let commands: [RanCommand]
     let line: String
     var check: Check? = nil
+    /// Only if it browsed.
+    var quotes: [Quote]? = nil
 }
 
 struct ModelInfo: Codable, Equatable, Sendable {
@@ -515,6 +533,15 @@ struct LogEntry: Codable, Equatable, Sendable {
     let text: String
 }
 
+/// Whether a chat may browse now (F22). If neo's tools changed, it's off: `changed` says how, and
+/// `accept` is what to send back to accept exactly that.
+struct Browsing: Codable, Equatable, Sendable {
+    let on: Bool
+    let changed: [String]
+    let accept: String?
+    let warning: String?
+}
+
 /// What `ok` holds, by the ask it answers.
 enum Reply: Equatable, Sendable {
     case chats([ChatSummary], projects: [ProjectInfo] = [])
@@ -535,6 +562,7 @@ enum Reply: Equatable, Sendable {
     case listed([Entry], more: Bool)
     case opened(content: String, size: UInt64)
     case checked([PackageFacts])
+    case browsing(Browsing)
     case tests(TestsDone)
     case mission(MissionFacts)
     case done
@@ -647,6 +675,7 @@ extension Incoming {
         case .filesRead:
             let o = try ok(line, Opened.self)
             return .opened(content: o.content, size: o.size)
+        case .chatBrowse: return .browsing(try ok(line, Browsing.self))
         case .installCheck: return .checked(try ok(line, Checked.self).facts)
         case .missionGet: return .mission(try ok(line, MissionFacts.self))
         case .projectCheck: return .tests(try ok(line, TestsDone.self))
@@ -712,6 +741,8 @@ struct Shows: Codable, Equatable, Sendable {
     let what: String
     let detail, risk: String?
     let always: Bool
+    /// The site whose ordinary clicks may be allowed for this chat, if that's offered.
+    var site: String? = nil
     /// On an install card only: the tool, packages and files, as the core built them.
     var install: InstallShown? = nil
 }

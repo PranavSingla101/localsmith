@@ -213,13 +213,15 @@ fn only_one_copy_runs() {
 fn a_killed_core_leaves_its_task_interrupted_and_the_lock_free() {
     let home = Tmp::new("kill");
     let mut core = Core::start(&home.0);
-    for id in 1..=20 {
-        core.ask(json!({"id": id, "ask": "chat.create", "text": "Working on it"}));
-    }
-    core.child.kill().unwrap(); // SIGKILL: no tidying. Tasks run one at a time, so the last is unfinished
+    core.ask(json!({"id": 1, "ask": "chat.create", "text": "Working on it"}));
+    core.child.kill().unwrap(); // SIGKILL: no tidying
     core.child.wait().unwrap();
+    // With no model the task may have failed before the kill, so it's put back to working.
+    let sql = "UPDATE messages SET state = 'working' WHERE id = 1;";
+    let db = home.0.join("localsmith.db");
+    assert!(Command::new("/usr/bin/sqlite3").arg(&db).arg(sql).status().unwrap().success());
     let mut again = Core::start(&home.0);
-    let opened = again.ask(json!({"id": 1, "ask": "chat.open", "chat": 20}));
+    let opened = again.ask(json!({"id": 1, "ask": "chat.open", "chat": 1}));
     assert_eq!(opened["ok"]["messages"][0]["state"], "interrupted");
     let log = again.ask(json!({"id": 2, "ask": "log.get"}));
     let text = log["ok"]["entries"][0]["text"].as_str().unwrap();

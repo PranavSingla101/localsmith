@@ -242,8 +242,8 @@ mod tests {
         let root = t.0.join("shop");
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("a.txt"), "a\n").unwrap();
-        let i = crate::paths::identity(&root).unwrap();
-        let id = db.add_project("shop", &root.to_string_lossy(), &format!("{}:{}", i.dev, i.ino), None).unwrap();
+        let i = crate::paths::saved_id(&root).unwrap();
+        let id = db.add_project("shop", &root.to_string_lossy(), &i, None).unwrap();
         db.set_check(id, Some(check)).unwrap();
         (t, db, id, root)
     }

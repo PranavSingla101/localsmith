@@ -2,6 +2,7 @@
 //! (GUARDRAILS section 5), including reading a command before it runs (section 10). Reading a
 //! shell command is never fully reliable, so that only improves the warning; the sandbox is the limit.
 
+use crate::browser::Web;
 use crate::guard::{Ask, Class, Facts, Kind, Mode};
 use crate::proto::{InstallPackage, InstallShown, Shows};
 use serde_json::{Map, Value, json};
@@ -30,6 +31,19 @@ const TOOLS: &[(&str, &str, &[&str])] = &[
          `reason` says why. Never install with run_command",
         &["tool", "packages", "reason"],
     ),
+    ("web_open", "Opens a web address in a new tab; the person may be asked first", &["address"]),
+    (
+        "web_find",
+        "Lists a tab's lines holding `words` (`|` between alternatives): its text, then buttons, links and fields \
+         with the number to use as `at`, such as e12. Use it before web_read",
+        &["tab", "words"],
+    ),
+    ("web_read", "Reads 6,000 letters of a tab's page, starting at letter `from`", &["tab", "from?"]),
+    ("web_links", "Lists the links on a tab's page with their addresses", &["tab"]),
+    ("web_click", "Clicks one button or link", &["tab", "at"]),
+    ("web_type", "Replaces a field's text. Never for passwords, codes, cards or IDs", &["tab", "at", "text"]),
+    ("web_enter", "Presses Return in a field", &["tab", "at"]),
+    ("web_close", "Closes a tab", &["tab"]),
     ("submit_plan", "Hands your plan to the person to approve; nothing changes before they do", &["plan"]),
 ];
 
@@ -45,23 +59,31 @@ pub enum Call {
     Tasks { tasks: Value },
     Plan { plan: String },
     Install { tool: String, packages: Value, reason: String },
+    Web(Web),
 }
 
-/// The tools shown: none in a Recents chat, four in Plan mode, eight otherwise (with
-/// `propose_install`, Stage 4.6). The browser's come later.
-pub fn offered(mode: Mode, project: bool) -> Vec<&'static str> {
+/// The tools shown: in a project, four in Plan mode and eight otherwise (with `propose_install`,
+/// Stage 4.6); while Browser is on, also the web's, of which Plan mode gets those that only read.
+pub fn offered(mode: Mode, project: bool, browser: bool) -> Vec<&'static str> {
     let hidden: &[&str] = match mode {
-        Mode::Plan => &["create_file", "edit_file", "delete_file", "run_command", "propose_install"],
+        Mode::Plan => &[
+            "create_file", "edit_file", "delete_file", "run_command", "propose_install", "web_click", "web_type",
+            "web_enter",
+        ],
         _ => &["submit_plan"],
     };
-    TOOLS.iter().map(|t| t.0).filter(|n| project && !hidden.contains(n)).collect()
+    TOOLS
+        .iter()
+        .map(|t| t.0)
+        .filter(|n| if n.starts_with("web_") { browser } else { project } && !hidden.contains(n))
+        .collect()
 }
 
 /// The tools as the engines are sent them.
 pub fn schemas(names: &[&str]) -> Vec<Value> {
     let tool = |(name, about, inputs): &(&str, &str, &[&str])| {
         let kind = |n: &str| match n {
-            "from" | "lines" => "integer",
+            "from" | "lines" | "tab" => "integer",
             "tasks" | "packages" => "array",
             _ => "string",
         };
@@ -90,6 +112,20 @@ pub fn parse(name: &str, args: &str, shown: &[&str]) -> Result<Call, String> {
         None => Ok(None),
         Some(n) => n.as_u64().filter(|n| *n > 0).map(|n| Some(n as usize)).ok_or(format!("{k} must be above 0")),
     };
+    if name.starts_with("web_") {
+        let tab = || count("tab")?.map(|t| t as u64).ok_or("web_open gives the tab's number".to_string());
+        return Ok(Call::Web(match name {
+            "web_open" => Web::Open { address: text("address")? },
+            "web_find" => Web::Find { tab: tab()?, words: text("words")? },
+            "web_read" if o.get("from").and_then(Value::as_u64) == Some(0) => Web::Read { tab: tab()?, from: 0 },
+            "web_read" => Web::Read { tab: tab()?, from: count("from")?.map_or(0, |n| n - 1) },
+            "web_links" => Web::Links { tab: tab()? },
+            "web_click" => Web::Click { tab: tab()?, at: text("at")? },
+            "web_type" => Web::Type { tab: tab()?, at: text("at")?, text: text("text")? },
+            "web_enter" => Web::Enter { tab: tab()?, at: text("at")? },
+            _ => Web::Close { tab: tab()? },
+        }));
+    }
     Ok(match name {
         "list_files" => Call::List { path: text("path")? },
         "read_file" => Call::Read { path: text("path")?, from: count("from")?.unwrap_or(1), lines: count("lines")? },
@@ -328,7 +364,7 @@ pub fn shows(ask: &Ask, detail: Option<&str>) -> Shows {
         Kind::List | Kind::Read => format!("Read {target}"),
         Kind::Install => format!("Install with {target}"),
         Kind::WebRead | Kind::WebOpen => format!("Open {target}"),
-        Kind::WebClick | Kind::WebRisky => format!("On the page: {target}"),
+        Kind::WebClick | Kind::WebType | Kind::WebRisky => target,
         Kind::Plan => "Approve this plan?".into(),
     };
     let mut risks: Vec<&str> = match f.kind {
@@ -343,13 +379,25 @@ pub fn shows(ask: &Ask, detail: Option<&str>) -> Shows {
         _ => None,
     });
     risks.extend(f.outside.then_some("outside the project"));
+    risks.extend(match f.kind {
+        Kind::WebRisky => Some("may send, buy or change something, or its name doesn't say"),
+        Kind::WebOpen if f.target.starts_with("http://") => Some("not encrypted: others can read or change the page"),
+        _ => None,
+    });
     let risk = (!risks.is_empty()).then(|| risks.join(", "));
     let install = (f.kind == Kind::Install).then(|| crate::install::built(&f.target)).flatten().map(|p| {
         let packages = p.packages.iter().map(|k| InstallPackage { name: k.name.clone(), version: k.version.clone() });
         let files = crate::install::manifests(&p.tool).iter().map(|m| m.to_string()).collect();
         InstallShown { packages: packages.collect(), files, tool: p.tool }
     });
-    Shows { what, detail: detail.map(|d| visible(d, false)), risk, always: ask.always, install }
+    Shows {
+        what,
+        detail: detail.map(|d| visible(d, false)),
+        risk,
+        always: ask.always,
+        site: ask.site.then(|| f.place.clone()),
+        install,
+    }
 }
 
 /// The word the database keeps for an action's kind (Backend 2 section 8).
@@ -532,7 +580,7 @@ mod tests {
 
     #[test]
     fn every_tool_is_sent_with_its_inputs_and_only_the_shown_ones() {
-        let all = offered(Mode::Manual, true);
+        let all = offered(Mode::Manual, true, false);
         let sent = schemas(&all);
         assert_eq!(sent.len(), 8);
         let install = &schemas(&["propose_install"])[0]["function"]["parameters"]["properties"];
@@ -544,12 +592,12 @@ mod tests {
             (read["required"].clone(), read["properties"]["from"]["type"].clone()),
             (json!(["path"]), json!("integer"))
         );
-        assert!(offered(Mode::AcceptEdits, false).is_empty(), "Recents chats get none");
+        assert!(offered(Mode::AcceptEdits, false, false).is_empty(), "Recents chats get none");
     }
 
     #[test]
     fn a_call_is_read_strictly() {
-        let shown = offered(Mode::Manual, true);
+        let shown = offered(Mode::Manual, true, false);
         let ok = parse("read_file", r#"{"path": "a.rs", "from": 3}"#, &shown).unwrap();
         assert_eq!(ok, Call::Read { path: "a.rs".into(), from: 3, lines: None });
         for (args, why) in [
@@ -582,7 +630,7 @@ mod tests {
 
     #[test]
     fn the_task_list_is_short_and_plain() {
-        let shown = offered(Mode::Plan, true);
+        let shown = offered(Mode::Plan, true, false);
         let ok = parse("update_tasks", r#"{"tasks": [{"text": "Read", "done": true}]}"#, &shown).unwrap();
         assert_eq!(ok, Call::Tasks { tasks: json!([{"text": "Read", "done": true}]) });
         let many = json!({"tasks": vec![json!({"text": "x", "done": false}); 31]}).to_string();
@@ -591,5 +639,27 @@ mod tests {
         for args in [many, long, odd] {
             assert!(parse("update_tasks", &args, &shown).is_err(), "{args}");
         }
+    }
+
+    #[test]
+    fn attack_h_web_tools_show_only_while_browser_is_on_and_plan_mode_only_reads() {
+        let web = |mode, project, browser| -> Vec<&str> {
+            offered(mode, project, browser).into_iter().filter(|n| n.starts_with("web_")).collect()
+        };
+        assert!(web(Mode::Manual, true, false).is_empty());
+        assert_eq!(web(Mode::AcceptEdits, true, true).len(), 8);
+        assert_eq!(web(Mode::Plan, true, true), ["web_open", "web_find", "web_read", "web_links", "web_close"]);
+        assert_eq!(offered(Mode::Manual, false, true).len(), 8, "Recents gets the web's tools and no others");
+        let shown = offered(Mode::Plan, true, true);
+        assert!(parse("web_click", r#"{"tab": 2, "at": "e1"}"#, &shown).is_err());
+        let read = parse("web_read", r#"{"tab": 2, "from": 6001}"#, &shown).unwrap();
+        assert_eq!(read, Call::Web(Web::Read { tab: 2, from: 6000 }));
+        assert!(parse("web_read", r#"{"tab": "2"}"#, &shown).is_err());
+        for start in [r#"{"tab": 2, "from": 0}"#, r#"{"tab": 2, "from": 1}"#, r#"{"tab": 2}"#] {
+            let read = parse("web_read", start, &shown).unwrap();
+            assert_eq!(read, Call::Web(Web::Read { tab: 2, from: 0 }), "models start at 0 or 1: {start}");
+        }
+        assert!(parse("web_read", r#"{"tab": 2, "from": -1}"#, &shown).is_err());
+        assert!(schemas(&shown).iter().any(|s| s["function"]["parameters"]["properties"]["tab"]["type"] == "integer"));
     }
 }

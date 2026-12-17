@@ -491,8 +491,8 @@ mod tests {
         let root = t.0.join(name);
         std::fs::create_dir_all(root.join("src")).unwrap();
         std::fs::write(root.join("src/a.txt"), "a\n").unwrap();
-        let i = crate::paths::identity(&root).unwrap();
-        (db.add_project(name, &root.to_string_lossy(), &format!("{}:{}", i.dev, i.ino), None).unwrap(), root)
+        let i = crate::paths::saved_id(&root).unwrap();
+        (db.add_project(name, &root.to_string_lossy(), &i, None).unwrap(), root)
     }
 
     fn state(db: &Db, message: Id, s: &str) {

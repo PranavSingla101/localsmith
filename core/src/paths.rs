@@ -29,13 +29,14 @@ impl Identity {
     fn of(st: &rustix::fs::Stat) -> Identity {
         Identity { dev: st.st_dev as u64, ino: st.st_ino }
     }
-    /// As saved in the projects table.
-    pub fn text(&self) -> String {
-        format!("{}:{}", self.dev, self.ino)
-    }
 }
 
-/// The identity of a folder you chose, to save when the project is added.
+/// The identity to save for the folder at `path`, as adding it does.
+pub fn saved_id(path: &Path) -> Result<String> {
+    Project::open(path, identity(path)?, vec![])?.saved_id()
+}
+
+/// The identity of a folder you chose, checked again when it is opened.
 pub fn identity(path: &Path) -> Result<Identity> {
     let st = rustix::fs::stat(path).map_err(|e| format!("{}: {e}", path.display()))?;
     if FileType::from_raw_mode(st.st_mode) != FileType::Directory {
@@ -108,6 +109,10 @@ fn in_order(text: &str, want: &str) -> bool {
     want.chars().all(|c| t.any(|x| x == c))
 }
 
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 fn join(parts: &[String]) -> String {
     parts.join("/")
 }
@@ -115,13 +120,31 @@ fn join(parts: &[String]) -> String {
 const DIR: OFlags = OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
 
 impl Project {
-    /// Opens a saved project: its folder, and its identity as saved, "disk:number".
+    /// Opens a saved project: its folder, and its identity as saved, "v<disk's UUID>:number".
+    /// The disk is named by its UUID, not its number, which macOS may change after a restart.
     pub fn open_saved(path: &str, saved: &str) -> Result<Project> {
-        let mut parts = saved.split(':').map(|t| t.parse().ok());
-        let (Some(Some(dev)), Some(Some(ino))) = (parts.next(), parts.next()) else {
-            return Err("The project's folder was never checked; add it again".into());
+        let (disk, ino) = saved.split_once(':').unwrap_or_default();
+        let (Some(disk), Ok(ino)) = (disk.strip_prefix('v'), ino.parse::<u64>()) else {
+            return Err(format!("{path} was saved by an older Localsmith; choose it again"));
         };
-        Project::open(Path::new(path), Identity { dev, ino }, vec![])
+        let dir = openat(rustix::fs::CWD, path, DIR.difference(OFlags::NOFOLLOW), Mode::empty())
+            .map_err(|e| format!("The project is missing: {}", errno(path, e)))?;
+        let st = fstat(&dir).map_err(|e| e.to_string())?;
+        let Some(here) = crate::mac::volume(std::os::fd::AsFd::as_fd(&dir)) else {
+            return Err(format!("{path}: macOS didn't say which disk it's on"));
+        };
+        if st.st_ino != ino || hex(&here) != disk {
+            return Err(format!("{path} is not the folder you added; choose it again"));
+        }
+        Project::open(Path::new(path), Identity::of(&st), vec![])
+    }
+
+    /// The identity to save for this project: its disk's UUID and its number there.
+    pub fn saved_id(&self) -> Result<String> {
+        let st = fstat(&self.dir).map_err(|e| e.to_string())?;
+        let disk = crate::mac::volume(std::os::fd::AsFd::as_fd(&self.dir))
+            .ok_or_else(|| format!("{}: macOS didn't say which disk it's on", self.root.display()))?;
+        Ok(format!("v{}:{}", hex(&disk), st.st_ino))
     }
 
     /// Opens the folder and checks it is the one you added: same disk, same number.
@@ -381,7 +404,9 @@ pub mod tests {
         let st = rustix::fs::stat(t.0.join("project/src/main.rs")).unwrap();
         assert_eq!(o.id, Identity::of(&st), "the identity of the file opened, not of a name");
         let root = identity(&t.0.join("project")).unwrap();
-        assert_eq!(root.text(), format!("{}:{}", root.dev, root.ino));
+        let saved = saved_id(&t.0.join("project")).unwrap();
+        assert!(saved.starts_with('v') && saved.ends_with(&format!(":{}", root.ino)), "{saved}");
+        assert_eq!(saved.len(), 1 + 32 + 1 + root.ino.to_string().len(), "{saved}");
         assert!(err(p.open_read("src/nope.rs")).contains("not found"));
         assert!(err(p.open_read("src")).contains("not an ordinary file"));
     }
@@ -517,6 +542,47 @@ pub mod tests {
         std::fs::create_dir(&root).unwrap();
         assert!(err(Project::open(&root, saved, vec![])).contains("not the folder you added"));
         assert!(Project::open(&t.0.join("moved"), saved, vec![]).is_ok(), "the moved one is still it");
+    }
+
+    #[test]
+    fn attack_a_a_saved_project_is_its_disk_and_number_not_its_path() {
+        let (t, p) = project();
+        let root = t.0.join("project");
+        let (path, saved) = (root.to_str().unwrap(), p.saved_id().unwrap());
+        drop(p);
+        assert!(Project::open_saved(path, &saved).is_ok());
+        let (disk, ino) = saved.split_once(':').unwrap();
+        let other_disk = format!("v{}:{ino}", "0".repeat(32));
+        assert!(err(Project::open_saved(path, &other_disk)).contains("not the folder you added"));
+        let other_number = format!("{disk}:{}", ino.parse::<u64>().unwrap() + 1);
+        assert!(err(Project::open_saved(path, &other_number)).contains("not the folder you added"));
+        std::fs::rename(&root, t.0.join("moved")).unwrap();
+        assert!(err(Project::open_saved(path, &saved)).contains("missing"));
+        std::fs::create_dir(&root).unwrap();
+        assert!(err(Project::open_saved(path, &saved)).contains("not the folder you added"));
+        assert!(Project::open_saved(t.0.join("moved").to_str().unwrap(), &saved).is_ok(), "still it");
+    }
+
+    #[test]
+    fn a_project_saved_with_the_disk_number_is_chosen_again() {
+        // The disk number changes when macOS mounts the disk again, as after a restart.
+        let (t, p) = project();
+        let root = t.0.join("project");
+        let i = identity(&root).unwrap();
+        drop(p);
+        let old = format!("{}:{}", i.dev, i.ino);
+        assert!(err(Project::open_saved(root.to_str().unwrap(), &old)).contains("choose it again"));
+        assert!(err(Project::open_saved(root.to_str().unwrap(), "")).contains("choose it again"));
+    }
+
+    #[test]
+    fn the_disk_is_named_by_its_lasting_uuid() {
+        let (t, p) = project();
+        let here = crate::mac::volume(std::os::fd::AsFd::as_fd(&p.dir)).unwrap();
+        let next = std::fs::File::open(t.0.join("project/src")).unwrap();
+        assert_eq!(crate::mac::volume(std::os::fd::AsFd::as_fd(&next)), Some(here), "same disk, same UUID");
+        assert_ne!(here, [0; 16]);
+        assert!(p.saved_id().unwrap().starts_with(&format!("v{}:", hex(&here))));
     }
 
     #[test]

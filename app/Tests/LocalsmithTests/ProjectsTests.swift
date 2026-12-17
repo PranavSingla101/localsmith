@@ -66,6 +66,14 @@ private func setUp(_ answer: @escaping (Ask) -> Result<Reply, Problem>) -> (Fake
             == .projectAdd(path: "/Users/me/Code/shop", save: true, notes: "9f2c"))
 }
 
+@MainActor @Test func choosingAFolderAgainSaysWhichProjectFromTheFirstLook() {
+    let (core, m) = setUp { _ in .success(.project(nil, look: look())) }
+    m.lookAt("/x/shop", again: 7)
+    #expect(core.asked == [.projectAdd(path: "/x/shop", again: 7)], "else its own path is already added")
+    m.confirmAdd(useNotes: false)
+    #expect(core.asked.last { $0.name == "project.add" } == .projectAdd(path: "/x/shop", save: true, again: 7))
+}
+
 @MainActor @Test func notesOver2000TokensAreNeverApproved() {
     let (core, m) = setUp { a in
         if case .projectSet(_, nil, nil, nil, nil) = a {

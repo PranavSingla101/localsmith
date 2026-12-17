@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 CORE = Path(__file__).resolve().parents[2] / 'core'
-WANT = 18
+WANT = 19
 
 out = subprocess.run(['cargo', 'test', '--', 'attack_a_', '--test-threads', '4'], cwd=CORE, capture_output=True, text=True)
 found = re.findall(r'^test (\S*attack_a_\S+) \.\.\. (ok|FAILED)$', out.stdout, re.M)

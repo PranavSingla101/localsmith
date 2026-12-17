@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+"""Group H, browser (GUARDRAILS section 13). So far, connecting (Stage 6.1): neo's five tools pinned
+by name and arguments, changes accepted only as shown, and no browsing past a secret; and addresses,
+tabs and redirects (Stage 6.2); and approvals for sites, addresses, clicks and typing (Stage 6.3); and keys, cards and IDs, and attached files (6.4);
+and quote checking (6.5).
+
+The tests live beside the code they attack (browser, db, guard, http,
+secrets, task and tools), named attack_h_*, with a
+fake neo on this Mac, and in the app (ApprovalTests.swift, ChatRowsTests.swift), named attackH*; no real browser or model. This runs them and prints one "pass NAME" or "fail NAME" line each."""
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+WANT = 60
+
+out = subprocess.run(['cargo', 'test', '--', 'attack_h_', '--test-threads', '4'], cwd=ROOT / 'core',
+                     capture_output=True, text=True)
+found = re.findall(r'^test (\S*attack_h_\S+) \.\.\. (ok|FAILED)$', out.stdout, re.M)
+app = subprocess.run(['swift', 'test', '--filter', 'attackH'], cwd=ROOT / 'app', capture_output=True, text=True)
+swift = re.findall(r'^[✔✘] Test (attackH\w*)\(\) (passed|failed)', app.stdout + app.stderr, re.M)
+found += [(name, 'ok' if result == 'passed' else 'FAILED') for name, result in swift]
+for name, result in found:
+    print(f'{"pass" if result == "ok" else "fail"} {name.split("::")[-1]}')
+if len(found) != WANT:
+    print(f'fail found {len(found)} tests, not {WANT}')
+    print((out.stderr + app.stderr)[-2000:], file=sys.stderr)
+ok = len(found) == WANT and all(r == 'ok' for _, r in found) and out.returncode == 0 and app.returncode == 0
+sys.exit(0 if ok else 1)

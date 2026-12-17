@@ -155,3 +155,32 @@ private func planCard(_ plan: String = "1. Fix the rounding\n2. Run the tests") 
     model.answer(.acceptEdits, in: 12)
     #expect(answers(core) == [.manual], "a command card has no mode answers")
 }
+
+@MainActor @Test func attackHAllowingASiteIsOnlyForTheClicksTheCoreOffersItOn() {
+    func web(_ site: String?, kind: String = "web") -> AskEvent {
+        AskEvent(
+            chat: 12, message: 322, approval: "w2B7", kind: kind, fingerprint: "a83d",
+            shows: Shows(
+                what: "Click the button \"More\" on example.com", detail: nil, risk: nil, always: false, site: site))
+    }
+    let (model, core, wait) = waiting(web("example.com"))
+    model.answer(.site, in: 12)
+    #expect(answers(core).isEmpty, "it sleeps for 0.8 s like Allow")
+    wait(1)
+    model.answer(.always, in: 12)
+    #expect(answers(core).isEmpty, "never always")
+    model.answer(.site, in: 12)
+    #expect(answers(core) == [.site])
+    for e in [web(nil), web("example.com", kind: "command")] {
+        let (model, core, wait) = waiting(e)
+        wait(1)
+        model.answer(.site, in: 12)
+        #expect(answers(core).isEmpty)
+    }
+}
+
+@Test func attackHALongAddressCountsAsTheLinesItTakes() {
+    #expect(Approval.lines("a\n\nb") == 3)
+    #expect(Approval.lines(String(repeating: "x", count: 90)) == 1)
+    #expect(Approval.lines(String(repeating: "x", count: 2000)) > Approval.longLines, "so it must be read to its end")
+}

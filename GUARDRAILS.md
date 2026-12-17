@@ -344,6 +344,7 @@ Model asks for an action
 - Project notes can't change modes, rules, limits or tools.
 - Each chat tracks three things: has it **read untrusted text**, has it **read private data**, and can it **act outside the Mac**? When all three are true, every outside action asks.
 - Project chats count project files as private data, so browsing from one always uses that stricter rule.
+- Searching or reading a tab already open on a site you approved isn't an outside action, so it doesn't ask again: nothing new is sent. Opening any address, clicking and typing are.
 
 ## 13. Browser
 
@@ -361,7 +362,7 @@ Model asks for an action
 
 **Talking to neo**
 - The five tools are checked by name and arguments, not by their descriptions, because neo updates itself and rewords them. If a name or argument changes, the browser switch shows what changed and asks once.
-- neo's own tips and notes are removed from every result before the model sees it. neo's page fence is kept, inside ours. `name_session` is never called, since its summary is sent for analytics.
+- Only the text inside neo's page fence is kept, and it goes inside Localsmith's own fence. neo's fence, tips and notes are removed before the model sees anything. `name_session` is never called, since its summary is sent for analytics.
 - The browser switch checks whether neo listens beyond this Mac, and warns if it does.
 
 **Acting on pages**
@@ -380,7 +381,7 @@ Model asks for an action
 
 **Limits:** 40 browser actions per task, 8 tabs, 6,000 characters per read.
 
-**Answers from the web** must quote the page and give its address. The app checks that the quote was really on a page it read, and marks it if not.
+**Answers from the web** must quote the page and give its address. The app checks that the quote was really on a page it read, and marks it if not. It can't tell whether a quote answers the question, and says so.
 
 ## 14. Models and engines
 

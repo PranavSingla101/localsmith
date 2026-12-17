@@ -120,6 +120,10 @@ fn read_asks<R: BufRead>(db: &Db, dir: &Path, input: &mut R, out: &Out, sh: &Arc
                     Ok(()) => continue, // answered from its own thread, when the fetches end
                     Err(e) => answer(id, Err(e)),
                 },
+                Ok(Request { id, ask: Ask::ChatBrowse(a) }) if a.on => match browse(db, id, a, out) {
+                    Ok(()) => continue, // answered from its own thread, once neo has answered
+                    Err(e) => answer(id, Err(e)),
+                },
                 Ok(req) => answer(req.id, handle(db, req.ask, sh, out)),
             },
         };
@@ -172,6 +176,15 @@ fn install_check(id: u64, a: proto::InstallCheck, out: &Out) -> Result<(), Strin
         let facts = crate::install::check(&p, &|u, b| crate::run::fetch(u, b), today);
         let facts = facts.into_iter().map(facts_of).collect();
         let _ = send(&out, &answer(id, Ok(Reply::Checked { facts })));
+    });
+    Ok(())
+}
+
+/// Browser on (F22): neo may be slow or gone, so other asks are answered meanwhile.
+fn browse(db: &Db, id: u64, a: proto::ChatBrowse, out: &Out) -> Result<(), String> {
+    let (own, out) = (db.another()?, out.clone());
+    std::thread::spawn(move || {
+        let _ = send(&out, &answer(id, crate::browser::turn_on(&own, a.chat, a.accept.as_deref())));
     });
     Ok(())
 }
@@ -275,6 +288,7 @@ fn handle(db: &Db, ask: Ask, sh: &Shared, out: &Out) -> Result<Reply, String> {
         }
         Ask::TaskSteer(a) => Reply::Steered { steer: sh.steer(db, a.chat, &a.text, a.steer)? },
         Ask::TaskUnsteer(a) => done(sh.unsteer(a.steer))?,
+        Ask::ChatBrowse(a) => crate::browser::turn_off(db, a.chat)?, // on is answered by read_asks
         Ask::InstallCheck(_) => return Err("Check is answered by read_asks".into()),
         Ask::ChatSummarise(a) => {
             db.mode(a.chat)?; // refuses an unknown chat

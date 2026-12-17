@@ -9,3 +9,6 @@ Model tests on real coding tasks, scored by tests. Stage 0's ten tasks are in [s
     python3 -B evals/score47.py <folder>
 
 14 Dec, Qwen 3.6: 4, 8 and 8 of 10.
+
+## Stage 6.7
+Browsing with real models: [browser/RESULT.md](browser/RESULT.md).

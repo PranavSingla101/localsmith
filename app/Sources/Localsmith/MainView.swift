@@ -229,9 +229,8 @@ private struct ChatScreen: View {
         return VStack(spacing: 0) {
             HStack {
                 Text(summary?.title ?? "").font(.headline).lineLimit(1)
-                Text(model.downloading(in: chat) ? "This Mac · Downloading packages" : "This Mac · Private").font(
-                    .caption
-                ).foregroundStyle(Color(Look.quiet))
+                let label = model.privacy(of: chat)
+                Text(label.text).font(.caption).foregroundStyle(Color(label.open ? Look.amber : Look.quiet))
                 Spacer()
                 Button {
                     model.toggleTasks(in: chat)
@@ -264,10 +263,12 @@ private struct ChatScreen: View {
                     ApprovalPanel(model: model, chat: chat, card: card)
                 }
                 SummaryOffer(model: model, chat: chat)
+                BrowserNotes(model: model, chat: chat)
                 MessageBox(model: model, prompt: "Reply", stop: model.activeTask(in: chat))
                 HStack {
                     ModeMenu(model: model)
                     ModelMenu(model: model)
+                    BrowserChip(model: model, chat: chat)
                 }
             }
             .frame(maxWidth: Look.column).padding(16).frame(maxWidth: .infinity)
