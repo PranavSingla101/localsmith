@@ -404,3 +404,10 @@ Started on `stage-7`, from `main`, after Stages 3 to 6 were merged.
 
 - **The bug:** Nemotron 3.5 Decision can only make "decisions": no chat, no tools. Localsmith listed it anyway, and loading it would fail with an unclear error.
 - **The fix:** a model is listed only if Ollama's abilities include both chat (`completion`) and `tools`. An Ollama too old to report abilities keeps its models, as before.
+
+## 17 Dec 2026: Qwen 4's n-gram table isn't counted as memory (Stage 7 fix, asked for by you)
+
+- **The bug:** every Qwen 4 build's second file is an n-gram table (11.5 GB in Unsloth's builds, 22 or 41 GB in ISTA-DASLab's). llama.cpp reads it from the disk a row at a time, so it takes almost no memory, but the split-model fix above counted it, so every Qwen 4 build looked too big.
+- **The fix:** a later part whose only tensors are `per_layer_token_embd` is read as a "table" and left out of the size. Found by reading the part's tensor names, at most 4 of them.
+- **Not yet checked:** a real Qwen 4 load in Localsmith, which also needs a llama.cpp with Qwen 4 support.
+- Limit: `models.rs` 340 lines.

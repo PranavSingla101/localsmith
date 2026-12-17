@@ -4591,8 +4591,8 @@
  {
   "stage": "7",
   "file": "core/src/models.rs",
-  "old": "Some(total + std::fs::metadata(part).ok()?.len())",
-  "new": "Some(total + 0 * std::fs::metadata(part).ok()?.len())",
+  "old": "        let len = std::fs::metadata(&part).ok()?.len();",
+  "new": "        let len = 0 * std::fs::metadata(&part).ok()?.len();",
   "what": "a split model's size counts every part"
  },
  {
@@ -4601,5 +4601,12 @@
   "old": "        if !can_code(caps) {",
   "new": "        if false && !can_code(caps) {",
   "what": "Ollama models that can't chat and use tools aren't listed"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/models.rs",
+  "old": "        _ if table => \"table\",",
+  "new": "        _ if false && table => \"table\",",
+  "what": "Qwen 4's n-gram table part isn't counted as memory"
  }
 ]

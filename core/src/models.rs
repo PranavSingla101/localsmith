@@ -17,7 +17,8 @@ const MAX_HEADER: u64 = 64 << 20;
 pub struct Facts {
     pub arch: String,
     pub name: String,
-    /// "model", "draft", "vision" or "part" (a later piece of a split model).
+    /// "model", "draft", "vision", "part" (a later piece of a split model) or "table" (a later
+    /// piece holding only Qwen 4's n-gram table, which is read from the disk, not memory).
     pub kind: String,
     pub layers: u32,
     pub trained: u64,
@@ -104,7 +105,7 @@ pub fn read_header(path: &Path) -> Result<Facts, String> {
     if &h.bytes::<4>()? != b"GGUF" || !(2..=3).contains(&u32::from_le_bytes(h.bytes()?)) {
         return Err("not a GGUF file".into());
     }
-    let (_tensors, count) = (h.len(1 << 20)?, h.len(100_000)?);
+    let (tensors, count) = (h.len(1 << 20)?, h.len(100_000)?);
     let mut facts = Facts { kind: "model".into(), ..Facts::default() };
     let (mut ty, mut split, mut template) = (String::new(), 0, String::new());
     for _ in 0..count {
@@ -125,8 +126,10 @@ pub fn read_header(path: &Path) -> Result<Facts, String> {
         }
     }
     facts.efforts = template.contains("reasoning_effort");
+    let table = split > 0 && tensors > 0 && tensors <= 4 && only_table(&mut h, tensors)?;
     facts.kind = match () {
         _ if ty == "mmproj" || facts.arch == "clip" => "vision",
+        _ if table => "table",
         _ if split > 0 => "part",
         _ if facts.arch == "dflash" || path.to_string_lossy().to_lowercase().contains("draft") => "draft",
         _ => "model",
@@ -136,6 +139,23 @@ pub fn read_header(path: &Path) -> Result<Facts, String> {
         return Err("the header's sizes are impossible".into());
     }
     Ok(facts)
+}
+
+/// True if every tensor is the n-gram table, `per_layer_token_embd`. llama.cpp reads it from
+/// the disk a row at a time, so it takes no memory to speak of.
+fn only_table<R: Read + Seek>(h: &mut Header<R>, tensors: u64) -> Result<bool, String> {
+    let mut all = true;
+    for _ in 0..tensors {
+        all &= h.string(true)?.starts_with("per_layer_token_embd");
+        let dims = u32::from_le_bytes(h.bytes()?);
+        if dims > 8 {
+            return Err("a tensor has impossible dimensions".into());
+        }
+        (0..dims).try_for_each(|_| h.bytes::<8>().map(|_| ()))?;
+        h.bytes::<4>()?; // the type
+        h.bytes::<8>()?; // the offset
+    }
+    Ok(all)
 }
 
 /// A model file found on this Mac, with its draft if there's one beside it.
@@ -176,15 +196,16 @@ pub fn find(folders: &[PathBuf], known: &dyn Fn(&Path, u64, u64) -> Option<Facts
 }
 
 /// A model's size with every part, for the memory check: a split model's first file is named
-/// `-00001-of-0000n`, and the engine loads the rest beside it. None if a part is missing, as
-/// the engine couldn't load it.
+/// `-00001-of-0000n`, and the engine loads the rest beside it. An n-gram table part is left
+/// out, as it stays on the disk. None if a part is missing, as the engine couldn't load it.
 fn whole_size(first: &Path, size: u64) -> Option<u64> {
     let name = first.file_name()?.to_str()?.strip_suffix(".gguf")?;
     let Some((stem, count)) = name.rsplit_once("-00001-of-") else { return Some(size) };
     let Ok(n) = count.parse::<u32>() else { return Some(size) };
     (2..=n).try_fold(size, |total, k| {
         let part = first.with_file_name(format!("{stem}-{k:05}-of-{count}.gguf"));
-        Some(total + std::fs::metadata(part).ok()?.len())
+        let len = std::fs::metadata(&part).ok()?.len();
+        Some(total + if read_header(&part).is_ok_and(|f| f.kind == "table") { 0 } else { len })
     })
 }
 
@@ -321,15 +342,27 @@ pub mod tests {
 
     /// Writes a small GGUF header: (key, type, value bytes).
     pub fn gguf(kvs: &[(&str, u32, Vec<u8>)]) -> Vec<u8> {
+        gguf_with(kvs, &[])
+    }
+    /// The same, with tensor entries of these names (2 dimensions each).
+    fn gguf_with(kvs: &[(&str, u32, Vec<u8>)], tensors: &[&str]) -> Vec<u8> {
         let mut b = b"GGUF".to_vec();
         b.extend(3u32.to_le_bytes());
-        b.extend(0u64.to_le_bytes());
+        b.extend((tensors.len() as u64).to_le_bytes());
         b.extend((kvs.len() as u64).to_le_bytes());
         for (k, t, v) in kvs {
             b.extend((k.len() as u64).to_le_bytes());
             b.extend(k.as_bytes());
             b.extend(t.to_le_bytes());
             b.extend(v);
+        }
+        for name in tensors {
+            b.extend((name.len() as u64).to_le_bytes());
+            b.extend(name.as_bytes());
+            b.extend(2u32.to_le_bytes());
+            [2048u64, 128].iter().for_each(|d| b.extend(d.to_le_bytes()));
+            b.extend(30u32.to_le_bytes()); // the type
+            b.extend(0u64.to_le_bytes()); // the offset
         }
         b
     }
@@ -472,6 +505,25 @@ pub mod tests {
         assert!(find(&[t.0.join("hub")], &|_, _, _| None).is_empty(), "a part is missing: it can't load");
         let one = t.put("hub/c/Solo-Q4.gguf", &small("Solo", "llama"));
         assert_eq!(whole_size(&one, 9), Some(9), "a file that isn't split is its own size");
+    }
+
+    #[test]
+    fn a_qwen4_ngram_table_part_is_on_the_disk_not_in_memory() {
+        let t = Tmp::new("table");
+        let first = t.put("hub/q/Q4-00001-of-00002.gguf", &small("Q4", "qwen4exp"));
+        let split = |k: u8| kv("split.no", (2, vec![k, 0]));
+        let mut table = gguf_with(&[split(1)], &["per_layer_token_embd.weight"]);
+        table.resize(50_000, 0);
+        t.put("hub/q/Q4-00002-of-00002.gguf", &table);
+        let found = find(&[t.0.join("hub")], &|_, _, _| None);
+        assert_eq!(found[0].size, std::fs::metadata(&first).unwrap().len(), "the table isn't counted");
+        assert_eq!(read_header(&t.0.join("hub/q/Q4-00002-of-00002.gguf")).unwrap().kind, "table");
+        let mut weights = gguf_with(&[split(1)], &["per_layer_token_embd.weight", "blk.40.ffn_up.weight"]);
+        weights.resize(50_000, 0);
+        let part = t.put("hub/q/Q4-00002-of-00002.gguf", &weights);
+        assert_eq!(read_header(&part).unwrap().kind, "part", "a part with real weights is counted");
+        let found = find(&[t.0.join("hub")], &|_, _, _| None);
+        assert_eq!(found[0].size, std::fs::metadata(&first).unwrap().len() + 50_000);
     }
 
     #[test]
