@@ -36,6 +36,7 @@ struct MessageBox: View {
             PlusMenu(model: model) { model.attachText(chooseFiles()) }
             TextField(prompt, text: draft, axis: .vertical)
                 .textFieldStyle(.plain).lineLimit(1...8).focused($focused)
+                .frame(minHeight: 26)  // the buttons' height, so one line sits in their middle
                 .onKeyPress(.return, phases: .down) { press in
                     if press.modifiers.contains(.shift) { return .ignored }
                     if let first = model.found.first, model.choosing == nil {
