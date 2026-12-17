@@ -102,6 +102,12 @@ pub fn parts(rel: &str) -> Result<Vec<String>> {
     Ok(parts)
 }
 
+/// Whether `want`'s letters come in `text` in order.
+fn in_order(text: &str, want: &str) -> bool {
+    let mut t = text.chars();
+    want.chars().all(|c| t.any(|x| x == c))
+}
+
 fn join(parts: &[String]) -> String {
     parts.join("/")
 }
@@ -154,6 +160,43 @@ impl Project {
 
     pub fn class(&self, rel: &str) -> Class {
         secrets::class(rel, &self.extra)
+    }
+
+    /// The `@` picker (F15): paths holding `text`'s letters in order, case ignored. A match in
+    /// the name comes first, then in the path, then letters in order; newest first within each.
+    /// `.gitignore`d names and `.git` are left out; hidden ones such as `.env` stay, so they ask.
+    pub fn find(&self, text: &str, most: usize) -> Vec<crate::proto::Found> {
+        let want = text.to_lowercase();
+        let walk = ignore::WalkBuilder::new(&self.root)
+            .hidden(false)
+            .require_git(false)
+            .follow_links(false)
+            .filter_entry(|e| e.file_name() != ".git")
+            .build();
+        let mut hits = vec![];
+        for e in walk.flatten().filter(|e| e.depth() > 0).take(100_000) {
+            let Ok(rel) = e.path().strip_prefix(&self.root) else { continue };
+            let rel = rel.to_string_lossy().to_string();
+            let low = rel.to_lowercase();
+            let name = low.rsplit('/').next().unwrap_or("");
+            let rank = if name.contains(&want) {
+                0
+            } else if low.contains(&want) {
+                1
+            } else if in_order(&low, &want) {
+                2
+            } else {
+                continue;
+            };
+            let meta = e.metadata().ok();
+            let when = meta.as_ref().and_then(|m| m.modified().ok());
+            let folder = e.file_type().is_some_and(|t| t.is_dir());
+            let size = if folder { 0 } else { meta.map_or(0, |m| m.len()) };
+            let secret = self.class(&rel) == Class::Secret;
+            hits.push((rank, std::cmp::Reverse(when), crate::proto::Found { path: rel, folder, secret, size }));
+        }
+        hits.sort_by_key(|a| (a.0, a.1));
+        hits.into_iter().take(most).map(|h| h.2).collect()
     }
 
     /// The folder holding the last part, opened one folder at a time with no links.
@@ -502,5 +545,59 @@ pub mod tests {
             let d = crate::guard::decide(crate::guard::Facts { mode, ..f.clone() });
             assert!(!matches!(d, crate::guard::Decision::Allow(_)), "{mode:?} read it without asking");
         }
+    }
+
+    #[test]
+    fn f15_find_ranks_names_first_and_leaves_ignored_files_out() {
+        let (_t, p) = project();
+        let r = p.root().to_path_buf();
+        std::fs::create_dir_all(r.join("cart/deep")).unwrap();
+        std::fs::create_dir_all(r.join("build")).unwrap();
+        std::fs::write(r.join(".gitignore"), "build/\n").unwrap();
+        std::fs::write(r.join("build/cart.py"), "x").unwrap();
+        std::fs::write(r.join("cart/deep/x.rs"), "x").unwrap();
+        std::fs::write(r.join("src/cart.py"), "12345").unwrap();
+        std::fs::write(r.join("src/c_a_r_t.txt"), "x").unwrap();
+        std::fs::write(r.join(".env"), "TOKEN=fake").unwrap();
+        std::fs::create_dir_all(r.join(".git")).unwrap();
+        std::fs::write(r.join(".git/HEAD"), "ref: x").unwrap();
+        let found = p.find("CART", 50);
+        let names: Vec<&str> = found.iter().map(|f| f.path.as_str()).collect();
+        assert!(!names.iter().any(|n| n.starts_with("build/")), "ignored: {names:?}");
+        let at = |n: &str| names.iter().position(|x| *x == n).unwrap_or_else(|| panic!("{n} in {names:?}"));
+        assert!(at("src/cart.py") < at("cart/deep/x.rs"), "name before path: {names:?}");
+        assert!(at("cart/deep/x.rs") < at("src/c_a_r_t.txt"), "path before letters in order: {names:?}");
+        assert!(found.iter().any(|f| f.path == "cart" && f.folder));
+        assert_eq!(found.iter().find(|f| f.path == "src/cart.py").unwrap().size, 5);
+        let env = p.find(".env", 50);
+        assert!(env.iter().any(|f| f.path == ".env" && f.secret), "hidden stays, marked secret: {env:?}");
+        assert!(
+            p.find("", 50).iter().all(|f| f.path != ".git" && !f.path.starts_with(".git/")),
+            ".git is never offered"
+        );
+        assert_eq!(p.find("x", 1).len(), 1, "at most `most`");
+    }
+
+    #[test]
+    fn f15_find_in_10000_files_answers_within_a_tenth_of_a_second() {
+        let (_t, p) = project();
+        for d in 0..100 {
+            let dir = p.root().join(format!("d{d}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            for f in 0..100 {
+                std::fs::write(dir.join(format!("file{f}.rs")), "").unwrap();
+            }
+        }
+        let _ = p.find("warm", 50); // the first walk fills the disk cache, as the picker opening does
+        let mut took = std::time::Duration::MAX; // the best of 5: a busy Mac stalls one now and then
+        let mut found = vec![];
+        for _ in 0..5 {
+            let started = std::time::Instant::now();
+            found = p.find("d42file7", 50);
+            took = took.min(started.elapsed());
+        }
+        eprintln!("find over 10,000 files: {took:?}");
+        assert!(found.iter().any(|f| f.path == "d42/file7.rs"), "{found:?}");
+        assert!(took < std::time::Duration::from_millis(100), "{took:?}");
     }
 }

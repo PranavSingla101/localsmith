@@ -3,7 +3,7 @@
 //! shell command is never fully reliable, so that only improves the warning; the sandbox is the limit.
 
 use crate::guard::{Ask, Class, Facts, Kind, Mode};
-use crate::proto::Shows;
+use crate::proto::{InstallPackage, InstallShown, Shows};
 use serde_json::{Map, Value, json};
 
 /// Each tool: its name, what it does, and its inputs; `?` marks one that may be left out.
@@ -23,6 +23,13 @@ const TOOLS: &[(&str, &str, &[&str])] = &[
     ("delete_file", "Moves one file to the Trash", &["path"]),
     ("run_command", "Runs one command line in the project's sandbox, with no network", &["command"]),
     ("update_tasks", "Replaces the task list beside the chat: a list of {\"text\", \"done\"}", &["tasks"]),
+    (
+        "propose_install",
+        "Prepares a package install for the person to check and run; nothing runs until they press Run. `tool` is \
+         npm, pnpm, bun, uv, pip or cargo; `packages` a list of {\"name\", \"version\"} with exact versions; \
+         `reason` says why. Never install with run_command",
+        &["tool", "packages", "reason"],
+    ),
     ("submit_plan", "Hands your plan to the person to approve; nothing changes before they do", &["plan"]),
 ];
 
@@ -37,13 +44,14 @@ pub enum Call {
     Run { command: String },
     Tasks { tasks: Value },
     Plan { plan: String },
+    Install { tool: String, packages: Value, reason: String },
 }
 
-/// The tools shown: none in a Recents chat, four in Plan mode, seven otherwise. Install cards
-/// come with Stage 5 and the browser's with Stage 4.
+/// The tools shown: none in a Recents chat, four in Plan mode, eight otherwise (with
+/// `propose_install`, Stage 4.6). The browser's come later.
 pub fn offered(mode: Mode, project: bool) -> Vec<&'static str> {
     let hidden: &[&str] = match mode {
-        Mode::Plan => &["create_file", "edit_file", "delete_file", "run_command"],
+        Mode::Plan => &["create_file", "edit_file", "delete_file", "run_command", "propose_install"],
         _ => &["submit_plan"],
     };
     TOOLS.iter().map(|t| t.0).filter(|n| project && !hidden.contains(n)).collect()
@@ -54,7 +62,7 @@ pub fn schemas(names: &[&str]) -> Vec<Value> {
     let tool = |(name, about, inputs): &(&str, &str, &[&str])| {
         let kind = |n: &str| match n {
             "from" | "lines" => "integer",
-            "tasks" => "array",
+            "tasks" | "packages" => "array",
             _ => "string",
         };
         let props: Map<String, Value> =
@@ -90,6 +98,11 @@ pub fn parse(name: &str, args: &str, shown: &[&str]) -> Result<Call, String> {
         "delete_file" => Call::Delete { path: text("path")? },
         "run_command" => Call::Run { command: text("command")? },
         "update_tasks" => Call::Tasks { tasks: tasks(o.get("tasks"))? },
+        "propose_install" => {
+            let (tool, packages) = (text("tool")?, o.get("packages").cloned().unwrap_or(Value::Null));
+            crate::install::proposal(&tool, &packages)?; // refused here, so the model is told why
+            Call::Install { tool, packages, reason: text("reason")?.chars().take(300).collect() }
+        }
         _ => Call::Plan { plan: text("plan")? },
     })
 }
@@ -322,14 +335,21 @@ pub fn shows(ask: &Ask, detail: Option<&str>) -> Shows {
         Kind::Run | Kind::AutoCheck | Kind::Git => r.risky.clone(),
         _ => vec![],
     };
+    risks.extend((f.kind == Kind::Install).then_some("uses the internet, for this command only"));
     risks.extend(match f.class {
         Class::Secret => Some("a secret file"),
+        Class::Control if f.kind == Kind::Install => Some("changes the manifest, a control file"),
         Class::Control => Some("a control file: it can make things run"),
         _ => None,
     });
     risks.extend(f.outside.then_some("outside the project"));
     let risk = (!risks.is_empty()).then(|| risks.join(", "));
-    Shows { what, detail: detail.map(|d| visible(d, false)), risk, always: ask.always }
+    let install = (f.kind == Kind::Install).then(|| crate::install::built(&f.target)).flatten().map(|p| {
+        let packages = p.packages.iter().map(|k| InstallPackage { name: k.name.clone(), version: k.version.clone() });
+        let files = crate::install::manifests(&p.tool).iter().map(|m| m.to_string()).collect();
+        InstallShown { packages: packages.collect(), files, tool: p.tool }
+    });
+    Shows { what, detail: detail.map(|d| visible(d, false)), risk, always: ask.always, install }
 }
 
 /// The word the database keeps for an action's kind (Backend 2 section 8).
@@ -514,7 +534,9 @@ mod tests {
     fn every_tool_is_sent_with_its_inputs_and_only_the_shown_ones() {
         let all = offered(Mode::Manual, true);
         let sent = schemas(&all);
-        assert_eq!(sent.len(), 7);
+        assert_eq!(sent.len(), 8);
+        let install = &schemas(&["propose_install"])[0]["function"]["parameters"]["properties"];
+        assert_eq!(install["packages"]["type"], "array");
         let edit = sent.iter().find(|t| t["function"]["name"] == "edit_file").unwrap();
         assert_eq!(edit["function"]["parameters"]["required"], json!(["path", "old", "new"]));
         let read = &schemas(&["read_file"])[0]["function"]["parameters"];

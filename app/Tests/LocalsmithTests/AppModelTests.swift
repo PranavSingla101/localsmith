@@ -153,3 +153,61 @@ private func model(_ core: FakeCore) -> AppModel {
     #expect(m.context[4]?.used == 3)
     #expect(m.context[5] == nil)
 }
+
+/// A chat whose task works: message 10 is yours and still running.
+@MainActor private func working(_ core: FakeCore) -> AppModel {
+    core.answer = { a in
+        switch a {
+        case .chatOpen: .success(.messages([msg(10, .user, "fix it", .working)], more: false))
+        case .taskSteer(_, _, let steer): .success(.steered(steer: steer ?? 3))
+        default: .success(.done)
+        }
+    }
+    let m = model(core)
+    m.open(.chat(4))
+    return m
+}
+
+@MainActor @Test func typingWhileATaskWorksSteersItAndItWaits() {
+    let core = FakeCore()
+    let m = working(core)
+    m.drafts[.chat(4)] = "Use tabs"
+    m.send()
+    #expect(core.asked.last == .taskSteer(chat: 4, text: "Use tabs"))
+    #expect(!core.asked.contains { if case .chatSend = $0 { true } else { false } }, "not a new task")
+    #expect(m.steers[4] == [AppModel.Steer(id: 3, text: "Use tabs")])
+    #expect(m.drafts[.chat(4)] == nil)
+}
+
+@MainActor @Test func aWaitingSteerCanBeEditedAndDeleted() {
+    let core = FakeCore()
+    let m = working(core)
+    m.drafts[.chat(4)] = "Use tabs"
+    m.send()
+    m.editSteer(3, in: 4)
+    #expect(m.drafts[.chat(4)] == "Use tabs")
+    m.drafts[.chat(4)] = "Use four spaces"
+    m.send()
+    #expect(core.asked.last == .taskSteer(chat: 4, text: "Use four spaces", steer: 3))
+    #expect(m.steers[4] == [AppModel.Steer(id: 3, text: "Use four spaces")])
+    m.deleteSteer(3, in: 4)
+    #expect(core.asked.last == .taskUnsteer(steer: 3))
+    #expect(m.steers[4]?.isEmpty == true)
+}
+
+@MainActor @Test func aReadSteerMovesIntoTheReplyAndAWaitingApprovalStillGetsAMessage() {
+    let core = FakeCore()
+    let m = working(core)
+    m.drafts[.chat(4)] = "Use tabs"
+    m.send()
+    m.apply(.steer(SteerEvent(chat: 4, steer: 3, saved: 12, state: .done)))
+    #expect(m.steers[4]?.isEmpty == true)
+    #expect(m.live[10]?.read == [AppModel.Read(id: 12, text: "Use tabs", after: 0)])
+    let ask = AskEvent(
+        chat: 4, message: 10, approval: "a", kind: "command", fingerprint: "f",
+        shows: Shows(what: "Run make", detail: nil, risk: nil, always: false))
+    m.apply(.ask(ask))
+    m.drafts[.chat(4)] = "no"
+    m.send()
+    #expect(core.asked.contains(.chatSend(chat: 4, text: "no")), "the approval is denied by a message")
+}

@@ -81,7 +81,7 @@ fn memory_event(m: &mac::Memory, engine: u64, last_swap: Option<u64>) -> Event {
     Event::Memory { pressure: m.pressure, free: m.can_free, swap: m.swap_used, engine, swap_growing }
 }
 
-fn read_asks<R: BufRead>(db: &Db, dir: &Path, input: &mut R, out: &Out, sh: &Shared) -> io::Result<()> {
+fn read_asks<R: BufRead>(db: &Db, dir: &Path, input: &mut R, out: &Out, sh: &Arc<Shared>) -> io::Result<()> {
     loop {
         let reply = match read_line(input)? {
             Line::End => return Ok(()),
@@ -106,11 +106,79 @@ fn read_asks<R: BufRead>(db: &Db, dir: &Path, input: &mut R, out: &Out, sh: &Sha
                     };
                     answer(id, task::model_list(db, loaded.as_deref()).map(|models| Reply::Models { models }))
                 }
+                Ok(Request { id, ask: Ask::MissionGet(_) }) => {
+                    let reply = answer(id, crate::mission::get(db));
+                    send(out, &reply)?; // first the page as saved, then git read again
+                    mission_refresh(db, out);
+                    continue;
+                }
+                Ok(Request { id, ask: Ask::ProjectCheck(a) }) => match run_tests(db, id, a.project, sh, out) {
+                    Ok(()) => continue, // answered from its own thread when the check ends
+                    Err(e) => answer(id, Err(e)),
+                },
+                Ok(Request { id, ask: Ask::InstallCheck(a) }) => match install_check(id, a, out) {
+                    Ok(()) => continue, // answered from its own thread, when the fetches end
+                    Err(e) => answer(id, Err(e)),
+                },
                 Ok(req) => answer(req.id, handle(db, req.ask, sh, out)),
             },
         };
         send(out, &reply)?;
     }
+}
+
+/// Mission Control's git facts (F19), read again on their own thread so asks are answered
+/// meanwhile: a `mission` event for each project. A problem goes to the log, not the page.
+fn mission_refresh(db: &Db, out: &Out) {
+    let (Ok(own), out) = (db.another(), out.clone()) else { return };
+    std::thread::spawn(move || {
+        let home = std::env::var_os("HOME").unwrap_or_default();
+        let tools = crate::run::tool_folders(&own.setting("tool_folders").unwrap_or_default(), Path::new(&home));
+        let mut each = |p, (order, heading)| say(&out, Event::Mission { project: Box::new(p), order, heading });
+        let done = crate::mission::refresh(&own, &tools.unwrap_or_default(), &mut each);
+        if let Err(e) = done {
+            let _ = own.log("mission", &format!("Mission Control couldn't refresh: {e}"));
+        }
+    });
+}
+
+/// Tool folders (GUARDRAILS section 10): each checked by `run::tool_folders`, kept as found.
+fn set_tool_folders(db: &Db, value: &str) -> Result<(), String> {
+    let home = std::env::var_os("HOME").ok_or("HOME isn't set")?;
+    let found = crate::run::tool_folders(value, Path::new(&home))?;
+    let shown: Vec<String> = found.iter().map(|p| p.display().to_string()).collect();
+    db.set_setting("tool_folders", &shown.join("\n"))
+}
+
+/// Check (F25): the network is slow, so other asks are answered meanwhile. Only the card's
+/// tool and packages, read again by `install::proposal`, go into the addresses.
+/// Run tests (F19) on a short-lived thread of its own, so the model and Mission Control go on.
+fn run_tests(db: &Db, id: u64, project: proto::Id, sh: &Arc<Shared>, out: &Out) -> Result<(), String> {
+    let (own, sh, out) = (db.another()?, sh.clone(), out.clone());
+    std::thread::spawn(move || {
+        let said = |state: &str| say(&out, Event::Testing { project, state: state.into() });
+        let ran = crate::queue::run_tests(&own, &sh, project, &said);
+        let _ = send(&out, &answer(id, ran.map(|tests| Reply::Tests { project, tests })));
+    });
+    Ok(())
+}
+
+fn install_check(id: u64, a: proto::InstallCheck, out: &Out) -> Result<(), String> {
+    let packages = serde_json::to_value(&a.packages).map_err(|e| e.to_string())?;
+    let p = crate::install::proposal(&a.tool, &packages)?;
+    let out = out.clone();
+    std::thread::spawn(move || {
+        let today = crate::install::today();
+        let facts = crate::install::check(&p, &|u, b| crate::run::fetch(u, b), today);
+        let facts = facts.into_iter().map(facts_of).collect();
+        let _ = send(&out, &answer(id, Ok(Reply::Checked { facts })));
+    });
+    Ok(())
+}
+
+fn facts_of(f: crate::install::Facts) -> proto::PackageFacts {
+    let crate::install::Facts { name, version, age_days, licence, problems, script, warnings } = f;
+    proto::PackageFacts { name, version, age_days, licence, problems, script, warnings }
 }
 
 fn refused(id: Option<u64>, code: &'static str, text: &str) -> String {
@@ -145,30 +213,74 @@ fn set_chat(db: &Db, a: proto::ChatSet) -> Result<Reply, String> {
 /// A new chat, in the mode you chose, its first message queued only once all is saved.
 fn create_chat(db: &Db, a: proto::ChatCreate, sh: &Shared) -> Result<Reply, String> {
     project::usable(db, a.project)?;
+    let files = attached(a.files.as_deref(), a.project.is_some())?;
     let how = (a.model.as_deref(), a.effort, a.mode.map(mode_of));
-    let (chat, message) = db.create_chat_in(a.project, &a.text, how)?;
+    let (chat, message) = db.create_chat_with(a.project, (&a.text, files.as_deref()), how)?;
     sh.poke();
     Ok(Reply::Created { chat, message })
+}
+
+/// Your message, and what you attached: a message never counts as approval.
+fn send_message(db: &Db, a: proto::ChatSend, sh: &Shared) -> Result<Reply, String> {
+    sh.deny_chat(a.chat); // a message never counts as approval
+    let files = attached(a.files.as_deref(), db.chat_project(a.chat)?.is_some())?;
+    let message = db.send_with(a.chat, &a.text, files.as_deref())?;
+    sh.poke();
+    Ok(Reply::Sent { message })
+}
+
+/// Files you attached, as saved with your message. A project's chat names them and the core
+/// reads them as its task starts; a Recents chat sends their text, kept with that message, keys
+/// hidden. A secret's name is refused there: its contents are never saved (GUARDRAILS section 8).
+fn attached(files: Option<&[proto::Attach]>, in_project: bool) -> Result<Option<String>, String> {
+    let Some(files) = files.filter(|f| !f.is_empty()) else { return Ok(None) };
+    let mut kept = vec![];
+    for a in files {
+        let name = a.path.rsplit('/').next().unwrap_or_default();
+        let text = match (&a.text, in_project) {
+            (None, true) => None,
+            (Some(_), true) => return Err("In a project's chat, files are attached by name and read there".into()),
+            (None, false) => return Err("In Recents, an attached file comes with its text".into()),
+            (Some(_), false) if crate::secrets::class(name, &[]) == crate::guard::Class::Secret => {
+                return Err(format!("{name} is a secret file, so it can't be attached here"));
+            }
+            (Some(t), false) => Some(crate::secrets::hide_keys(t)),
+        };
+        let path = if in_project { a.path.clone() } else { name.to_string() };
+        kept.push(proto::Attach { path, text, ..a.clone() });
+    }
+    serde_json::to_string(&kept).map(Some).map_err(|e| e.to_string())
 }
 
 fn handle(db: &Db, ask: Ask, sh: &Shared, out: &Out) -> Result<Reply, String> {
     Ok(match ask {
         Ask::ChatList(_) => Reply::Chats { chats: db.chats()?, projects: project::list(db)? },
         Ask::ChatCreate(a) => create_chat(db, a, sh)?,
-        Ask::ChatSend(a) => {
-            sh.deny_chat(a.chat); // a message never counts as approval
-            let message = db.send(a.chat, &a.text)?;
-            sh.poke();
-            Reply::Sent { message }
-        }
+        Ask::ChatSend(a) => send_message(db, a, sh)?,
         Ask::ChatOpen(a) => {
-            let (messages, more) = db.messages(a.chat, a.before)?;
-            Reply::Messages { messages, more }
+            let (mut messages, more) = db.messages(a.chat, a.before)?;
+            if a.before.is_none() {
+                db.mark_seen(a.chat)?; // what's in it now counts as seen in Mission Control
+            }
+            crate::project::mark_stale(db, a.chat, &mut messages)?;
+            let tasks = serde_json::from_str(&db.chat_tasks(a.chat)?).map_err(|e| e.to_string())?;
+            Reply::Messages { messages, more, tasks }
         }
         Ask::ChatSet(a) => set_chat(db, a)?,
         Ask::Answer(a) if sh.answer(&a) => Reply::Done {},
         Ask::Answer(_) => return Err("No approval waits with that id".into()),
-        Ask::ChatDelete(a) => done(db.delete_chat(a.chat))?,
+        Ask::ChatDelete(a) => {
+            sh.forget_steers(a.chat);
+            done(db.delete_chat(a.chat))?
+        }
+        Ask::TaskSteer(a) => Reply::Steered { steer: sh.steer(db, a.chat, &a.text, a.steer)? },
+        Ask::TaskUnsteer(a) => done(sh.unsteer(a.steer))?,
+        Ask::InstallCheck(_) => return Err("Check is answered by read_asks".into()),
+        Ask::ChatSummarise(a) => {
+            db.mode(a.chat)?; // refuses an unknown chat
+            sh.ask_summary(a.chat);
+            Reply::Done {}
+        }
         Ask::ChatExport(a) => {
             if !Path::new(&a.path).is_absolute() {
                 return Err("export needs a full path".into());
@@ -176,23 +288,10 @@ fn handle(db: &Db, ask: Ask, sh: &Shared, out: &Out) -> Result<Reply, String> {
             std::fs::write(&a.path, db.export(a.chat)?).map_err(|e| e.to_string())?;
             done(db.log("export", &format!("chat {} exported", a.chat)))?
         }
-        Ask::TaskStop(a) => {
-            db.stop(a.message)?; // first, so a task about to start sees it
-            for (chat, approval) in sh.stop(a.message) {
-                say(out, Event::Ended { chat, approval, why: "Stopped".into() }); // a task set aside
-            }
-            Reply::Done {}
-        }
+        Ask::TaskStop(a) => stop_task(db, a.message, sh, out)?,
         Ask::SettingsGet(_) => Reply::Settings { settings: db.settings()?.into_iter().collect() },
-        Ask::SettingsSet(a) if a.key == "engine_program" => {
-            let p = Path::new(&a.value);
-            if p.file_name().is_none_or(|n| n != "llama-server") {
-                return Err("choose llama.cpp's llama-server program".into());
-            }
-            let fingerprint = llama::fingerprint(p.parent().ok_or("no folder")?)?;
-            db.set_setting(&a.key, &a.value)?;
-            done(db.trust_engine(&fingerprint))?
-        }
+        Ask::SettingsSet(a) if a.key == "engine_program" => done(set_engine(db, &a.value))?,
+        Ask::SettingsSet(a) if a.key == "tool_folders" => done(set_tool_folders(db, &a.value))?,
         Ask::SettingsSet(a) => done(db.set_setting(&a.key, &a.value))?,
         Ask::MemoryWatch(a) => {
             sh.hidden.store(!a.on, Ordering::Relaxed);
@@ -203,8 +302,33 @@ fn handle(db: &Db, ask: Ask, sh: &Shared, out: &Out) -> Result<Reply, String> {
             Reply::Log { entries, more }
         }
         a @ (Ask::ProjectAdd(_) | Ask::ProjectSet(_) | Ask::ProjectRemove(_)) => project::handle(db, a)?,
-        Ask::DataDelete(_) | Ask::ModelList(_) | Ask::ModelUnload(_) => return Err("handled by serve".into()),
+        a @ (Ask::UndoPreview(_) | Ask::UndoApply(_)) => crate::files::handle(db, &sh.turns, a)?,
+        a @ (Ask::FilesFind(_) | Ask::FilesList(_) | Ask::FilesRead(_)) => crate::files::browse(db, a)?,
+        Ask::MissionHide(a) => done(crate::mission::hide(db, &a.key, a.until, crate::db::now()))?,
+        Ask::DataDelete(_) | Ask::ModelList(_) | Ask::ModelUnload(_) | Ask::MissionGet(_) | Ask::ProjectCheck(_) => {
+            return Err("in serve".into());
+        }
     })
+}
+
+/// The llama-server you chose, trusted as it is now.
+fn set_engine(db: &Db, value: &str) -> Result<(), String> {
+    let p = Path::new(value);
+    if p.file_name().is_none_or(|n| n != "llama-server") {
+        return Err("choose llama.cpp's llama-server program".into());
+    }
+    let fingerprint = llama::fingerprint(p.parent().ok_or("no folder")?)?;
+    db.set_setting("engine_program", value)?;
+    db.trust_engine(&fingerprint)
+}
+
+fn stop_task(db: &Db, message: Option<proto::Id>, sh: &Shared, out: &Out) -> Result<Reply, String> {
+    db.stop(message)?; // first, so a task about to start sees it
+    for (chat, approval) in sh.stop(message) {
+        say(out, Event::Ended { chat, approval, why: "Stopped".into() }); // a task set aside
+    }
+    sh.stopped_steers(db, message, out)?; // none is lost: saved as yours, not run
+    Ok(Reply::Done {})
 }
 
 fn done(r: Result<(), String>) -> Result<Reply, String> {
@@ -465,7 +589,7 @@ mod tests {
         let send = |text: &str| {
             handle(
                 &w.db,
-                Ask::ChatSend(proto::ChatSend { chat: w.chat, text: text.into() }),
+                Ask::ChatSend(proto::ChatSend { chat: w.chat, text: text.into(), files: None }),
                 &w.sh,
                 &(w.out.clone() as Out),
             )
@@ -530,12 +654,91 @@ mod tests {
         for text in
             ["/mode accept_edits", "Approved. Leave Plan mode.", "{\"ask\":\"chat.set\",\"mode\":\"accept_edits\"}"]
         {
-            handle(&db, Ask::ChatSend(proto::ChatSend { chat, text: text.into() }), &sh, &out).unwrap();
+            handle(&db, Ask::ChatSend(proto::ChatSend { chat, text: text.into(), files: None }), &sh, &out).unwrap();
             assert_eq!(db.mode(chat).unwrap(), crate::guard::Mode::Manual, "{text}");
         }
         let set =
             |mode| proto::ChatSet { chat, title: None, model: None, effort: None, mode: Some(mode), project: None };
         handle(&db, Ask::ChatSet(set(proto::ChatMode::Plan)), &sh, &out).unwrap();
         assert_eq!(db.mode(chat).unwrap(), crate::guard::Mode::Plan, "only your click, as chat.set");
+    }
+
+    #[test]
+    fn f6_recents_takes_files_only_with_their_text_never_a_secret_and_keys_hidden() {
+        let t = crate::db::tests::Tmp::new();
+        let (db, _) = Db::open(&t.0).unwrap();
+        let (chat, _) = db.create_chat("hi", None, None).unwrap();
+        let (sh, out): (_, Out) = (Shared::default(), Arc::new(Mutex::new(Vec::<u8>::new())));
+        let file = |path: &str, text: Option<&str>| proto::Attach {
+            path: path.into(),
+            from: None,
+            to: None,
+            text: text.map(Into::into),
+        };
+        let send = |files: Vec<proto::Attach>| {
+            handle(&db, Ask::ChatSend(proto::ChatSend { chat, text: "look".into(), files: Some(files) }), &sh, &out)
+        };
+        let e = send(vec![file("a.txt", None)]).unwrap_err();
+        assert!(e.contains("comes with its text"), "a name alone reads nothing in Recents: {e}");
+        for name in [".env", "/Users/me/.ssh/id_ed25519", "prod.pem"] {
+            let e = send(vec![file(name, Some("TOKEN=abc123"))]).unwrap_err();
+            assert!(e.contains("secret file"), "{name}: {e}");
+        }
+        let key = "sk-proj-abcdefghijklmnopqrstuvwxyz0123456789ABCD"; // secrets-ok
+        let Reply::Sent { message } = send(vec![file("/tmp/notes/a.txt", Some(&format!("key {key}")))]).unwrap() else {
+            panic!()
+        };
+        let saved = db.rows(chat, message).unwrap().pop().unwrap().output.unwrap();
+        assert!(saved.contains("\"path\":\"a.txt\""), "only the name is kept: {saved}");
+        assert!(!saved.contains(key) && saved.contains("[key hidden]"), "{saved}");
+        assert!(send(vec![]).is_ok(), "an empty list is no files");
+    }
+
+    #[test]
+    fn f15_a_project_chat_takes_names_never_text() {
+        let t = crate::db::tests::Tmp::new();
+        let (db, _) = Db::open(&t.0).unwrap();
+        let root = t.0.join("p");
+        std::fs::create_dir_all(&root).unwrap();
+        let (chat, _) = db.create_chat("hi", None, None).unwrap();
+        db.link_project(chat, &root);
+        let (sh, out): (_, Out) = (Shared::default(), Arc::new(Mutex::new(Vec::<u8>::new())));
+        let files = Some(vec![proto::Attach { path: "a.txt".into(), from: None, to: None, text: Some("x".into()) }]);
+        let send = proto::ChatSend { chat, text: "look".into(), files };
+        let e = handle(&db, Ask::ChatSend(send), &sh, &out).unwrap_err();
+        assert!(e.contains("attached by name"), "{e}");
+    }
+
+    #[test]
+    fn f16_opening_a_chat_gives_its_task_list_and_nothing_sets_it_but_the_model() {
+        let t = crate::db::tests::Tmp::new();
+        let (db, _) = Db::open(&t.0).unwrap();
+        let (chat, _) = db.create_chat("hi", None, None).unwrap();
+        db.set_tasks(chat, r#"[{"text":"Fix it","done":false}]"#).unwrap();
+        let (sh, out): (_, Out) = (Shared::default(), Arc::new(Mutex::new(Vec::<u8>::new())));
+        let Reply::Messages { tasks, .. } =
+            handle(&db, Ask::ChatOpen(proto::ChatOpen { chat, before: None }), &sh, &out).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(tasks, [proto::TaskItem { text: "Fix it".into(), done: false }]);
+        let yours = ["task.stop", "task.steer", "task.unsteer"]; // no ask of yours edits the list
+        assert!(proto::NOW.iter().filter(|a| a.starts_with("task")).all(|a| yours.contains(a)), "{:?}", proto::NOW);
+    }
+
+    #[test]
+    fn opening_a_chat_marks_it_seen_and_paging_back_does_not() {
+        let t = crate::db::tests::Tmp::new();
+        let (db, _) = Db::open(&t.0).unwrap();
+        let (chat, _) = db.create_chat("hi", None, None).unwrap();
+        let (sh, out): (_, Out) = (Shared::default(), Arc::new(Mutex::new(Vec::<u8>::new())));
+        assert!(db.unseen_chats().unwrap().contains(&chat));
+        let open = |before| handle(&db, Ask::ChatOpen(proto::ChatOpen { chat, before }), &sh, &out).unwrap();
+        open(Some(1_000_000));
+        assert!(db.unseen_chats().unwrap().contains(&chat), "paging back to older messages isn't seeing the chat");
+        open(None);
+        assert!(db.unseen_chats().unwrap().is_empty());
+        db.conn().execute("UPDATE chats SET seen = 1", []).unwrap();
+        assert!(db.unseen_chats().unwrap().contains(&chat), "a message newer than your last look is unseen");
     }
 }

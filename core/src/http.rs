@@ -91,8 +91,7 @@ impl Lines {
     /// The next line without its end, or None at the end of the answer.
     pub fn next(&mut self) -> Result<Option<String>, String> {
         let mut line = Vec::new();
-        let n =
-            self.0.by_ref().take(MAX_LINE).read_until(b'\n', &mut line).map_err(|e| format!("the reply broke: {e}"))?;
+        let n = self.0.by_ref().take(MAX_LINE).read_until(b'\n', &mut line).map_err(broke)?;
         if n == 0 {
             return Ok(None);
         }
@@ -105,6 +104,16 @@ impl Lines {
     /// The silence allowed from now on, such as 60 seconds mid-reply.
     pub fn wait(&self, t: Duration) {
         let _ = self.0.get_ref().r.get_ref().wait(t);
+    }
+}
+
+/// A read error in words: a timeout is the engine going quiet, not a broken pipe.
+fn broke(e: io::Error) -> String {
+    match e.kind() {
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => {
+            "the engine stopped answering: no words for over a minute mid-reply".into()
+        }
+        _ => format!("the reply broke: {e}"),
     }
 }
 
@@ -315,6 +324,14 @@ pub mod tests {
         let req = t.join().unwrap();
         assert!(req.starts_with("POST /x HTTP/1.1\r\n"), "{req}");
         assert!(req.contains("Authorization: Bearer k3y\r\n") && req.ends_with("\r\n\r\n{\"b\":1}"), "{req}");
+    }
+
+    #[test]
+    fn a_silent_engine_is_named_not_os_error_35() {
+        let quiet = broke(io::Error::from_raw_os_error(35));
+        assert!(quiet.starts_with("the engine stopped answering"), "{quiet}");
+        assert!(broke(io::ErrorKind::TimedOut.into()).starts_with("the engine stopped answering"));
+        assert!(broke(io::ErrorKind::ConnectionReset.into()).starts_with("the reply broke"));
     }
 
     #[test]

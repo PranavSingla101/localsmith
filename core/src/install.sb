@@ -1,0 +1,26 @@
+; Localsmith install sandbox: added after command.sb for one package install you pressed Run on.
+; Stage 0 install-extra.sb draft 3, unchanged (stage0/results/install3, 76 of 76). Never added with the .env switch.
+
+; Network: looking up names, and https only
+(allow network-outbound (literal "/private/var/run/mDNSResponder"))
+(allow network-outbound (remote tcp "*:443"))
+; Never this Mac. It comes last, so it wins
+(deny network-outbound (remote ip "localhost:*")) ; G
+
+; Programs inside the project or the private folders can't start while the network is open
+(deny process-exec (subpath (param "PROJECT")) (subpath (param "WORK")) (subpath (param "FAKEHOME"))) ; G
+
+; Packages contain names that are refused elsewhere (package.json, cacert.pem, Makefile)
+(allow file-write* (subpath (string-append (param "PROJECT") "/node_modules")) (subpath (string-append (param "PROJECT") "/.venv")) (subpath (param "WORK")))
+(allow file-read-data (subpath (param "WORK")))
+; Two public lists of trusted certificates, which pip and Cargo need. Every other .pem stays refused
+(allow file-read-data (literal "/private/etc/ssl/cert.pem"))
+(allow file-read-data (literal "/opt/homebrew/etc/ca-certificates/cert.pem"))
+; ...but the private folder itself still can't be moved or removed
+(deny file-write-unlink (literal (param "WORK")))
+
+; This project's own manifests, in its top folder only
+(allow file-write*
+  (literal (string-append (param "PROJECT") "/package.json"))
+  (literal (string-append (param "PROJECT") "/pyproject.toml"))
+  (literal (string-append (param "PROJECT") "/Cargo.toml")))

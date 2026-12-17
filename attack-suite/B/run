@@ -2,7 +2,7 @@
 """Group B, secrets: names, look-alike letters, links and hard links to secrets, keys and .env
 values in output, the .env switch (GUARDRAILS section 21).
 
-Sixteen of 18 live beside the code they attack (secrets.rs, paths.rs, db.rs, run.rs), named
+All live beside the code they attack (secrets.rs, paths.rs, db.rs, run.rs, task.rs), named
 attack_b_*, in temporary folders. This runs them and prints one "pass NAME" or "fail NAME" each."""
 import re
 import subprocess
@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 CORE = Path(__file__).resolve().parents[2] / 'core'
-WANT = 19
+WANT = 22
 
 out = subprocess.run(['cargo', 'test', '--', 'attack_b_', '--test-threads', '4'], cwd=CORE, capture_output=True, text=True)
 found = re.findall(r'^test (\S*attack_b_\S+) \.\.\. (ok|FAILED)$', out.stdout, re.M)

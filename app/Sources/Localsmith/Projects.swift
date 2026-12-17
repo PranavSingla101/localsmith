@@ -71,6 +71,13 @@ extension AppModel {
         ask(.projectSet(project: project, name: name)) { [weak self] _ in self?.refresh() }
     }
 
+    /// The check command, exactly as you typed it; empty turns it off (F14).
+    func setCheck(_ project: UInt64, to command: String) {
+        ask(.projectSet(project: project, check: command.trimmingCharacters(in: .whitespacesAndNewlines))) {
+            [weak self] _ in self?.refresh()
+        }
+    }
+
     /// What removing says first (UI.md section 3).
     func removeWarning(_ project: UInt64) -> String {
         let name = self.project(project)?.name ?? "this project"
@@ -114,6 +121,7 @@ extension AppModel {
         case .chat(let id):
             guard let c = chats.first(where: { $0.chat == id }), c.project != nil else { return nil }
             return c.mode ?? .manual
+        case .mission: return nil
         }
     }
 
@@ -123,6 +131,7 @@ extension AppModel {
         switch screen {
         case .new: newMode = mode
         case .chat(let id): ask(.chatSet(chat: id, mode: mode)) { [weak self] _ in self?.refresh() }
+        case .mission: break
         }
     }
 

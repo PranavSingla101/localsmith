@@ -14,13 +14,6 @@ pub const MAX_LINE: usize = 1 << 20;
 
 pub type Id = u64;
 
-/// The 30 asks in docs/backend/0-MAP.md section 7 that later stages type. Until then they
-/// are answered `not_yet`, which is not the same as an ask nobody knows.
-pub const LATER: [&str; 12] = [
-    "mission.get", "chat.summarise", "task.steer", "task.unsteer", "install.check", "project.check", "files.list",
-    "files.read", "files.find", "undo.preview", "undo.apply", "mission.hide",
-];
-
 /// An enum written as lowercase words: `Effort::Low` is `"low"`, `AcceptEdits` is `"accept_edits"`.
 macro_rules! words {
     ($(#[$doc:meta])* $name:ident: $($v:ident),+) => {
@@ -46,14 +39,58 @@ words!(
     /// A message's state. The message is the task (docs/backend/1-RUNTIME.md section 4).
     State: Queued, Loading, Working, Waiting, Done, Stopped, Failed, Interrupted
 );
-words!(Role: User, Assistant, Tool);
+// `Steer`: a steering message of yours the model has read (F12), not a task of its own.
+words!(Role: User, Assistant, Tool, Divider, Steer, Check, Summary);
 words!(EngineKind: Llama, Ollama);
 
 // ---- Asks ----
 
 record!(NoFields {});
-record!(ChatCreate { text: String, model: Option<String>, effort: Option<Effort>, project: Option<Id>, mode: Option<ChatMode> });
-record!(ChatSend { chat: Id, text: String });
+record!(
+    /// `files`: what you attached with `@` or by dropping (F15), in a project chat only.
+    ChatCreate {
+        text: String,
+        model: Option<String>,
+        effort: Option<Effort>,
+        project: Option<Id>,
+        mode: Option<ChatMode>,
+        files: Option<Vec<Attach>>,
+    }
+);
+record!(
+    /// One step in the model's task list; only the model adds, ticks and removes them.
+    TaskItem { text: String, done: bool }
+);
+record!(ChatSend { chat: Id, text: String, files: Option<Vec<Attach>> });
+record!(
+    /// A file or folder you attached, by its path in the project. `from` and `to` are the lines
+    /// of `@cart.py:20-60`, counted from 1; a folder gives only its names. In Recents, `path` is
+    /// the file's name and `text` its contents, read by the app from the Mac's file window (F6).
+    Attach { path: String, from: Option<usize>, to: Option<usize>, text: Option<String> }
+);
+/// At most this many files go with one message.
+pub const ATTACH_MOST: usize = 20;
+record!(
+    /// The `@` picker: names in the project matching `text`, recent first, ignored ones left out.
+    FilesFind { project: Id, text: String }
+);
+record!(
+    /// The Files panel opening a folder ("." is the top); `chat` marks what its tasks changed.
+    FilesList { project: Id, path: String, chat: Option<Id> }
+);
+record!(
+    /// The Files panel showing one file, up to 2 MB.
+    FilesRead { project: Id, path: String }
+);
+record!(
+    /// One name in a folder. `ignored`: by `.gitignore`; `change`: "edited" or "created" by
+    /// the chat's tasks; `secret`: it won't preview.
+    Entry { name: String, folder: bool, secret: bool, ignored: bool, change: Option<String> }
+);
+record!(
+    /// One name `@` found. `secret`: attaching it asks first; `size` is in bytes.
+    Found { path: String, folder: bool, secret: bool, size: u64 }
+);
 record!(
     /// 50 messages at a time, the newest first, older than `before` if given.
     ChatOpen { chat: Id, before: Option<Id> }
@@ -72,15 +109,126 @@ record!(
 );
 record!(
     /// Rename, or approve notes by fingerprint ("" turns them off). With neither, it looks again.
-    /// `secrets` replaces the secret names you added.
-    ProjectSet { project: Id, name: Opt<String>, notes: Opt<String>, secrets: Opt<Vec<String>> }
+    /// `secrets` replaces the secret names you added. `check` is the check command's exact text
+    /// ("" turns it off).
+    ProjectSet { project: Id, name: Opt<String>, notes: Opt<String>, secrets: Opt<Vec<String>>, check: Opt<String> }
 );
 record!(ProjectRef { project: Id });
+record!(
+    /// Hides one thing in Mission Control by its `key` (F19): a notes item until `until` or until
+    /// it changes, or a finished task. Approvals can't be hidden.
+    MissionHide { key: String, until: Option<u64> }
+);
+record!(
+    /// "Undo to here" on one of your messages, or on an undo's divider to undo the undo.
+    UndoPreview { message: Id }
+);
+record!(
+    /// Undo to here. `take` lists files you edited since that you chose to restore anyway.
+    UndoApply { message: Id, take: Vec<String> }
+);
+words!(
+    /// What undo does to a file: its old version back, to the Trash (the agent made it), or
+    /// made again (the agent deleted it).
+    UndoChange: Restore, Remove, Recreate
+);
+record!(
+    /// One file undo would change. `conflict`: you edited it since, so it's left alone unless
+    /// you choose it. `gone`: its copy is past 24 hours, so it can't be restored.
+    UndoItem { path: String, change: UndoChange, conflict: bool, gone: bool }
+);
 // Your answer, naming the approval and the exact action you saw: anything else is a Deny or nothing.
 // A plan card's answers are Manual or AcceptEdits (approve, and go on in that mode) or Deny (keep planning).
 words!(Choice: Allow, Always, Deny, Manual, AcceptEdits);
 record!(AnswerAsk { approval: String, fingerprint: String, say: Choice });
 record!(ChatRef { chat: Id });
+record!(InstallPackage { name: String, version: String });
+record!(
+    /// Check on an install card (F25): the card's tool and packages, checked again here.
+    InstallCheck { tool: String, packages: Vec<InstallPackage> }
+);
+record!(
+    /// One package's audit. A fact left out is "Unknown", never "safe".
+    PackageFacts {
+        name: String,
+        version: String,
+        age_days: Option<i64>,
+        licence: Option<String>,
+        problems: Option<Vec<String>>,
+        script: Option<bool>,
+        warnings: Vec<String>,
+    }
+);
+record!(
+    /// A task in Mission Control (F19): a chat's latest task, or with `approval`, the approval
+    /// waiting in it. `at`: when it was asked, started or ended, in Unix seconds.
+    MissionTask { chat: Id, message: Id, title: String, project: Option<Id>, state: String, at: u64, approval: Option<Id> }
+);
+record!(
+    /// A project's next step. `from`: "tasks" (the model's list), "notes" (yours) or "model" (its
+    /// "Next:" line, F20); `source` says where in words.
+    NextStep { text: String, from: String, source: String }
+);
+record!(
+    #[derive(Default)]
+    /// A project in Mission Control, with git facts from read-only git. `git`: "yes", "none" (not
+    /// in git), "failed" (`why` says why) or "unread" (not yet). `read`: when, in Unix seconds.
+    MissionProject {
+        id: Id,
+        name: String,
+        git: String,
+        branch: Option<String>,
+        commit: Option<String>,
+        committed: Option<u64>,
+        uncommitted: Option<u32>,
+        unpushed: Option<u32>,
+        why: Option<String>,
+        read: Option<u64>,
+        notes: Option<MissionNotes>,
+        // When uncommitted or unpushed work was first seen, while it lasts; `warning`: the one shown.
+        dirty: Option<u64>,
+        warning: Option<String>,
+        tests: Option<ProjectTests>,
+        quiet: Option<bool>,
+        next: Option<NextStep>,
+    }
+);
+record!(
+    /// The last Run tests in a project: its result, the end of its output, and when it ran.
+    /// `result.stale`: files have changed since, as Mission Control last read the project.
+    ProjectTests { result: CheckResult, output: String, at: u64 }
+);
+record!(
+    /// One thing in Mission Control's order of importance (F19), most important first. `rank`:
+    /// 1 approval, 2 failed or interrupted, 3 notes waiting on you, 4 finished and not seen,
+    /// 5 uncommitted or unpushed work left for 3 days. `kind`: approval, failed, notes, unseen, left.
+    Attention {
+        key: String,
+        rank: u8,
+        kind: String,
+        title: String,
+        project: Option<Id>,
+        chat: Option<Id>,
+        message: Option<Id>,
+        approval: Option<Id>,
+        at: Option<u64>,
+        source: Option<String>,
+        date: Option<String>,
+    }
+);
+record!(
+    /// What the project's notes say (F19): the files read, the first open item, items marked as
+    /// waiting on you, and where notes disagree with git or with each other. Shown, never obeyed.
+    MissionNotes { files: Vec<NoteSource>, open: u32, next: Option<NoteItem>, waiting: Vec<NoteItem>, conflicts: Vec<String> }
+);
+record!(
+    /// A notes file and when it last changed.
+    NoteSource { file: String, changed: u64 }
+);
+record!(
+    /// One item from the notes, with its source; `date` is the one written in it, `YYYY-MM-DD`.
+    NoteItem { text: String, file: String, line: u32, date: Option<String> }
+);
 record!(
     /// Markdown, to a file you chose in the Mac's save window.
     ChatExport { chat: Id, path: String }
@@ -88,6 +236,15 @@ record!(
 record!(
     /// One message's task, or `"all": true` for Stop everything. Exactly one of the two.
     TaskStop { message: Option<Id>, all: Option<bool> }
+);
+record!(
+    /// Typed while the chat's task works (F12): it waits in memory and is read after the step
+    /// that runs now. With `steer`, it replaces the text of that one while it still waits.
+    TaskSteer { chat: Id, text: String, steer: Option<Id> }
+);
+record!(
+    /// Deletes a steering message that hasn't been read.
+    TaskUnsteer { steer: Id }
 );
 record!(
     /// Settings are text; the core checks each key and value.
@@ -141,7 +298,11 @@ asks! {
     "chat.set" => ChatSet(ChatSet),
     "chat.delete" => ChatDelete(ChatRef),
     "chat.export" => ChatExport(ChatExport),
+    "chat.summarise" => ChatSummarise(ChatRef),
+    "install.check" => InstallCheck(InstallCheck),
     "task.stop" => TaskStop(TaskStop),
+    "task.steer" => TaskSteer(TaskSteer),
+    "task.unsteer" => TaskUnsteer(TaskUnsteer),
     "model.list" => ModelList(NoFields),
     "model.unload" => ModelUnload(NoFields),
     "memory.watch" => MemoryWatch(MemoryWatch),
@@ -153,6 +314,14 @@ asks! {
     "project.add" => ProjectAdd(ProjectAdd),
     "project.set" => ProjectSet(ProjectSet),
     "project.remove" => ProjectRemove(ProjectRef),
+    "undo.preview" => UndoPreview(UndoPreview),
+    "undo.apply" => UndoApply(UndoApply),
+    "files.find" => FilesFind(FilesFind),
+    "files.list" => FilesList(FilesList),
+    "files.read" => FilesRead(FilesRead),
+    "mission.get" => MissionGet(NoFields),
+    "mission.hide" => MissionHide(MissionHide),
+    "project.check" => ProjectCheck(ProjectRef),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -189,9 +358,6 @@ pub fn decode(line: &[u8]) -> Result<Request, Refusal> {
     let ask = match Ask::from_parts(&name, Value::Object(map)) {
         Some(Ok(ask)) => ask,
         Some(Err(e)) => return Err(refuse(Some(id), "bad_fields", e.to_string())),
-        None if LATER.contains(&name.as_str()) => {
-            return Err(refuse(Some(id), "not_yet", format!("{name} comes in a later stage")));
-        }
         None => {
             return Err(refuse(Some(id), "unknown_ask", format!("no ask named {name:?}")));
         }
@@ -206,6 +372,34 @@ fn check(ask: &Ask) -> Result<(), String> {
         && s.message.is_some() == (s.all == Some(true))
     {
         return Err("task.stop needs a message or \"all\": true, not both".into());
+    }
+    if let Ask::TaskSteer(s) = ask
+        && s.text.trim().is_empty()
+    {
+        return Err("a steering message needs some text".into());
+    }
+    match ask {
+        Ask::ChatSend(ChatSend { files: Some(f), .. }) | Ask::ChatCreate(ChatCreate { files: Some(f), .. }) => {
+            attached(f)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Attachments: at most 20, each a path with lines counted from 1, `to` never before `from`.
+fn attached(files: &[Attach]) -> Result<(), String> {
+    if files.len() > ATTACH_MOST {
+        return Err(format!("at most {ATTACH_MOST} files go with one message"));
+    }
+    for a in files {
+        match (a.from, a.to) {
+            _ if a.path.trim().is_empty() => return Err("an attached file needs a path".into()),
+            (Some(0), _) => return Err("lines are counted from 1".into()),
+            (None, Some(_)) => return Err("\"to\" needs \"from\"".into()),
+            (Some(f), Some(t)) if t < f => return Err(format!("{}: line {t} comes before {f}", a.path)),
+            (Some(_), _) if a.text.is_some() => return Err("a file sent with its text has no lines to choose".into()),
+            _ => {}
+        }
     }
     Ok(())
 }
@@ -266,7 +460,8 @@ record!(ProjectInfo {
     missing: bool,
     env: bool,
     notes: NotesState,
-    secrets: Vec<String>
+    secrets: Vec<String>,
+    check: Option<String>
 });
 record!(NotesFile { file: String, text: String, tokens: u32, hash: String });
 /// What a folder holds (GUARDRAILS section 7): at most 20 names in each list.
@@ -295,7 +490,18 @@ record!(Message {
 record!(
     /// The app's own account of a finished task (GUARDRAILS section 16), from what it recorded,
     /// never from the model's words: files changed, commands run, and the line you see.
-    Evidence { files: Vec<FileChange>, commands: Vec<RanCommand>, line: String }
+    Evidence { files: Vec<FileChange>, commands: Vec<RanCommand>, line: String, check: Option<CheckResult> }
+);
+words!(
+    /// How the check command ended (ARCHITECTURE section 9): a timeout or a command that
+    /// couldn't start is never "failed".
+    CheckEnd: Passed, Failed, Timeout, NotRun, Stopped
+);
+record!(
+    /// The last check of a task, from its real exit code. `why`: the exit code or what stopped
+    /// it. `tests`: test and control files the task changed. `stale`: files changed since, so
+    /// it no longer counts. `files`: a fingerprint of the project's files just after it ran.
+    CheckResult { command: String, end: CheckEnd, why: String, tries: u32, tests: Vec<String>, stale: bool, files: String }
 );
 record!(
     /// `how`: created, edited, deleted, or "by a command"; more than one joined by ", then ".
@@ -317,14 +523,83 @@ record!(LogEntry { time: u64, text: String });
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum Reply {
-    Chats { chats: Vec<ChatSummary>, projects: Vec<ProjectInfo> },
-    Project { project: Option<ProjectInfo>, look: Box<Look> },
-    Created { chat: Id, message: Id },
-    Sent { message: Id },
-    Messages { messages: Vec<Message>, more: bool },
-    Models { models: Vec<ModelInfo> },
-    Settings { settings: BTreeMap<String, String> },
-    Log { entries: Vec<LogEntry>, more: bool },
+    Chats {
+        chats: Vec<ChatSummary>,
+        projects: Vec<ProjectInfo>,
+    },
+    Project {
+        project: Option<ProjectInfo>,
+        look: Box<Look>,
+    },
+    Created {
+        chat: Id,
+        message: Id,
+    },
+    Sent {
+        message: Id,
+    },
+    /// `tasks`: the model's task list for the chat, for the Tasks panel (F16).
+    Messages {
+        messages: Vec<Message>,
+        more: bool,
+        tasks: Vec<TaskItem>,
+    },
+    Models {
+        models: Vec<ModelInfo>,
+    },
+    Settings {
+        settings: BTreeMap<String, String>,
+    },
+    Log {
+        entries: Vec<LogEntry>,
+        more: bool,
+    },
+    Undo {
+        items: Vec<UndoItem>,
+    },
+    /// The undo's divider (undo to it to undo the undo), and the files left alone.
+    Undone {
+        divider: Id,
+        restored: u32,
+        skipped: Vec<String>,
+    },
+    /// A steering message waiting to be read, by its id in memory.
+    Steered {
+        steer: Id,
+    },
+    Found {
+        files: Vec<Found>,
+    },
+    /// A folder's names, folders first; `more`: there were over 500.
+    Listed {
+        entries: Vec<Entry>,
+        more: bool,
+    },
+    /// A file's text, for reading only.
+    Opened {
+        content: String,
+        size: u64,
+    },
+    /// Check's facts, one per package, in the card's order.
+    Checked {
+        facts: Vec<PackageFacts>,
+    },
+    /// Mission Control's facts (F19): the core's at once, git's as last read; `mission` events
+    /// bring git's as each project is read again.
+    Mission {
+        needs: Vec<MissionTask>,
+        running: Vec<MissionTask>,
+        failed: Vec<MissionTask>,
+        done: Vec<MissionTask>,
+        projects: Vec<MissionProject>,
+        order: Vec<Attention>,
+        heading: String,
+    },
+    /// Run tests ended in the project (F19).
+    Tests {
+        project: Id,
+        tests: ProjectTests,
+    },
     Done {},
 }
 
@@ -353,9 +628,23 @@ record!(
 
 // An approval card, written by the core from the action, never the model's words: "Run make test",
 // a diff, the red risk line, and whether "Always allow" is offered.
-record!(Shows { what: String, detail: Option<String>, risk: Option<String>, always: bool });
+record!(
+    /// An install card's own facts (F25), read again from the command the core built: the tool,
+    /// its packages for Check, and the files it changes.
+    InstallShown { tool: String, packages: Vec<InstallPackage>, files: Vec<String> }
+);
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Shows {
+    pub what: String,
+    pub detail: Option<String>,
+    pub risk: Option<String>,
+    pub always: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install: Option<InstallShown>,
+}
 
-/// What the core tells the app. `files` and `mission` come in later stages.
+/// What the core tells the app. `files` comes in a later stage.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Event {
@@ -410,6 +699,30 @@ pub enum Event {
         chat: Id,
         approval: String,
         why: String,
+    },
+    /// A steering message stopped waiting. `done`: the model read it, saved as `saved` after the
+    /// step that ran; `stopped`: the task ended first, so it's saved as your message, not run.
+    Steer {
+        chat: Id,
+        steer: Id,
+        saved: Id,
+        state: State,
+    },
+    /// One project's facts, read again for Mission Control, and the order and heading they make.
+    Mission {
+        project: Box<MissionProject>,
+        order: Vec<Attention>,
+        heading: String,
+    },
+    /// Run tests in a project is `waiting` for a task to stop changing it, or `running`.
+    Testing {
+        project: Id,
+        state: String,
+    },
+    /// The model changed its task list: the whole list, in order (F16).
+    Tasks {
+        chat: Id,
+        tasks: Vec<TaskItem>,
     },
     /// A tool call, as its row: "Read src/a.rs", its state, and a short result for you.
     Step {
@@ -522,7 +835,7 @@ pub mod tests {
             .collect();
         in_map.sort();
         in_map.dedup();
-        let mut ours: Vec<&str> = NOW.iter().chain(LATER.iter()).copied().collect();
+        let mut ours: Vec<&str> = NOW.to_vec();
         ours.sort();
         assert_eq!(ours.len(), 31, "an ask is listed twice");
         assert_eq!(in_map, ours);
@@ -540,6 +853,15 @@ pub mod tests {
             Reply::Settings { .. } => "settings.get",
             Reply::Log { .. } => "log.get",
             Reply::Done {} => "chat.delete",
+            Reply::Undo { .. } => "undo.preview",
+            Reply::Undone { .. } => "undo.apply",
+            Reply::Steered { .. } => "task.steer",
+            Reply::Found { .. } => "files.find",
+            Reply::Listed { .. } => "files.list",
+            Reply::Opened { .. } => "files.read",
+            Reply::Checked { .. } => "install.check",
+            Reply::Mission { .. } => "mission.get",
+            Reply::Tests { .. } => "project.check",
         };
         for s in samples("answers") {
             let a: Answer = serde_json::from_value(s["line"].clone()).unwrap();
@@ -555,7 +877,7 @@ pub mod tests {
             assert_eq!(no_nulls(serde_json::to_value(&e).unwrap()), s["line"]);
             kinds.push(s["line"]["event"].as_str().unwrap().to_string());
         }
-        for k in ["text", "task", "model", "memory", "context", "error"] {
+        for k in ["text", "task", "model", "memory", "context", "error", "steer", "mission"] {
             assert!(kinds.iter().any(|x| x == k), "no sample event {k}");
         }
     }
@@ -573,9 +895,9 @@ pub mod tests {
     fn size_limit_is_exact_both_ways() {
         assert_eq!(code(&decode(&send_of_len(MAX_LINE))), "ok");
         assert_eq!(code(&decode(&send_of_len(MAX_LINE + 1))), "too_big");
-        let ask = |n| Request { id: 1, ask: Ask::ChatSend(ChatSend { chat: 1, text: "a".repeat(n) }) };
+        let ask = |n| Request { id: 1, ask: Ask::ChatSend(ChatSend { chat: 1, text: "a".repeat(n), files: None }) };
         // The text length that makes the line exactly MAX_LINE.
-        let fits = MAX_LINE - br#"{"id":1,"ask":"chat.send","chat":1,"text":""}"#.len();
+        let fits = MAX_LINE - br#"{"id":1,"ask":"chat.send","chat":1,"text":"","files":null}"#.len();
         assert_eq!(encode_request(&ask(fits)).unwrap().len(), MAX_LINE);
         assert_eq!(encode_request(&ask(fits + 1)).unwrap_err().code, "too_big");
     }
@@ -621,7 +943,7 @@ pub mod tests {
                 }
                 Err(f) => {
                     refused += 1;
-                    assert!(["too_big", "bad_json", "no_id", "bad_fields", "unknown_ask", "not_yet"].contains(&f.code));
+                    assert!(["too_big", "bad_json", "no_id", "bad_fields", "unknown_ask"].contains(&f.code));
                 }
             }
         }

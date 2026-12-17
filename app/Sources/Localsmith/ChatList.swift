@@ -7,6 +7,11 @@ struct ChatList: NSViewRepresentable {
     let rows: [ChatRow]
     /// Continue was clicked.
     var resume: () -> Void = {}
+    /// Edit and delete on a steering message still waiting.
+    var editSteer: (UInt64) -> Void = { _ in }
+    var deleteSteer: (UInt64) -> Void = { _ in }
+    /// "Undo to here" on a message or divider; nil outside a project, where there's no undo.
+    var undo: ((UInt64) -> Void)?
 
     func makeCoordinator() -> Lister { Lister() }
 
@@ -34,6 +39,9 @@ struct ChatList: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.resume = resume
+        context.coordinator.undo = undo
+        context.coordinator.editSteer = editSteer
+        context.coordinator.deleteSteer = deleteSteer
         guard let table = scroll.documentView as? NSTableView, context.coordinator.rows != rows else { return }
         let clip = scroll.contentView
         let atBottom = clip.bounds.maxY >= table.frame.height - 40
@@ -57,6 +65,9 @@ final class ListTable: NSTableView {
 @MainActor final class Lister: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     var rows: [ChatRow] = []
     var resume: () -> Void = {}
+    var undo: ((UInt64) -> Void)?
+    var editSteer: (UInt64) -> Void = { _ in }
+    var deleteSteer: (UInt64) -> Void = { _ in }
     weak var table: NSTableView?
     /// Rows whose thinking is open, kept here so a row keeps it while the reply streams.
     private(set) var open: Set<String> = []
@@ -106,6 +117,8 @@ final class ListTable: NSTableView {
         let r = rows[row]
         return RowView(
             row: r, thinkingOpen: open.contains(r.id), resume: { [weak self] in self?.resume() },
+            undo: undo, editSteer: { [weak self] in self?.editSteer($0) },
+            deleteSteer: { [weak self] in self?.deleteSteer($0) },
             toggleThinking: { [weak self] in self?.toggleThinking(r.id) })
     }
 }
@@ -115,6 +128,9 @@ struct RowView: View {
     let row: ChatRow
     var thinkingOpen = false
     var resume: () -> Void = {}
+    var undo: ((UInt64) -> Void)?
+    var editSteer: (UInt64) -> Void = { _ in }
+    var deleteSteer: (UInt64) -> Void = { _ in }
     var toggleThinking: () -> Void = {}
 
     var body: some View {
@@ -124,12 +140,38 @@ struct RowView: View {
 
     @ViewBuilder private var content: some View {
         switch row {
-        case .you(_, let text):
-            HStack {
+        case .you(let id, let text):
+            HStack(alignment: .top) {
                 Spacer(minLength: 80)
-                wrapping(text).padding(.horizontal, 14).padding(.vertical, 9)
-                    .background(Color(Look.card), in: .rect(cornerRadius: 14))
-            }.accessibilityElement(children: .combine).accessibilityLabel("You: \(text)")
+                VStack(alignment: .trailing, spacing: 4) {
+                    wrapping(text).padding(.horizontal, 14).padding(.vertical, 9)
+                        .background(Color(Look.card), in: .rect(cornerRadius: 14))
+                        .accessibilityLabel("You: \(text)")
+                    if let undo {
+                        Button("↶ Undo to here") { undo(id) }.buttonStyle(.plain).font(.caption)
+                            .foregroundStyle(Color(Look.quiet))
+                            .help("Shows what would change, then puts files back as they were before this message")
+                    }
+                }
+            }
+        case .steer(let id, let text, let waiting):
+            HStack(alignment: .top) {
+                Spacer(minLength: 80)
+                VStack(alignment: .trailing, spacing: 4) {
+                    wrapping(text).padding(.horizontal, 14).padding(.vertical, 9)
+                        .background(Color(Look.card), in: .rect(cornerRadius: 14))
+                        .opacity(waiting ? 0.7 : 1)
+                        .accessibilityLabel(waiting ? "Waiting to be read: \(text)" : "You: \(text)")
+                    if waiting {
+                        HStack(spacing: 10) {
+                            Text("Will be read after this step")
+                            Button("Edit") { editSteer(id) }.buttonStyle(.plain)
+                            Button("Delete") { deleteSteer(id) }.buttonStyle(.plain)
+                        }
+                        .font(.caption).foregroundStyle(Color(Look.quiet))
+                    }
+                }
+            }
         case .agent(_, let text, let thinking):
             VStack(alignment: .leading, spacing: 6) {
                 if let thinking {
@@ -139,10 +181,13 @@ struct RowView: View {
                 }
                 wrapping(text)
             }
-        case .divider(_, let text):
+        case .divider(let id, let text, let canUndo):
             HStack {
                 line
                 Text(text).font(.caption).foregroundStyle(Color(Look.quiet))
+                if canUndo, let undo {
+                    Button("Undo the undo") { undo(id) }.buttonStyle(.plain).font(.caption)
+                }
                 line
             }
         case .state(_, let text, let problem), .step(_, let text, let problem):

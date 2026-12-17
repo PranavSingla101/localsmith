@@ -4,9 +4,11 @@ import Foundation
 /// streaming in. Kept apart from the views so it can be tested.
 enum ChatRow: Hashable, Identifiable {
     case you(id: UInt64, text: String)
+    /// A steering message (F12): waiting to be read, with edit and delete, or read.
+    case steer(id: UInt64, text: String, waiting: Bool)
     case agent(id: UInt64, text: String, thinking: String?)
-    /// Switching models leaves a divider.
-    case divider(id: UInt64, text: String)
+    /// Switching models and undoing leave a divider. An undo's can be undone (`undo`).
+    case divider(id: UInt64, text: String, undo: Bool = false)
     /// A tool call: "Read src/a.rs · 48 lines".
     case step(id: UInt64, text: String, problem: Bool)
     /// What a task is doing now: "Waiting for the model", "Loading", "Writing", or why it ended.
@@ -20,8 +22,9 @@ enum ChatRow: Hashable, Identifiable {
     var id: String {
         switch self {
         case .you(let id, _): "y\(id)"
+        case .steer(let id, _, let waiting): waiting ? "w\(id)" : "y\(id)"
         case .agent(let id, _, _): "a\(id)"
-        case .divider(let id, _): "d\(id)"
+        case .divider(let id, _, _): "d\(id)"
         case .state(let id, _, _): "s\(id)"
         case .step(let id, _, _): "t\(id)"
         case .resume(let id): "r\(id)"
@@ -29,7 +32,9 @@ enum ChatRow: Hashable, Identifiable {
         }
     }
 
-    static func build(_ messages: [Message], live: [UInt64: AppModel.Live], names: [String: String]) -> [ChatRow] {
+    static func build(
+        _ messages: [Message], live: [UInt64: AppModel.Live], names: [String: String], steers: [AppModel.Steer] = []
+    ) -> [ChatRow] {
         var rows: [ChatRow] = []
         var lastModel: String?
         let lastTask = messages.lastIndex { $0.role == .user }
@@ -43,7 +48,13 @@ enum ChatRow: Hashable, Identifiable {
                 let answered = messages.indices.contains(i + 1) && messages[i + 1].role != .user
                 if let l = live[m.message], !answered {
                     rows.append(.agent(id: m.message, text: l.text, thinking: l.thinking.isEmpty ? nil : l.thinking))
-                    rows += l.steps.map(step)
+                    for (n, s) in l.steps.enumerated() {
+                        rows += l.read.filter { $0.after == n }.map { .steer(id: $0.id, text: $0.text, waiting: false) }
+                        rows.append(step(s))
+                    }
+                    rows += l.read.filter { $0.after >= l.steps.count }.map {
+                        .steer(id: $0.id, text: $0.text, waiting: false)
+                    }
                 }
                 if let s = state(m.state, live: live[m.message]) {
                     rows.append(.state(id: m.message, text: s.0, problem: s.1))
@@ -59,18 +70,37 @@ enum ChatRow: Hashable, Identifiable {
                     lastModel = model
                 }
                 rows.append(.agent(id: m.message, text: m.text, thinking: m.thinking))
+            case .steer:
+                rows.append(.steer(id: m.message, text: m.text, waiting: false))
             case .tool:
                 rows.append(.step(id: m.message, text: m.text, problem: false))
+            case .check:  // the app's own run of your check command; its text says so
+                rows.append(.step(id: m.message, text: m.text, problem: m.state == .failed))
+            case .summary:  // the model's summary; you still see every message (F18)
+                rows.append(.divider(id: m.message, text: "Older messages summarised for the model"))
+            case .divider:
+                if let e = ending { rows.append(e) }
+                ending = nil
+                rows.append(.divider(id: m.message, text: m.text, undo: true))
             }
         }
         if let e = ending { rows.append(e) }
-        return rows
+        return rows + steers.map { .steer(id: $0.id, text: $0.text, waiting: true) }
     }
 
     static func evidence(_ id: UInt64, _ e: Evidence) -> ChatRow {
         let files = e.files.map { "\($0.how.prefix(1).uppercased())\($0.how.dropFirst()): \($0.path)" }
         let commands = e.commands.map { "Ran \($0.command) · \($0.ok ? "" : "failed, ")\($0.end)" }
-        return .evidence(id: id, line: e.line, details: files + commands, problem: e.commands.contains { !$0.ok })
+        var check: [String] = []
+        if let c = e.check {
+            let tries = c.tries == 1 ? "1 try" : "\(c.tries) tries"
+            check.append(
+                "Check \(c.command) · \(c.end.rawValue.replacingOccurrences(of: "_", with: " ")), \(c.why) · \(tries)")
+            check += c.tests.map { "Test or control file changed: \($0)" }
+        }
+        let checkProblem = e.check.map { $0.end != .passed || !$0.tests.isEmpty } ?? false
+        let problem = e.commands.contains { !$0.ok } || checkProblem
+        return .evidence(id: id, line: e.line, details: files + commands + check, problem: problem)
     }
 
     /// A step as it streams: what, then its state or result.

@@ -49,13 +49,16 @@ class Shape(unittest.TestCase):
         self.assertIn('not one of the files', self.problems('extra.rs', '')[0])
 
     def test_file_over_its_limit(self):
-        self.assertIn('limit 150', self.problems('main.rs', '\n' * 151)[0])
+        n = shape.map_files(ROOT)['main.rs']  # main.rs's limit, as the map gives it
+        self.assertIn(f'limit {n}', self.problems('main.rs', '\n' * (n + 1))[0])
 
     def test_tests_dont_count_toward_the_limit(self):
-        self.assertEqual(self.problems('main.rs', '\n' * 150 + '#[cfg(test)]\nmod tests {\n' + '\n' * 500 + '}\n'), [])
-        self.assertIn('151 lines before its tests', self.problems('main.rs', '\n' * 151 + '#[cfg(test)]\nmod tests {}\n')[0])
-        hook = '#[cfg(test)]\nconst HOOK: u32 = 0;\n' + '\n' * 200 + '#[cfg(test)]\nmod tests {}\n'
-        self.assertIn('202 lines before its tests', self.problems('main.rs', hook)[0], 'a test-only item is not the test module')
+        n = shape.map_files(ROOT)['main.rs']
+        self.assertEqual(self.problems('main.rs', '\n' * n + '#[cfg(test)]\nmod tests {\n' + '\n' * 500 + '}\n'), [])
+        over = '\n' * (n + 1) + '#[cfg(test)]\nmod tests {}\n'
+        self.assertIn(f'{n + 1} lines before its tests', self.problems('main.rs', over)[0])
+        hook = '#[cfg(test)]\nconst HOOK: u32 = 0;\n' + '\n' * (n + 50) + '#[cfg(test)]\nmod tests {}\n'
+        self.assertIn(f'{n + 52} lines before its tests', self.problems('main.rs', hook)[0], 'a test-only item is not the test module')
 
     def test_long_function(self):
         body = 'fn big() {\n' + '    let _ = 1;\n' * 60 + '}\n'
@@ -199,7 +202,7 @@ class Removals(unittest.TestCase):
     def test_a_second_layer_says_why(self):
         import json
         layers = [e for e in json.loads((ROOT / 'attack-suite/removals.json').read_text()) if 'layer' in e]
-        self.assertEqual(len(layers), 10)
+        self.assertEqual(len(layers), 15)  # 3.6 Plan mode's check; 4.4 the Files panel's name check; 5.1 git's flags under the read-only sandbox
         self.assertTrue(all(len(e['layer']) > 10 for e in layers))
 
 

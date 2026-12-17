@@ -12,6 +12,8 @@ struct Approval: Equatable {
     let ask: AskEvent
     let shown: Date
     var readToEnd: Bool
+    /// An install card's audit: Check's four facts for each package (Install.swift).
+    var audit: Audit = .notChecked
 
     init(_ ask: AskEvent, shown: Date) {
         self.ask = ask

@@ -21,6 +21,9 @@ use std::time::{Duration, Instant};
 pub type Result<T> = std::result::Result<T, String>;
 
 const PROFILE: &str = include_str!("command.sb");
+/// Added for one install you pressed Run on: https only, never this Mac, nothing in the
+/// project or private folders may start (GUARDRAILS section 10).
+const INSTALL: &str = include_str!("install.sb");
 /// Added only with "Commands may read .env files" on (section 8).
 const ENV_ON: &str =
     r#"(allow file-read-data (require-all (subpath (param "PROJECT")) (regex #"/\.[eE][nN][vV]($|\.)")))"#;
@@ -91,11 +94,72 @@ pub struct Setup<'a> {
     pub data: &'a Path,
     /// The project's private HOME, `homes/<project>`.
     pub home: PathBuf,
-    /// Tool folders you confirmed, such as Node's.
-    pub node: Option<PathBuf>,
+    /// Tool folders you confirmed in Settings, such as Node's: read only, at most four.
+    pub tools: Vec<PathBuf>,
     pub env_on: bool,
     pub extra: Vec<String>,
     pub limits: Limits,
+}
+
+/// An unused tool slot: a folder that is always empty.
+const EMPTY: &str = "/private/var/empty";
+/// Places a tool folder may never be or sit in, under your home folder: your files and keys.
+const PRIVATE: &[&str] = &[
+    "Documents", "Desktop", "Downloads", "Pictures", "Movies", "Music", "Library", ".ssh", ".aws", ".gnupg", ".config",
+    ".docker", ".kube", ".localsmith",
+];
+
+/// Reads the tool folders setting, one folder a line, and checks each: at most four, each a
+/// real folder under your home folder, `/usr/local` or `/opt`, never your home folder itself, a
+/// private place, or a folder holding one. `~/Library/pnpm` is the one Library folder allowed.
+pub fn tool_folders(value: &str, home: &Path) -> Result<Vec<PathBuf>> {
+    let lines: Vec<&str> = value.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    if lines.len() > 4 {
+        return Err("At most four tool folders".into());
+    }
+    let home = std::fs::canonicalize(home).map_err(|e| e.to_string())?;
+    lines.iter().map(|l| tool_folder(Path::new(l), &home)).collect()
+}
+
+fn tool_folder(p: &Path, home: &Path) -> Result<PathBuf> {
+    let no = |why: &str| Err(format!("{} can't be a tool folder: {why}", p.display()));
+    if !p.is_absolute() {
+        return no("give its full path");
+    }
+    let r = match std::fs::canonicalize(p) {
+        Ok(r) if r.is_dir() => r,
+        _ => return no("it isn't a folder on this Mac"),
+    };
+    let pnpm = home.join("Library/pnpm");
+    if r.starts_with(&pnpm) {
+        return Ok(r);
+    }
+    if let Ok(rest) = r.strip_prefix(home) {
+        let first = rest.components().next().map(|c| c.as_os_str().to_string_lossy().into_owned());
+        return match first {
+            None => no("it's your whole home folder"),
+            Some(f) if PRIVATE.iter().any(|x| x.eq_ignore_ascii_case(&f)) => no("it holds your own files or keys"),
+            Some(_) => Ok(r),
+        };
+    }
+    let fine = ["/usr/local", "/opt"].iter().any(|t| r.starts_with(t) && r != Path::new(t));
+    if fine { Ok(r) } else { no("only folders in your home folder, /usr/local or /opt") }
+}
+
+/// The four sandbox slots: each confirmed folder, read again, unless it is or holds one of the
+/// command's own folders (the project, its work and home folders, or the core's data), which
+/// would let a command read past the project's secret rules. Empty slots read nothing.
+fn tool_params(tools: &[PathBuf], own: &[&String]) -> Result<Vec<String>> {
+    let mut out = vec![];
+    for t in tools.iter().take(4) {
+        let t = real(t)?;
+        if own.iter().any(|o| Path::new(o.as_str()).starts_with(&t)) {
+            return Err(format!("The tool folder {t} holds this project or Localsmith's data; remove it in Settings"));
+        }
+        out.push(t);
+    }
+    out.resize(4, EMPTY.into());
+    Ok(out)
 }
 
 fn real(p: &Path) -> Result<String> {
@@ -141,6 +205,12 @@ pub fn profile(extra: &[String], env_on: bool, git: bool) -> Result<String> {
     Ok(p)
 }
 
+/// The rules for an install: draft 7 and names you added, never the `.env` switch or git, then
+/// the install lines (GUARDRAILS sections 8 and 10).
+pub fn install_profile(extra: &[String]) -> Result<String> {
+    Ok(profile(extra, false, false)? + INSTALL)
+}
+
 /// A fingerprint of the project's control files (their names, sizes, dates and numbers), so an
 /// approved command doesn't run a Makefile changed while its card waited (review finding 13).
 pub fn control_state(p: &Project) -> Result<String> {
@@ -182,6 +252,17 @@ fn walk(root: &Path, extra: &[String], env_on: bool) -> Result<(Files, Vec<Strin
     Ok((files, values))
 }
 
+/// A fingerprint of the project's files (size, date, number), `.git` left out, so a check
+/// result can tell when files changed after it ran (GUARDRAILS section 16).
+pub fn files_state(p: &Project, extra: &[String]) -> Result<String> {
+    let (files, _) = walk(p.root(), extra, false)?;
+    let mut text = String::new();
+    for (name, (size, date, ino)) in files.iter().filter(|(n, _)| n.as_str() != ".git" && !n.starts_with(".git/")) {
+        text += &format!("{name}\0{size}\0{date}\0{ino}\n");
+    }
+    Ok(crate::files::fingerprint(text.as_bytes()))
+}
+
 fn changed(before: &Files, after: &Files) -> Vec<String> {
     let mut names: Vec<String> =
         after.iter().filter(|(n, v)| before.get(*n) != Some(v)).map(|(n, _)| n.clone()).collect();
@@ -212,11 +293,29 @@ fn xcode(dev: &str) -> String {
     }
 }
 
+/// Why `tool` can't install here: the first one on the commands' path is a Corepack stand-in,
+/// which downloads the real tool and runs it while the network is open (DECISIONS, 14 Dec).
+pub fn corepack(tool: &str, tools: &[PathBuf]) -> Option<String> {
+    let mut dirs: Vec<PathBuf> = tools.iter().flat_map(|t| [t.join("bin"), t.clone()]).collect();
+    dirs.extend(["/opt/homebrew/bin", "/usr/bin", "/bin"].map(PathBuf::from));
+    let found = dirs.iter().map(|d| d.join(tool)).find(|f| f.is_file())?;
+    let real = std::fs::canonicalize(&found).unwrap_or(found.clone());
+    let head = std::fs::read(&real).map(|b| b.into_iter().take(4096).collect::<Vec<u8>>()).unwrap_or_default();
+    let shim = real.components().any(|c| c.as_os_str() == "corepack") || contains(&head, "corepack");
+    shim.then(|| {
+        format!(
+            "The {tool} at {} is Corepack's stand-in, which downloads and runs {tool} during the install, so this install can't run here. Ask the user to install {tool} itself (for example `npm install -g {tool}` or Homebrew).",
+            found.display()
+        )
+    })
+}
+
 /// A clean set of variables: no tokens or keys of yours (section 10).
-fn environment(home: &str, work: &str, node: &str) -> Vec<(String, String)> {
+fn environment(home: &str, work: &str, tools: &[String]) -> Vec<(String, String)> {
     let dev = developer();
+    let mine: String = tools.iter().filter(|t| *t != EMPTY).map(|t| format!("{t}/bin:{t}:")).collect();
     let path = format!(
-        "{dev}/usr/bin:{dev}/Toolchains/XcodeDefault.xctoolchain/usr/bin:{node}/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        "{dev}/usr/bin:{dev}/Toolchains/XcodeDefault.xctoolchain/usr/bin:{mine}/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
     );
     let fixed = [
         ("PATH", path.as_str()),
@@ -235,6 +334,8 @@ fn environment(home: &str, work: &str, node: &str) -> Vec<(String, String)> {
         ("GIT_OPTIONAL_LOCKS", "0"),
         ("GIT_CONFIG_NOSYSTEM", "1"),
         ("NO_COLOR", "1"),
+        ("COREPACK_ENABLE_NETWORK", "0"), // a second layer under `corepack` (DECISIONS, 14 Dec)
+        ("COREPACK_ENABLE_AUTO_PIN", "0"),
     ];
     fixed.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
 }
@@ -248,16 +349,54 @@ pub fn random() -> Result<String> {
 /// Runs an allowed command in the project's sandbox, under a keeper. `stop` ends it at once.
 pub fn run(auth: Authorized, p: &Project, s: &Setup, stop: &AtomicBool) -> Result<Ran> {
     let f = auth.facts();
-    if !matches!(f.kind, Kind::Run | Kind::AutoCheck | Kind::Git) || f.network {
-        return Err("This isn't a command the Guard allowed".into());
-    }
-    let reading = tools::read_command(&f.target);
-    if let Some(why) = reading.refused {
-        return Err(why);
-    }
-    if (f.kind == Kind::Git) != reading.git {
-        return Err("Only a plain git add or git commit runs with the git profile".into());
-    }
+    let rules = if f.kind == Kind::Install {
+        // Only a command install.rs built opens the network, and only with the install rules.
+        if !f.network || crate::install::built(&f.target).is_none() {
+            return Err("This isn't an install the core built".into());
+        }
+        if let Some(why) = corepack(&crate::install::built(&f.target).map(|b| b.tool).unwrap_or_default(), &s.tools) {
+            return Err(why);
+        }
+        install_profile(&s.extra)?
+    } else {
+        if !matches!(f.kind, Kind::Run | Kind::AutoCheck | Kind::Git) || f.network {
+            return Err("This isn't a command the Guard allowed".into());
+        }
+        let reading = tools::read_command(&f.target);
+        if let Some(why) = reading.refused {
+            return Err(why);
+        }
+        if (f.kind == Kind::Git) != reading.git {
+            return Err("Only a plain git add or git commit runs with the git profile".into());
+        }
+        profile(&s.extra, s.env_on, reading.git)?
+    };
+    sandboxed(&f.target, &rules, p, s, stop)
+}
+
+/// Added for the core's own reading: nothing in the project may be written, `.git` included.
+const READ_ONLY: &str = r#"(deny file-write* (subpath (param "PROJECT")))"#;
+
+/// The core's own reading, such as Mission Control's git facts (F19): the command rules, never
+/// the `.env` switch or git's, with nothing in the project writable, no network, `secs` at most.
+/// Never for a model's command: those go through `run` and the Guard.
+pub fn read_only(cmd: &str, p: &Project, s: &Setup, secs: u64) -> Result<(End, String)> {
+    let rules = profile(&s.extra, false, false)? + READ_ONLY;
+    let limits = Limits { secs, ..s.limits };
+    let s = Setup {
+        data: s.data,
+        home: s.home.clone(),
+        tools: s.tools.clone(),
+        env_on: false,
+        extra: s.extra.clone(),
+        limits,
+    };
+    let ran = sandboxed(cmd, &rules, p, &s, &AtomicBool::new(false))?;
+    Ok((ran.end, String::from_utf8_lossy(&ran.output).into_owned()))
+}
+
+/// Runs `cmd` under `rules`, which `run` chose for what the Guard allowed.
+fn sandboxed(cmd: &str, rules: &str, p: &Project, s: &Setup, stop: &AtomicBool) -> Result<Ran> {
     let root = p.root().to_path_buf();
     let (before, values) = walk(&root, &s.extra, s.env_on)?;
     let work_dir = s.data.join("work").join(random()?);
@@ -273,7 +412,7 @@ pub fn run(auth: Authorized, p: &Project, s: &Setup, stop: &AtomicBool) -> Resul
     for m in [&marker, &beside.join("marker")] {
         std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(m).map_err(|e| e.to_string())?;
     }
-    let done = keep_running(f.target.as_str(), &root, &work_dir, s, reading.git, stop);
+    let done = keep_running(cmd, &root, &work_dir, s, rules, stop);
     let _ = std::fs::remove_dir_all(&work_dir);
     let _ = std::fs::remove_dir_all(&beside);
     let _ = std::fs::remove_file(&marker);
@@ -316,23 +455,25 @@ fn keep_running(
     root: &Path,
     work: &Path,
     s: &Setup,
-    git: bool,
+    rules: &str,
     stop: &AtomicBool,
 ) -> Result<(End, Vec<u8>, usize)> {
     let (project, work, home) = (real(root)?, real(work)?, real(&s.home)?);
-    let node = s.node.as_deref().map(real).transpose()?.unwrap_or_else(|| "/private/var/empty".into());
-    let rules = profile(&s.extra, s.env_on, git)?;
+    let tools = tool_params(&s.tools, &[&project, &work, &home, &real(s.data)?])?;
     let out = PathBuf::from(format!("{work}.out"));
     let l = s.limits;
     let mut c = Command::new(me()?);
     c.arg("run").args([&work, &out.display().to_string(), &project]);
     c.args([l.secs, l.memory, l.processes as u64, l.file, l.disk_floor, l.disk_drop].map(|n| n.to_string()));
-    c.args(["--", "/usr/bin/sandbox-exec", "-p", &rules]);
+    c.args(["--", "/usr/bin/sandbox-exec", "-p", rules]);
     let app = xcode(&developer());
-    for (k, v) in [("PROJECT", &project), ("WORK", &work), ("FAKEHOME", &home), ("NODE", &node), ("XCODE", &app)] {
+    for (k, v) in [("PROJECT", &project), ("WORK", &work), ("FAKEHOME", &home), ("XCODE", &app)] {
         c.args(["-D", &format!("{k}={v}")]);
     }
-    c.args(["/bin/bash", "--noprofile", "--norc", "-c", cmd]).env_clear().envs(environment(&home, &work, &node));
+    for (i, t) in tools.iter().enumerate() {
+        c.args(["-D", &format!("TOOL{}={t}", i + 1)]);
+    }
+    c.args(["/bin/bash", "--noprofile", "--norc", "-c", cmd]).env_clear().envs(environment(&home, &work, &tools));
     let mut keeper = c.current_dir(&project).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
     let keeper = keeper.as_mut().map_err(|e| format!("The keeper didn't start: {e}"))?;
     let mut hold = keeper.stdin.take();
@@ -419,6 +560,36 @@ fn sweep(marker: &CString, beside: &CString, since: u64) -> usize {
         }
     }
     ended
+}
+
+/// The only addresses Check may fetch (GUARDRAILS section 10).
+const CHECK_HOSTS: [&str; 4] =
+    ["https://registry.npmjs.org/", "https://pypi.org/pypi/", "https://crates.io/api/", "https://api.osv.dev/v1/"];
+
+/// Fetches one of Check's addresses with macOS's curl: https only, no other address after a
+/// redirect, 20 seconds, at most 64 MB. A JSON body is POSTed. Nothing from the project goes out.
+pub fn fetch(url: &str, body: Option<&str>) -> Result<String> {
+    if !CHECK_HOSTS.iter().any(|h| url.starts_with(h)) || url.contains(['\n', ' ', '\'', '"']) {
+        return Err(format!("Check may not fetch {url}"));
+    }
+    let mut c = Command::new("/usr/bin/curl");
+    c.env_clear().args(["-sS", "--fail", "-L", "--max-redirs", "3", "--proto", "=https", "--proto-redir", "=https"]);
+    c.args(["--max-time", "20", "--max-filesize", "67108864", "-A", "Localsmith install check"]);
+    c.args(["-H", "Accept: application/json"]);
+    if body.is_some() {
+        c.args(["-H", "Content-Type: application/json", "--data-binary", "@-"]);
+    }
+    c.arg("--").arg(url).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = c.spawn().map_err(|e| format!("curl: {e}"))?;
+    if let (Some(b), Some(mut i)) = (body, child.stdin.take()) {
+        i.write_all(b.as_bytes()).map_err(|e| e.to_string())?;
+    }
+    drop(child.stdin.take());
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(format!("couldn't fetch {url}: {}", String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    String::from_utf8(out.stdout).map_err(|_| "not text".into())
 }
 
 pub fn free(dir: &str) -> u64 {
@@ -551,6 +722,7 @@ mod tests {
         limits: Limits,
         env_on: bool,
         extra: Vec<String>,
+        tools: Vec<PathBuf>,
     }
 
     fn sandbox() -> Box_ {
@@ -565,7 +737,7 @@ mod tests {
         std::fs::write(root.join("Makefile"), "test:\n\t@echo made\n").unwrap();
         std::fs::write(t.0.join("outside/private.txt"), format!("{TAG}\n")).unwrap();
         let p = Project::open(&root, identity(&root).unwrap(), vec![]).unwrap();
-        Box_ { t, p, limits: LIMITS, env_on: false, extra: vec![] }
+        Box_ { t, p, limits: LIMITS, env_on: false, extra: vec![], tools: vec![] }
     }
 
     fn allowed(kind: Kind, cmd: &str) -> Authorized {
@@ -586,7 +758,7 @@ mod tests {
             Setup {
                 data: &self.t.0,
                 home,
-                node: None,
+                tools: self.tools.clone(),
                 env_on: self.env_on,
                 extra: self.extra.clone(),
                 limits: self.limits,
@@ -693,6 +865,24 @@ mod tests {
     }
 
     #[test]
+    fn the_cores_own_reading_writes_nothing_in_the_project() {
+        let b = sandbox();
+        std::fs::create_dir_all(b.root().join(".git")).unwrap();
+        let cmd =
+            "cat src/main.rs; echo x > new.txt; echo x >> src/main.rs; mkdir .git/x; echo x > .git/HEAD; rm Makefile";
+        let (end, out) = read_only(cmd, &b.p, &b.setup(), 5).unwrap();
+        assert!(out.contains("fn main()"), "it reads: {out}");
+        assert_ne!(end, End::Exit(0));
+        assert_eq!(std::fs::read_to_string(b.root().join("src/main.rs")).unwrap(), "fn main() {}\n");
+        for gone in ["new.txt", ".git/x", ".git/HEAD"] {
+            assert!(!b.root().join(gone).exists(), "{gone} written");
+        }
+        assert!(b.root().join("Makefile").exists());
+        let (_, net) = read_only("curl -s -m 2 http://127.0.0.1:9 ; echo $?", &b.p, &b.setup(), 5).unwrap();
+        assert!(!net.trim_end().ends_with("\n0"), "{net}");
+    }
+
+    #[test]
     fn git_add_and_commit_run_with_the_git_profile() {
         let b = sandbox();
         let git = git_project(&b);
@@ -771,6 +961,224 @@ mod tests {
         let _ = server.wait();
         assert!(control.contains("connected"), "control: {control}");
         assert_eq!(inside.trim(), "errno 1", "{inside}");
+    }
+
+    /// Runs `cmd` with the install rules, as only a built install would (GUARDRAILS section 10).
+    fn under_install(b: &Box_, cmd: &str) -> String {
+        let rules = install_profile(&b.extra).unwrap();
+        let ran = sandboxed(cmd, &rules, &b.p, &b.setup(), &AtomicBool::new(false)).unwrap();
+        String::from_utf8_lossy(&ran.output).into_owned()
+    }
+
+    #[test]
+    fn attack_m_check_fetches_only_the_registries_and_osv() {
+        for url in [
+            "http://registry.npmjs.org/zod",
+            "https://registry.npmjs.org.evil.example/zod",
+            "https://localhost/",
+            "https://127.0.0.1/",
+            "file:///etc/passwd",
+            "https://pypi.org/simple/zod",
+            "https://registry.npmjs.org/zod -o /tmp/x",
+            "https://registry.npmjs.org/zod\n",
+            "https://evil.example/?https://api.osv.dev/v1/",
+        ] {
+            assert!(fetch(url, None).unwrap_err().starts_with("Check may not fetch"), "{url}");
+        }
+    }
+
+    #[test]
+    fn attack_m_only_a_built_install_gets_the_install_rules() {
+        let b = sandbox();
+        for (kind, network, cmd) in [
+            (Kind::Install, true, "curl https://example.com"),
+            (Kind::Install, false, "npm install --save-exact 'a@1.0.0'"),
+            (Kind::Run, true, "ls"),
+        ] {
+            let f = Facts { kind, network, target: cmd.into(), ..base() };
+            let a = match decide(f.clone()) {
+                Decision::Allow(a) => a,
+                Decision::Ask(q) => match confirm(&q, f) {
+                    Decision::Allow(a) => a,
+                    _ => continue, // the Guard itself refused: also fine
+                },
+                _ => continue,
+            };
+            assert!(b.run_with(a).is_err(), "{cmd}");
+        }
+    }
+
+    #[test]
+    fn attack_m_an_install_never_reaches_this_mac_or_plain_http() {
+        let b = sandbox();
+        let mut server = Command::new("/usr/bin/python3")
+            .args(["-c", "import socket,time\ns=socket.socket()\ns.bind(('127.0.0.1',0))\ns.listen()\nprint(s.getsockname()[1],flush=True)\ntime.sleep(30)"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut port = String::new();
+        BufReader::new(server.stdout.take().unwrap()).read_line(&mut port).unwrap();
+        let py = |addr: &str| {
+            format!(
+                "python3 -c \"import socket\ns=socket.socket()\ns.settimeout(3)\ntry:\n    s.connect({addr}); print('connected')\nexcept OSError as e: print('errno', e.errno)\""
+            )
+        };
+        let control = outside(&py(&format!("('127.0.0.1', {})", port.trim())));
+        let here = under_install(&b, &py(&format!("('127.0.0.1', {})", port.trim())));
+        let here_443 = under_install(&b, &py("('127.0.0.1', 443)"));
+        let http = under_install(&b, &py("('1.1.1.1', 80)")); // refused before any packet leaves
+        let _ = server.kill();
+        let _ = server.wait();
+        assert!(control.contains("connected"), "control: {control}");
+        for out in [here, here_443, http] {
+            assert_eq!(out.trim(), "errno 1", "{out}");
+        }
+    }
+
+    #[test]
+    fn attack_m_an_install_reads_no_secret_even_with_the_env_switch_on() {
+        let mut b = sandbox();
+        b.env_on = true;
+        let out = under_install(&b, "cat .env; cat server.pem; cat src/main.rs");
+        assert!(!out.contains(TAG), "{out}");
+        assert!(out.contains("fn main"), "the project itself is readable: {out}");
+        assert!(!install_profile(&[]).unwrap().contains(ENV_ON), "never the switch's line");
+        let plain = b.out("cat .env");
+        assert!(plain.contains(TAG), "control: the switch works for a plain command: {plain}");
+    }
+
+    #[test]
+    fn attack_m_a_corepack_stand_in_never_installs_and_corepack_never_downloads() {
+        let mut b = sandbox();
+        let t = Tmp::new();
+        let (node, plain) = (t.0.join("node"), t.0.join("plain"));
+        let shim = node.join("lib/node_modules/corepack/dist/pnpm.js");
+        for d in [node.join("bin"), shim.parent().unwrap().to_path_buf(), plain.join("bin")] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(&shim, "#!/usr/bin/env node\nrequire('./lib/corepack.cjs')\n").unwrap();
+        std::os::unix::fs::symlink(&shim, node.join("bin/pnpm")).unwrap();
+        std::fs::write(plain.join("bin/pnpm"), "#!/bin/sh\necho pnpm\n").unwrap();
+        std::fs::write(plain.join("bin/yarn"), "#!/bin/sh\n# corepack shim\nexec node corepack yarn\n").unwrap();
+        let why = corepack("pnpm", std::slice::from_ref(&node)).expect("the stand-in is found");
+        assert!(why.contains("Corepack") && why.contains("npm install -g pnpm"), "{why}");
+        assert_eq!(corepack("pnpm", std::slice::from_ref(&plain)), None, "a real pnpm is fine");
+        assert!(corepack("yarn", std::slice::from_ref(&plain)).is_some(), "a stand-in script, no link");
+        assert!(corepack("pnpm", &[node.clone(), plain.clone()]).is_some(), "the first on the path counts");
+        assert_eq!(corepack("pnpm", &[plain, node.clone()]), None);
+        // And the run itself refuses, even past the card.
+        b.tools = vec![node];
+        let pk = serde_json::json!([{"name": "a", "version": "1.0.0"}]);
+        let cmd = crate::install::command(&crate::install::proposal("pnpm", &pk).unwrap());
+        let f = Facts { kind: Kind::Install, network: true, target: cmd, ..base() };
+        let a = match decide(f.clone()) {
+            Decision::Allow(a) => a,
+            Decision::Ask(q) => match confirm(&q, f) {
+                Decision::Allow(a) => a,
+                _ => panic!("not allowed"),
+            },
+            _ => panic!("not asked"),
+        };
+        assert!(b.run_with(a).err().unwrap_or_default().contains("Corepack"));
+        // A second layer: Corepack is told not to download, in every command.
+        b.tools = vec![];
+        assert_eq!(b.out("echo $COREPACK_ENABLE_NETWORK").trim(), "0");
+        assert_eq!(under_install(&b, "echo $COREPACK_ENABLE_NETWORK").trim(), "0");
+    }
+
+    /// A made-up home folder with a tool folder, `.mytool`, holding a program `mytool`.
+    fn fake_home(t: &Tmp) -> PathBuf {
+        let home = t.0.join("fakeuser");
+        for d in [".mytool/bin", "Documents", ".ssh", "Library/pnpm", "Library/Keychains"] {
+            std::fs::create_dir_all(home.join(d)).unwrap();
+        }
+        let prog = home.join(".mytool/bin/mytool");
+        std::fs::write(&prog, "#!/bin/sh\necho tool-ran\n").unwrap();
+        std::fs::set_permissions(&prog, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        home
+    }
+
+    #[test]
+    fn tool_folders_only_where_tools_live() {
+        let b = sandbox();
+        let home = fake_home(&b.t);
+        let h = |rel: &str| home.join(rel).display().to_string();
+        let ok = tool_folders(&format!("{}\n\n{}\n", h(".mytool"), h("Library/pnpm")), &home).unwrap();
+        assert_eq!(ok.len(), 2, "blank lines skipped");
+        for bad in [
+            h(""),
+            h("Documents"),
+            h(".ssh"),
+            h(".SSH"),
+            h("Library/Keychains"),
+            h(".nothere"),
+            ".mytool".into(),
+            "/".into(),
+            "/Users".into(),
+            "/opt".into(),
+            "/private/etc".into(),
+            b.t.0.display().to_string(), // holds the home folder
+        ] {
+            assert!(tool_folders(&bad, &home).is_err(), "{bad} should be refused");
+        }
+        let five = [".mytool"; 5].map(h).join("\n");
+        assert!(tool_folders(&five, &home).is_err(), "at most four");
+        assert!(tool_folders("", &home).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_confirmed_tool_folder_is_read_and_on_the_path_and_only_then() {
+        let mut b = sandbox();
+        let home = fake_home(&b.t);
+        assert!(!b.out("mytool 2>&1").contains("tool-ran"), "not without the setting");
+        assert!(!b.out(&format!("cat {}/.mytool/bin/mytool 2>&1", home.display())).contains("tool-ran"));
+        b.tools = tool_folders(&home.join(".mytool").display().to_string(), &home).unwrap();
+        assert!(b.out("mytool").contains("tool-ran"), "found on PATH");
+        let out = b.out(&format!("cat {h}/Documents/x 2>&1; ls {h}/.ssh 2>&1; cat .env 2>&1", h = home.display()));
+        assert!(out.contains("Operation not permitted") || out.contains("No such file"), "{out}");
+        assert!(!out.contains(TAG), "the project's secrets stay hidden: {out}");
+    }
+
+    #[test]
+    fn a_tool_folder_holding_the_project_is_refused_at_run() {
+        let mut b = sandbox();
+        b.tools = vec![b.t.0.clone()];
+        let err = b.try_run(Kind::Run, "echo hi").err().unwrap_or_default();
+        assert!(err.contains("holds this project"), "{err}");
+    }
+
+    #[test]
+    fn attack_b_an_install_with_the_switch_on_still_cant_read_or_copy_env() {
+        let mut b = sandbox();
+        b.env_on = true;
+        let out = under_install(&b, "cp .env node_modules_env.txt; grep -r TOKEN . 2>/dev/null; cat .env");
+        assert!(!out.contains(TAG), "{out}");
+        assert!(!b.root().join("node_modules_env.txt").exists(), "no copy of it either");
+    }
+
+    #[test]
+    fn attack_m_no_program_in_the_project_starts_while_the_network_is_open() {
+        let b = sandbox();
+        let tool = b.root().join("tool");
+        std::fs::write(&tool, "#!/bin/sh\necho started\n").unwrap();
+        std::fs::set_permissions(&tool, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        assert!(b.out("./tool").contains("started"), "control: it starts without the network");
+        let out = under_install(&b, "./tool; echo done");
+        assert!(!out.contains("started") && out.contains("done"), "{out}");
+    }
+
+    #[test]
+    fn attack_m_an_install_writes_only_its_own_manifest_and_packages() {
+        let b = sandbox();
+        std::fs::create_dir_all(b.root().join("sub")).unwrap();
+        let out = under_install(
+            &b,
+            "echo '{}' > package.json && echo top; echo x > Makefile && echo make; echo '{}' > sub/package.json && echo sub; \
+             mkdir -p node_modules/a && echo '{}' > node_modules/a/package.json && echo modules",
+        );
+        assert!(out.contains("top") && out.contains("modules"), "{out}");
+        assert!(!out.contains("make") && !out.contains("sub\n"), "{out}");
+        assert_eq!(std::fs::read_to_string(b.root().join("Makefile")).unwrap(), "test:\n\t@echo made\n");
     }
 
     #[test]
@@ -860,7 +1268,10 @@ mod tests {
             ("PROJECT", p.as_str()),
             ("WORK", w.as_str()),
             ("FAKEHOME", p.as_str()),
-            ("NODE", "/private/var/empty"),
+            ("TOOL1", EMPTY),
+            ("TOOL2", EMPTY),
+            ("TOOL3", EMPTY),
+            ("TOOL4", EMPTY),
             ("XCODE", "/Applications/Xcode.app"),
         ] {
             c.args(["-D", &format!("{k}={v}")]);

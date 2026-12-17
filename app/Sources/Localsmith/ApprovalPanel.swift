@@ -15,6 +15,32 @@ struct ApprovalPanel: View {
 
     var body: some View {
         let ready = awake && card.readToEnd
+        Group {
+            if let install = card.install {
+                InstallCard(model: model, chat: chat, card: card, install: install, ready: ready)
+            } else {
+                approval(ready)
+            }
+        }
+        .padding(12)
+        .background(Color(Look.card), in: .rect(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.accentColor, lineWidth: 1))
+        .onKeyPress(.escape) {
+            model.press(.escape, in: chat)
+            return .handled
+        }
+        .onKeyPress(.return, phases: .down) { press in
+            model.press(press.modifiers.contains(.command) ? .commandReturn : .returnKey, in: chat)
+            return .handled
+        }
+        .task(id: card.ask.approval) {
+            awake = false
+            try? await Task.sleep(for: .seconds(Approval.delay))
+            awake = true
+        }
+    }
+
+    private func approval(_ ready: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(card.what).font(.system(.body, design: .monospaced)).lineLimit(4)
@@ -40,22 +66,6 @@ struct ApprovalPanel: View {
                 Detail(text: detail) { model.readToEnd(in: chat) }
             }
         }
-        .padding(12)
-        .background(Color(Look.card), in: .rect(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.accentColor, lineWidth: 1))
-        .onKeyPress(.escape) {
-            model.press(.escape, in: chat)
-            return .handled
-        }
-        .onKeyPress(.return, phases: .down) { press in
-            model.press(press.modifiers.contains(.command) ? .commandReturn : .returnKey, in: chat)
-            return .handled
-        }
-        .task(id: card.ask.approval) {
-            awake = false
-            try? await Task.sleep(for: .seconds(Approval.delay))
-            awake = true
-        }
     }
 
     @ViewBuilder private var allow: some View {
@@ -76,7 +86,7 @@ struct ApprovalPanel: View {
 }
 
 /// The long part, such as a diff. Built lazily, so the last line appears only when you scroll to it.
-private struct Detail: View {
+struct Detail: View {
     let text: String
     let reachedEnd: () -> Void
 

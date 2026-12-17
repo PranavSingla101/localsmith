@@ -7,9 +7,11 @@ mod engine;
 mod files;
 mod guard;
 mod http;
+mod install;
 mod keeper;
 mod llama;
 mod mac;
+mod mission;
 mod models;
 mod ollama;
 mod paths;
@@ -102,6 +104,11 @@ fn run(load: Option<(&str, bool)>) -> ExitCode {
         println!("{}", proto::line(&event).unwrap_or_default());
     }
     let _ = task::after_crash(&db).map_err(|e| db.log("crash", &format!("the after-crash check failed: {e}")));
+    match files::clean(&db, true) {
+        Ok(n) if n > 0 => drop(db.log("undo", &format!("{n} undo copies past 24 hours or left over removed"))),
+        Err(e) => drop(db.log("undo", &format!("Couldn't clean up undo copies: {e}"))),
+        _ => {}
+    }
     let tidied = llama::tidy();
     if tidied > 0 {
         let _ = db.log("engine", &format!("{tidied} engine folders left by a stopped core removed"));

@@ -16,6 +16,7 @@ final class AppModel {
     enum Screen: Hashable {
         case new
         case chat(UInt64)
+        case mission
     }
 
     /// A reply as it streams in, keyed by the task (your message) it answers.
@@ -24,6 +25,21 @@ final class AppModel {
         var thinking = ""
         /// Tool calls so far, in order; a step's later event replaces its row.
         var steps: [StepEvent] = []
+        /// Steering messages the model read, each after the steps shown when it was.
+        var read: [Read] = []
+    }
+
+    /// A steering message read during a task, placed after `after` steps.
+    struct Read: Equatable {
+        let id: UInt64
+        let text: String
+        let after: Int
+    }
+
+    /// A steering message waiting for the end of the step (F12), by its id in the core.
+    struct Steer: Equatable {
+        let id: UInt64
+        var text: String
     }
 
     private(set) var chats: [ChatSummary] = []
@@ -34,17 +50,50 @@ final class AppModel {
     /// The mode New starts in: Manual unless you choose another (GUARDRAILS section 6).
     var newMode: ChatMode = .manual
     var adding: Adding?
+    /// "Undo to here" being looked at before anything changes (Undo.swift).
+    var undoing: Undoing?
     var screen: Screen = .new
     /// Each chat's messages, oldest first. Only opened chats are kept.
     private(set) var messages: [UInt64: [Message]] = [:]
     private(set) var more: [UInt64: Bool] = [:]
     private(set) var live: [UInt64: Live] = [:]
+    /// Each chat's steering messages not yet read, and the one being edited in the box.
+    private(set) var steers: [UInt64: [Steer]] = [:]
+    private(set) var editing: [UInt64: UInt64] = [:]
     /// Each screen keeps its own unsent text (UI.md section 7).
     var drafts: [Screen: String] = [:]
-    private(set) var problem: String?
+    /// What each screen's message will carry, shown as tags above the box (F15); the `@`
+    /// picker's answers; and a big file waiting for "part or all" (Mention.swift).
+    var attached: [Screen: [Attach]] = [:]
+    /// Each chat's task list from the model, and the chats whose Tasks panel is open, or that
+    /// you closed so it stays closed (Tasks.swift).
+    var tasks: [UInt64: [TaskItem]] = [:]
+    var tasksOpen: Set<UInt64> = []
+    var tasksClosed: Set<UInt64> = []
+    /// Chats you asked to summarise, until their next task ends; and offers you closed (F18).
+    var summariseAsked: Set<UInt64> = []
+    var summaryDeclined: Set<UInt64> = []
+    /// Chats whose Files panel is open, and each project's tree, tabs and texts (Files.swift).
+    var filesOpen: Set<UInt64> = []
+    var browsers: [UInt64: Browser] = [:]
+    var found: [Found] = []
+    var choosing: Found?
+    var problem: String?
+    /// Mission Control's facts, once asked for; each project's Run tests while it waits or runs;
+    /// and whether a `mission.get` is out, with another wanted after it (Mission.swift).
+    var mission: MissionFacts? {
+        didSet { badge(needsYou) }  // the Dock's number is the page's
+    }
+    var testing: [UInt64: String] = [:]
+    var missionAsking = false
+    var missionAgain = false
     /// The Settings tab shown, and how to open the Settings window (set by the app).
     var settingsTab: SettingsTab = .general
     var showSettings: (() -> Void)?
+    /// Why the last secret-name change was refused, shown in Settings' Safety tab.
+    var secretsProblem: String?
+    /// The core's refusal of a tool folder, in its own words.
+    var toolsProblem: String?
     var status = "Starting…"
     /// The models this Mac has, and the core's settings, for the model menu.
     var models: [ModelInfo] = []
@@ -61,7 +110,7 @@ final class AppModel {
     var coreRunning = false
     /// Whether the core has run since the app opened, and the asks waiting for its first start.
     var coreRan = false
-    var starting: [(Ask, @MainActor (Reply) -> Void)] = []
+    var starting: [(Ask, (@MainActor (Problem) -> Void)?, @MainActor (Reply) -> Void)] = []
     private(set) var context: [UInt64: ContextEvent] = [:]
     /// The approval waiting in each chat, at most one; and the clock, which tests set.
     private(set) var approvals: [UInt64: Approval] = [:]
@@ -74,6 +123,13 @@ final class AppModel {
     var sidebarShown = true
     /// Tells VoiceOver something once, such as a reply that ended (UI.md section 17).
     var announce: @MainActor (String) -> Void = { _ in }
+    /// Notifications and the Dock badge (Alerts.swift), set by the app: whether Localsmith is in
+    /// front, whether you want them, showing one, taking back a chat's, and the badge's number.
+    var inFront: @MainActor () -> Bool = { true }
+    var alertsOn: @MainActor () -> Bool = { true }
+    var notify: @MainActor (Alert) -> Void = { _ in }
+    var withdraw: @MainActor (UInt64) -> Void = { _ in }
+    var badge: @MainActor (Int) -> Void = { _ in }
 
     private weak var link: Asking?
 
@@ -100,12 +156,15 @@ final class AppModel {
 
     func open(_ screen: Screen) {
         self.screen = screen
+        if screen == .mission { loadMission() }  // read again each time it's opened
         guard case .chat(let chat) = screen else { return }
+        withdraw(chat)  // you're looking at it now
         newProject = chats.first { $0.chat == chat }?.project  // New starts in the project you were in
         ask(.chatOpen(chat: chat)) { [weak self] r in
-            guard case .messages(let list, let more) = r else { return }
+            guard case .messages(let list, let more, let tasks) = r else { return }
             self?.messages[chat] = list.reversed()
             self?.more[chat] = more
+            self?.showTasks(tasks, in: chat)
         }
     }
 
@@ -115,11 +174,22 @@ final class AppModel {
         let text = (drafts[place] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         drafts[place] = nil
+        let files = attached.removeValue(forKey: place).flatMap { $0.isEmpty ? nil : $0 }
+        (found, choosing) = ([], nil)
+        let back: @MainActor (Problem) -> Void = { [weak self] p in  // refused: your text and files stay
+            guard let self else { return }
+            problem = p.text
+            drafts[place] = text
+            attached[place] = files
+        }
         switch place {
+        case .mission:
+            return  // no message box on Mission Control
         case .new:
             let mode = newProject == nil || newMode == .manual ? nil : newMode
-            ask(.chatCreate(text: text, model: newModel, effort: newEffort, project: newProject, mode: mode)) {
-                [weak self] r in
+            let new = Ask.chatCreate(
+                text: text, model: newModel, effort: newEffort, project: newProject, mode: mode, files: files)
+            ask(new, failed: back) { [weak self] r in
                 guard case .created(let chat, _) = r else { return }
                 self?.newModel = nil
                 self?.newEffort = nil
@@ -127,9 +197,13 @@ final class AppModel {
                 self?.refresh()
                 self?.open(.chat(chat))
             }
+        case .chat(let chat) where approvals[chat] == nil && activeTask(in: chat) != nil:
+            drafts[place] = text  // kept until the core takes it
+            attached[place] = files  // and what you attached, for the message after the task
+            steer(text, in: chat)
         case .chat(let chat):
             approvals[chat] = nil  // the core denies it: a message never counts as approval
-            ask(.chatSend(chat: chat, text: text)) { [weak self] r in
+            ask(.chatSend(chat: chat, text: text, files: files), failed: back) { [weak self] r in
                 guard case .sent = r else { return }
                 self?.refresh()
                 self?.open(.chat(chat))
@@ -154,6 +228,12 @@ final class AppModel {
         answer(said, in: chat)
     }
 
+    /// Check's answer, kept only if the same card is still waiting.
+    func setAudit(_ audit: Approval.Audit, approval: String, in chat: UInt64) {
+        guard approvals[chat]?.ask.approval == approval else { return }
+        approvals[chat]?.audit = audit
+    }
+
     /// The long text was scrolled to its end.
     func readToEnd(in chat: UInt64) {
         approvals[chat]?.readToEnd = true
@@ -165,6 +245,37 @@ final class AppModel {
             guard case .sent = r else { return }
             self?.refresh()
             self?.open(.chat(chat))
+        }
+    }
+
+    /// Typing while the task works steers it: "Will be read after this step" (UI.md section 7).
+    private func steer(_ text: String, in chat: UInt64) {
+        let edit = editing[chat]
+        ask(.taskSteer(chat: chat, text: text, steer: edit)) { [weak self] r in
+            guard let self, case .steered(let id) = r else { return }
+            drafts[.chat(chat)] = nil
+            editing[chat] = nil
+            var list = steers[chat] ?? []
+            if let i = list.firstIndex(where: { $0.id == id }) {
+                list[i].text = text
+            } else {
+                list.append(Steer(id: id, text: text))
+            }
+            steers[chat] = list
+        }
+    }
+
+    /// Edit puts a waiting steering message back in the box; sending replaces it.
+    func editSteer(_ id: UInt64, in chat: UInt64) {
+        guard let s = steers[chat]?.first(where: { $0.id == id }) else { return }
+        editing[chat] = id
+        drafts[.chat(chat)] = s.text
+    }
+
+    func deleteSteer(_ id: UInt64, in chat: UInt64) {
+        ask(.taskUnsteer(steer: id)) { [weak self] _ in
+            self?.steers[chat]?.removeAll { $0.id == id }
+            if self?.editing[chat] == id { self?.editing[chat] = nil }
         }
     }
 
@@ -191,11 +302,14 @@ final class AppModel {
             if [.done, .stopped, .failed, .interrupted].contains(t.state) {
                 if let why = t.why, [.failed, .stopped].contains(t.state) { problem = why }  // a limit says why
                 announce(ending(t))
+                alert(.failure(t, project: projectName(of: t.chat)))
+                summariseAsked.remove(t.chat)
                 refresh()
                 reload(t.chat, clearing: t.message)
             } else {
                 refresh()
             }
+            missionChanged()
         case .error(let e):
             problem = e.text
         case .model(let e) where [.ready, .unloaded, .failed].contains(e.state):
@@ -207,12 +321,31 @@ final class AppModel {
         case .ask(let a):
             approvals[a.chat] = Approval(a, shown: now())
             announce("Approval needed in \(chats.first { $0.chat == a.chat }?.title ?? "a chat"): \(a.shows.what)")
+            alert(.approval(a, project: projectName(of: a.chat)))
+            missionChanged()
         case .ended(let e) where approvals[e.chat]?.ask.approval == e.approval:
             approvals[e.chat] = nil
+            withdraw(e.chat)  // nothing left to answer
+            missionChanged()
         case .step(let s):
             var l = live[s.message] ?? Live()
             if let i = l.steps.firstIndex(where: { $0.step == s.step }) { l.steps[i] = s } else { l.steps.append(s) }
             live[s.message] = l
+        case .tasks(let t):
+            showTasks(t.tasks, in: t.chat)
+        case .steer(let e):
+            let text = steers[e.chat]?.first { $0.id == e.steer }?.text
+            steers[e.chat]?.removeAll { $0.id == e.steer }
+            if editing[e.chat] == e.steer { editing[e.chat] = nil }  // too late to edit: sent anew
+            if e.state == .done, let text, let task = activeTask(in: e.chat) {
+                var l = live[task] ?? Live()
+                l.read.append(Read(id: e.saved, text: text, after: l.steps.count))
+                live[task] = l
+            }
+        case .mission(let e):
+            applyMission(e)
+        case .testing(let e):
+            testing[e.project] = e.state
         case .model, .ended, .unknown:
             break
         }
@@ -234,6 +367,7 @@ final class AppModel {
         ask(.chatDelete(chat: chat)) { [weak self] _ in
             guard let self else { return }
             (messages[chat], more[chat], context[chat], drafts[.chat(chat)]) = (nil, nil, nil, nil)
+            withdraw(chat)
             if screen == .chat(chat) { screen = .new }
             refresh()
         }
@@ -241,8 +375,11 @@ final class AppModel {
 
     /// After deleting everything: nothing is kept on screen either.
     func forgetAll() {
+        for c in chats { withdraw(c.chat) }
         (chats, messages, more, live, context, drafts, log) = ([], [:], [:], [:], [:], [:], [])
+        (attached, found, choosing) = ([:], [], nil)
         (projects, newProject, adding) = ([], nil, nil)
+        mission = nil
         screen = .new
     }
 
@@ -262,24 +399,30 @@ final class AppModel {
     }
 
     /// Reads the saved chat again once a reply ends; the streamed copy is dropped after.
-    private func reload(_ chat: UInt64, clearing message: UInt64) {
-        guard messages[chat] != nil else {
-            live[message] = nil
+    /// A chat not in front is forgotten instead, and read when next opened: reading it counts
+    /// as seeing it in Mission Control.
+    func reload(_ chat: UInt64, clearing message: UInt64) {
+        guard messages[chat] != nil, screen == .chat(chat) else {
+            (messages[chat], more[chat], live[message]) = (nil, nil, nil)
             return
         }
         ask(.chatOpen(chat: chat)) { [weak self] r in
-            guard case .messages(let list, let more) = r else { return }
+            guard case .messages(let list, let more, let tasks) = r else { return }
             self?.messages[chat] = list.reversed()
             self?.more[chat] = more
             self?.live[message] = nil
+            self?.showTasks(tasks, in: chat)
         }
     }
 
     /// Asks made while the core is first starting, such as the model menu's list, are held and
     /// sent once it runs; asking then put up "The core isn't running" (7 Dec).
-    func ask(_ a: Ask, then: @escaping @MainActor (Reply) -> Void) {
+    /// `failed`, if given, takes a refusal instead of the window-wide problem line.
+    func ask(
+        _ a: Ask, failed: (@MainActor (Problem) -> Void)? = nil, then: @escaping @MainActor (Reply) -> Void
+    ) {
         if !coreRunning, !coreRan, starting.count < 100 {
-            starting.append((a, then))
+            starting.append((a, failed, then))
             return
         }
         guard let link, coreRunning else {
@@ -290,7 +433,8 @@ final class AppModel {
             MainActor.assumeIsolated {
                 switch result {
                 case .success(let reply): then(reply)
-                case .failure(let p): self.problem = p.text
+                case .failure(let p):
+                    if let failed { failed(p) } else { self.problem = p.text }
                 }
             }
         }

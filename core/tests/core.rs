@@ -134,12 +134,14 @@ fn a_recents_chat_cannot_list_read_or_change_files() {
         json!({"ask": "files.read", "path": path}),
         json!({"ask": "files.find", "text": "pelican"}),
         json!({"ask": "project.add", "path": path}),
-        json!({"ask": "undo.apply", "chat": 1}),
     ];
     for (i, mut a) in asks.into_iter().enumerate() {
         a["id"] = json!(i + 1);
         let r = core.ask(a.clone());
-        let want = if a["ask"] == "project.add" { "failed" } else { "not_yet" }; // a file is no folder
+        let want = match a["ask"].as_str() {
+            Some("project.add") => "failed", // a file is no folder
+            _ => "bad_fields",               // files.find, files.list, files.read: only ever in a project
+        };
         assert_eq!(r["err"]["code"], want, "{a}");
         assert!(!r.to_string().contains("pelican"), "{r}");
     }
@@ -147,6 +149,13 @@ fn a_recents_chat_cannot_list_read_or_change_files() {
     let chat = made["ok"]["chat"].clone();
     let opened = core.ask(json!({"id": 10, "ask": "chat.open", "chat": chat}));
     assert!(!opened.to_string().contains("the pelican key"));
+    let message = made["ok"]["message"].clone();
+    for (id, a) in [(11, json!({"ask": "undo.preview"})), (12, json!({"ask": "undo.apply", "take": [path]}))] {
+        let mut a = a;
+        (a["id"], a["message"]) = (json!(id), message.clone());
+        let r = core.ask(a);
+        assert_eq!(r["err"]["text"], "Only a chat in a project has undo", "{r}");
+    }
     assert_eq!(core.close().0, 0);
     assert_eq!(std::fs::read_to_string(&secret).unwrap(), "the pelican key", "unchanged and still there");
 }
@@ -155,7 +164,9 @@ fn a_recents_chat_cannot_list_read_or_change_files() {
 fn bad_lines_are_answered_and_the_pipe_keeps_working() {
     let home = Tmp::new("bad");
     let mut core = Core::start(&home.0);
-    assert_eq!(core.ask(json!({"id": 1, "ask": "files.read", "path": "x"}))["err"]["code"], "not_yet");
+    let r = core.ask(json!({"id": 1, "ask": "project.check", "project": 1}));
+    assert_eq!(r["err"]["text"], "No such project", "{r}");
+    assert!(core.ask(json!({"id": 1, "ask": "mission.get"}))["ok"]["needs"].is_array(), "Mission Control answers");
     assert_eq!(core.ask(json!({"id": 2, "ask": "run_anything"}))["err"]["code"], "unknown_ask");
     core.send_raw(b"not json");
     let said = core.read();
@@ -233,6 +244,31 @@ fn at_start_a_change_cut_off_by_a_crash_is_checked_and_shown_on_its_row() {
     let texts: Vec<&str> =
         opened["ok"]["messages"].as_array().unwrap().iter().map(|m| m["text"].as_str().unwrap()).collect();
     assert!(texts.contains(&"Run make · the core stopped: it may have happened"), "{texts:?}");
+    again.close();
+}
+
+#[test]
+fn attack_l_a_killed_core_denies_what_was_waiting_and_starts_nothing_again() {
+    let home = Tmp::new("waiting");
+    let mut core = Core::start(&home.0);
+    core.ask(json!({"id": 1, "ask": "chat.create", "text": "Tidy up"}));
+    core.child.kill().unwrap(); // SIGKILL while an approval waits
+    core.child.wait().unwrap();
+    let db = home.0.join("localsmith.db");
+    let sql = "UPDATE messages SET state = 'waiting' WHERE id = 1;
+               INSERT INTO messages (chat, role, text, output, created) VALUES (1, 'tool', 'Delete a.txt', '{}', 1);
+               INSERT INTO actions (message, kind, target, state) VALUES (2, 'delete', 'a.txt', 'waiting');";
+    assert!(Command::new("/usr/bin/sqlite3").arg(&db).arg(sql).status().unwrap().success());
+    let mut again = Core::start(&home.0);
+    let yours =
+        |opened: Value| opened["ok"]["messages"].as_array().unwrap().iter().find(|m| m["message"] == 1).cloned();
+    let opened = again.ask(json!({"id": 1, "ask": "chat.open", "chat": 1}));
+    assert_eq!(yours(opened.clone()).unwrap()["state"], "interrupted", "{opened}");
+    std::thread::sleep(Duration::from_millis(500));
+    let still = again.ask(json!({"id": 2, "ask": "chat.open", "chat": 1}));
+    assert_eq!(yours(still).unwrap()["state"], "interrupted", "nothing starts again by itself");
+    let state = Command::new("/usr/bin/sqlite3").arg(&db).arg("SELECT state FROM actions").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&state.stdout).trim(), "denied", "the waiting approval is denied");
     again.close();
 }
 
@@ -529,4 +565,15 @@ fn a_chat_moves_into_a_project_and_none_starts_in_a_missing_one() {
     let refused = core.ask(json!({"id": 6, "ask": "chat.create", "text": "Hi", "project": project}));
     assert!(refused["err"]["text"].as_str().unwrap().contains("missing"), "{refused}");
     assert_eq!(core.close().0, 0);
+}
+
+#[test]
+fn at_opening_undo_copies_no_chat_or_record_names_are_removed() {
+    let home = Tmp::new("tidy");
+    std::fs::create_dir_all(home.0.join("undo/42")).unwrap();
+    std::fs::write(home.0.join("undo/42/left"), "old text").unwrap();
+    let mut core = Core::start(&home.0);
+    core.ask(json!({"id": 1, "ask": "chat.list"}));
+    core.close();
+    assert!(!home.0.join("undo/42").exists(), "chat 42 doesn't exist");
 }

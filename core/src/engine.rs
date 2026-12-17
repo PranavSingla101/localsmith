@@ -173,6 +173,11 @@ pub mod tests {
         pub replies: Arc<Mutex<std::collections::VecDeque<Vec<Piece>>>>,
     }
 
+    thread_local! {
+        /// The engine dies after this many pieces of a reply, as a crashed one would.
+        pub static DIE_AFTER: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    }
+
     impl Engine for Fake {
         fn load(&mut self) -> Result<Loaded, String> {
             self.loads += 1;
@@ -194,7 +199,10 @@ pub mod tests {
             self.names.lock().unwrap().push(names);
             let script = self.replies.lock().unwrap().pop_front().unwrap_or_else(|| self.script.clone());
             let mut wrote = 0;
-            for p in script.iter().take(ask.limit as usize) {
+            for (i, p) in script.iter().take(ask.limit as usize).enumerate() {
+                if DIE_AFTER.with(|d| d.get()) == Some(i) {
+                    return Err("the connection to the engine was reset".into());
+                }
                 std::thread::sleep(self.gap);
                 if stop.stopped() {
                     return Ok(Ended { wrote, why: "stopped".into(), ..Ended::default() });

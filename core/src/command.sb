@@ -23,7 +23,8 @@
   (subpath "/System") (subpath "/Library/Developer") (subpath "/private/etc")
   (subpath "/opt/homebrew") (subpath (param "XCODE"))
   (literal "/private/var/db/xcode_select_link") (subpath "/private/var/select")
-  (subpath "/private/var/db/timezone") (subpath (param "NODE"))
+  (subpath "/private/var/db/timezone") (subpath (param "TOOL1")) (subpath (param "TOOL2"))
+  (subpath (param "TOOL3")) (subpath (param "TOOL4"))
   (subpath (param "PROJECT")) (subpath (param "WORK")) (subpath (param "FAKEHOME")))
 
 ; Writing: this project, and two private folders

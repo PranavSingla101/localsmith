@@ -63,28 +63,28 @@ localsmith-core (Rust)
 
 | File | Lines, at most | Job |
 |---|---|---|
-| `main.rs` | 150 | Start, check, quit |
-| `pipe.rs` | 260 | Messages with the app |
-| `proto.rs` | 440 | The message types |
-| `db.rs` | 1000 | All database reads and writes |
-| `queue.rs` | 200 | Whose turn; one writer per project; the 60-second rule |
-| `task.rs` | 1270 | The loop and `act()` |
+| `main.rs` | 160 | Start, check, quit |
+| `pipe.rs` | 390 | Messages with the app |
+| `proto.rs` | 740 | The message types |
+| `db.rs` | 1370 | All database reads and writes |
+| `queue.rs` | 200 | Whose turn; one writer per project, Run tests included; the 60-second rule |
+| `task.rs` | 1760 | The loop and `act()` |
 | `prompt.rs` | 400 | Build, count, summarise, fake markers |
 | `engine.rs` | 150 | The `Engine` interface and reply events |
 | `llama.rs` | 350 | llama.cpp |
 | `ollama.rs` | 320 | Ollama |
 | `models.rs` | 300 | Find, read headers, will it fit |
-| `http.rs` | 250 | Small local HTTP reader, also used for neo |
-| `tools.rs` | 380 | The model's tools: check input, call `act()` |
+| `http.rs` | 260 | Small local HTTP reader, also used for neo |
+| `tools.rs` | 390 | The model's tools: check input, call `act()` |
 | `guard.rs` | 500 | Every rule. No reading, writing or network |
 | `paths.rs` | 350 | Safe file opening |
 | `secrets.rs` | 235 | Secret and control files, hiding keys |
-| `files.rs` | 500 | Read, edit, create, delete, undo |
-| `run.rs` | 540 | Sandbox, run, limits, stop |
+| `files.rs` | 910 | Read, edit, create, delete, undo |
+| `run.rs` | 720 | Sandbox, run, limits, stop, tool folders |
 | `keeper.rs` | 120 | Ends things if the core dies |
-| `project.rs` | 270 | Add, remove, git facts, notes |
-| `mission.rs` | 200 | Mission Control |
-| `install.rs` | 250 | Install cards |
+| `project.rs` | 490 | Add, remove, git facts, notes |
+| `mission.rs` | 500 | Mission Control |
+| `install.rs` | 445 | Install cards and Check |
 | `browser.rs` | 300 | neo |
 | `mac.rs` | 200 | The only file with unsafe code: memory and process calls |
 | **Total** | **about 8,500** | |
@@ -139,7 +139,7 @@ Versions and licences were checked on crates.io on 24 Nov 2026, and again with e
 
 | You do | Message | Code | Saved in |
 |---|---|---|---|
-| Open the app | `chat.list`, `mission.get` | db, mission | — |
+| Open the app | `chat.list`, `mission.get` | db, mission | projects (last git facts and notes) |
 | New chat, first send (also `+` on a project) | `chat.create` | queue → task | chats, messages |
 | Send | `chat.send` | queue → task | messages |
 | Scroll up | `chat.open` (50 at a time) | db | — |
@@ -157,10 +157,10 @@ Versions and licences were checked on crates.io on 24 Nov 2026, and again with e
 | Add project | `project.add` | project, paths | projects |
 | Check command, notes, `.env`, rename | `project.set` | project | projects |
 | Remove project | `project.remove` | db | projects |
-| Run tests | `project.check` | run | actions |
+| Run tests | `project.check` | queue, run | projects (last result) |
 | Files panel, open a file, `@` | `files.list`, `files.read`, `files.find` | paths, files | — |
 | Undo | `undo.preview`, `undo.apply` | files | copies, actions |
-| Hide in Mission Control | `mission.hide` | db | settings |
+| Hide in Mission Control | `mission.hide` | mission, db | settings (kept apart from Settings) |
 | Settings | `settings.get`, `settings.set` | db | settings |
 | Activity | `log.get` | db | — |
 | Delete everything | `data.delete` | main | Removes the folder |
@@ -200,7 +200,7 @@ Versions and licences were checked on crates.io on 24 Nov 2026, and again with e
 | F17 Files panel | paths | — | Read-only, no secrets |
 | F18 Summarising | prompt | messages | Nothing lost if it fails |
 | F19 Mission Control | mission, project | settings | Can't approve |
-| F20 "Next" line | task | messages | Labelled as the model's |
+| F20 "Next" line | prompt, mission | messages | Labelled as the model's |
 | F21 Notifications | App | — | Can't approve |
 | F22 Browser | browser, http | actions | Sites, addresses, clicks |
 | F23 Data | db, files | all | Deleted means gone |

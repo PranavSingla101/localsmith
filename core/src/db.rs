@@ -3,9 +3,12 @@
 
 use crate::guard::{Mode, RULE_SECS, Rule};
 use crate::prompt::Row;
-use crate::proto::{ChatSummary, Effort, Evidence, FileChange, Id, LogEntry, Message, RanCommand, Role, State, Tokens};
+use crate::proto::{
+    ChatSummary, CheckResult, Effort, Evidence, FileChange, Id, LogEntry, Message, MissionTask, RanCommand, Role,
+    State, Tokens,
+};
 use rusqlite::{Connection, OptionalExtension, params};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -25,7 +28,22 @@ pub struct Point {
     pub expect: String,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+/// `m` is its chat's last task: your newest message, not counting steering ones the model read.
+const LAST_TASK: &str =
+    "m.id = (SELECT MAX(id) FROM messages WHERE chat = m.chat AND role = 'you' AND IFNULL(state, '') != 'steer')";
+
+/// A project's last task activity, its newest check in a chat (when, and whether it failed), and
+/// its latest chat: title, the model's task list (JSON), and the reply if its last task finished.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Activity {
+    pub updated: u64,
+    pub check: Option<(u64, bool)>,
+    pub title: String,
+    pub tasks: String,
+    pub reply: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ProjectRow {
     pub id: Id,
     pub name: String,
@@ -35,6 +53,8 @@ pub struct ProjectRow {
     pub notes: Option<String>,
     /// Secret names you added (GUARDRAILS section 8).
     pub secrets: Vec<String>,
+    /// The check command you set, as you typed it (ARCHITECTURE section 9).
+    pub check: Option<String>,
 }
 
 /// Each step upgrades by one version; `PRAGMA user_version` counts the steps done.
@@ -64,6 +84,30 @@ CREATE INDEX log_by_time ON log(time);
     r#"
 ALTER TABLE projects ADD COLUMN secrets TEXT NOT NULL DEFAULT '[]';
 ALTER TABLE chats ADD COLUMN reads TEXT NOT NULL DEFAULT '{}';
+"#,
+    // A check row: the check command's result, from the app (3.6). SQLite can't change a
+    // CHECK, so the table is made again, with foreign keys off (`run_steps`).
+    r#"
+CREATE TABLE messages_new (id INTEGER PRIMARY KEY, chat INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK (role IN ('you', 'agent', 'thinking', 'tool', 'summary', 'divider', 'check')),
+  text TEXT NOT NULL, output TEXT, tokens TEXT, state TEXT, model TEXT, evidence TEXT, created INTEGER NOT NULL);
+INSERT INTO messages_new (id, chat, role, text, output, tokens, state, model, evidence, created)
+  SELECT id, chat, role, text, output, tokens, state, model, evidence, created FROM messages;
+DROP TABLE messages;
+ALTER TABLE messages_new RENAME TO messages;
+CREATE INDEX messages_by_chat ON messages(chat, id);
+"#,
+    // Mission Control's last git facts per project, so the page opens at once (F19).
+    r#"
+ALTER TABLE projects ADD COLUMN mission TEXT;
+"#,
+    // When you last opened each chat, so Mission Control knows finished work you haven't seen.
+    r#"
+ALTER TABLE chats ADD COLUMN seen INTEGER;
+"#,
+    // The last Run tests in each project, from Mission Control.
+    r#"
+ALTER TABLE projects ADD COLUMN tests TEXT;
 "#,
 ];
 
@@ -156,13 +200,20 @@ impl Db {
         Ok((have > 0).then_some(have))
     }
 
+    /// Foreign keys are off while the steps run, so a table made again keeps the rows that
+    /// point at it; `check` then looks for any broken link.
     fn run_steps(&mut self, steps: &[&str], want: u32) -> Result<()> {
-        let tx = self.conn.transaction().map_err(err)?;
-        for step in steps {
-            tx.execute_batch(step).map_err(err)?;
-        }
-        tx.pragma_update(None, "user_version", want).map_err(err)?;
-        tx.commit().map_err(err)
+        self.conn.execute_batch("PRAGMA foreign_keys = OFF").map_err(err)?;
+        let done = (|| {
+            let tx = self.conn.transaction().map_err(err)?;
+            for step in steps {
+                tx.execute_batch(step).map_err(err)?;
+            }
+            tx.pragma_update(None, "user_version", want).map_err(err)?;
+            tx.commit().map_err(err)
+        })();
+        self.conn.execute_batch("PRAGMA foreign_keys = ON").map_err(err)?;
+        done
     }
 
     fn check(&self) -> Result<()> {
@@ -232,7 +283,8 @@ impl Db {
             .conn
             .prepare(
                 "SELECT c.id, c.title, c.model, c.effort, c.updated, c.project, c.mode,
-                   (SELECT state FROM messages m WHERE m.chat = c.id AND m.role = 'you' ORDER BY m.id DESC LIMIT 1)
+                   (SELECT state FROM messages m WHERE m.chat = c.id AND m.role = 'you' AND m.state <> 'steer'
+                    ORDER BY m.id DESC LIMIT 1)
                  FROM chats c
                  ORDER BY (SELECT MAX(id) FROM messages m WHERE m.chat = c.id) DESC, c.id DESC",
             )
@@ -263,10 +315,21 @@ impl Db {
     /// The same, in a project (`+` on a project), and in the mode you chose (Manual if none),
     /// saved before the message is queued. The caller refuses a missing project; the database
     /// refuses an unknown one.
+    #[cfg(test)]
     pub fn create_chat_in(
         &self,
         project: Option<Id>,
         text: &str,
+        how: (Option<&str>, Option<Effort>, Option<Mode>),
+    ) -> Result<(Id, Id)> {
+        self.create_chat_with(project, (text, None), how)
+    }
+
+    /// A new chat, its first message saved with what you attached (`attached`, as JSON).
+    pub fn create_chat_with(
+        &self,
+        project: Option<Id>,
+        (text, attached): (&str, Option<&str>),
         how: (Option<&str>, Option<Effort>, Option<Mode>),
     ) -> Result<(Id, Id)> {
         let (model, effort, mode) = how;
@@ -288,27 +351,50 @@ impl Db {
             )
             .map_err(err)?;
         let chat = self.conn.last_insert_rowid() as Id;
-        let message = self.send(chat, text)?;
+        let message = self.send_with(chat, text, attached)?;
         self.log("chat", &format!("chat {chat} created with {model}"))?;
         Ok((chat, message))
     }
 
     /// Saves your message, marked queued: the message is the task.
+    #[cfg(test)]
     pub fn send(&self, chat: Id, text: &str) -> Result<Id> {
+        self.send_with(chat, text, None)
+    }
+
+    /// Your message with what you attached, as JSON, kept in its `output` until its task reads them.
+    pub fn send_with(&self, chat: Id, text: &str, attached: Option<&str>) -> Result<Id> {
         self.exists(chat)?;
         let t = now();
-        self.conn
-            .execute(
-                "INSERT INTO messages (chat, role, text, state, created) VALUES (?1, 'you', ?2, 'queued', ?3)",
-                params![chat, text, t],
-            )
-            .map_err(err)?;
+        let sql =
+            "INSERT INTO messages (chat, role, text, output, state, created) VALUES (?1, 'you', ?2, ?3, 'queued', ?4)";
+        self.conn.execute(sql, params![chat, text, attached, t]).map_err(err)?;
         let id = self.conn.last_insert_rowid() as Id;
         self.conn.execute("UPDATE chats SET updated = ?1 WHERE id = ?2", params![t, chat]).map_err(err)?;
         Ok(id)
     }
 
-    /// Up to 50 of your messages and replies, newest first, older than `before` if given.
+    /// A steering message (F12), saved as yours so the model and the app see it: `read` after a
+    /// step (state `steer`, never a task), or not read because the task ended first (`stopped`).
+    pub fn save_steer(&self, chat: Id, text: &str, read: bool) -> Result<Id> {
+        let (t, state) = (now(), if read { "steer" } else { "stopped" });
+        let sql = "INSERT INTO messages (chat, role, text, state, created) VALUES (?1, 'you', ?2, ?3, ?4)";
+        self.conn.execute(sql, params![chat, text, state, t]).map_err(err)?;
+        let id = self.conn.last_insert_rowid() as Id;
+        self.conn.execute("UPDATE chats SET updated = ?1 WHERE id = ?2", params![t, chat]).map_err(err)?;
+        Ok(id)
+    }
+
+    /// Whether one of the chat's tasks hasn't finished: only then can you steer it.
+    pub fn chat_busy(&self, chat: Id) -> Result<bool> {
+        self.exists(chat)?;
+        let sql = "SELECT COUNT(*) FROM messages WHERE chat = ?1 AND role = 'you'
+                   AND state IN ('queued', 'loading', 'working', 'waiting')";
+        Ok(self.conn.query_row(sql, [chat], |r| r.get::<_, u32>(0)).map_err(err)? != 0)
+    }
+
+    /// Up to 50 of your messages and replies, newest first, older than `before` if given. Undo's
+    /// dividers come too; a model switch's don't, since the app draws those with the model's name.
     pub fn messages(&self, chat: Id, before: Option<Id>) -> Result<(Vec<Message>, bool)> {
         self.exists(chat)?;
         let mut q = self
@@ -319,7 +405,8 @@ impl Db {
                       AND t.id > (SELECT IFNULL(MAX(p.id), 0) FROM messages p
                                   WHERE p.chat = m.chat AND p.role <> 'thinking' AND p.id < m.id)
                     ORDER BY t.id DESC LIMIT 1), evidence
-                 FROM messages m WHERE chat = ?1 AND id < ?2 AND role IN ('you', 'agent', 'tool') ORDER BY id DESC LIMIT ?3",
+                 FROM messages m WHERE chat = ?1 AND id < ?2 AND (role IN ('you', 'agent', 'tool', 'check', 'summary') OR (role = 'divider' AND model IS NULL))
+                 ORDER BY id DESC LIMIT ?3",
             )
             .map_err(err)?;
         let rows = q.query_map(params![chat, before.unwrap_or(i64::MAX as u64), PAGE + 1], |r| {
@@ -328,8 +415,12 @@ impl Db {
             Ok(Message {
                 message: r.get(0)?,
                 role: match role.as_str() {
+                    "you" if state.as_deref() == Some("steer") => Role::Steer,
                     "you" => Role::User,
                     "tool" => Role::Tool,
+                    "divider" => Role::Divider,
+                    "check" => Role::Check,
+                    "summary" => Role::Summary,
                     _ => Role::Assistant,
                 },
                 text: r.get(2)?,
@@ -407,6 +498,16 @@ impl Db {
             .map_err(err)
     }
 
+    /// What you attached to a message, as JSON: given once, as its task starts, then cleared.
+    pub fn take_attached(&self, message: Id) -> Result<Option<String>> {
+        let sql = "SELECT output FROM messages WHERE id = ?1 AND role = 'you'";
+        let got: Option<Option<String>> = self.conn.query_row(sql, [message], |r| r.get(0)).optional().map_err(err)?;
+        self.conn
+            .execute("UPDATE messages SET output = NULL WHERE id = ?1 AND role = 'you'", [message])
+            .map_err(err)?;
+        Ok(got.flatten())
+    }
+
     /// A task's calls saved but not yet answered, set aside while it waited: row, line, record.
     pub fn pending_calls(&self, chat: Id, task: Id) -> Result<Vec<(Id, String, String)>> {
         let sql = "SELECT id, text, output FROM messages WHERE chat = ?1 AND id > ?2 AND role = 'tool'
@@ -457,6 +558,16 @@ impl Db {
         Ok(self.conn.last_insert_rowid() as Id)
     }
 
+    /// Saves a summary of older messages (ARCHITECTURE section 6): `keep` rows just before it
+    /// still go to the model whole, after the summary.
+    pub fn save_summary(&self, chat: Id, text: &str, model: &str, keep: usize) -> Result<Id> {
+        let sql =
+            "INSERT INTO messages (chat, role, text, output, model, created) VALUES (?1, 'summary', ?2, ?3, ?4, ?5)";
+        let output = serde_json::json!({ "keep": keep }).to_string();
+        self.conn.execute(sql, params![chat, text, output, model, now()]).map_err(err)?;
+        Ok(self.conn.last_insert_rowid() as Id)
+    }
+
     /// Saves a tool row: the line you see, and its call and result for the model.
     pub fn save_tool(&self, chat: Id, row: Option<Id>, text: &str, output: &str) -> Result<Id> {
         if let Some(id) = row {
@@ -466,6 +577,29 @@ impl Db {
         }
         let sql = "INSERT INTO messages (chat, role, text, output, created) VALUES (?1, 'tool', ?2, ?3, ?4)";
         self.conn.execute(sql, params![chat, text, output, now()]).map_err(err)?;
+        Ok(self.conn.last_insert_rowid() as Id)
+    }
+
+    /// The result of a task's last check, from its check row. A chat runs one task at a time.
+    pub fn last_check(&self, chat: Id, task: Id) -> Result<Option<CheckResult>> {
+        let sql = "SELECT output FROM messages WHERE chat = ?1 AND id > ?2 AND role = 'check' ORDER BY id DESC LIMIT 1";
+        let out: Option<Option<String>> =
+            self.conn.query_row(sql, params![chat, task], |r| r.get(0)).optional().map_err(err)?;
+        let v: Option<serde_json::Value> = out.flatten().and_then(|o| serde_json::from_str(&o).ok());
+        Ok(v.and_then(|v| serde_json::from_value(v["result"].clone()).ok()))
+    }
+
+    /// Saves a check row: the line you see, its result, and whether it passed (its state).
+    pub fn save_check(&self, chat: Id, row: Option<Id>, text: &str, output: &str, ok: bool) -> Result<Id> {
+        let state = if ok { "done" } else { "failed" };
+        if let Some(id) = row {
+            let sql = "UPDATE messages SET text = ?2, output = ?3, state = ?4 WHERE id = ?1 AND role = 'check'";
+            self.conn.execute(sql, params![id, text, output, state]).map_err(err)?;
+            return Ok(id);
+        }
+        let sql =
+            "INSERT INTO messages (chat, role, text, output, state, created) VALUES (?1, 'check', ?2, ?3, ?4, ?5)";
+        self.conn.execute(sql, params![chat, text, output, state, now()]).map_err(err)?;
         Ok(self.conn.last_insert_rowid() as Id)
     }
 
@@ -482,8 +616,7 @@ impl Db {
 
     /// Every project, oldest first.
     pub fn projects(&self) -> Result<Vec<ProjectRow>> {
-        let sql =
-            "SELECT id, name, path, IFNULL(file_id, ''), env_on != 0, notes_hash, secrets FROM projects ORDER BY id";
+        let sql = "SELECT id, name, path, IFNULL(file_id, ''), env_on != 0, notes_hash, secrets, check_cmd FROM projects ORDER BY id";
         let mut q = self.conn.prepare(sql).map_err(err)?;
         let row = |r: &rusqlite::Row| {
             Ok(ProjectRow {
@@ -494,6 +627,7 @@ impl Db {
                 env: r.get(4)?,
                 notes: r.get(5)?,
                 secrets: serde_json::from_str(&r.get::<_, String>(6)?).unwrap_or_default(),
+                check: r.get(7)?,
             })
         };
         q.query_map([], row).map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)
@@ -540,13 +674,17 @@ impl Db {
         self.log("project", &format!("project {id}: {} secret names added", names.len()))
     }
 
+    /// Saves the check command you typed, or none.
+    pub fn set_check(&self, id: Id, command: Option<&str>) -> Result<()> {
+        self.conn.execute("UPDATE projects SET check_cmd = ?2 WHERE id = ?1", params![id, command]).map_err(err)?;
+        self.log("project", &format!("project {id}: check command {}", if command.is_some() { "set" } else { "off" }))
+    }
+
     /// Deletes the project's row and its saved rules; its chats move to Recents. Refused while
     /// one of its tasks is unfinished. Returns how many chats moved.
     pub fn remove_project(&self, id: Id) -> Result<u32> {
         let tx = self.conn.unchecked_transaction().map_err(err)?;
-        let busy = "SELECT COUNT(*) FROM messages m JOIN chats c ON c.id = m.chat WHERE c.project = ?1
-                    AND m.role = 'you' AND m.state IN ('queued', 'loading', 'working', 'waiting')";
-        if tx.query_row(busy, [id], |r| r.get::<_, u32>(0)).map_err(err)? > 0 {
+        if self.project_busy(id)? {
             return Err("A task in this project hasn't finished; stop it first".into());
         }
         let moved = tx.execute("UPDATE chats SET project = NULL WHERE project = ?1", [id]).map_err(err)? as u32;
@@ -555,6 +693,13 @@ impl Db {
         }
         tx.commit().map_err(err)?;
         Ok(moved)
+    }
+
+    /// Whether a task in the project hasn't finished.
+    pub fn project_busy(&self, id: Id) -> Result<bool> {
+        let busy = "SELECT COUNT(*) FROM messages m JOIN chats c ON c.id = m.chat WHERE c.project = ?1
+                    AND m.role = 'you' AND m.state IN ('queued', 'loading', 'working', 'waiting')";
+        Ok(self.conn.query_row(busy, [id], |r| r.get::<_, u32>(0)).map_err(err)? > 0)
     }
 
     /// Links a Recents chat to a project. Not while one of its tasks is unfinished.
@@ -566,6 +711,29 @@ impl Db {
             return Err("Only a Recents chat with no task running can move into a project".into());
         }
         Ok(())
+    }
+
+    /// Files the chat's tasks edited or created, for the Files panel's `M` and `A`: each path
+    /// once, "created" if a task made it.
+    pub fn changed_files(&self, chat: Id) -> Result<Vec<(String, String)>> {
+        let sql = "SELECT a.target, MAX(a.kind = 'create') FROM actions a JOIN messages m ON m.id = a.message
+                   WHERE m.chat = ?1 AND a.kind IN ('edit', 'create') AND a.state = 'done' AND a.target IS NOT NULL
+                   GROUP BY a.target";
+        let row = |r: &rusqlite::Row| {
+            Ok((r.get::<_, String>(0)?, if r.get::<_, bool>(1)? { "created" } else { "edited" }.to_string()))
+        };
+        self.conn
+            .prepare(sql)
+            .map_err(err)?
+            .query_map([chat], row)
+            .map_err(err)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(err)
+    }
+
+    /// The model's task list for the chat, as saved: a JSON list (UI.md section 12).
+    pub fn chat_tasks(&self, chat: Id) -> Result<String> {
+        self.conn.query_row("SELECT tasks FROM chats WHERE id = ?1", [chat], |r| r.get(0)).map_err(err)
     }
 
     /// The model's task list for the chat (UI.md section 12).
@@ -668,7 +836,7 @@ impl Db {
         self.setting(key)?;
         let fits = match key {
             "default_effort" => word::<Effort>(value).is_some(),
-            "busy_files" => value.len() <= 4000,
+            "busy_files" | "tool_folders" => value.len() <= 4000,
             "engine_program" => value.starts_with('/') && value.len() <= 1000,
             "engine_trusted" => return Err("the engine is trusted by choosing it".into()),
             _ => !value.trim().is_empty() && value.len() <= 200,
@@ -770,6 +938,76 @@ impl Db {
         Ok(points)
     }
 
+    /// Every file and folder changed from `message` on, in this chat (undo to here, Backend 2
+    /// section 8): how it was before the first change, from that change's record, and the
+    /// last version the agent (or an undo) left. A message's own copies may be gone after 24 hours.
+    pub fn undo_points(&self, chat: Id, message: Id) -> Result<Vec<Point>> {
+        let sql = "SELECT DISTINCT c.message FROM copies c JOIN messages m ON m.id = c.message
+                   WHERE m.chat = ?1 AND c.message >= ?2 ORDER BY c.message";
+        let mut q = self.conn.prepare(sql).map_err(err)?;
+        let ids: Vec<Id> = q
+            .query_map(params![chat, message], |r| r.get(0))
+            .map_err(err)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(err)?;
+        let mut all: Vec<Point> = vec![];
+        for id in ids {
+            for p in self.checkpoint(id)? {
+                match all.iter_mut().find(|a| a.path == p.path) {
+                    Some(a) => a.after = p.after,
+                    None => all.push(p),
+                }
+            }
+        }
+        Ok(all)
+    }
+
+    /// A line in the chat between messages, such as "Undid to here". Its row.
+    pub fn add_divider(&self, chat: Id, text: &str) -> Result<Id> {
+        let sql = "INSERT INTO messages (chat, role, text, state, created) VALUES (?1, 'divider', ?2, 'done', ?3)";
+        self.conn.execute(sql, params![chat, text, now()]).map_err(err)?;
+        Ok(self.conn.last_insert_rowid() as Id)
+    }
+
+    /// Undo copies past their 24 hours at `at` (Backend 2 section 8): row, chat and file name.
+    pub fn expired_copies(&self, at: u64) -> Result<Vec<(Id, Id, String)>> {
+        let sql = "SELECT c.id, m.chat, c.file FROM copies c JOIN messages m ON m.id = c.message
+                   WHERE c.file IS NOT NULL AND c.expires <= ?1";
+        let mut q = self.conn.prepare(sql).map_err(err)?;
+        let rows = q.query_map([at], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(err)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(err)
+    }
+
+    /// The copy's file was removed: its record stays, so undo says the copy is gone.
+    pub fn copy_gone(&self, row: Id) -> Result<()> {
+        self.conn.execute("UPDATE copies SET file = NULL WHERE id = ?1", [row]).map(|_| ()).map_err(err)
+    }
+
+    /// Every chat, and the undo copy files records still name, as "chat/file".
+    pub fn kept_copies(&self) -> Result<(Vec<Id>, Vec<String>)> {
+        let mut q = self.conn.prepare("SELECT id FROM chats").map_err(err)?;
+        let chats = q.query_map([], |r| r.get(0)).map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)?;
+        let sql = "SELECT m.chat || '/' || c.file FROM copies c JOIN messages m ON m.id = c.message
+                   WHERE c.file IS NOT NULL";
+        let mut q = self.conn.prepare(sql).map_err(err)?;
+        let files = q.query_map([], |r| r.get(0)).map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)?;
+        Ok((chats, files))
+    }
+
+    pub fn delete_message(&self, message: Id) -> Result<()> {
+        self.conn.execute("DELETE FROM messages WHERE id = ?1", [message]).map(|_| ()).map_err(err)
+    }
+
+    /// The chat a message is in.
+    pub fn chat_of(&self, message: Id) -> Result<Id> {
+        let sql = "SELECT chat FROM messages WHERE id = ?1";
+        self.conn
+            .query_row(sql, [message], |r| r.get(0))
+            .optional()
+            .map_err(err)?
+            .ok_or_else(|| "no such message".into())
+    }
+
     // ---- Modes, approvals and "always allow" (GUARDRAILS sections 6 and 11) ----
 
     /// The chat's mode; only your click in the app changes it, through `chat.set`.
@@ -847,6 +1085,22 @@ impl Db {
             }
             commands.push(RanCommand { command, end, ok: state == "done" });
         }
+        // A change the core stopped during, found done at the next start, though its undo copy
+        // was never recorded.
+        let sql = "SELECT a.target, a.kind FROM actions a JOIN messages t ON t.id = a.message WHERE t.chat = ?1
+                   AND t.id > ?2 AND t.role = 'tool' AND a.state = 'happened' AND a.kind != 'command' ORDER BY a.id";
+        let mut q = self.conn.prepare(sql).map_err(err)?;
+        for r in q.query_map(params![chat, task], |r| Ok((r.get(0)?, r.get::<_, String>(1)?))).map_err(err)? {
+            let (path, kind): (String, String) = r.map_err(err)?;
+            if !files.iter().any(|f| f.path == path) {
+                let done = match kind.as_str() {
+                    "create" => "created",
+                    "delete" => "deleted",
+                    _ => "edited",
+                };
+                files.push(FileChange { path, how: format!("{done} as the core stopped") });
+            }
+        }
         Ok((files, commands))
     }
 
@@ -855,6 +1109,14 @@ impl Db {
         let json = serde_json::to_string(e).map_err(|e| e.to_string())?;
         let sql = "UPDATE messages SET evidence = ?2 WHERE id = ?1 AND role = 'you'";
         self.conn.execute(sql, params![task, json]).map(|_| ()).map_err(err)
+    }
+
+    /// Tasks a crash interrupted that have no evidence line yet: (chat, message).
+    pub fn interrupted_unproven(&self) -> Result<Vec<(Id, Id)>> {
+        let sql = "SELECT chat, id FROM messages WHERE role = 'you' AND state = 'interrupted' AND evidence IS NULL";
+        let mut q = self.conn.prepare(sql).map_err(err)?;
+        let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(err)
     }
 
     /// Changes saved as "starting" that never ended, because the core stopped.
@@ -881,7 +1143,7 @@ impl Db {
     pub fn settle(&self, u: &Unfinished, state: &str, note: &str) -> Result<()> {
         self.end_action(u.action, state, note, &[])?;
         let sql = "UPDATE messages SET text = text || ' · the core stopped: ' || ?2,
-                   output = json_set(output, '$.result', ?3) WHERE id = ?1 AND role = 'tool'";
+                   output = json_set(output, '$.result', ?3) WHERE id = ?1 AND role IN ('tool', 'divider')";
         let result = format!("The core stopped during this call, and {note}. Check before doing it again.");
         self.conn.execute(sql, params![u.row, note, result]).map(|_| ()).map_err(err)
     }
@@ -890,6 +1152,121 @@ impl Db {
         let sql = "SELECT rules FROM projects WHERE id = ?1";
         let text: String = self.conn.query_row(sql, [project], |r| r.get(0)).map_err(err)?;
         serde_json::from_str(&text).map_err(err)
+    }
+
+    /// Mission Control's tasks (F19): approvals waiting; tasks queued or running; each chat's
+    /// latest task if it failed or was interrupted; each chat's latest task done in the last 7 days.
+    pub fn mission_tasks(&self) -> Result<[Vec<MissionTask>; 4]> {
+        const LIVE: &str = "('queued', 'loading', 'working', 'waiting')";
+        let tasks = "SELECT m.chat, m.id, c.title, c.project, m.state, ";
+        let from = "FROM messages m JOIN chats c ON c.id = m.chat WHERE m.role = 'you' AND ";
+        let week = now().saturating_sub(7 * DAY);
+        let sqls = [
+            "SELECT m.chat, m.id, c.title, c.project, a.state, IFNULL(a.started, m.created), a.id FROM actions a
+             JOIN messages m ON m.id = a.message JOIN chats c ON c.id = m.chat WHERE a.state = 'waiting' ORDER BY a.id"
+                .to_string(),
+            format!("{tasks}m.created, NULL {from}m.state IN {LIVE} ORDER BY m.id"),
+            format!(
+                "{tasks}c.updated, NULL {from}m.state IN ('failed', 'interrupted') AND {LAST_TASK} ORDER BY c.updated DESC"
+            ),
+            format!(
+                "{tasks}c.updated, NULL {from}m.state = 'done' AND {LAST_TASK} AND c.updated >= {week} ORDER BY c.updated DESC"
+            ),
+        ];
+        let read = |sql: &String| -> Result<Vec<MissionTask>> {
+            let mut q = self.conn.prepare(sql).map_err(err)?;
+            let row = |r: &rusqlite::Row| {
+                Ok(MissionTask {
+                    chat: r.get(0)?,
+                    message: r.get(1)?,
+                    title: r.get(2)?,
+                    project: r.get(3)?,
+                    state: r.get(4)?,
+                    at: r.get(5)?,
+                    approval: r.get(6)?,
+                })
+            };
+            q.query_map([], row).map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)
+        };
+        Ok([read(&sqls[0])?, read(&sqls[1])?, read(&sqls[2])?, read(&sqls[3])?])
+    }
+
+    /// You opened the chat: what's in it now counts as seen.
+    pub fn mark_seen(&self, chat: Id) -> Result<()> {
+        self.conn.execute("UPDATE chats SET seen = ?2 WHERE id = ?1", params![chat, now()]).map(|_| ()).map_err(err)
+    }
+
+    /// Chats with a message newer than when you last opened them.
+    pub fn unseen_chats(&self) -> Result<BTreeSet<Id>> {
+        let sql =
+            "SELECT c.id FROM chats c WHERE (SELECT MAX(created) FROM messages WHERE chat = c.id) > IFNULL(c.seen, 0)";
+        let mut q = self.conn.prepare(sql).map_err(err)?;
+        let rows = q.query_map([], |r| r.get(0)).map_err(err)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(err)
+    }
+
+    /// Each project's `Activity`. The reply is the last text after the latest chat's last task.
+    pub fn project_activity(&self) -> Result<BTreeMap<Id, Activity>> {
+        let newest = "FROM messages m JOIN chats c ON c.id = m.chat WHERE c.project = p.id AND m.role = 'check'
+                      ORDER BY m.id DESC LIMIT 1";
+        let reply = format!(
+            "SELECT r.text FROM messages r WHERE r.chat = l.id AND r.role = 'agent' AND
+             r.id > (SELECT m.id FROM messages m WHERE m.chat = l.id AND m.state = 'done' AND {LAST_TASK})
+             ORDER BY r.id DESC LIMIT 1"
+        );
+        let sql = format!(
+            "SELECT p.id, IFNULL(l.updated, 0), (SELECT m.created {newest}), (SELECT m.state = 'failed' {newest}),
+             IFNULL(l.title, ''), IFNULL(l.tasks, ''), IFNULL(({reply}), '') FROM projects p LEFT JOIN chats l
+             ON l.id = (SELECT id FROM chats WHERE project = p.id ORDER BY updated DESC, id DESC LIMIT 1)"
+        );
+        let mut q = self.conn.prepare(&sql).map_err(err)?;
+        let row = |r: &rusqlite::Row| {
+            let check: (Option<u64>, Option<bool>) = (r.get(2)?, r.get(3)?);
+            let (title, tasks, reply) = (r.get(4)?, r.get(5)?, r.get(6)?);
+            Ok((r.get(0)?, Activity { updated: r.get(1)?, check: check.0.zip(check.1), title, tasks, reply }))
+        };
+        let rows = q.query_map([], row).map_err(err)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(err)
+    }
+
+    /// The last Run tests in each project, as saved (JSON).
+    pub fn project_tests(&self) -> Result<BTreeMap<Id, String>> {
+        let mut q = self.conn.prepare("SELECT id, tests FROM projects WHERE tests IS NOT NULL").map_err(err)?;
+        let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(err)
+    }
+
+    pub fn set_project_tests(&self, project: Id, tests: &str) -> Result<()> {
+        let sql = "UPDATE projects SET tests = ?2 WHERE id = ?1";
+        self.conn.execute(sql, params![project, tests]).map(|_| ()).map_err(err)
+    }
+
+    /// What you hid in Mission Control (JSON: key to until), kept beside the settings but not one
+    /// of them, so it never shows in Settings.
+    pub fn hidden(&self) -> Result<String> {
+        let sql = "SELECT value FROM settings WHERE key = 'mission.hidden'";
+        let saved: Option<String> = self.conn.query_row(sql, [], |r| r.get(0)).optional().map_err(err)?;
+        Ok(saved.unwrap_or_else(|| "{}".into()))
+    }
+
+    pub fn set_hidden(&self, json: &str) -> Result<()> {
+        let sql = "INSERT INTO settings (key, value) VALUES ('mission.hidden', ?1)
+                   ON CONFLICT(key) DO UPDATE SET value = excluded.value";
+        self.conn.execute(sql, [json]).map(|_| ()).map_err(err)
+    }
+
+    /// Each project's last git facts for Mission Control, as saved (JSON).
+    pub fn mission_git(&self) -> Result<BTreeMap<Id, String>> {
+        let mut q = self.conn.prepare("SELECT id, mission FROM projects WHERE mission IS NOT NULL").map_err(err)?;
+        let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(err)
+    }
+
+    pub fn set_mission_git(&self, project: Id, facts: &str) -> Result<()> {
+        self.conn
+            .execute("UPDATE projects SET mission = ?1 WHERE id = ?2", params![facts, project])
+            .map(|_| ())
+            .map_err(err)
     }
 
     /// Saves the project's rules, dropping any unused for 30 days.
@@ -931,6 +1308,7 @@ const SETTINGS: &[(&str, &str)] = &[
     ("busy_files", ""),
     ("engine_program", ""),
     ("engine_trusted", ""),
+    ("tool_folders", ""),
 ];
 
 fn connect(path: &Path) -> rusqlite::Result<Connection> {
@@ -1168,6 +1546,24 @@ pub mod tests {
     }
 
     #[test]
+    fn upgrading_to_check_rows_keeps_every_message_and_its_links() {
+        let t = Tmp::new();
+        let (db, _) = Db::open_with(&t.0, &STEPS[..2]).unwrap();
+        let (chat, m) = db.create_chat("hi", Some("fake"), None).unwrap();
+        db.add_copy(m, "a.txt", "edited", ("x", "y"), None).unwrap();
+        assert!(db.save_check(chat, None, "c", "{}", true).is_err(), "no check rows before");
+        drop(db);
+        let (db, opened) = Db::open(&t.0).unwrap();
+        assert_eq!(opened.upgraded_from, Some(2));
+        assert!(db.has_copy(m, "a.txt").unwrap(), "the copy still points at its message");
+        db.save_check(chat, None, "Localsmith check: true · ✓ Check passed", "{}", true).unwrap();
+        assert_eq!(db.messages(chat, None).unwrap().0[0].role, Role::Check);
+        db.delete_chat(chat).unwrap();
+        let left: i64 = db.conn.query_row("SELECT COUNT(*) FROM copies", [], |r| r.get(0)).unwrap();
+        assert_eq!(left, 0, "deleting still cascades");
+    }
+
+    #[test]
     fn an_upgrade_backs_up_first_and_a_failed_one_changes_nothing() {
         let t = Tmp::new();
         let (db, _) = Db::open(&t.0).unwrap();
@@ -1273,10 +1669,6 @@ pub mod tests {
 
     impl Db {
         /// Puts a chat in a project at `path`, as adding it will (Stage 2.6).
-        pub fn chat_tasks(&self, chat: Id) -> String {
-            self.conn.query_row("SELECT tasks FROM chats WHERE id = ?1", [chat], |r| r.get(0)).unwrap()
-        }
-
         pub fn link_project(&self, chat: Id, path: &Path) -> Id {
             let id = crate::paths::identity(path).unwrap().text();
             let sql = "INSERT INTO projects (name, path, file_id) VALUES ('p', ?1, ?2)";

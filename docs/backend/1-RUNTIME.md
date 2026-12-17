@@ -148,11 +148,13 @@ One function gathers, one sorts. It runs on the side thread when you open the pa
 | Next | Unfinished Tasks, then the board, then notes, then the model's "Next:" line |
 | Tests | Last check |
 
-Git runs in a sandbox with no writing, no network, and your global settings, hooks and helpers off.
+Git runs in a sandbox with no writing in the project, no network, and your global settings off. The project's own programs are off too: hooks, fsmonitor, filters, the signature checker, a partial clone's server, and anything set inside a submodule.
+
+A project's words (notes, commit messages, branch names) are shown as one plain line: 200 letters at most, keys hidden, and letters that hide or reverse shown as codes such as `<U+202E>`.
 
 ## 11. The "Next" line
 
-The model is told to end a finished task with one line starting "Next:". The app saves it, up to 200 characters, labelled as the model's words. If it's missing, Mission Control uses the other sources. No extra model call.
+The model is told to end a finished task with one line starting "Next:". It stays in the saved reply; Mission Control reads it from there, up to 200 characters, labelled as the model's words. If it's missing, Mission Control uses the other sources. No extra model call.
 
 ## 12. Installs
 

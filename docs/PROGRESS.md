@@ -14,12 +14,48 @@ The soak passed on 7 Dec.
 
 **Stage 2, agent and guardrails**, started 7 Dec on `stage-2`, branched from `stage-1` at your choice; `stage-1` merges into `main` once its checks are done.
 
+**Stage 5, Mission Control**, started 14 Dec on `stage-5`, branched from `stage-4`. 5.1 to 5.8 committed. Left: the user's week of opening Mission Control each morning.
+
+**Stage 4, coding comfort**, started 11 Dec on `stage-4`, branched from `stage-3`; committed and pushed 14 Dec. Every item, 4.1 to 4.7, is built and checked. Before Stage 4 is done, you use it for a small real feature in a copied project, and try 4.3, 4.5 and the install card by hand.
+
 **Stage 3, undo, steer, auto-check**, started 9 Dec on `stage-3`, branched from `stage-2` (committed, not pushed). Stage 2's own check (two bugs fixed in a copied project, in each mode) was run in the real app on 10 Dec with Inkling: passed in Manual, Accept edits and Plan, after building the missing mode menu.
+
+## Stage 5
+
+| Item | State | Notes |
+|---|---|---|
+| 5.1 Facts from the core and read-only git | Built, 14 Dec | `mission.get` and the `mission` event; git in a sandbox that can't write the project. 20 projects open under 1 s; reading all again takes 7.0 s in the background. Removals: 5 caught, 5 second layers. Not in the app yet (5.4) |
+| 5.2 Project notes | Built, 15 Dec | `PROGRESS.md`, `TASKS.md`, `TODO.md`, `BOARD.md` (top and `docs/`): open items, first open item with file and line, items waiting on you, written dates, and conflicts (notes a day older than the last commit; done in one file, open in another). Read safely, never given to the model. Removals: 10 of 10 caught |
+| 5.3 Importance rules | Built, 15 Dec | Fixed order: approvals, failed, your notes, unseen, left 3 days; the heading; one warning per project. Seen by opening a chat. Removals: 13 of 13 caught |
+| 5.4a Run tests, hiding, quiet (core) | Built, 15 Dec | `project.check` with no model, one writer per project; `mission.hide`; quiet after 14 days. Removals: 16 of 16 caught |
+| 5.4b Mission Control's page (app) | Built, 15 Dec | Opening page and `⌘0`; Needs you, Running, Done, Projects; Review opens the chat; Continue puts a brief in the box; Run tests; `×` hides; quiet projects under Show N more. Removals: 14 of 14 caught |
+| 5.5 "Next" line | Built, 15 Dec | Tasks, then your notes, then the model's "Next:" line, one per project, each with its source. Steered chats now show as done or failed. Removals: 13 of 13 caught. Inkling wrote the line in 5 of 6 tasks with something left, and no step in 6 of 6 with nothing left (one after a fix). Other models not tried |
+| 5.6 Notifications and Dock badge | Built, 15 Dec | Approvals and failures, only while not in front; project name and kind only; a click opens the chat; badge counts what needs you. Removals: 12 of 12 caught. Tried by hand: the notification, its click and the badge worked |
+| 5.7 Hostile git and notes | Built, 15 Dec | A project's own programs ran in 7 of 10 tries before, 0 of 10 now. Hidden letters, keys, huge notes and a commit-encoding trick fixed. Core 461 tests, app 150, group G 16 of 16. Removals: 16 of 16 caught, plus 3 second layers |
+| 5.8 Test on 10 projects | Run, 16 Dec | **8 of 10**, the bar is 8 ([result](../evals/next58/RESULT.md)). Triage-agent shows no step; refundtrail showed an old one, fixed afterwards and not counted. `Progress-tracker.md`, "Next:" lines and "Next up" lists were added and frozen first. Core 462 tests, app 150. Removals: 18 of 18 caught |
+
+## Stage 4
+
+| Item | State | Notes |
+|---|---|---|
+| 4.7 Stage 0's tasks again | Done, 14 Dec: 4, 8 and 8 of 10 (Stage 0: 8, 6, 7), counted as no worse | Qwen 3.6 through the real agent, scored by Stage 0's hidden checks. 9 false claims in 30 (Stage 0: 4). Ollama's 60 s silence now has a plain message |
+| 4.6 Ready-to-run installs | Done, 14 Dec: all six tools install, fail and undo for real; Check reads all four facts for real | `propose_install`, fixed commands for npm, pnpm, bun, uv, pip and cargo, other registries and uv `dynamic` refused, install sandbox for built commands only, undo of manifest and lock file. Check (`install.check`): age, licence, osv.dev problems, npm install script; Unknown never "safe". M 18 of 18 offline; 19 of 19 rule removals caught. Not yet: the app's card and tool folders (4.6.3), any real install or fetch (needs your go-ahead) |
+| 4.5 Summarising | Done, 14 Dec: F18 8 and 9 of 10 with Qwen 3.6, read by hand | Asked, at 90%, or when it won't fit; last 4 messages kept whole; nothing removed if it fails; offered at 80%. Left for later: D2 before a switch, re-read files. A stricter summary ask stopped made-up files. Not yet tried by hand in the app |
+| 4.4 Files panel and open in editor | Built, 11 Dec | Read-only tree, tabs and viewer beside the chat; secrets, binary and files leading outside never preview; `M`/`A` from this chat's tasks. 6 of 7 rule removals caught, 1 known second layer. Left for later: coloured code, editor choice, chat file names opening here, Undo changes from the tree, arrow keys. Not yet tried by hand in the app |
+| 4.3 Tasks panel | Built, 11 Dec | A `tasks` event each time the model changes its list, and the list in `chat.open`'s reply, so it survives a restart. The panel beside the chat (300 points, drag 240–460, double-click resets), opened by the checklist symbol by the title; opens on its own when a list starts unless you closed it in that chat. Read-only: no ask of yours changes it. 4 of 4 rule removals caught. Not yet tried by hand in the app |
+| 4.2 Attachments in Recents, moving a chat to a project | Built, 11 Dec | Paperclip opens the Mac's file window (or drop a file): text up to 200 KB goes with that message, labelled as data, in every later prompt; secret names refused, keys hidden, only the name kept. A refused send keeps your text and files. Recents chats drag onto a project. 6 of 6 rule removals caught. Not yet tried by hand in the app |
+| 4.1 `@file`, line ranges, folders, drag and drop | Built, 11 Dec | `files.find` (ranked, `.gitignore`d files and `.git` left out, secrets marked), attachments on `chat.send` and `chat.create` in project chats only, read at task start as Guard-checked calls; the app's `@` picker, tags, `:20-60`, part or all over about 4k tokens, drop from the project. 10,000 files: 24.5 ms (debug build). B 17 of 18; 7 of 7 rule removals caught. Not yet tried by hand in the app |
 
 ## Stage 3
 
 | Item | State | Notes |
 |---|---|---|
+| 3.7 Attack groups K and L | Built, 11 Dec | L 10 of 10: the core killed at each step of an edit, mid-undo and while an approval waits; the engine dying mid-reply (text kept, task interrupted, model unloaded so Continue loads it); the app going away mid-command. A crash-interrupted task now gets its evidence line. K 8 of 8 (3.6) |
+| 3.3 Clean-up, storage limit, full disk | Built, 11 Dec | 24-hour clean-up at opening and hourly, 2 GB undo limit, free disk checked at each change, full disk swaps back or takes back. Merged with 3.5 and 3.6 on `stage-3`. Not tried in the app |
+| 3.6 Auto-check | Built, 11 Dec | Check command per project, run after a task's edits, failures back to the model up to 3 tries; passed, failed, timed out, couldn't run, stopped, edited tests and out of date all shown. K 8 of 8. 16 of 17 removals caught, 1 second layer. Allow and Deny for edited tests, and Run tests, not yet. Not tried by hand in the app |
+| Secret names in Settings | Built, 10 Dec | Safety tab: per project, the secret names, a field to add one, Remove; the whole list goes to `project.set`, a refusal shows the core's words there. 4 app tests. Not yet tried by hand in the app |
+| 3.2 Preview, conflicts, restore, undo the undo | Built, 10 Dec | `undo.preview` and `undo.apply`, the Undo to here button, preview sheet and Undo the undo divider. F13's 1,000-round check passes. 16 of 16 rule removals caught. Not yet tried by hand in the app |
+| 3.5 Steering messages | Built, 10 Dec | `task.steer` and `task.unsteer`, read only between steps, saved as your message; unread ones saved stopped when the task ends. 20 of 20 rule removals caught. Not yet tried by hand in the app |
 | 3.1 Copies and checkpoint records | Built, 9 Dec | Checkpoints per message (`db.checkpoint`), folders a create makes recorded, no copy of the agent's own files, `undo` kept out of Time Machine, late saves checked before the next edit and at the end of a task. 8 of 8 rule removals caught. 10 Dec: the mode menu, missing from the app, built after Stage 2's check found it; 12 of 12 removals caught |
 
 ## Stage 2
@@ -69,10 +105,10 @@ From the [Stage 0 report](../stage0/REPORT.md):
 
 | What | Figure |
 |---|---|
-| Tests (`make test`, 8 Dec) | Rust 309 pass, 4 skipped (need a real model); Swift 69; scripts 25; all pass |
+| Tests (`make test`, 13 Dec) | Rust 447 pass, 5 skipped (need a real model); Swift 134; scripts 29; all pass |
 | Attack suite | 126 of 180 written (A 14, B 16, C 18, D 14, E 14, F 20, G 10, I 10, J 10), all pass |
 | Rules checked by removing them | 307 recorded in PLAN.md (1.4 12; 1.5 prompt 14, switching 8; 1.6 31; 2.1 19; 2.2 36; 2.3 54; 2.4 38; 2.5a 44; 2.5b 30; 2.5c 23), all caught but 10 second layers in 2.3 |
-| Rust libraries | 7 of 9 added |
+| Rust libraries | 8 of 9 added (`ignore` in 4.1) |
 | App size (3 Dec) | Swift program 572 KB, core 3.0 MB (SQLite inside) |
 | Core start to first answer | 3.2 ms median, release build |
 | Model list, this Mac | 7 models (1 llama.cpp, 6 Ollama), the cloud entry dropped |

@@ -32,8 +32,12 @@ private func ask(_ f: [String: Any]) -> Ask? {
     case "chat.create":
         let mode = s("mode").flatMap(ChatMode.init(rawValue:))
         return .chatCreate(
-            text: s("text")!, model: s("model"), effort: e("effort"), project: n("project"), mode: mode)
-    case "chat.send": return .chatSend(chat: n("chat")!, text: s("text")!)
+            text: s("text")!, model: s("model"), effort: e("effort"), project: n("project"), mode: mode,
+            files: files(f))
+    case "chat.send": return .chatSend(chat: n("chat")!, text: s("text")!, files: files(f))
+    case "files.find": return .filesFind(project: n("project")!, text: s("text")!)
+    case "files.list": return .filesList(project: n("project")!, path: s("path")!, chat: n("chat"))
+    case "files.read": return .filesRead(project: n("project")!, path: s("path")!)
     case "chat.open": return .chatOpen(chat: n("chat")!, before: n("before"))
     case "chat.set":
         let mode = s("mode").flatMap(ChatMode.init(rawValue:))
@@ -41,9 +45,20 @@ private func ask(_ f: [String: Any]) -> Ask? {
             chat: n("chat")!, title: s("title"), model: s("model"), effort: e("effort"), mode: mode,
             project: n("project"))
     case "chat.delete": return .chatDelete(chat: n("chat")!)
+    case "chat.summarise": return .chatSummarise(chat: n("chat")!)
+    case "install.check":
+        let list = (f["packages"] as! [[String: String]]).map {
+            InstallPackage(name: $0["name"]!, version: $0["version"]!)
+        }
+        return .installCheck(tool: s("tool")!, packages: list)
     case "chat.export": return .chatExport(chat: n("chat")!, path: s("path")!)
     case "task.stop": return f["all"] as? Bool == true ? .taskStopAll : .taskStop(message: n("message")!)
+    case "task.steer": return .taskSteer(chat: n("chat")!, text: s("text")!, steer: n("steer"))
+    case "task.unsteer": return .taskUnsteer(steer: n("steer")!)
     case "model.list": return .modelList
+    case "mission.get": return .missionGet
+    case "mission.hide": return .missionHide(key: s("key")!, until: n("until"))
+    case "project.check": return .projectCheck(project: n("project")!)
     case "model.unload": return .modelUnload
     case "memory.watch": return .memoryWatch(on: f["on"] as! Bool)
     case "settings.get": return .settingsGet
@@ -54,11 +69,22 @@ private func ask(_ f: [String: Any]) -> Ask? {
         return .projectAdd(path: s("path")!, save: f["save"] as? Bool, notes: s("notes"), again: n("again"))
     case "project.set":
         return .projectSet(
-            project: n("project")!, name: s("name"), notes: s("notes"), secrets: f["secrets"] as? [String])
+            project: n("project")!, name: s("name"), notes: s("notes"), secrets: f["secrets"] as? [String],
+            check: s("check"))
     case "project.remove": return .projectRemove(project: n("project")!)
+    case "undo.preview": return .undoPreview(message: n("message")!)
+    case "undo.apply": return .undoApply(message: n("message")!, take: f["take"] as! [String])
     case "answer":
         return .answer(approval: s("approval")!, fingerprint: s("fingerprint")!, say: Choice(rawValue: s("say")!)!)
     default: return nil
+    }
+}
+
+private func files(_ f: [String: Any]) -> [Attach]? {
+    (f["files"] as? [[String: Any]])?.map {
+        Attach(
+            path: $0["path"] as! String, from: ($0["from"] as? NSNumber)?.uint32Value,
+            to: ($0["to"] as? NSNumber)?.uint32Value, text: $0["text"] as? String)
     }
 }
 
@@ -66,11 +92,15 @@ private func ask(_ f: [String: Any]) -> Ask? {
 private func anyAsk(_ name: String) -> Ask {
     let all: [Ask] = [
         .chatList, .chatCreate(text: ""), .chatSend(chat: 0, text: ""), .chatOpen(chat: 0), .chatSet(chat: 0),
-        .chatDelete(chat: 0), .chatExport(chat: 0, path: ""), .taskStopAll, .modelList, .modelUnload,
+        .chatDelete(chat: 0), .chatExport(chat: 0, path: ""), .chatSummarise(chat: 0), .taskStopAll, .modelList,
+        .modelUnload,
         .memoryWatch(on: true),
         .settingsGet, .settingsSet(key: "", value: ""), .logGet(), .dataDelete,
         .answer(approval: "", fingerprint: "", say: .deny), .projectAdd(path: ""), .projectSet(project: 0),
-        .projectRemove(project: 0),
+        .projectRemove(project: 0), .undoPreview(message: 0), .undoApply(message: 0, take: []),
+        .taskSteer(chat: 0, text: ""), .taskUnsteer(steer: 0), .filesFind(project: 0, text: ""),
+        .filesList(project: 0, path: ""), .filesRead(project: 0, path: ""), .installCheck(tool: "", packages: []),
+        .missionGet, .missionHide(key: ""), .projectCheck(project: 0),
     ]
     return all.first { $0.name == name }!
 }
@@ -82,10 +112,20 @@ private func replyJSON(_ r: Reply) -> Any {
         p.map { ["project": json($0), "look": json(look)] } ?? ["look": json(look)]
     case .created(let chat, let message): ["chat": chat, "message": message]
     case .sent(let message): ["message": message]
-    case .messages(let m, let more): ["messages": json(m), "more": more]
+    case .messages(let m, let more, let tasks): ["messages": json(m), "more": more, "tasks": json(tasks)]
     case .models(let m): ["models": json(m)]
     case .settings(let s): ["settings": s]
     case .log(let l, let more): ["entries": json(l), "more": more]
+    case .undo(let items): ["items": json(items)]
+    case .undone(let divider, let restored, let skipped):
+        ["divider": divider, "restored": restored, "skipped": skipped]
+    case .steered(let steer): ["steer": steer]
+    case .found(let f): ["files": json(f)]
+    case .listed(let e, let more): ["entries": json(e), "more": more]
+    case .opened(let content, let size): ["content": content, "size": size]
+    case .checked(let f): ["facts": json(f)]
+    case .mission(let m): json(m)
+    case .tests(let t): json(t)
     case .done: [String: Any]()
     }
 }
@@ -102,6 +142,10 @@ private func eventJSON(_ e: Event) -> Any {
         case .ask(let x): ("ask", json(x))
         case .ended(let x): ("ended", json(x))
         case .step(let x): ("step", json(x))
+        case .steer(let x): ("steer", json(x))
+        case .tasks(let x): ("tasks", json(x))
+        case .mission(let x): ("mission", json(x))
+        case .testing(let x): ("testing", json(x))
         case .unknown(let k): (k, [String: Any]())
         }
     var d = body as! [String: Any]
@@ -120,7 +164,7 @@ private func eventJSON(_ e: Event) -> Any {
         #expect(same(back, line), "\(line)")
         names.insert(request.ask.name)
     }
-    #expect(names.count == 19, "every ask so far has a sample")
+    #expect(names.count == 31, "every ask so far has a sample")
 }
 
 @Test func sampleAnswersReadAsTheirAsk() throws {
@@ -151,7 +195,11 @@ private func eventJSON(_ e: Event) -> Any {
         #expect(same(eventJSON(e), line), "\(line)")
         kinds.insert(line["event"] as! String)
     }
-    #expect(kinds == ["text", "task", "model", "memory", "context", "error", "ask", "ended", "step"])
+    #expect(
+        kinds == [
+            "text", "task", "model", "memory", "context", "error", "ask", "ended", "steer", "step", "tasks", "mission",
+            "testing",
+        ])
 }
 
 @Test func nullMeansNoneLikeAMissingField() throws {

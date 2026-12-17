@@ -120,3 +120,97 @@ private func ended(_ id: UInt64, _ line: String, files: [Evidence.FileChange] = 
     let rows = ChatRow.build([ended(1, line, ran: [failed]), msg(2, .assistant, "All passed")], live: [:], names: [:])
     #expect(rows.last == .evidence(id: 1, line: line, details: ["Ran make test · failed, exit code 2"], problem: true))
 }
+
+@Test func anUndoLeavesADividerThatCanBeUndoneAfterTheEvidenceLine() {
+    let evidence = Evidence(files: [], commands: [], line: "1 file changed")
+    var you = msg(1, .user, "a")
+    you.evidence = evidence
+    let rows = ChatRow.build(
+        [you, msg(2, .assistant, "b", model: "i"), msg(3, .divider, "Undid to here"), msg(4, .user, "c")],
+        live: [:], names: [:])
+    #expect(rows.map(\.id) == ["y1", "a2", "e1", "d3", "y4"])
+    #expect(rows[3] == .divider(id: 3, text: "Undid to here", undo: true))
+}
+
+@Test func undoChangesEveryFileButConflictsYouDidntTickAndLostCopies() {
+    let items = [
+        UndoItem(path: "a", change: .restore, conflict: false, gone: false),
+        UndoItem(path: "b", change: .restore, conflict: true, gone: false),
+        UndoItem(path: "c", change: .recreate, conflict: false, gone: true),
+        UndoItem(path: "d", change: .remove, conflict: false, gone: false),
+    ]
+    var u = Undoing(chat: 1, message: 2, items: items)
+    #expect(u.changing.map(\.path) == ["a", "d"])
+    u.take.insert("b")
+    #expect(u.changing.map(\.path) == ["a", "b", "d"])
+    #expect(Undoing.line(items[3]) == "Move d to the Trash (the agent made it)")
+}
+
+@Test func steersShowWaitingAtTheEndAndReadOnesInPlace() {
+    var live = AppModel.Live(text: "Ok", thinking: "")
+    live.steps = [StepEvent(chat: 1, message: 1, step: 5, tool: "read_file", what: "Read a", state: .done, result: nil)]
+    live.read = [AppModel.Read(id: 6, text: "tabs", after: 1)]
+    let rows = ChatRow.build(
+        [msg(1, .user, "hi", .working)], live: [1: live], names: [:], steers: [AppModel.Steer(id: 2, text: "later")])
+    #expect(
+        rows.suffix(3) == [
+            .step(id: 5, text: "Read a", problem: false), .steer(id: 6, text: "tabs", waiting: false),
+            .steer(id: 2, text: "later", waiting: true),
+        ])
+    let saved = ChatRow.build([msg(1, .user, "hi"), msg(2, .steer, "tabs")], live: [:], names: [:])
+    #expect(saved.last == .steer(id: 2, text: "tabs", waiting: false), "a read steer is not a task")
+}
+
+// MARK: Auto-check (F14)
+
+private func checkedTask(_ end: Evidence.Check.End, tests: [String] = [], stale: Bool = false, line: String) -> Message
+{
+    var m = msg(1, .user, "fix")
+    let check = Evidence.Check(
+        command: "make test", end: end, why: "exit code 0", tries: 2, tests: tests, stale: stale, files: "9f2c")
+    m.evidence = Evidence(files: [.init(path: "a.py", how: "edited")], commands: [], line: line, check: check)
+    return m
+}
+
+@Test func aCheckRowIsAStepFromTheAppRedWhenItFailed() {
+    let rows = ChatRow.build(
+        [msg(1, .user, "fix"), msg(2, .check, "Localsmith check: make test · ✕ Check failed", .failed)],
+        live: [:], names: [:])
+    #expect(rows.last == .step(id: 2, text: "Localsmith check: make test · ✕ Check failed", problem: true))
+}
+
+@Test func aPassedCheckShowsItsTriesAndIsNoProblem() {
+    let line = "1 file changed · No commands run · ✓ Check passed"
+    let rows = ChatRow.build([checkedTask(.passed, line: line)], live: [:], names: [:])
+    let details = ["Edited: a.py", "Check make test · passed, exit code 0 · 2 tries"]
+    #expect(rows.last == .evidence(id: 1, line: line, details: details, problem: false))
+}
+
+@Test func editedTestsMarkAPassedCheckAndListTheFiles() {
+    let line = "1 file changed · No commands run · Check passed, but tests were changed"
+    let rows = ChatRow.build([checkedTask(.passed, tests: ["tests/t.py (edited)"], line: line)], live: [:], names: [:])
+    guard case .evidence(_, let shown, let details, let problem) = rows.last else {
+        Issue.record()
+        return
+    }
+    #expect(shown == line && problem)
+    #expect(details.last == "Test or control file changed: tests/t.py (edited)")
+}
+
+@Test func aStaleOrFailedCheckIsNeverShownAsAPass() {
+    for end in [Evidence.Check.End.failed, .timeout, .notRun, .stopped] {
+        let rows = ChatRow.build([checkedTask(end, line: "x")], live: [:], names: [:])
+        guard case .evidence(_, _, _, let problem) = rows.last else {
+            Issue.record()
+            return
+        }
+        #expect(problem, "\(end)")
+    }
+    let stale = "1 file changed · No commands run · Check out of date: it passed before later changes"
+    let rows = ChatRow.build([checkedTask(.passed, stale: true, line: stale)], live: [:], names: [:])
+    guard case .evidence(_, let shown, _, _) = rows.last else {
+        Issue.record()
+        return
+    }
+    #expect(shown == stale && !shown.contains("✓"))
+}

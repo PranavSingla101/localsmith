@@ -14,6 +14,7 @@ struct MainView: View {
                 switch model.screen {
                 case .new: NewChat(model: model)
                 case .chat(let id): ChatScreen(model: model, chat: id)
+                case .mission: MissionView(model: model)
                 }
             }
             .background(Color(Look.background))
@@ -44,17 +45,30 @@ struct Sidebar: View {
     @State private var deleting: ChatSummary?
     @State private var removing: ProjectInfo?
     @State private var renaming: ProjectInfo?
+    @State private var checking: ProjectInfo?
+    @State private var newCheck = ""
     @State private var newName = ""
 
     var body: some View {
         List(selection: selected) {
             Label("New", systemImage: "plus").tag(AppModel.Screen.new)
+            HStack {
+                Label("Mission Control", systemImage: "square.grid.2x2")
+                Spacer()
+                if model.needsYou > 0 {  // the number that need you (UI.md section 3)
+                    Text("\(model.needsYou)").font(.caption.bold()).foregroundStyle(Color(Look.onButton))
+                        .padding(.horizontal, 6).background(Capsule().fill(Color(Look.amber)))
+                        .accessibilityLabel("\(model.needsYou) need you")
+                }
+            }
+            .tag(AppModel.Screen.mission)
             Section {
                 ForEach(model.projects, id: \.project) { p in
                     DisclosureGroup {
                         ForEach(model.chats(in: p.project), id: \.chat) { chatRow($0) }
                     } label: {
                         ProjectLabel(project: p).contextMenu { projectMenu(p) }
+                            .dropDestination(for: String.self) { items, _ in model.dropChats(items, into: p) }
                     }
                 }
             } header: {
@@ -99,7 +113,17 @@ struct Sidebar: View {
             Button("Rename") { if let p = renaming { model.renameProject(p.project, to: newName) } }
             Button("Cancel", role: .cancel) {}
         }
+        .alert("Check command", isPresented: .init(get: { checking != nil }, set: { if !$0 { checking = nil } })) {
+            TextField("make test", text: $newCheck)
+            Button("Save") { if let p = checking { model.setCheck(p.project, to: newCheck) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(
+                "Runs in the sandbox after the agent changes files; failures go back to it, up to 3 tries. Leave it empty for none."
+            )
+        }
         .sheet(item: $model.adding) { a in AddingSheet(model: model, adding: a) }
+        .sheet(item: $model.undoing) { u in UndoSheet(model: model, undoing: u) }
     }
 
     private func chatRow(_ c: ChatSummary) -> some View {
@@ -109,6 +133,7 @@ struct Sidebar: View {
             Mark(state: c.state)
         }
         .tag(AppModel.Screen.chat(c.chat))
+        .draggable(AppModel.dragged(c))  // a Recents chat drags into a project (UI.md section 3)
         .contextMenu {
             if c.project == nil, !model.projects.isEmpty {
                 Menu("Move to Project") {
@@ -137,6 +162,10 @@ struct Sidebar: View {
         case .on: Button("Stop Using Project Notes") { model.setNotes(p.project, use: false) }
         case .off: Button("Use Project Notes…") { model.reviewNotes(p.project) }.disabled(p.missing)
         case .changed: Button("Project Notes Changed: Review…") { model.reviewNotes(p.project) }.disabled(p.missing)
+        }
+        Divider()
+        Button(p.check.map { "Check Command: \($0)…" } ?? "Set Check Command…") {
+            (newCheck, checking) = (p.check ?? "", p)
         }
         Divider()
         Button("Remove from Localsmith…", role: .destructive) { removing = p }
@@ -183,22 +212,58 @@ private struct ChatScreen: View {
     }
 
     var body: some View {
+        let files = model.filesOpen.contains(chat) ? model.filesProject(chat) : nil
+        let wide = files.map { (model.browsers[$0.project]?.full ?? false) && model.approvals[chat] == nil } ?? false
+        HStack(spacing: 0) {
+            if !wide { conversation }
+            if let files {
+                FilesPanel(model: model, chat: chat, project: files)
+            } else if model.tasksOpen.contains(chat) {
+                TasksPanel(tasks: model.tasks[chat] ?? [])
+            }
+        }
+    }
+
+    private var conversation: some View {
         let summary = model.chats.first { $0.chat == chat }
-        VStack(spacing: 0) {
+        return VStack(spacing: 0) {
             HStack {
                 Text(summary?.title ?? "").font(.headline).lineLimit(1)
-                Text("This Mac · Private").font(.caption).foregroundStyle(Color(Look.quiet))
+                Text(model.downloading(in: chat) ? "This Mac · Downloading packages" : "This Mac · Private").font(
+                    .caption
+                ).foregroundStyle(Color(Look.quiet))
                 Spacer()
+                Button {
+                    model.toggleTasks(in: chat)
+                } label: {
+                    Image(systemName: "checklist")
+                }
+                .buttonStyle(.plain).foregroundStyle(Color(model.tasksOpen.contains(chat) ? Look.text : Look.quiet))
+                .help("Tasks").accessibilityLabel("Tasks panel")
+                if model.filesProject(chat) != nil {  // not shown for Recents
+                    Button {
+                        model.toggleFiles(in: chat)
+                    } label: {
+                        Image(systemName: "folder")
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color(model.filesOpen.contains(chat) ? Look.text : Look.quiet))
+                    .help("Files").accessibilityLabel("Files panel")
+                }
             }
             .padding(.horizontal, 16).padding(.vertical, 10)
             Divider()
-            ChatList(rows: ChatRow.build(model.messages[chat] ?? [], live: model.live, names: names)) {
-                model.resume(chat)
-            }
+            ChatList(
+                rows: ChatRow.build(
+                    model.messages[chat] ?? [], live: model.live, names: names, steers: model.steers[chat] ?? []),
+                resume: { model.resume(chat) },
+                editSteer: { model.editSteer($0, in: chat) }, deleteSteer: { model.deleteSteer($0, in: chat) },
+                undo: summary?.project == nil ? nil : { model.previewUndo(chat: chat, message: $0) })
             VStack(spacing: 6) {
                 if let card = model.approvals[chat] {
                     ApprovalPanel(model: model, chat: chat, card: card)
                 }
+                SummaryOffer(model: model, chat: chat)
                 MessageBox(model: model, prompt: "Reply", stop: model.activeTask(in: chat))
                 HStack {
                     ModeMenu(model: model)

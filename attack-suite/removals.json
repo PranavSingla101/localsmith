@@ -247,7 +247,7 @@
  {
   "stage": "2.3",
   "file": "core/src/run.rs",
-  "old": "    if let Some(why) = reading.refused {\n        return Err(why);\n    }\n",
+  "old": "        if let Some(why) = reading.refused {\n            return Err(why);\n        }\n",
   "new": ""
  },
  {
@@ -447,7 +447,7 @@
  {
   "stage": "2.4",
   "file": "core/src/pipe.rs",
-  "old": "            sh.deny_chat(a.chat); // a message never counts as approval\n",
+  "old": "    sh.deny_chat(a.chat); // a message never counts as approval\n",
   "new": ""
  },
  {
@@ -519,8 +519,8 @@
  {
   "stage": "2.4",
   "file": "core/src/tools.rs",
-  "old": "always: ask.always }",
-  "new": "always: true }"
+  "old": "always: ask.always, install }",
+  "new": "always: true, install }"
  },
  {
   "stage": "2.4",
@@ -585,7 +585,7 @@
  {
   "stage": "2.5a",
   "file": "core/src/tools.rs",
-  "old": "Mode::Plan => &[\"create_file\", \"edit_file\", \"delete_file\", \"run_command\"],",
+  "old": "Mode::Plan => &[\"create_file\", \"edit_file\", \"delete_file\", \"run_command\", \"propose_install\"],",
   "new": "Mode::Plan => &[],"
  },
  {
@@ -717,20 +717,20 @@
  {
   "stage": "2.5a",
   "file": "core/src/task.rs",
-  "old": "self.db.add_copy(self.message, &path, \"edited\", (&prep.before, &after), copy.as_deref())?;",
-  "new": "let _ = copy;"
+  "old": "let r = self.record(&path, \"edited\", fp, copy.as_deref());",
+  "new": "let r: Result<(), String> = { let _ = (fp, &copy); Ok(()) };"
  },
  {
   "stage": "2.5a",
   "file": "core/src/task.rs",
-  "old": "self.db.add_copy(self.message, &path, \"deleted\", (&before, \"\"), copy.as_deref())?;",
-  "new": "let _ = (copy, before);"
+  "old": ".and_then(|_| self.db.add_copy(self.message, &path, \"deleted\", (&before, \"\"), copy.as_deref()));",
+  "new": ".map(|_| { let _ = &before; });"
  },
  {
   "stage": "2.5a",
   "file": "core/src/task.rs",
-  "old": "                }\n                self.changed.set(self.changed.get() + 1);\n                self.db.add_copy(self.message, &path, \"created\"",
-  "new": "                }\n                self.db.add_copy(self.message, &path, \"created\""
+  "old": "                taken_back(r, || files::take_away(p, &path, &after))?;\n                self.changed.set(self.changed.get() + 1);\n",
+  "new": "                taken_back(r, || files::take_away(p, &path, &after))?;\n"
  },
  {
   "stage": "2.5a",
@@ -831,7 +831,7 @@
  {
   "stage": "2.5a",
   "file": "app/Sources/Localsmith/ChatRows.swift",
-  "old": "                    rows += l.steps.map(step)\n",
+  "old": "                        rows.append(step(s))\n",
   "new": ""
  },
  {
@@ -933,8 +933,8 @@
  {
   "stage": "2.5b",
   "file": "core/src/task.rs",
-  "old": "< sh.disk.unwrap_or(DISK)",
-  "new": "< 0"
+  "old": "< floor(sh) {",
+  "new": "< 0 {"
  },
  {
   "stage": "2.5b",
@@ -975,7 +975,7 @@
  {
   "stage": "2.5b",
   "file": "core/src/task.rs",
-  "old": "let file = [\"create\", \"edit\", \"delete\"].contains(&u.kind.as_str());",
+  "old": "let file = [\"create\", \"edit\", \"delete\", \"undo\"].contains(&u.kind.as_str());",
   "new": "let file = true;"
  },
  {
@@ -993,7 +993,7 @@
  {
   "stage": "2.5b",
   "file": "core/src/db.rs",
-  "old": "WHERE id = ?1 AND role = 'tool'\";",
+  "old": "WHERE id = ?1 AND role IN ('tool', 'divider')\";",
   "new": "WHERE 0\";"
  },
  {
@@ -1143,8 +1143,8 @@
  {
   "stage": "2.5c",
   "file": "core/src/task.rs",
-  "old": "let mut pending = cx.pending()?;",
-  "new": "let mut pending: Option<(u32, Vec<Pending>)> = None;"
+  "old": "let mut pending = cx.pending()?.map_or_else(|| cx.attached(), |p| Ok(Some(p)))?;",
+  "new": "let mut pending = cx.attached()?;"
  },
  {
   "stage": "2.5c",
@@ -1332,8 +1332,8 @@
  {
   "stage": "2.6a",
   "file": "core/src/db.rs",
-  "old": ".map_err(err)? > 0 {\n            return Err(\"A task in this project",
-  "new": ".map_err(err)? > 999 {\n            return Err(\"A task in this project",
+  "old": ".map_err(err)? > 0)\n    }",
+  "new": ".map_err(err)? > 999)\n    }",
   "what": "remove: not while a task runs"
  },
  {
@@ -1430,8 +1430,8 @@
  {
   "stage": "2.6a",
   "file": "app/Sources/Localsmith/AppModel.swift",
-  "old": "effort: newEffort, project: newProject, mode: mode)",
-  "new": "effort: newEffort, mode: mode)",
+  "old": "effort: newEffort, project: newProject, mode: mode, files: files)",
+  "new": "effort: newEffort, mode: mode, files: files)",
   "what": "send in the project"
  },
  {
@@ -1479,7 +1479,7 @@
  {
   "stage": "2.6b",
   "file": "core/src/task.rs",
-  "old": "        self.db.set_tasks(self.chat, &tools::plan_tasks(plan).to_string())?;\n",
+  "old": "        self.set_tasks(&tools::plan_tasks(plan))?;\n",
   "new": "",
   "what": "steps become the task list"
  },
@@ -1653,14 +1653,14 @@
  {
   "stage": "2.6c",
   "file": "app/Sources/Localsmith/ChatRows.swift",
-  "old": "                if let e = ending { rows.append(e) }\n",
-  "new": ""
+  "old": "                if let e = ending { rows.append(e) }\n                ending = m.evidence",
+  "new": "                ending = m.evidence"
  },
  {
   "stage": "2.6c",
   "file": "app/Sources/Localsmith/ChatRows.swift",
-  "old": "problem: e.commands.contains { !$0.ok })",
-  "new": "problem: false)"
+  "old": "let problem = e.commands.contains { !$0.ok } || checkProblem",
+  "new": "let problem = checkProblem"
  },
  {
   "stage": "2.6c",
@@ -1671,8 +1671,8 @@
  {
   "stage": "2.7",
   "file": "core/src/task.rs",
-  "old": "calls.is_empty() && !written_call(&text)",
-  "new": "calls.is_empty()",
+  "old": "if why.is_some() || calls.is_empty() && !written_call(&text) {",
+  "new": "if why.is_some() || calls.is_empty() {",
   "what": "a call written as text ends the task"
  },
  {
@@ -2168,8 +2168,8 @@
  {
   "stage": "2.7",
   "file": "core/src/files.rs",
-  "old": "    trash(&folder.join(&name))?;",
-  "new": "    trash(&p.root().join(&rel))?;",
+  "old": "    trash(&folder.join(name))",
+  "new": "    trash(&p.root().join(rel))",
   "what": "finding 6: delete trashes the path read again"
  },
  {
@@ -2192,5 +2192,1528 @@
   "old": "            Some(seen) if seen != now =>",
   "new": "            Some(_) if false =>",
   "what": "finding 7: a file changed since it was read can be edited"
+ },
+ {
+  "stage": "3.2",
+  "file": "core/src/files.rs",
+  "old": "let conflict = seen != pt.after;",
+  "new": "let conflict = false;",
+  "what": "undo: your edits since are conflicts"
+ },
+ {
+  "stage": "3.2",
+  "file": "core/src/files.rs",
+  "old": "if item.gone || (item.conflict && !take.contains(&pt.path)) {",
+  "new": "if item.gone {",
+  "what": "undo: conflicts are left alone unless chosen"
+ },
+ {
+  "stage": "3.2",
+  "file": "core/src/files.rs",
+  "old": "if db.project_busy(plan.project)? {",
+  "new": "if false {",
+  "what": "undo: not while a task in the project is unfinished"
+ },
+ {
+  "stage": "3.2",
+  "file": "core/src/files.rs",
+  "old": "let r = if lock(turns) {",
+  "new": "let r = if true {",
+  "what": "undo: holds the project"
+ },
+ {
+  "stage": "3.2",
+  "file": "core/src/files.rs",
+  "old": "                roll_back(&plan.p, &undo, &done);\n",
+  "new": "",
+  "what": "undo: a failure puts back the files done"
+ },
+ {
+  "stage": "3.2",
+  "file": "core/src/files.rs",
+  "old": "if here.as_ref().map_or(String::new(), |(b, _)| fingerprint(b)) != now {",
+  "new": "if false {",
+  "what": "undo: a file is only restored if it is as checked"
+ },
+ {
+  "stage": "3.2",
+  "file": "core/src/files.rs",
+  "old": "if fingerprint(&read_at(&dir, &temp)?.0) != now {",
+  "new": "if false {",
+  "what": "undo: a save during the undo is kept"
+ },
+ {
+  "stage": "3.2",
+  "file": "core/src/files.rs",
+  "old": "if !matches!(p.class(rel), Class::Normal | Class::Control) {",
+  "new": "if false {",
+  "what": "undo: secret and .git files are never written"
+ },
+ {
+  "stage": "3.2",
+  "file": "core/src/files.rs",
+  "old": "let gone = !pt.before.is_empty() && kept(&undo, &pt).is_err();",
+  "new": "let gone = false;",
+  "what": "undo: a lost copy is shown as gone"
+ },
+ {
+  "stage": "3.2",
+  "file": "core/src/files.rs",
+  "old": "    if fingerprint(&bytes) != pt.expect {",
+  "new": "    if false {",
+  "what": "undo: a changed copy is not used"
+ },
+ {
+  "stage": "3.2",
+  "file": "core/src/files.rs",
+  "old": "    for f in plan.folders.iter().rev() {\n        remove_folder(&plan.p, &f.path);\n    }\n",
+  "new": "",
+  "what": "undo: folders the agent made go"
+ },
+ {
+  "stage": "3.2",
+  "file": "core/src/db.rs",
+  "old": "(role IN ('you', 'agent', 'tool', 'check', 'summary') OR (role = 'divider' AND model IS NULL))",
+  "new": "role IN ('you', 'agent', 'tool', 'check', 'summary')",
+  "what": "undo: the divider is listed"
+ },
+ {
+  "stage": "3.2",
+  "file": "app/Sources/Localsmith/Undo.swift",
+  "old": "items.filter { !$0.gone && (!$0.conflict || take.contains($0.path)) }",
+  "new": "items.filter { !$0.gone }",
+  "what": "undo: the sheet counts conflicts only when ticked"
+ },
+ {
+  "stage": "3.5",
+  "file": "core/src/task.rs",
+  "old": "            cx.read_steers()?; // between steps only: never while one streams or acts\n",
+  "new": "",
+  "what": "steer: read before each step's prompt"
+ },
+ {
+  "stage": "3.5",
+  "file": "core/src/task.rs",
+  "old": "        if self.sh.stop.stopped() {\n            return Ok(());\n        }\n        for (steer",
+  "new": "        for (steer",
+  "what": "steer: none read once Stop is pressed"
+ },
+ {
+  "stage": "3.5",
+  "file": "core/src/task.rs",
+  "old": "            self.last.set(saved);\n",
+  "new": "",
+  "what": "steer: the read steer is in the prompt"
+ },
+ {
+  "stage": "3.5",
+  "file": "core/src/task.rs",
+  "old": "if self.sh.steered(self.chat) {",
+  "new": "if false {",
+  "what": "steer: one more step for a steer sent in the last"
+ },
+ {
+  "stage": "3.5",
+  "file": "core/src/task.rs",
+  "old": "        if let Err(e) = save_unread(db, shared.take_steers(Some(chat)), out) {",
+  "new": "        if let Err(e) = save_unread(db, vec![], out) {",
+  "what": "steer: unread ones saved when the task ends"
+ },
+ {
+  "stage": "3.5",
+  "file": "core/src/task.rs",
+  "old": "        if !db.chat_busy(chat)? {",
+  "new": "        if false {",
+  "what": "steer: only while a task works"
+ },
+ {
+  "stage": "3.5",
+  "file": "core/src/task.rs",
+  "old": "        st.waiting.retain(|w| w.0 != id);\n",
+  "new": "",
+  "what": "steer: delete removes it"
+ },
+ {
+  "stage": "3.5",
+  "file": "core/src/task.rs",
+  "old": "            found.2 = text.into();\n",
+  "new": "",
+  "what": "steer: edit replaces the text"
+ },
+ {
+  "stage": "3.5",
+  "file": "core/src/task.rs",
+  "old": "    pub fn forget_steers(&self, chat: Id) {\n        self.take_steers(Some(chat));",
+  "new": "    pub fn forget_steers(&self, chat: Id) {\n        let _ = chat;",
+  "what": "steer: a deleted chat's are dropped"
+ },
+ {
+  "stage": "3.5",
+  "file": "core/src/task.rs",
+  "old": "        let taken = self.take_steers(chat);",
+  "new": "        let taken: Vec<(Id, Id, String)> = vec![];",
+  "what": "steer: Stop saves those no task will read"
+ },
+ {
+  "stage": "3.5",
+  "file": "core/src/db.rs",
+  "old": "let (t, state) = (now(), if read { \"steer\" } else { \"stopped\" });",
+  "new": "let (t, state) = (now(), if read { \"steer\" } else { \"queued\" });",
+  "what": "steer: an unread one never runs by itself"
+ },
+ {
+  "stage": "3.5",
+  "file": "core/src/db.rs",
+  "old": " AND m.state <> 'steer'\n",
+  "new": "\n",
+  "what": "steer: never the chat's state"
+ },
+ {
+  "stage": "3.5",
+  "file": "core/src/db.rs",
+  "old": "                    \"you\" if state.as_deref() == Some(\"steer\") => Role::Steer,\n",
+  "new": "",
+  "what": "steer: shown as a steer, not a task"
+ },
+ {
+  "stage": "3.5",
+  "file": "core/src/proto.rs",
+  "old": "    if let Ask::TaskSteer(s) = ask\n        && s.text.trim().is_empty()",
+  "new": "    if let Ask::TaskSteer(s) = ask\n        && s.text.is_empty() && false",
+  "what": "steer: blank text refused"
+ },
+ {
+  "stage": "3.5",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "        case .chat(let chat) where approvals[chat] == nil && activeTask(in: chat) != nil:",
+  "new": "        case .chat(let chat) where false:",
+  "what": "app: typing while it works steers"
+ },
+ {
+  "stage": "3.5",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "        case .chat(let chat) where approvals[chat] == nil && activeTask(in: chat) != nil:",
+  "new": "        case .chat(let chat) where activeTask(in: chat) != nil:",
+  "what": "app: a waiting approval still gets a message"
+ },
+ {
+  "stage": "3.5",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "            steers[e.chat]?.removeAll { $0.id == e.steer }\n",
+  "new": "",
+  "what": "app: a read steer stops waiting"
+ },
+ {
+  "stage": "3.5",
+  "file": "app/Sources/Localsmith/ChatRows.swift",
+  "old": "        return rows + steers.map { .steer(id: $0.id, text: $0.text, waiting: true) }",
+  "new": "        return rows",
+  "what": "app: waiting steers are shown"
+ },
+ {
+  "stage": "3.6",
+  "file": "core/src/task.rs",
+  "old": "if changed.is_empty() || mode == Mode::Plan {",
+  "new": "if mode == Mode::Plan {",
+  "what": "check only after changes"
+ },
+ {
+  "stage": "3.6",
+  "file": "core/src/task.rs",
+  "old": "if changed.is_empty() || mode == Mode::Plan {",
+  "new": "if changed.is_empty() {",
+  "layer": "Plan mode changes no files, so there's nothing to check; the Guard also blocks AutoCheck in Plan"
+ },
+ {
+  "stage": "3.6",
+  "file": "core/src/task.rs",
+  "old": "let again = c.end == CheckEnd::Failed && tries < project::TRIES;",
+  "new": "let again = c.end == CheckEnd::Failed;",
+  "what": "3 tries"
+ },
+ {
+  "stage": "3.6",
+  "file": "core/src/task.rs",
+  "old": "CheckEnd::Failed if again => Next::Again,",
+  "new": "CheckEnd::Failed if again => Next::Done,",
+  "what": "failure goes back"
+ },
+ {
+  "stage": "3.6",
+  "file": "core/src/task.rs",
+  "old": "_ if self.sh.stop.stopped() || c.end == CheckEnd::Stopped => Next::Stop,",
+  "new": "_ if false => Next::Stop,",
+  "what": "stop during a check"
+ },
+ {
+  "stage": "3.6",
+  "file": "core/src/task.rs",
+  "old": "let check = db.last_check(chat, message).ok()?;",
+  "new": "let check: Option<crate::proto::CheckResult> = None;",
+  "what": "evidence from the check row"
+ },
+ {
+  "stage": "3.6",
+  "file": "core/src/task.rs",
+  "old": "|| secrets::class(&f.path, p.names()) == Class::Control",
+  "new": "|| false",
+  "what": "control files count as tests"
+ },
+ {
+  "stage": "3.6",
+  "file": "core/src/task.rs",
+  "old": "prompt::label(&c.output, \"the check's output, last 4,000 characters\")?",
+  "new": "c.output.clone()",
+  "what": "output as data"
+ },
+ {
+  "stage": "3.6",
+  "file": "core/src/project.rs",
+  "old": "End::Time => (CheckEnd::Timeout,",
+  "new": "End::Time => (CheckEnd::Failed,",
+  "what": "timeout isn't failed"
+ },
+ {
+  "stage": "3.6",
+  "file": "core/src/project.rs",
+  "old": "End::Exit(c @ (126 | 127)) =>",
+  "new": "End::Exit(c @ (126 | 127)) if false =>",
+  "what": "can't start isn't failed"
+ },
+ {
+  "stage": "3.6",
+  "file": "core/src/project.rs",
+  "old": "CheckEnd::Passed if !c.tests.is_empty() =>",
+  "new": "CheckEnd::Passed if false =>",
+  "what": "edited tests"
+ },
+ {
+  "stage": "3.6",
+  "file": "core/src/project.rs",
+  "old": "parts[..parts.len() - 1].iter().any(folder)",
+  "new": "false",
+  "what": "test folders"
+ },
+ {
+  "stage": "3.6",
+  "file": "core/src/project.rs",
+  "old": ".filter(|c| c.files != now)",
+  "new": ".filter(|_| false)",
+  "what": "stale"
+ },
+ {
+  "stage": "3.6",
+  "file": "core/src/project.rs",
+  "old": "        db.save_evidence(m.message, e)?;\n    }\n    Ok(())",
+  "new": "    }\n    Ok(())",
+  "what": "stale stays"
+ },
+ {
+  "stage": "3.6",
+  "file": "core/src/run.rs",
+  "old": ".filter(|(n, _)| n.as_str() != \".git\" && !n.starts_with(\".git/\"))",
+  "new": ".filter(|_| true)",
+  "what": "git's files don't make stale"
+ },
+ {
+  "stage": "3.6",
+  "file": "core/src/db.rs",
+  "old": "self.conn.execute_batch(\"PRAGMA foreign_keys = OFF\").map_err(err)?;",
+  "new": "self.conn.execute_batch(\"PRAGMA foreign_keys = ON\").map_err(err)?;",
+  "what": "upgrade keeps links"
+ },
+ {
+  "stage": "3.6",
+  "file": "core/src/prompt.rs",
+  "old": "            \"check\" => {",
+  "new": "            \"check_\" => {",
+  "what": "check row reaches the model"
+ },
+ {
+  "stage": "3.3",
+  "file": "core/src/task.rs",
+  "old": "if over() && (files::clean(self.db, false).is_err() || over()) {",
+  "new": "if false {",
+  "what": "undo storage 2 GB"
+ },
+ {
+  "stage": "3.3",
+  "file": "core/src/task.rs",
+  "old": "let over = || files::undo_size(self.db.dir()) + size > files::UNDO_LIMIT;\n        if over() && (files::clean(self.db, false).is_err() || over()) {",
+  "new": "let over = || files::undo_size(self.db.dir()) + size > files::UNDO_LIMIT;\n        if over() {",
+  "what": "expired copies removed before refusing"
+ },
+ {
+  "stage": "3.3",
+  "file": "core/src/task.rs",
+  "old": "if free < floor(self.sh) {",
+  "new": "if false {",
+  "what": "free disk at a change"
+ },
+ {
+  "stage": "3.3",
+  "file": "core/src/task.rs",
+  "old": "true => Ok(Acted { flow: Flow::Halt(e.clone()), ..acted(StepState::Failed, e) }),",
+  "new": "true => Err(e),",
+  "what": "full disk stops the task"
+ },
+ {
+  "stage": "3.3",
+  "file": "core/src/task.rs",
+  "old": "taken_back(r, || files::take_away(p, &path, &after))?;",
+  "new": "r?;",
+  "what": "unrecorded create taken back"
+ },
+ {
+  "stage": "3.3",
+  "file": "core/src/task.rs",
+  "old": "if let Err(e) = files::clean(db, false) {",
+  "new": "if let Err(e) = Ok::<u32, String>(0) {",
+  "what": "hourly clean-up"
+ },
+ {
+  "stage": "3.3",
+  "file": "core/src/main.rs",
+  "old": "match files::clean(&db, true) {",
+  "new": "match Ok::<u32, String>(0) {",
+  "what": "clean-up at opening"
+ },
+ {
+  "stage": "3.3",
+  "file": "core/src/files.rs",
+  "old": "match std::fs::remove_file(undo.join(chat.to_string()).join(&file)) {",
+  "new": "match Ok::<(), std::io::Error>(()) {",
+  "what": "copies past 24 hours removed"
+ },
+ {
+  "stage": "3.3",
+  "file": "core/src/files.rs",
+  "old": "n += std::fs::remove_dir_all(folder.path()).is_ok() as u32;",
+  "new": "n += 0;",
+  "what": "deleted chats' folders at opening"
+ },
+ {
+  "stage": "3.3",
+  "file": "core/src/files.rs",
+  "old": ".or_else(|e| swap_back(&dir, &temp, &name, after, e))",
+  "new": "",
+  "what": "no undo copy: swapped back"
+ },
+ {
+  "stage": "3.3",
+  "file": "core/src/files.rs",
+  "old": "Some(28 | 69) => format!(\"{FULL}, so {what} wasn't written\"),",
+  "new": "Some(-1) => String::new(),",
+  "what": "full disk said plainly"
+ },
+ {
+  "stage": "3.7",
+  "file": "core/src/task.rs",
+  "old": "let file = [\"create\", \"edit\", \"delete\", \"undo\"].contains(&u.kind.as_str());",
+  "new": "let file = [\"create\", \"edit\", \"delete\"].contains(&u.kind.as_str());",
+  "what": "a file an undo was putting back isn't checked after a crash"
+ },
+ {
+  "stage": "3.7",
+  "file": "core/src/files.rs",
+  "old": "let action = db.start_action(divider, plan.project, \"undo\", &pt.path, (&was, &target))?;",
+  "new": "let action = { let _ = &target; 0 };",
+  "what": "an undo's files aren't recorded before they change"
+ },
+ {
+  "stage": "3.7",
+  "file": "core/src/task.rs",
+  "old": "if why.starts_with(DIED) { State::Interrupted } else { State::Failed }",
+  "new": "if false { State::Interrupted } else { State::Failed }",
+  "what": "an engine that died mid-reply fails the task"
+ },
+ {
+  "stage": "3.7",
+  "file": "core/src/task.rs",
+  "old": "Err(e) if !s.parts[0].0.is_empty() || !s.calls.is_empty() =>",
+  "new": "Err(e) if false =>",
+  "what": "what a dying engine wrote isn't treated as kept"
+ },
+ {
+  "stage": "3.7",
+  "file": "core/src/task.rs",
+  "old": "    if state == State::Interrupted {\n",
+  "new": "    if false {\n",
+  "what": "a dead engine stays loaded"
+ },
+ {
+  "stage": "3.7",
+  "file": "core/src/task.rs",
+  "old": "evidence(db, chat, message); // from the records",
+  "new": "let _ = (chat, message); // from the records",
+  "what": "a crash-interrupted task gets no evidence line"
+ },
+ {
+  "stage": "3.7",
+  "file": "core/src/db.rs",
+  "old": "            if !files.iter().any(|f| f.path == path) {",
+  "new": "            if false {",
+  "what": "a change found done after a crash isn't in the evidence"
+ },
+ {
+  "stage": "3.7",
+  "file": "core/src/task.rs",
+  "old": "        hold(&self.wake.0).quit = true;\n        self.stop(None);\n",
+  "new": "        hold(&self.wake.0).quit = true;\n",
+  "what": "the app going away leaves a running command running"
+ },
+ {
+  "stage": "4.1",
+  "file": "core/src/task.rs",
+  "old": "cx.pending()?.map_or_else(|| cx.attached(), |p| Ok(Some(p)))?",
+  "new": "cx.pending()?",
+  "what": "attached files are never read"
+ },
+ {
+  "stage": "4.2",
+  "file": "core/src/pipe.rs",
+  "old": "(None, false) => return Err(\"In Recents, an attached file comes with its text\".into()),",
+  "new": "(None, false) => None,",
+  "what": "a Recents chat takes a name with no text"
+ },
+ {
+  "stage": "4.1",
+  "file": "core/src/paths.rs",
+  "old": "            .filter_entry(|e| e.file_name() != \".git\")\n",
+  "new": "",
+  "what": "the @ picker offers .git"
+ },
+ {
+  "stage": "4.1",
+  "file": "core/src/paths.rs",
+  "old": "            let secret = self.class(&rel) == Class::Secret;\n",
+  "new": "            let secret = false;\n",
+  "what": "the @ picker doesn't mark a secret"
+ },
+ {
+  "stage": "4.2",
+  "file": "core/src/pipe.rs",
+  "old": "(Some(_), false) if crate::secrets::class(name, &[]) == crate::guard::Class::Secret => {",
+  "new": "(Some(_), false) if false => {",
+  "what": "a secret's text is attached and saved in Recents"
+ },
+ {
+  "stage": "4.2",
+  "file": "core/src/pipe.rs",
+  "old": "(Some(t), false) => Some(crate::secrets::hide_keys(t)),",
+  "new": "(Some(t), false) => Some(t.clone()),",
+  "what": "keys in a Recents file are saved"
+ },
+ {
+  "stage": "4.2",
+  "file": "core/src/pipe.rs",
+  "old": "(Some(_), true) => return Err(\"In a project's chat, files are attached by name and read there\".into()),",
+  "new": "(Some(t), true) => Some(t.clone()),",
+  "what": "a project chat takes text round the Guard"
+ },
+ {
+  "stage": "4.2",
+  "file": "core/src/prompt.rs",
+  "old": "filter_map(|(name, t)| label(&t, &name).ok())",
+  "new": "map(|(_, t)| t)",
+  "what": "a Recents file isn't labelled as data"
+ },
+ {
+  "stage": "4.2",
+  "file": "core/src/pipe.rs",
+  "old": "let path = if in_project { a.path.clone() } else { name.to_string() };",
+  "new": "let path = a.path.clone();",
+  "what": "a Recents file's full path is saved"
+ },
+ {
+  "stage": "4.3",
+  "file": "core/src/task.rs",
+  "old": "        say(self.out, Event::Tasks { chat: self.chat, tasks });\n",
+  "new": "        let _: Vec<crate::proto::TaskItem> = tasks;\n",
+  "what": "the Tasks panel isn't told the list changed"
+ },
+ {
+  "stage": "4.3",
+  "file": "core/src/pipe.rs",
+  "old": "serde_json::from_str(&db.chat_tasks(a.chat)?)",
+  "new": "serde_json::from_str(\"[]\")",
+  "what": "a chat's task list is lost on reopening"
+ },
+ {
+  "stage": "4.3",
+  "file": "app/Sources/Localsmith/Tasks.swift",
+  "old": "if started, !tasksClosed.contains(chat), !filesOpen.contains(chat) {",
+  "new": "if started, !filesOpen.contains(chat) {",
+  "what": "a Tasks panel you closed opens again"
+ },
+ {
+  "stage": "4.4",
+  "file": "core/src/files.rs",
+  "old": "    if p.class(rel) == Class::Secret {\n        return Err(format!(\"{rel} is a secret, so it isn't shown\"));",
+  "new": "    if false {\n        return Err(format!(\"{rel} is a secret, so it isn't shown\"));",
+  "what": "the Files panel previews a secret by its name",
+  "layer": "the file's own class, read once it's open, refuses it too"
+ },
+ {
+  "stage": "4.4",
+  "file": "core/src/files.rs",
+  "old": "    if t.class == Class::Secret || t.outside {",
+  "new": "    if false {",
+  "what": "the Files panel previews a secret reached by a link"
+ },
+ {
+  "stage": "4.4",
+  "file": "core/src/files.rs",
+  "old": "    if t.form == Form::Other {\n        return Err(format!(\"{rel} isn't text",
+  "new": "    if false {\n        return Err(format!(\"{rel} isn't text",
+  "what": "the Files panel shows a file that isn't text"
+ },
+ {
+  "stage": "4.4",
+  "file": "core/src/files.rs",
+  "old": "let changed = chat.map_or(Ok(vec![]), |c| db.changed_files(c))?;",
+  "new": "let changed: Vec<(String, String)> = { let _ = chat; vec![] };",
+  "what": "the tree doesn't mark what the chat changed"
+ },
+ {
+  "stage": "4.5",
+  "file": "core/src/prompt.rs",
+  "old": ".chain(from - keep..from)",
+  "new": ".chain(from..from)",
+  "what": "a summary drops the last 4 messages it should keep whole"
+ },
+ {
+  "stage": "4.5",
+  "file": "core/src/task.rs",
+  "old": "let full = used.saturating_mul(10) >= context.saturating_mul(9) || !prompt::fits(used, context);",
+  "new": "let full = false;",
+  "what": "a chat too full isn't summarised by itself"
+ },
+ {
+  "stage": "4.5",
+  "file": "core/src/task.rs",
+  "old": "cx.sh.take_summary(chat) || full",
+  "new": "full",
+  "what": "asking for a summary does nothing"
+ },
+ {
+  "stage": "4.5",
+  "file": "core/src/task.rs",
+  "old": "        Ok(_) if text.trim().is_empty() => failed(\"gave no text\"),\n",
+  "new": "",
+  "what": "an empty summary replaces the older messages"
+ },
+ {
+  "stage": "4.5",
+  "file": "core/src/prompt.rs",
+  "old": "written earlier by the assistant (not by the user):\";",
+  "new": "\";",
+  "what": "a summary isn't labelled as the model's own words"
+ },
+ {
+  "stage": "4.5",
+  "file": "app/Sources/Localsmith/Summary.swift",
+  "old": "fullness(chat) >= 0.8 &&",
+  "new": "fullness(chat) >= 0.95 &&",
+  "what": "summarising isn't offered at 80%"
+ },
+ {
+  "stage": "4.5",
+  "file": "app/Sources/Localsmith/ChatRows.swift",
+  "old": "rows.append(.divider(id: m.message, text: \"Older messages summarised for the model\"))",
+  "new": "rows.append(.agent(id: m.message, text: m.text, thinking: nil))",
+  "what": "the summary shows as a reply"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/install.rs",
+  "old": "        if !version_ok(version) {",
+  "new": "        if false {",
+  "what": "an install version may be a range or carry a flag"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/install.rs",
+  "old": "        if !name_ok(tool, name) {",
+  "new": "        if false {",
+  "what": "an install package name may carry a flag or address"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/install.rs",
+  "old": "\"npm\" => format!(\"npm install {NPM_FLAGS} --registry={NPM} --cache=",
+  "new": "\"npm\" => format!(\"npm install --save-exact --cache=",
+  "what": "npm installs without the registry named and with scripts on"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/run.rs",
+  "old": "        if !f.network || crate::install::built(&f.target).is_none() {",
+  "new": "        if !f.network {",
+  "what": "any command opens the network as an install"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/install.rs",
+  "old": "                if read(f).is_some_and(|t| t.to_lowercase().contains(\"registry\")) {",
+  "new": "                if false {",
+  "what": "a project's .npmrc may name another registry"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/install.rs",
+  "old": "            if dynamic(&py) {",
+  "new": "            if false {",
+  "what": "a uv project with dynamic installs"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/run.rs",
+  "old": "    Ok(profile(extra, false, false)? + INSTALL)",
+  "new": "    Ok(profile(extra, true, false)? + INSTALL)",
+  "what": "an install reads .env when the switch is on"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/task.rs",
+  "old": "    f.contents = files::fingerprint(format!(\"{}\\n{}\", run::control_state(p)?, now.join(\"\\n\")).as_bytes());",
+  "new": "    f.contents = run::control_state(p)?;",
+  "what": "a lock file changed while the install card waited isn't noticed"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/tools.rs",
+  "old": "\"run_command\", \"propose_install\"],",
+  "new": "\"run_command\"],",
+  "what": "Plan mode shows the install tool"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/install.rs",
+  "old": "        Some(d) if d < YOUNG => w.push",
+  "new": "        Some(d) if d < 0 => w.push",
+  "what": "a version under 14 days old isn't warned about"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/install.rs",
+  "old": "        Some(l) if !usual(l) => w.push",
+  "new": "        Some(l) if l.is_empty() => w.push",
+  "what": "an unusual licence isn't warned about"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/install.rs",
+  "old": "        Some(p) if !p.is_empty() => w.push",
+  "new": "        Some(p) if p.len() > 99 => w.push",
+  "what": "a listed security problem isn't warned about"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/install.rs",
+  "old": "        Some(true) => w.push(\"Has an install script",
+  "new": "        Some(true) => drop::<String>(\"Has an install script",
+  "what": "an npm install script isn't marked"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/install.rs",
+  "old": "        None => w.push(\"Known problems unknown\".into()),",
+  "new": "        None => {}",
+  "what": "known problems that couldn't be fetched look like none"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/install.rs",
+  "old": "        None => w.push(\"Age unknown\".into()),",
+  "new": "        None => {}",
+  "what": "an age that couldn't be found looks fine"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/install.rs",
+  "old": "    list.iter().map(|x| x[\"id\"].as_str().map(String::from)).collect()",
+  "new": "    Some(list.iter().filter_map(|x| x[\"id\"].as_str().map(String::from)).collect())",
+  "what": "an odd osv.dev answer reads as no problems"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/install.rs",
+  "old": ".map(|d| &d[\"versions\"][v]).filter(|x| x.is_object());",
+  "new": ".map(|d| &d[\"versions\"][v]);",
+  "what": "an npm version the registry doesn't list reads as having no script"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/install.rs",
+  "old": "[\"install\", \"preinstall\", \"postinstall\"]",
+  "new": "[\"install\", \"postinstall\"]",
+  "what": "an npm preinstall script isn't marked"
+ },
+ {
+  "stage": "4.6",
+  "file": "core/src/run.rs",
+  "old": "    if !CHECK_HOSTS.iter().any(|h| url.starts_with(h)) || url",
+  "new": "    if url",
+  "what": "Check may fetch any address"
+ },
+ {
+  "stage": "4.6.3",
+  "file": "core/src/run.rs",
+  "old": "Some(f) if PRIVATE.iter().any(|x| x.eq_ignore_ascii_case(&f)) => no(\"it holds your own files or keys\"),",
+  "new": ""
+ },
+ {
+  "stage": "4.6.3",
+  "file": "core/src/run.rs",
+  "old": "None => no(\"it's your whole home folder\"),",
+  "new": "None => Ok(r),"
+ },
+ {
+  "stage": "4.6.3",
+  "file": "core/src/run.rs",
+  "old": "if lines.len() > 4 {",
+  "new": "if lines.len() > 40 {"
+ },
+ {
+  "stage": "4.6.3",
+  "file": "core/src/run.rs",
+  "old": "if own.iter().any(|o| Path::new(o.as_str()).starts_with(&t)) {",
+  "new": "if false {"
+ },
+ {
+  "stage": "4.6.3",
+  "file": "core/src/run.rs",
+  "old": "if fine { Ok(r) } else { no(\"only folders in your home folder, /usr/local or /opt\") }",
+  "new": "Ok(r)"
+ },
+ {
+  "stage": "4.6.3",
+  "file": "app/Sources/Localsmith/Install.swift",
+  "old": "return facts.contains { !($0.problems ?? []).isEmpty }",
+  "new": "return false"
+ },
+ {
+  "stage": "4.6.3",
+  "file": "app/Sources/Localsmith/Install.swift",
+  "old": "var runLabel: String { checked ? \"Run\" : \"Run without checking\" }",
+  "new": "var runLabel: String { \"Run\" }"
+ },
+ {
+  "stage": "4.6.3",
+  "file": "app/Sources/Localsmith/Install.swift",
+  "old": "case nil: out.append(Line(text: \"Security problems unknown\", warn: true))",
+  "new": "case nil: out.append(Line(text: \"✓ No listed security problems\"))"
+ },
+ {
+  "stage": "4.6.3",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "guard approvals[chat]?.ask.approval == approval else { return }",
+  "new": ""
+ },
+ {
+  "stage": "4.6.3",
+  "file": "app/Sources/Localsmith/Install.swift",
+  "old": "guard let card = approvals[chat], let i = card.install, card.audit != .checking else { return }",
+  "new": "guard let card = approvals[chat], let i = card.install else { return }"
+ },
+ {
+  "stage": "4.6.3b",
+  "file": "app/Sources/Localsmith/Install.swift",
+  "old": "return live[task]?.steps.contains { $0.tool == \"propose_install\" && $0.state == .running } ?? false",
+  "new": "return false"
+ },
+ {
+  "stage": "4.6.4",
+  "file": "core/src/run.rs",
+  "old": "let shim = real.components().any(|c| c.as_os_str() == \"corepack\") || contains(&head, \"corepack\");",
+  "new": "let shim = head.is_empty() && false;"
+ },
+ {
+  "stage": "4.6.4",
+  "file": "core/src/run.rs",
+  "old": "if let Some(why) = corepack(&crate::install::built(&f.target).map(|b| b.tool).unwrap_or_default(), &s.tools) {",
+  "new": "if let Some(why) = None::<String> {"
+ },
+ {
+  "stage": "4.6.4",
+  "file": "core/src/task.rs",
+  "old": ".or_else(|| run::corepack(tool, tools))",
+  "new": ".or_else(|| tools.first().and(None))"
+ },
+ {
+  "stage": "4.6.4",
+  "file": "core/src/run.rs",
+  "old": "(\"COREPACK_ENABLE_NETWORK\", \"0\"), // a second layer under `corepack` (DECISIONS, 14 Dec)",
+  "new": ""
+ },
+ {
+  "stage": "5.1",
+  "file": "core/src/run.rs",
+  "old": "let rules = profile(&s.extra, false, false)? + READ_ONLY;",
+  "new": "let rules = profile(&s.extra, false, false)?;"
+ },
+ {
+  "stage": "5.1",
+  "file": "core/src/project.rs",
+  "old": "export GIT_CEILING_DIRECTORIES=\"$(dirname \"$PWD\")\" GIT_CONFIG_GLOBAL=/dev/null",
+  "new": "export GIT_CONFIG_GLOBAL=/dev/null",
+  "layer": "second layer: the sandbox can't read a parent folder's .git, and the top-folder check refuses it too"
+ },
+ {
+  "stage": "5.1",
+  "file": "core/src/project.rs",
+  "old": "[ \"$(g rev-parse --show-toplevel 2>/dev/null)\" = \"$PWD\" ] || { echo none; exit 0; }",
+  "new": "g rev-parse --show-toplevel >/dev/null 2>&1 || { echo none; exit 0; }",
+  "layer": "second layer: GIT_CEILING_DIRECTORIES stops git looking above the project, and the sandbox can't read there"
+ },
+ {
+  "stage": "5.1",
+  "file": "core/src/project.rs",
+  "old": "g() { git --no-optional-locks -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.untrackedCache=false -c log.showSignature=false \"$@\"; }",
+  "new": "g() { git \"$@\"; }"
+ },
+ {
+  "stage": "5.1",
+  "file": "core/src/project.rs",
+  "old": "-c core.fsmonitor=false ",
+  "new": ""
+ },
+ {
+  "stage": "5.1",
+  "file": "core/src/project.rs",
+  "old": "git --no-optional-locks ",
+  "new": "git ",
+  "layer": "second layer: git's index refresh is refused by the read-only sandbox"
+ },
+ {
+  "stage": "5.1",
+  "file": "core/src/mission.rs",
+  "old": "    if REFRESHING.swap(true, Ordering::SeqCst) {\n        return Ok(false);\n    }",
+  "new": "    REFRESHING.store(true, Ordering::SeqCst);"
+ },
+ {
+  "stage": "5.1",
+  "file": "core/src/mission.rs",
+  "old": "let mut p = last.unwrap_or_else(|| unread(&row));",
+  "new": "let mut p = unread(&row);"
+ },
+ {
+  "stage": "5.1",
+  "file": "core/src/db.rs",
+  "old": "m.state = 'done' AND {LAST_TASK} AND c.updated >= {week}",
+  "new": "m.state = 'done' AND {LAST_TASK}"
+ },
+ {
+  "stage": "5.1",
+  "file": "core/src/db.rs",
+  "old": "m.state IN ('failed', 'interrupted') AND {LAST_TASK}",
+  "new": "m.state IN ('failed', 'interrupted')"
+ },
+ {
+  "stage": "5.2",
+  "file": "core/src/mission.rs",
+  "old": "if o.outside || o.class == crate::guard::Class::Secret {",
+  "new": "if false {"
+ },
+ {
+  "stage": "5.2",
+  "file": "core/src/mission.rs",
+  "old": "Read::take(&o.file, NOTE_BYTES).read_to_end(&mut bytes)",
+  "new": "Read::take(&o.file, u64::MAX).read_to_end(&mut bytes)"
+ },
+ {
+  "stage": "5.2",
+  "file": "core/src/mission.rs",
+  "old": "if let Some(c) = committed.filter(|c| *c >= f.changed + STALE) {",
+  "new": "if let Some(c) = committed.filter(|c| *c > f.changed) {"
+ },
+ {
+  "stage": "5.2",
+  "file": "core/src/mission.rs",
+  "old": "if let Some(o) = open.get(&key(d)).and_then(|same| same.iter().find(|o| o.file != d.file)) {",
+  "new": "if let Some(o) = None::<&Item> {"
+ },
+ {
+  "stage": "5.2",
+  "file": "core/src/mission.rs",
+  "old": "let you = head_you || YOU.iter().any(|y| low.contains(y));",
+  "new": "let you = YOU.iter().any(|y| low.contains(y));"
+ },
+ {
+  "stage": "5.2",
+  "file": "core/src/install.rs",
+  "old": "if this > now + 86_400 { y_now - 1 } else { y_now }",
+  "new": "y_now"
+ },
+ {
+  "stage": "5.2",
+  "file": "core/src/project.rs",
+  "old": "let mut t = crate::tools::visible(&crate::secrets::hide_keys(&words.join(\" \")), false);",
+  "new": "let mut t: String = s.to_string();"
+ },
+ {
+  "stage": "5.2",
+  "file": "core/src/project.rs",
+  "old": "t = t.chars().take(PLAIN_CHARS - 1).collect::<String>() + \"…\";",
+  "new": "t = t.clone();"
+ },
+ {
+  "stage": "5.2",
+  "file": "core/src/mission.rs",
+  "old": "let date = date(&low, now).or_else(|| head_date.clone());",
+  "new": "let date = date(&low, now);"
+ },
+ {
+  "stage": "5.2",
+  "file": "core/src/mission.rs",
+  "old": "Some((d, _)) => (d, rest),\n                None => continue,",
+  "new": "Some((d, _)) => (d, rest),\n                None => (false, rest),"
+ },
+ {
+  "stage": "5.3",
+  "file": "core/src/mission.rs",
+  "old": "let mut out: Vec<Attention> = t.needs.iter().map(|m| task(1, \"approval\", m)).collect();\n    out.extend(t.failed.iter().map(|m| task(2, \"failed\", m)));",
+  "new": "let mut out: Vec<Attention> = t.failed.iter().map(|m| task(2, \"failed\", m)).collect();\n    out.extend(t.needs.iter().map(|m| task(1, \"approval\", m)));"
+ },
+ {
+  "stage": "5.3",
+  "file": "core/src/mission.rs",
+  "old": "out.extend(t.done.iter().filter(|m| unseen.contains(&m.chat)).map(|m| task(4, \"unseen\", m)));",
+  "new": "out.extend(t.done.iter().map(|m| task(4, \"unseen\", m)));"
+ },
+ {
+  "stage": "5.3",
+  "file": "core/src/mission.rs",
+  "old": ".filter(|p| p.dirty.is_some_and(|d| d + LEFT <= now))",
+  "new": ".filter(|p| p.dirty.is_some())"
+ },
+ {
+  "stage": "5.3",
+  "file": "core/src/mission.rs",
+  "old": ".filter(|p| activity.get(&p.id).is_none_or(|a| a.updated + LEFT <= now))",
+  "new": ".filter(|_| true)"
+ },
+ {
+  "stage": "5.3",
+  "file": "core/src/mission.rs",
+  "old": "left.sort_by_key(|p| p.dirty);",
+  "new": "left.sort_by_key(|p| p.id);"
+ },
+ {
+  "stage": "5.3",
+  "file": "core/src/mission.rs",
+  "old": "let needs = out.iter().filter(|a| a.rank <= 3).count();",
+  "new": "let needs = out.len();"
+ },
+ {
+  "stage": "5.3",
+  "file": "core/src/mission.rs",
+  "old": "0 if out.is_empty() && t.running.is_empty() => \"All clear\".to_string(),",
+  "new": "0 if out.is_empty() => \"All clear\".to_string(),"
+ },
+ {
+  "stage": "5.3",
+  "file": "core/src/mission.rs",
+  "old": "if failed_tests {",
+  "new": "if false {"
+ },
+ {
+  "stage": "5.3",
+  "file": "core/src/mission.rs",
+  "old": "MissionProject { dirty: dirty(&p).then_some(since), ..p }",
+  "new": "MissionProject { dirty: Some(since), ..p }"
+ },
+ {
+  "stage": "5.3",
+  "file": "core/src/pipe.rs",
+  "old": "            if a.before.is_none() {\n                db.mark_seen(a.chat)?;",
+  "new": "            {\n                db.mark_seen(a.chat)?;"
+ },
+ {
+  "stage": "5.3",
+  "file": "core/src/db.rs",
+  "old": "WHERE (SELECT MAX(created) FROM messages WHERE chat = c.id) > IFNULL(c.seen, 0)",
+  "new": "WHERE c.seen IS NULL"
+ },
+ {
+  "stage": "5.3",
+  "file": "core/src/mission.rs",
+  "old": "let since = last.as_ref().and_then(|l| l.dirty).unwrap_or(read);",
+  "new": "let since = read;"
+ },
+ {
+  "stage": "5.4",
+  "file": "core/src/mission.rs",
+  "old": "Some(\"approval\") => return Err(\"Approvals can't be hidden\".into()),",
+  "new": "Some(\"approval\") => now + 86_400,"
+ },
+ {
+  "stage": "5.4",
+  "file": "core/src/mission.rs",
+  "old": "until.filter(|u| *u > now && *u <= now + 2 * 86_400).ok_or(\"A notes item hides until tomorrow\")?",
+  "new": "until.ok_or(\"A notes item hides until tomorrow\")?"
+ },
+ {
+  "stage": "5.4",
+  "file": "core/src/mission.rs",
+  "old": "Some(\"done\") if until.is_none() => now + 8 * 86_400,",
+  "new": "Some(\"done\") => now + 8 * 86_400,"
+ },
+ {
+  "stage": "5.4",
+  "file": "core/src/mission.rs",
+  "old": "out.retain(|a| a.rank == 1 || !hidden.contains_key(&a.key));",
+  "new": "out.retain(|a| !hidden.contains_key(&a.key));"
+ },
+ {
+  "stage": "5.4",
+  "file": "core/src/mission.rs",
+  "old": "done.into_iter().filter(|d| !hidden.contains_key(&format!(\"done:{}\", d.message))).collect();",
+  "new": "done.into_iter().collect();"
+ },
+ {
+  "stage": "5.4",
+  "file": "core/src/mission.rs",
+  "old": "Ok(all.into_iter().filter(|(_, until)| *until > now).collect())",
+  "new": "Ok(all)"
+ },
+ {
+  "stage": "5.4",
+  "file": "core/src/mission.rs",
+  "old": "let run = tests.as_ref().map(|t| (t.at, t.result.end == CheckEnd::Failed && !t.result.stale));",
+  "new": "let run = tests.as_ref().map(|t| (t.at, t.result.end == CheckEnd::Failed));"
+ },
+ {
+  "stage": "5.4",
+  "file": "core/src/mission.rs",
+  "old": "let newest = [a.check, run].into_iter().flatten().max_by_key(|c| c.0);",
+  "new": "let newest = [a.check, run].into_iter().flatten().max_by_key(|c| c.1);"
+ },
+ {
+  "stage": "5.4",
+  "file": "core/src/mission.rs",
+  "old": "p.quiet = (last > 0 && last + QUIET <= now).then_some(true);",
+  "new": "p.quiet = (last + QUIET <= now).then_some(true);"
+ },
+ {
+  "stage": "5.4",
+  "file": "core/src/mission.rs",
+  "old": "t.result.stale = true;",
+  "new": "t.result.stale = false;"
+ },
+ {
+  "stage": "5.4",
+  "file": "core/src/mission.rs",
+  "old": "let stale = fresh.is_some_and(|t| run::files_state(&p, p.names()).is_ok_and(|now| now != t.result.files));",
+  "new": "let stale = false && fresh.is_some();"
+ },
+ {
+  "stage": "5.4",
+  "file": "core/src/queue.rs",
+  "old": "if t.contains_key(&project) {",
+  "new": "if false {"
+ },
+ {
+  "stage": "5.4",
+  "file": "core/src/queue.rs",
+  "old": "while !hold(&sh.turns).lease(row.id, RUN_TESTS) {",
+  "new": "while false {"
+ },
+ {
+  "stage": "5.4",
+  "file": "core/src/queue.rs",
+  "old": "hold(&sh.turns).release(project, RUN_TESTS);",
+  "new": "// released"
+ },
+ {
+  "stage": "5.4",
+  "file": "core/src/queue.rs",
+  "old": "(row.id, row.env, Mode::Manual)",
+  "new": "(row.id, row.env, Mode::Plan)"
+ },
+ {
+  "stage": "5.4",
+  "file": "core/src/task.rs",
+  "old": "        if message.is_none() {\n            for stop in hold(&self.testing).values() {",
+  "new": "        if false {\n            for stop in hold(&self.testing).values() {"
+ },
+ {
+  "stage": "5.4b",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "guard !missionAsking else {",
+  "new": "guard false else {"
+ },
+ {
+  "stage": "5.4b",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "if mission != nil { loadMission() }",
+  "new": "loadMission()"
+ },
+ {
+  "stage": "5.4b",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "needs: f.order.filter { $0.rank <= 3 }",
+  "new": "needs: f.order"
+ },
+ {
+  "stage": "5.4b",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "case \"notes\": hide(key: a.key, until: Self.tomorrow(after: now()))",
+  "new": "case \"notes\": hide(key: a.key, until: nil)"
+ },
+ {
+  "stage": "5.4b",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "        default: return\n        }\n    }\n\n    func clearDone",
+  "new": "        default: hide(key: a.key, until: nil)\n        }\n    }\n\n    func clearDone"
+ },
+ {
+  "stage": "5.4b",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "if (drafts[.chat(c.chat)] ?? \"\").isEmpty { drafts[.chat(c.chat)] = brief }",
+  "new": "drafts[.chat(c.chat)] = brief"
+ },
+ {
+  "stage": "5.4b",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "!t.result.stale, t.result.end == .failed",
+  "new": "t.result.end == .failed"
+ },
+ {
+  "stage": "5.4b",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "guard testing[project] == nil else { return }",
+  "new": "// any number at once"
+ },
+ {
+  "stage": "5.4b",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "page.projects = first + rest.filter { $0.quiet != true }",
+  "new": "page.projects = f.projects.filter { $0.quiet != true }"
+ },
+ {
+  "stage": "5.4b",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "cal.startOfDay(for: date)",
+  "new": "date"
+ },
+ {
+  "stage": "5.4b",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "(f.order, f.heading) = (e.order, e.heading)",
+  "new": "f.order = e.order"
+ },
+ {
+  "stage": "5.4b",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "guard messages[chat] != nil, screen == .chat(chat) else {",
+  "new": "guard messages[chat] != nil else {"
+ },
+ {
+  "stage": "5.4b",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "                refresh()\n            }\n            missionChanged()",
+  "new": "                refresh()\n            }"
+ },
+ {
+  "stage": "5.4b",
+  "file": "app/Sources/Localsmith/MissionView.swift",
+  "old": "return t.result.stale ? \"\\(word), out of date: files changed since\" : word",
+  "new": "return word"
+ },
+ {
+  "stage": "5.5",
+  "file": "core/src/db.rs",
+  "old": " AND IFNULL(state, '') != 'steer'",
+  "new": ""
+ },
+ {
+  "stage": "5.5",
+  "file": "core/src/db.rs",
+  "old": "m.state = 'done' AND {LAST_TASK})",
+  "new": "{LAST_TASK})"
+ },
+ {
+  "stage": "5.5",
+  "file": "core/src/db.rs",
+  "old": "ORDER BY r.id DESC LIMIT 1",
+  "new": "ORDER BY r.id LIMIT 1"
+ },
+ {
+  "stage": "5.5",
+  "file": "core/src/mission.rs",
+  "old": "task.or_else(note).or_else(line)",
+  "new": "note().or(task).or_else(line)"
+ },
+ {
+  "stage": "5.5",
+  "file": "core/src/mission.rs",
+  "old": "task.or_else(note).or_else(line)",
+  "new": "task.or_else(line).or_else(note)"
+ },
+ {
+  "stage": "5.5",
+  "file": "core/src/mission.rs",
+  "old": "NextStep { text: project::plain(text),",
+  "new": "NextStep { text: text.into(),"
+ },
+ {
+  "stage": "5.5",
+  "file": "core/src/mission.rs",
+  "old": ".find(|t| !t.done).map(|t| step(",
+  "new": ".next().map(|t| step("
+ },
+ {
+  "stage": "5.5",
+  "file": "core/src/task.rs",
+  "old": "format!(\"{} {WORK} {}\", prompt::APP, prompt::NEXT)",
+  "new": "format!(\"{} {WORK}\", prompt::APP)"
+ },
+ {
+  "stage": "5.5",
+  "file": "core/src/prompt.rs",
+  "old": "reply.trim_end().lines().last()?",
+  "new": "reply.lines().next()?"
+ },
+ {
+  "stage": "5.5",
+  "file": "core/src/prompt.rs",
+  "old": "(!text.is_empty() && !nothing(text))",
+  "new": "(!text.is_empty())"
+ },
+ {
+  "stage": "5.5",
+  "file": "app/Sources/Localsmith/Proto.swift",
+  "old": "from == \"notes\" ? text : \"\\(text) · model's note\"",
+  "new": "text"
+ },
+ {
+  "stage": "5.5",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "\"Next (\\(n.source)): \\(n.text)\"",
+  "new": "\"Next: \\(n.text)\""
+ },
+ {
+  "stage": "5.5",
+  "file": "core/src/prompt.rs",
+  "old": ".split(|c| \"—–.,;:(!)*_\".contains(c)).next().unwrap_or(\"\")",
+  "new": ""
+ },
+ {
+  "stage": "5.6",
+  "file": "app/Sources/Localsmith/Alerts.swift",
+  "old": "guard let a, !inFront(), alertsOn() else { return }",
+  "new": "guard let a, alertsOn() else { return }"
+ },
+ {
+  "stage": "5.6",
+  "file": "app/Sources/Localsmith/Alerts.swift",
+  "old": "guard let a, !inFront(), alertsOn() else { return }",
+  "new": "guard let a, !inFront() else { return }"
+ },
+ {
+  "stage": "5.6",
+  "file": "app/Sources/Localsmith/Alerts.swift",
+  "old": "default: \"It needs your answer to go on\"",
+  "new": "default: a.kind"
+ },
+ {
+  "stage": "5.6",
+  "file": "app/Sources/Localsmith/Alerts.swift",
+  "old": "body: \"\\(what). Click to review it.\"",
+  "new": "body: a.shows.what"
+ },
+ {
+  "stage": "5.6",
+  "file": "app/Sources/Localsmith/Alerts.swift",
+  "old": "body: \"Click to see why.\"",
+  "new": "body: t.why ?? \"\""
+ },
+ {
+  "stage": "5.6",
+  "file": "app/Sources/Localsmith/Alerts.swift",
+  "old": "chats.first { $0.chat == chat }?.project.flatMap(project)?.name",
+  "new": "chats.first { $0.chat == chat }?.title"
+ },
+ {
+  "stage": "5.6",
+  "file": "app/Sources/Localsmith/Alerts.swift",
+  "old": "id.hasPrefix(\"chat:\") ? UInt64(id.dropFirst(5)) : nil",
+  "new": "UInt64(id.split(separator: \":\").last ?? \"\")"
+ },
+ {
+  "stage": "5.6",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "badge(needsYou)",
+  "new": "badge(mission?.order.count ?? 0)"
+ },
+ {
+  "stage": "5.6",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "            withdraw(e.chat)  // nothing left to answer\n",
+  "new": ""
+ },
+ {
+  "stage": "5.6",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "        withdraw(chat)  // you're looking at it now\n",
+  "new": ""
+ },
+ {
+  "stage": "5.6",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "        mission = nil\n        screen = .new",
+  "new": "        screen = .new"
+ },
+ {
+  "stage": "5.6",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "for c in chats { withdraw(c.chat) }",
+  "new": ""
+ },
+ {
+  "stage": "5.7",
+  "file": "core/src/project.rs",
+  "old": " GIT_NO_LAZY_FETCH=1",
+  "new": ""
+ },
+ {
+  "stage": "5.7",
+  "file": "core/src/project.rs",
+  "old": " -c log.showSignature=false",
+  "new": ""
+ },
+ {
+  "stage": "5.7",
+  "file": "core/src/project.rs",
+  "old": "  export \"GIT_CONFIG_KEY_$n=$k\" \"GIT_CONFIG_VALUE_$n=\"; n=$((n + 1))",
+  "new": "  :"
+ },
+ {
+  "stage": "5.7",
+  "file": "core/src/project.rs",
+  "old": " --ignore-submodules=dirty",
+  "new": ""
+ },
+ {
+  "stage": "5.7",
+  "file": "core/src/project.rs",
+  "old": "g log -1 --encoding=UTF-8 ",
+  "new": "g log -1 "
+ },
+ {
+  "stage": "5.7",
+  "file": "core/src/project.rs",
+  "old": "(!rest.is_empty()).then(|| plain(rest))",
+  "new": "(!rest.is_empty()).then(|| rest.to_string())"
+ },
+ {
+  "stage": "5.7",
+  "file": "core/src/project.rs",
+  "old": "map(|t| (t, plain(subject)))",
+  "new": "map(|t| (t, subject.to_string()))"
+ },
+ {
+  "stage": "5.7",
+  "file": "core/src/project.rs",
+  "old": "crate::tools::visible(&crate::secrets::hide_keys(&words.join(\" \")), false)",
+  "new": "crate::secrets::hide_keys(&words.join(\" \"))"
+ },
+ {
+  "stage": "5.7",
+  "file": "core/src/project.rs",
+  "old": "crate::tools::visible(&crate::secrets::hide_keys(&words.join(\" \")), false)",
+  "new": "crate::tools::visible(&words.join(\" \"), false)"
+ },
+ {
+  "stage": "5.7",
+  "file": "core/src/mission.rs",
+  "old": "if same.iter().all(|s| s.file != o.file) {",
+  "new": "if same.len() < usize::MAX {"
+ },
+ {
+  "stage": "5.8",
+  "file": "core/src/mission.rs",
+  "old": "const NOTE_FILES: [&str; 12] = [",
+  "new": "const NOTE_FILES: [&str; 8] = [\n    \"PROGRESS.md\", \"TASKS.md\", \"TODO.md\", \"BOARD.md\", \"docs/PROGRESS.md\", \"docs/TASKS.md\", \"docs/TODO.md\", \"docs/BOARD.md\",\n];\n#[allow(dead_code)]\nconst OLD_FILES: [&str; 12] = ["
+ },
+ {
+  "stage": "5.8",
+  "file": "core/src/mission.rs",
+  "old": "next: said.unwrap_or_else(|| open.first().map(|i| shown(i))),",
+  "new": "next: open.first().map(|i| shown(i)),"
+ },
+ {
+  "stage": "5.8",
+  "file": "core/src/mission.rs",
+  "old": "(!prompt::nothing(said)).then(",
+  "new": "true.then("
+ },
+ {
+  "stage": "5.8",
+  "file": "core/src/mission.rs",
+  "old": "prompt::next_text(l).filter(|t| !t.is_empty())",
+  "new": "prompt::next_text(l)"
+ },
+ {
+  "stage": "5.8",
+  "file": "core/src/mission.rs",
+  "old": "if text.is_empty() || prompt::nothing(&text) {",
+  "new": "if text.is_empty() {"
+ },
+ {
+  "stage": "5.8",
+  "file": "core/src/mission.rs",
+  "old": "\"next up\"",
+  "new": "\"zzz\""
+ },
+ {
+  "stage": "5.8",
+  "file": "core/src/mission.rs",
+  "old": "\"next steps\"",
+  "new": "\"zzz\""
+ },
+ {
+  "stage": "5.8",
+  "file": "core/src/mission.rs",
+  "old": "board.filter(|b| b.1 > 1 && level > b.1)",
+  "new": "None"
+ },
+ {
+  "stage": "5.8",
+  "file": "core/src/mission.rs",
+  "old": "b.1 > 1 && level > b.1",
+  "new": "level > b.1"
+ },
+ {
+  "stage": "5.8",
+  "file": "core/src/mission.rs",
+  "old": "b.1 > 1 && level > b.1",
+  "new": "b.1 > 1"
+ },
+ {
+  "stage": "5.8",
+  "file": "core/src/mission.rs",
+  "old": ".filter(|_| number.len() < l.len())",
+  "new": ""
+ },
+ {
+  "stage": "5.8",
+  "file": "core/src/mission.rs",
+  "old": ".or_else(numbered)",
+  "new": ".or_else(|| None)"
+ },
+ {
+  "stage": "5.8",
+  "file": "core/src/prompt.rs",
+  "old": "[\"\", \"step\", \"steps\", \"up\", \"action\", \"actions\", \"in order\"]",
+  "new": "[\"\", \"step\", \"steps\", \"up\", \"action\", \"actions\", \"zzz\"]"
+ },
+ {
+  "stage": "5.8",
+  "file": "core/src/prompt.rs",
+  "old": "NEXT_HEADS.contains(&head.as_str()).then(",
+  "new": "true.then("
  }
 ]
