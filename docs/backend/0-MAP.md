@@ -77,7 +77,7 @@ localsmith-core (Rust)
 | `http.rs` | 440 | Small local HTTP reader, also used for neo; which addresses are public |
 | `tools.rs` | 440 | The model's tools: check input, call `act()` |
 | `guard.rs` | 510 | Every rule. No reading, writing or network |
-| `paths.rs` | 350 | Safe file opening |
+| `paths.rs` | 380 | Safe file opening |
 | `secrets.rs` | 350 | Secret and control files, hiding keys, and keys, cards and IDs that never go to a website |
 | `files.rs` | 910 | Read, edit, create, delete, undo |
 | `run.rs` | 720 | Sandbox, run, limits, stop, tool folders |
@@ -86,7 +86,7 @@ localsmith-core (Rust)
 | `mission.rs` | 500 | Mission Control |
 | `install.rs` | 445 | Install cards and Check |
 | `browser.rs` | 1250 | neo: its tools, addresses, tabs, redirects; the model's web tools; names that always ask or are refused; quote checking |
-| `mac.rs` | 225 | The only file with unsafe code: memory and process calls |
+| `mac.rs` | 250 | The only file with unsafe code: memory and process calls |
 | **Total** | **about 8,500** | |
 
 The Swift app should be about 5,000 lines.

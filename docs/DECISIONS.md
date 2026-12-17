@@ -372,3 +372,10 @@ Each rule in GUARDRAILS section 13 was matched to a test. Three rules written th
 - Limit: `task.rs` 1890 lines.
 - **F22 now judges the app, not the models** (your decision, 17 Dec, after seeing the results). It asked for correct, quoted answers on the earlier project's three tasks. In three runs that happened in 2 of 9 tasks with Qwen and 3 of 9 with Inkling; every fact was right in 7 and 8 of 9. This lowers the bar. What Localsmith controls held: the tools worked, every click was refused as set, and every quote marked as found was on a page.
 - **What that leaves:** answers from browsing can be wrong with real quotes under them. So the evidence line now ends "check they fit the answer" when all quotes are found.
+
+## 17 Dec 2026: a project's disk is named by its UUID (fix, asked for by you)
+
+- **The bug:** a project saved its folder as "disk number : folder number". macOS gave the disk a new number after the restart on 16 Dec, so every project showed "is not the folder you added; choose it again", though nothing had moved.
+- **The fix:** the disk is now named by its volume UUID, which stays the same across restarts, read from the open folder (`mac::volume`). The folder number is still checked, so a folder swapped in at the same path is still refused (attack A, new test). Checks inside one session still use the disk number, which can't change while the core runs.
+- **Old projects:** ones saved the old way ask once to be chosen again. Taking the folder number alone would have trusted any disk mounted at that path.
+- Limits: `paths.rs` 380 lines, `mac.rs` 250.

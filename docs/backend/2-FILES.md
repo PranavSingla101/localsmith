@@ -117,9 +117,10 @@ Not while a task is running in that project: stop it first.
 
 ## 9. Adding, moving and removing a project
 
-- **Adding** saves the folder's path, disk and identity. macOS may ask once for access to Documents. Every build is signed with your Apple Development certificate, never ad-hoc, so rebuilds don't ask again; the core shares the app's permission. *(Stage 0.8)*
+- **Adding** saves the folder's path, its disk's lasting id (the volume UUID) and its number on that disk. The disk's own number isn't used: macOS may change it after a restart. macOS may ask once for access to Documents. Every build is signed with your Apple Development certificate, never ad-hoc, so rebuilds don't ask again; the core shares the app's permission. *(Stage 0.8)*
 - **Moved or renamed:** the path no longer matches the identity. The project shows "Missing" until you choose it again. Localsmith doesn't search for it.
 - **Replaced by another folder at the same path:** the identity differs, so it's refused.
+- **Saved before 17 Dec 2026:** saved with the disk's number, so it asks to be chosen again once.
 - **Removing** deletes Localsmith's row only. No file in the folder is opened, changed or removed. Chats move to Recents.
 
 ---

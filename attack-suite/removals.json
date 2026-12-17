@@ -4531,5 +4531,19 @@
   "file": "core/src/browser.rs",
   "old": "(n, 0) => format!(\"{} on the pages it read; {FIT}\", many(n)),",
   "new": "(n, 0) => format!(\"{} on the pages it read\", many(n)),"
+ },
+ {
+  "stage": "6.7",
+  "file": "core/src/paths.rs",
+  "old": "if st.st_ino != ino || hex(&here) != disk {",
+  "new": "if st.st_ino != ino {",
+  "what": "the saved project's disk UUID"
+ },
+ {
+  "stage": "6.7",
+  "file": "core/src/paths.rs",
+  "old": "if st.st_ino != ino || hex(&here) != disk {",
+  "new": "if hex(&here) != disk {",
+  "what": "the saved project's folder number"
  }
 ]

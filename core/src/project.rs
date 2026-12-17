@@ -215,6 +215,7 @@ pub fn add(db: &Db, a: &ProjectAdd, home: &Path) -> Result<Reply, String> {
     }
     let id = paths::identity(&real)?;
     let p = Project::open(&real, id, vec![])?;
+    let saved = p.saved_id()?;
     let found = look(&p);
     if a.save != Some(true) {
         return Ok(Reply::Project { project: None, look: Box::new(found) });
@@ -226,11 +227,11 @@ pub fn add(db: &Db, a: &ProjectAdd, home: &Path) -> Result<Reply, String> {
     }
     let project = match a.again {
         Some(old) => {
-            db.repoint_project(old, &path, &id.text())?;
+            db.repoint_project(old, &path, &saved)?;
             db.set_project(old, None, Some(notes))?;
             old
         }
-        None => db.add_project(&name_of(&real), &path, &id.text(), notes)?,
+        None => db.add_project(&name_of(&real), &path, &saved, notes)?,
     };
     let row = db.project(project)?.ok_or("the project wasn't saved")?;
     Ok(Reply::Project { project: Some(info(row)), look: Box::new(found) })

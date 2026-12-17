@@ -147,6 +147,28 @@ pub fn unique(pid: i32) -> u64 {
     if n == 56 { b[2] } else { 0 }
 }
 
+/// The lasting id of the disk an open file is on, its volume UUID. Unlike the disk number, which
+/// macOS may change when it mounts the disk again (after a restart), this stays the same.
+pub fn volume(fd: std::os::fd::BorrowedFd) -> Option<[u8; 16]> {
+    use std::os::fd::AsRawFd;
+    let mut a = libc::attrlist {
+        bitmapcount: libc::ATTR_BIT_MAP_COUNT,
+        reserved: 0,
+        commonattr: 0,
+        volattr: libc::ATTR_VOL_INFO | libc::ATTR_VOL_UUID,
+        dirattr: 0,
+        fileattr: 0,
+        forkattr: 0,
+    };
+    let mut b = [0u8; 20];
+    // SAFETY: `a` is a whole attrlist; `b` has 20 bytes: the length macOS writes, then the
+    // 16-byte UUID. The length is checked before the UUID is used.
+    let ok = unsafe { libc::fgetattrlist(fd.as_raw_fd(), (&raw mut a).cast(), b.as_mut_ptr().cast(), 20, 0) };
+    let len = u32::from_ne_bytes([b[0], b[1], b[2], b[3]]);
+    let uuid: [u8; 16] = b[4..].try_into().ok()?;
+    (ok == 0 && len == 20 && uuid != [0; 16]).then_some(uuid)
+}
+
 /// Stops reads from downloading files kept only in iCloud, for this whole program (Backend 2
 /// section 2): such a read fails instead, and you're asked.
 pub fn no_icloud_downloads() -> bool {
