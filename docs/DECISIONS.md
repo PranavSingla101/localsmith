@@ -393,3 +393,9 @@ Started on `stage-7`, from `main`, after Stages 3 to 6 were merged.
 - **The delete dialog** now says Time Machine copies and snapshots can't be reached (Backend 2 section 13).
 - **Two bugs found while building it:** delete-everything refused any data folder holding `work`, which every command makes, so it never worked once a command had run. And log pages ended at 100 lines even partway through a second, so "Show older" skipped lines in that second. A page now takes the whole second.
 - Limits: `db.rs` 1510 lines, `files.rs` 940, `proto.rs` 780.
+
+## 17 Dec 2026: a split model's size counts every part (Stage 7 fix, asked for by you)
+
+- **The bug:** a model split into parts was sized by its first file only. Unsloth's 2-bit Qwen 4 (27.7 GB in two files) showed as 16.2 GB, so the memory check would have let it load on a 32 GB Mac.
+- **The fix:** the parts named `-0000k-of-0000n` beside the first file are added in. A model with a part missing isn't listed, as the engine couldn't load it.
+- Limit: `models.rs` 320 lines.

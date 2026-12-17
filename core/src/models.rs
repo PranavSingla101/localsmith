@@ -160,7 +160,8 @@ pub fn find(folders: &[PathBuf], known: &dyn Fn(&Path, u64, u64) -> Option<Facts
             let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
             let facts = known(&file, meta.len(), modified).or_else(|| read_header(&file).ok())?;
             let key = facts.name.to_lowercase().replace(' ', "-");
-            Some(Found { key, file, size: meta.len(), draft: None, facts: Facts { modified, ..facts } })
+            let size = if facts.kind == "model" { whole_size(&file, meta.len())? } else { meta.len() };
+            Some(Found { key, file, size, draft: None, facts: Facts { modified, ..facts } })
         })
         .collect();
     let drafts: Vec<Found> = all.iter().filter(|f| f.facts.kind == "draft").cloned().collect();
@@ -172,6 +173,19 @@ pub fn find(folders: &[PathBuf], known: &dyn Fn(&Path, u64, u64) -> Option<Facts
     all.sort_by(|a, b| a.key.cmp(&b.key));
     all.dedup_by(|a, b| a.key == b.key);
     all
+}
+
+/// A model's size with every part, for the memory check: a split model's first file is named
+/// `-00001-of-0000n`, and the engine loads the rest beside it. None if a part is missing, as
+/// the engine couldn't load it.
+fn whole_size(first: &Path, size: u64) -> Option<u64> {
+    let name = first.file_name()?.to_str()?.strip_suffix(".gguf")?;
+    let Some((stem, count)) = name.rsplit_once("-00001-of-") else { return Some(size) };
+    let Ok(n) = count.parse::<u32>() else { return Some(size) };
+    (2..=n).try_fold(size, |total, k| {
+        let part = first.with_file_name(format!("{stem}-{k:05}-of-{count}.gguf"));
+        Some(total + std::fs::metadata(part).ok()?.len())
+    })
 }
 
 fn walk(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
@@ -439,6 +453,25 @@ pub mod tests {
         let remembered = Facts { name: "Remembered".into(), kind: "model".into(), ..found[0].facts.clone() };
         let again = find(&[t.0.join("hub")], &|_, _, _| Some(remembered.clone()));
         assert!(again.iter().all(|f| f.facts.name == "Remembered"), "known facts are used, not reread");
+    }
+
+    #[test]
+    fn a_split_model_counts_every_part_and_is_left_out_if_one_is_missing() {
+        let t = Tmp::new("split");
+        let first = t.put("hub/b/Big-00001-of-00003.gguf", &small("Big", "llama"));
+        let part = |k: u8, bytes: usize| {
+            let mut b = gguf(&[kv("general.basename", s("Big")), kv("split.no", (2, vec![k, 0]))]);
+            b.resize(bytes, 0);
+            t.put(&format!("hub/b/Big-{:05}-of-00003.gguf", k + 1), &b)
+        };
+        let (second, _third) = (part(1, 5_000), part(2, 7_000));
+        let whole = std::fs::metadata(&first).unwrap().len() + 12_000;
+        let found = find(&[t.0.join("hub")], &|_, _, _| None);
+        assert_eq!(found.iter().map(|f| (f.key.as_str(), f.size)).collect::<Vec<_>>(), [("big", whole)]);
+        std::fs::remove_file(second).unwrap();
+        assert!(find(&[t.0.join("hub")], &|_, _, _| None).is_empty(), "a part is missing: it can't load");
+        let one = t.put("hub/c/Solo-Q4.gguf", &small("Solo", "llama"));
+        assert_eq!(whole_size(&one, 9), Some(9), "a file that isn't split is its own size");
     }
 
     #[test]

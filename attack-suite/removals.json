@@ -4587,5 +4587,12 @@
   "old": "self.log(\"log\", \"activity log cleared\")",
   "new": "Ok(())",
   "what": "clearing the log leaves a line saying so"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/models.rs",
+  "old": "Some(total + std::fs::metadata(part).ok()?.len())",
+  "new": "Some(total + 0 * std::fs::metadata(part).ok()?.len())",
+  "what": "a split model's size counts every part"
  }
 ]

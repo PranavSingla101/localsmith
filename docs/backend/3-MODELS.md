@@ -42,7 +42,8 @@ Start with [0-MAP.md](0-MAP.md).
 2. Read only the header: a few MB of facts such as layers, context and chat template. The model isn't loaded.
 3. Sort each file: model, draft, vision part, or a piece of a split model.
 4. Attach drafts and vision parts to their model by name and matching facts.
-5. Refuse damaged headers and impossible sizes.
+5. A model split into parts (`-00001-of-00003` and so on) is listed once, sized with every part, as the memory check needs the whole. If a part is missing it isn't listed, as it couldn't load.
+6. Refuse damaged headers and impossible sizes.
 
 Runs at opening and when you open the model menu. Results are remembered by file size and time, so it's quick.
 
