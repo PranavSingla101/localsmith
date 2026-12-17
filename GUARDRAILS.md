@@ -381,7 +381,7 @@ Model asks for an action
 
 **Limits:** 40 browser actions per task, 8 tabs, 6,000 characters per read.
 
-**Answers from the web** must quote the page and give its address. The app checks that the quote was really on a page it read, and marks it if not.
+**Answers from the web** must quote the page and give its address. The app checks that the quote was really on a page it read, and marks it if not. It can't tell whether a quote answers the question, and says so.
 
 ## 14. Models and engines
 

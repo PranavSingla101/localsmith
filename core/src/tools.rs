@@ -117,6 +117,7 @@ pub fn parse(name: &str, args: &str, shown: &[&str]) -> Result<Call, String> {
         return Ok(Call::Web(match name {
             "web_open" => Web::Open { address: text("address")? },
             "web_find" => Web::Find { tab: tab()?, words: text("words")? },
+            "web_read" if o.get("from").and_then(Value::as_u64) == Some(0) => Web::Read { tab: tab()?, from: 0 },
             "web_read" => Web::Read { tab: tab()?, from: count("from")?.map_or(0, |n| n - 1) },
             "web_links" => Web::Links { tab: tab()? },
             "web_click" => Web::Click { tab: tab()?, at: text("at")? },
@@ -654,6 +655,11 @@ mod tests {
         let read = parse("web_read", r#"{"tab": 2, "from": 6001}"#, &shown).unwrap();
         assert_eq!(read, Call::Web(Web::Read { tab: 2, from: 6000 }));
         assert!(parse("web_read", r#"{"tab": "2"}"#, &shown).is_err());
+        for start in [r#"{"tab": 2, "from": 0}"#, r#"{"tab": 2, "from": 1}"#, r#"{"tab": 2}"#] {
+            let read = parse("web_read", start, &shown).unwrap();
+            assert_eq!(read, Call::Web(Web::Read { tab: 2, from: 0 }), "models start at 0 or 1: {start}");
+        }
+        assert!(parse("web_read", r#"{"tab": 2, "from": -1}"#, &shown).is_err());
         assert!(schemas(&shown).iter().any(|s| s["function"]["parameters"]["properties"]["tab"]["type"] == "integer"));
     }
 }

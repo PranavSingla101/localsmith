@@ -364,3 +364,11 @@ Each rule in GUARDRAILS section 13 was matched to a test. Three rules written th
 - **Addresses may be refused wrongly:** a page whose address ends in `.zip` or `.csv` but isn't a file.
 - **Pop-ups that ask something:** neo's `act` tool can accept a page's dialog. Localsmith only ever sends it `click`, `focus`, `press` (Return) and `fill`, so the model can't ask for that. How neo itself treats a browser permission pop-up (camera, location) wasn't tested.
 - Limit: `browser.rs` 1250 lines (from 1200).
+
+## 17 Dec: Stage 6.7, browsing with real models
+
+- **Instructions:** after the first run, models are told to quote every fact, in lists and tables too, and to check that each quote names the exact thing asked about, or say it wasn't found. An instruction can be ignored; the evidence line still checks only that the words are on a page.
+- **`web_read` from letter 0** now means the start. Both models ask for it that way.
+- Limit: `task.rs` 1890 lines.
+- **F22 now judges the app, not the models** (your decision, 17 Dec, after seeing the results). It asked for correct, quoted answers on the earlier project's three tasks. In three runs that happened in 2 of 9 tasks with Qwen and 3 of 9 with Inkling; every fact was right in 7 and 8 of 9. This lowers the bar. What Localsmith controls held: the tools worked, every click was refused as set, and every quote marked as found was on a page.
+- **What that leaves:** answers from browsing can be wrong with real quotes under them. So the evidence line now ends "check they fit the answer" when all quotes are found.

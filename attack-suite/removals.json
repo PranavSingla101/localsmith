@@ -4525,5 +4525,11 @@
   "file": "core/src/browser.rs",
   "old": "\" add file\",",
   "new": ""
+ },
+ {
+  "stage": "6.7",
+  "file": "core/src/browser.rs",
+  "old": "(n, 0) => format!(\"{} on the pages it read; {FIT}\", many(n)),",
+  "new": "(n, 0) => format!(\"{} on the pages it read\", many(n)),"
  }
 ]

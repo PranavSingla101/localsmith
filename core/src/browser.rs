@@ -1035,12 +1035,13 @@ pub fn quotes(rows: &[Row], own: usize) -> Option<Vec<Quote>> {
 
 /// The quotes in the evidence line's words.
 pub fn quote_words(all: &[Quote]) -> String {
+    const FIT: &str = "check they fit the answer"; // real words can still be about something else
     let (lost, bare) = (all.iter().filter(|q| q.page.is_none()).count(), all.iter().filter(|q| !q.given).count());
     let many = |n: usize| if n == 1 { "1 quote".to_string() } else { format!("{n} quotes") };
     match (all.len(), lost) {
         (0, _) => "No quotes from the web to check".into(),
-        (n, 0) if bare > 0 => format!("{} found on the pages it read, {bare} without the page's address", many(n)),
-        (n, 0) => format!("{} found on the pages it read", many(n)),
+        (n, 0) if bare > 0 => format!("{} on the pages it read, {bare} without the page's address; {FIT}", many(n)),
+        (n, 0) => format!("{} on the pages it read; {FIT}", many(n)),
         (1, _) => "✕ 1 quote isn't on any page it read".into(),
         (n, _) => format!("✕ {lost} of {n} quotes not on any page it read"),
     }
@@ -2212,7 +2213,7 @@ pub mod tests {
             let q = checked(&format!("\"always free for schools\" {end}"));
             assert_eq!(q[0].given, given, "{end}");
         }
-        assert!(quote_words(&checked("\"always free for schools\"")).ends_with("1 without the page's address"));
+        assert!(quote_words(&checked("\"always free for schools\"")).contains(", 1 without the page's address;"));
     }
 
     #[test]
@@ -2258,6 +2259,10 @@ pub mod tests {
             assert_eq!(checked(none), [], "{none}");
         }
         assert_eq!(quote_words(&[]), "No quotes from the web to check");
+        let q = |given| Quote { text: "five words".into(), page: Some("https://a.com/".into()), given };
+        assert_eq!(quote_words(&[q(true)]), "1 quote on the pages it read; check they fit the answer");
+        let bare = "2 quotes on the pages it read, 1 without the page's address; check they fit the answer";
+        assert_eq!(quote_words(&[q(true), q(false)]), bare);
         let (mut rows, _) = chat(vec![], "Done.");
         assert_eq!(quotes(&rows[..1], 1), None, "no page read");
         let own = rows.len();
