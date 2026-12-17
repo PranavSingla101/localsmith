@@ -33,6 +33,9 @@
     { "expect": "ok", "line": { "id": 17, "ask": "log.get" } },
     { "expect": "ok", "line": { "id": 18, "ask": "log.get", "before": 1796342400 } },
     { "expect": "ok", "line": { "id": 19, "ask": "data.delete" } },
+    { "expect": "ok", "line": { "id": 65, "ask": "data.get" } },
+    { "expect": "ok", "line": { "id": 66, "ask": "log.clear" } },
+    { "expect": "bad_fields", "line": { "id": 67, "ask": "log.clear", "before": 1796342400 } },
     { "expect": "ok", "line": { "id": 18446744073709551615, "ask": "chat.list" } },
     { "expect": "ok", "line": { "id": 20, "ask": "chat.create", "text": "Fix the cart", "project": 3 } },
     { "expect": "ok", "line": { "id": 20, "ask": "chat.create", "text": "Plan the cart fix", "project": 3, "mode": "plan" } },
@@ -133,6 +136,9 @@
     { "for": "settings.get", "line": { "id": 15, "ok": { "settings": { "default_effort": "low", "default_model": "inkling-2-mini" } } } },
     { "for": "log.get", "line": { "id": 17, "ok": { "more": false, "entries": [ { "time": 1796342400, "text": "chat 12: model inkling-2-mini loaded in 12.5 s" } ] } } },
     { "for": "chat.delete", "line": { "id": 9, "ok": {} } },
+    { "for": "data.get", "line": { "id": 65, "ok": { "filevault": true, "storage": [
+      { "part": "Chats, settings and log", "bytes": 4194304 },
+      { "part": "Undo copies", "bytes": 0 } ] } } },
     { "for": "task.steer", "line": { "id": 60, "ok": { "steer": 3 } } },
     { "for": "undo.preview", "line": { "id": 48, "ok": { "items": [
       { "path": "src/cart.py", "change": "restore", "conflict": true, "gone": false },

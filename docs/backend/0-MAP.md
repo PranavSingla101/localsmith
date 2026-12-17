@@ -65,8 +65,8 @@ localsmith-core (Rust)
 |---|---|---|
 | `main.rs` | 160 | Start, check, quit |
 | `pipe.rs` | 400 | Messages with the app |
-| `proto.rs` | 770 | The message types |
-| `db.rs` | 1440 | All database reads and writes |
+| `proto.rs` | 780 | The message types |
+| `db.rs` | 1510 | All database reads and writes |
 | `queue.rs` | 200 | Whose turn; one writer per project, Run tests included; the 60-second rule |
 | `task.rs` | 1890 | The loop and `act()` |
 | `prompt.rs` | 400 | Build, count, summarise, fake markers |
@@ -79,7 +79,7 @@ localsmith-core (Rust)
 | `guard.rs` | 510 | Every rule. No reading, writing or network |
 | `paths.rs` | 380 | Safe file opening |
 | `secrets.rs` | 350 | Secret and control files, hiding keys, and keys, cards and IDs that never go to a website |
-| `files.rs` | 910 | Read, edit, create, delete, undo |
+| `files.rs` | 940 | Read, edit, create, delete, undo |
 | `run.rs` | 720 | Sandbox, run, limits, stop, tool folders |
 | `keeper.rs` | 120 | Ends things if the core dies |
 | `project.rs` | 490 | Add, remove, git facts, notes |
@@ -135,7 +135,7 @@ Versions and licences were checked on crates.io on 24 Nov 2026, and again with e
 
 ## 7. Every button, mapped
 
-**32 messages from the app to the core.**
+**34 messages from the app to the core.**
 
 | You do | Message | Code | Saved in |
 |---|---|---|---|
@@ -164,6 +164,8 @@ Versions and licences were checked on crates.io on 24 Nov 2026, and again with e
 | Hide in Mission Control | `mission.hide` | mission, db | settings (kept apart from Settings) |
 | Settings | `settings.get`, `settings.set` | db | settings |
 | Activity | `log.get` | db | — |
+| Clear the activity log | `log.clear` | db | log (one line saying so) |
+| Settings, Data: storage used, FileVault | `data.get` | db, files | — |
 | Delete everything | `data.delete` | main | Removes the folder |
 
 **Buttons that reuse one of these**

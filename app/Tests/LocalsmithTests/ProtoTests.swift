@@ -66,6 +66,8 @@ private func ask(_ f: [String: Any]) -> Ask? {
     case "settings.set": return .settingsSet(key: s("key")!, value: s("value")!)
     case "log.get": return .logGet(before: n("before"))
     case "data.delete": return .dataDelete
+    case "data.get": return .dataGet
+    case "log.clear": return .logClear
     case "project.add":
         return .projectAdd(path: s("path")!, save: f["save"] as? Bool, notes: s("notes"), again: n("again"))
     case "project.set":
@@ -96,7 +98,7 @@ private func anyAsk(_ name: String) -> Ask {
         .chatDelete(chat: 0), .chatExport(chat: 0, path: ""), .chatSummarise(chat: 0), .taskStopAll, .modelList,
         .modelUnload,
         .memoryWatch(on: true),
-        .settingsGet, .settingsSet(key: "", value: ""), .logGet(), .dataDelete,
+        .settingsGet, .settingsSet(key: "", value: ""), .logGet(), .logClear, .dataDelete, .dataGet,
         .answer(approval: "", fingerprint: "", say: .deny), .projectAdd(path: ""), .projectSet(project: 0),
         .projectRemove(project: 0), .undoPreview(message: 0), .undoApply(message: 0, take: []),
         .taskSteer(chat: 0, text: ""), .taskUnsteer(steer: 0), .filesFind(project: 0, text: ""),
@@ -117,6 +119,7 @@ private func replyJSON(_ r: Reply) -> Any {
     case .models(let m): ["models": json(m)]
     case .settings(let s): ["settings": s]
     case .log(let l, let more): ["entries": json(l), "more": more]
+    case .data(let d): json(d)
     case .undo(let items): ["items": json(items)]
     case .undone(let divider, let restored, let skipped):
         ["divider": divider, "restored": restored, "skipped": skipped]
@@ -166,7 +169,7 @@ private func eventJSON(_ e: Event) -> Any {
         #expect(same(back, line), "\(line)")
         names.insert(request.ask.name)
     }
-    #expect(names.count == 32, "every ask so far has a sample")
+    #expect(names.count == 34, "every ask so far has a sample")
 }
 
 @Test func sampleAnswersReadAsTheirAsk() throws {

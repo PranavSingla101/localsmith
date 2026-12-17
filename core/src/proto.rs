@@ -318,6 +318,8 @@ asks! {
     "log.get" => LogGet(LogGet),
     "answer" => Answer(AnswerAsk),
     "data.delete" => DataDelete(NoFields),
+    "data.get" => DataGet(NoFields),
+    "log.clear" => LogClear(NoFields),
     "project.add" => ProjectAdd(ProjectAdd),
     "project.set" => ProjectSet(ProjectSet),
     "project.remove" => ProjectRemove(ProjectRef),
@@ -532,6 +534,10 @@ record!(ModelInfo {
     loaded: bool,
 });
 record!(LogEntry { time: u64, text: String });
+record!(
+    /// One part of the data folder and its size on disk (Settings, Data).
+    Stored { part: String, bytes: u64 }
+);
 
 /// What `ok` holds, by ask. Asks with nothing to return answer `{}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -567,6 +573,11 @@ pub enum Reply {
     Log {
         entries: Vec<LogEntry>,
         more: bool,
+    },
+    /// The data folder by part, and whether FileVault is on (None if macOS didn't say).
+    Data {
+        storage: Vec<Stored>,
+        filevault: Option<bool>,
     },
     Undo {
         items: Vec<UndoItem>,
@@ -849,8 +860,8 @@ pub mod tests {
     }
 
     #[test]
-    fn the_32_asks_are_the_maps_32() {
-        let table = MAP.split("**32 messages from the app to the core.**").nth(1).unwrap();
+    fn the_34_asks_are_the_maps_34() {
+        let table = MAP.split("**34 messages from the app to the core.**").nth(1).unwrap();
         let table = table.split("**Buttons that reuse").next().unwrap();
         let mut in_map: Vec<&str> = table
             .split('`')
@@ -862,7 +873,7 @@ pub mod tests {
         in_map.dedup();
         let mut ours: Vec<&str> = NOW.to_vec();
         ours.sort();
-        assert_eq!(ours.len(), 32, "an ask is listed twice");
+        assert_eq!(ours.len(), 34, "an ask is listed twice");
         assert_eq!(in_map, ours);
     }
 
@@ -877,6 +888,7 @@ pub mod tests {
             Reply::Models { .. } => "model.list",
             Reply::Settings { .. } => "settings.get",
             Reply::Log { .. } => "log.get",
+            Reply::Data { .. } => "data.get",
             Reply::Done {} => "chat.delete",
             Reply::Undo { .. } => "undo.preview",
             Reply::Undone { .. } => "undo.apply",

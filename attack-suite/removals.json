@@ -4559,5 +4559,33 @@
   "old": "ask(.projectAdd(path: path, again: again)) {",
   "new": "ask(.projectAdd(path: path)) {",
   "what": "choosing a folder again says which project from the first look"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/main.rs",
+  "old": "\"homes\", \"packages\", \"work\",",
+  "new": "\"homes\", \"packages\",",
+  "what": "delete everything knows the commands' work folder"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/db.rs",
+  "old": "let ticks = \"`\".repeat(3.max(longest + 1));",
+  "new": "let ticks = \"`\".repeat(3);",
+  "what": "an export's code fence outlasts any backticks inside"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/db.rs",
+  "old": "WHERE time < ?1 AND time >= IFNULL(",
+  "new": "WHERE time < ?1 AND time > IFNULL(",
+  "what": "a log page takes its last second whole"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/db.rs",
+  "old": "self.log(\"log\", \"activity log cleared\")",
+  "new": "Ok(())",
+  "what": "clearing the log leaves a line saying so"
  }
 ]

@@ -380,3 +380,16 @@ Each rule in GUARDRAILS section 13 was matched to a test. Three rules written th
 - **Old projects:** ones saved the old way ask once to be chosen again. Taking the folder number alone would have trusted any disk mounted at that path.
 - Limits: `paths.rs` 380 lines, `mac.rs` 250.
 - **Second bug, found choosing them again:** "Choose Folder Again" said "is already added" when the folder was still at its path. The app's first look didn't say which project it was for. It does now, and the core refuses only when another project already has that folder.
+
+## 17 Dec 2026: Stage 7, the rest of F23
+
+Started on `stage-7`, from `main`, after Stages 3 to 6 were merged.
+
+- **Two messages, 34 now:** `data.get` (storage by part, and FileVault) and `log.clear`. The app exports the log itself from `log.get` pages, so that needs no message.
+- **Export** gives commands whole with the line saying how they ended, edits and new files as diffs, and check lines. It leaves out what a step read (files, command output) and the model's thinking, so it holds what was done, not what was seen.
+- **Storage** counts space on disk by part, and doesn't follow links.
+- **FileVault** is read with `/usr/bin/fdesetup status`, from `files.rs`, one of the files allowed to start programs. The app says only when it's off or unknown (GUARDRAILS section 18).
+- **Clearing the log** keeps one line saying it was cleared (GUARDRAILS section 19 says you can clear it).
+- **The delete dialog** now says Time Machine copies and snapshots can't be reached (Backend 2 section 13).
+- **Two bugs found while building it:** delete-everything refused any data folder holding `work`, which every command makes, so it never worked once a command had run. And log pages ended at 100 lines even partway through a second, so "Show older" skipped lines in that second. A page now takes the whole second.
+- Limits: `db.rs` 1510 lines, `files.rs` 940, `proto.rs` 780.

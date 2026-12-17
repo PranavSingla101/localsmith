@@ -87,7 +87,9 @@ enum Ask: Equatable, Sendable {
     case settingsGet
     case settingsSet(key: String, value: String)
     case logGet(before: UInt64? = nil)
+    case logClear
     case dataDelete
+    case dataGet
     case answer(approval: String, fingerprint: String, say: Choice)
     /// A folder you chose: looked at, or saved with `save`; `notes` approves the notes you saw.
     case projectAdd(path: String, save: Bool? = nil, notes: String? = nil, again: UInt64? = nil)
@@ -127,7 +129,9 @@ enum Ask: Equatable, Sendable {
         case .settingsGet: "settings.get"
         case .settingsSet: "settings.set"
         case .logGet: "log.get"
+        case .logClear: "log.clear"
         case .dataDelete: "data.delete"
+        case .dataGet: "data.get"
         case .answer: "answer"
         case .projectAdd: "project.add"
         case .projectSet: "project.set"
@@ -147,7 +151,7 @@ struct Request: Encodable, Equatable, Sendable {
         try c.encode(id, forKey: "id")
         try c.encode(ask.name, forKey: "ask")
         switch ask {
-        case .chatList, .modelList, .modelUnload, .settingsGet, .dataDelete, .missionGet:
+        case .chatList, .modelList, .modelUnload, .settingsGet, .dataDelete, .dataGet, .logClear, .missionGet:
             break
         case .chatCreate(let text, let model, let effort, let project, let mode, let files):
             try c.encode(text, forKey: "text")
@@ -533,6 +537,18 @@ struct LogEntry: Codable, Equatable, Sendable {
     let text: String
 }
 
+/// One part of the data folder and the space it takes (Settings, Data).
+struct Stored: Codable, Equatable, Sendable {
+    let part: String
+    let bytes: UInt64
+}
+
+/// The data folder by part, and whether FileVault is on (nil if macOS didn't say).
+struct DataFacts: Codable, Equatable, Sendable {
+    let storage: [Stored]
+    let filevault: Bool?
+}
+
 /// Whether a chat may browse now (F22). If neo's tools changed, it's off: `changed` says how, and
 /// `accept` is what to send back to accept exactly that.
 struct Browsing: Codable, Equatable, Sendable {
@@ -553,6 +569,7 @@ enum Reply: Equatable, Sendable {
     case models([ModelInfo])
     case settings([String: String])
     case log([LogEntry], more: Bool)
+    case data(DataFacts)
     case undo([UndoItem])
     /// The undo's divider (undo to it to undo the undo), and the files left alone.
     case undone(divider: UInt64, restored: UInt32, skipped: [String])
@@ -663,6 +680,7 @@ extension Incoming {
         case .logGet:
             let l = try ok(line, Log.self)
             return .log(l.entries, more: l.more)
+        case .dataGet: return .data(try ok(line, DataFacts.self))
         case .undoPreview: return .undo(try ok(line, Undo.self).items)
         case .undoApply:
             let u = try ok(line, Undone.self)
@@ -680,7 +698,7 @@ extension Incoming {
         case .missionGet: return .mission(try ok(line, MissionFacts.self))
         case .projectCheck: return .tests(try ok(line, TestsDone.self))
         case .chatSet, .chatDelete, .chatExport, .taskStop, .taskStopAll, .modelUnload, .memoryWatch, .settingsSet,
-            .dataDelete, .answer, .projectRemove, .taskUnsteer, .chatSummarise, .missionHide:
+            .dataDelete, .logClear, .answer, .projectRemove, .taskUnsteer, .chatSummarise, .missionHide:
             _ = try ok(line, Nothing.self)
             return .done
         }

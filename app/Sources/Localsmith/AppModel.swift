@@ -121,6 +121,8 @@ final class AppModel {
     /// The activity log shown in Settings, newest first, and whether older lines remain.
     var log: [LogEntry] = []
     var logMore = false
+    /// Storage by part and FileVault, for Settings, Data.
+    var dataFacts: DataFacts?
     /// `⌥⌘M` opens the model list; `⌘\` hides the sidebar.
     var pickingModel = false
     var sidebarShown = true

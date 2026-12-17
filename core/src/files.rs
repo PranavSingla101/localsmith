@@ -721,6 +721,26 @@ fn trash(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Whether FileVault is on, as `fdesetup` says; None if it can't say (GUARDRAILS section 18:
+/// chats rely on FileVault, so the app says when it's off).
+pub fn filevault() -> Option<bool> {
+    let out = std::process::Command::new("/usr/bin/fdesetup")
+        .arg("status")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    filevault_said(&String::from_utf8_lossy(&out.stdout))
+}
+
+fn filevault_said(text: &str) -> Option<bool> {
+    let first = text.lines().next()?.trim();
+    match first {
+        "FileVault is On." => Some(true),
+        "FileVault is Off." => Some(false),
+        _ => None,
+    }
+}
+
 /// The names in a project folder, folders ending in `/`, sorted; at most 500.
 pub fn list(p: &Project, rel: &str) -> Result<Vec<String>> {
     let dir = rustix::fs::Dir::read_from(p.open_dir(rel)?).map_err(|e| format!("{rel}: {e}"))?;
@@ -963,6 +983,16 @@ mod tests {
 
     const OLD: &str = "fn main() {}\n";
     const NEW: &str = "fn main() { run() }\n";
+
+    #[test]
+    fn filevault_is_read_from_its_first_line_and_unknown_otherwise() {
+        assert_eq!(filevault_said("FileVault is On.\n"), Some(true));
+        assert_eq!(filevault_said("FileVault is Off.\n"), Some(false));
+        assert_eq!(filevault_said("FileVault is On.\nEncryption in progress: 40 %\n"), Some(true));
+        assert_eq!(filevault_said("FileVault is Off, but\n"), None);
+        assert_eq!(filevault_said(""), None);
+        assert!(filevault().is_some(), "this Mac's fdesetup answers");
+    }
 
     #[test]
     fn an_edit_is_saved_and_the_old_file_kept() {

@@ -185,7 +185,7 @@ For each feature: **what it is**, **what it does**, **how it works** and **done 
 - **How it works:** see ARCHITECTURE section 12 and GUARDRAILS section 13.
 - **Done when:** all browser attack tests pass; on the earlier browser project's three read-only tasks, with real models, the tools work and the limits hold; and every quote marked as found is on a page it read. How often the models answer right is reported ([result](evals/browser/RESULT.md)) but doesn't decide it. *(Changed 17 Dec, after the runs: it asked for correct, quoted answers on all three.)*
 
-## F23. Data and export · Stage 1 basics, Stage 7 complete
+## F23. Data and export · Stage 1 basics, Stage 7 complete (built 17 Dec)
 - **What it is:** control of your own data.
 - **What it does:** export a chat as Markdown, see storage, delete everything.
 - **Done when:** deleting a chat leaves none of its text in the data folder.

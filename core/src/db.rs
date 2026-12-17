@@ -5,7 +5,7 @@ use crate::guard::{Mode, RULE_SECS, Rule};
 use crate::prompt::Row;
 use crate::proto::{
     ChatSummary, CheckResult, Effort, Evidence, FileChange, Id, LogEntry, Message, MissionTask, RanCommand, Role,
-    State, Tokens,
+    State, Stored, Tokens,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::{BTreeMap, BTreeSet};
@@ -121,6 +121,41 @@ pub const NO_BROWSING: &str =
 
 const DB: &str = "localsmith.db";
 const BACKUP: &str = "backup.db";
+
+/// Space a file or folder takes on disk, links not followed.
+fn on_disk(p: &Path) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(m) = std::fs::symlink_metadata(p) else { return 0 };
+    let inside = || std::fs::read_dir(p).into_iter().flatten().flatten().map(|e| on_disk(&e.path())).sum::<u64>();
+    m.blocks() * 512 + if m.is_dir() { inside() } else { 0 }
+}
+
+/// One step of a task in an export: commands whole with how they ended, edits as a diff,
+/// anything else as its line. What a step read is left out.
+fn step_md(line: &str, output: &str) -> String {
+    let v: serde_json::Value = serde_json::from_str(output).unwrap_or_default();
+    let args: serde_json::Value = v["args"].as_str().and_then(|a| serde_json::from_str(a).ok()).unwrap_or_default();
+    let fence = |lang: &str, body: &str| {
+        let longest = body.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+        let ticks = "`".repeat(3.max(longest + 1));
+        format!("{ticks}{lang}\n{body}\n{ticks}\n")
+    };
+    let lines = |sign: char, s: &str| s.lines().map(|l| format!("{sign}{l}")).collect::<Vec<_>>().join("\n");
+    let s = |k: &str| args[k].as_str().unwrap_or("");
+    match v["name"].as_str() {
+        Some("run_command") => {
+            let ended = v["result"].as_str().and_then(|r| r.lines().next()).unwrap_or("");
+            format!("\n{}{ended}\n", fence("sh", s("command")))
+        }
+        Some("edit_file") => format!(
+            "\n`{}`\n{}",
+            s("path"),
+            fence("diff", &format!("{}\n{}", lines('-', s("old")), lines('+', s("new"))))
+        ),
+        Some("create_file") => format!("\n`{}`, new\n{}", s("path"), fence("diff", &lines('+', s("text")))),
+        _ => format!("\n*{line}*\n"),
+    }
+}
 const DAY: u64 = 86_400;
 const PAGE: usize = 50;
 
@@ -271,16 +306,19 @@ impl Db {
     }
 
     /// Newest first, 100 at a time.
+    /// A page never ends partway through a second, as the next page starts before the last one's
+    /// time: it may hold more than 100 lines when many share that second.
     pub fn log_page(&self, before: Option<u64>) -> Result<(Vec<LogEntry>, bool)> {
-        let mut q = self
-            .conn
-            .prepare("SELECT time, summary FROM log WHERE time < ?1 ORDER BY time DESC, rowid DESC LIMIT 101")
-            .map_err(err)?;
+        let sql = "SELECT time, summary FROM log WHERE time < ?1 AND time >= IFNULL(
+                     (SELECT time FROM log WHERE time < ?1 ORDER BY time DESC, rowid DESC LIMIT 1 OFFSET 99), 0)
+                   ORDER BY time DESC, rowid DESC";
+        let mut q = self.conn.prepare(sql).map_err(err)?;
         let rows =
             q.query_map([before.unwrap_or(u64::MAX >> 1)], |r| Ok(LogEntry { time: r.get(0)?, text: r.get(1)? }));
-        let mut entries: Vec<LogEntry> = rows.map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)?;
-        let more = entries.len() > 100;
-        entries.truncate(100);
+        let entries: Vec<LogEntry> = rows.map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)?;
+        let oldest = entries.last().map_or(0, |e| e.time);
+        let sql = "SELECT EXISTS (SELECT 1 FROM log WHERE time < ?1)";
+        let more = !entries.is_empty() && self.conn.query_row(sql, [oldest], |r| r.get(0)).map_err(err)?;
         Ok((entries, more))
     }
 
@@ -767,20 +805,44 @@ impl Db {
     pub fn export(&self, chat: Id) -> Result<String> {
         let title: String =
             self.conn.query_row("SELECT title FROM chats WHERE id = ?1", [chat], |r| r.get(0)).map_err(err)?;
-        let mut q = self
-            .conn
-            .prepare("SELECT role, text, model FROM messages WHERE chat = ?1 AND role IN ('you', 'agent') ORDER BY id")
-            .map_err(err)?;
+        let sql = "SELECT role, text, model, IFNULL(output, '') FROM messages
+                   WHERE chat = ?1 AND role IN ('you', 'agent', 'tool', 'check') ORDER BY id";
+        let mut q = self.conn.prepare(sql).map_err(err)?;
         let mut md = format!("# {title}\n");
         let rows = q.query_map([chat], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?))
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?, r.get(3)?))
         });
         for row in rows.map_err(err)? {
-            let (role, text, model) = row.map_err(err)?;
-            let who = if role == "you" { "You".to_string() } else { model.unwrap_or_else(|| "Model".into()) };
-            md.push_str(&format!("\n**{who}**\n\n{text}\n"));
+            let (role, text, model, output): (String, String, Option<String>, String) = row.map_err(err)?;
+            md.push_str(&match role.as_str() {
+                "you" => format!("\n**You**\n\n{text}\n"),
+                "agent" => format!("\n**{}**\n\n{text}\n", model.unwrap_or_else(|| "Model".into())),
+                "tool" => step_md(&text, &output),
+                _ => format!("\n*{text}*\n"),
+            });
         }
         Ok(md)
+    }
+
+    /// The data folder by part, as Settings shows it: space on disk, links not followed.
+    pub fn storage(&self) -> Vec<Stored> {
+        let parts: [(&str, &[&str]); 6] = [
+            ("Chats, settings and log", &["localsmith.db", "localsmith.db-wal", "localsmith.db-shm"]),
+            ("Upgrade backup", &[BACKUP]),
+            ("Undo copies", &["undo"]),
+            ("Command output", &["outputs"]),
+            ("Projects' private home folders", &["homes"]),
+            ("Commands' scratch space", &["work", "packages"]),
+        ];
+        let size = |names: &[&str]| names.iter().map(|n| on_disk(&self.dir.join(n))).sum();
+        parts.iter().map(|(part, names)| Stored { part: (*part).into(), bytes: size(names) }).collect()
+    }
+
+    /// Empties the activity log, keeping one line that says so.
+    pub fn clear_log(&self) -> Result<()> {
+        self.conn.execute("DELETE FROM log", []).map_err(err)?;
+        self.conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())).map_err(err)?;
+        self.log("log", "activity log cleared")
     }
 
     fn exists(&self, chat: Id) -> Result<()> {
@@ -1588,6 +1650,100 @@ pub mod tests {
         let (chat, _) = db.create_chat("Hi", None, None).unwrap();
         db.conn.execute("INSERT INTO messages (chat, role, text, model, created) VALUES (?1, 'agent', 'Hello', 'inkling-2-mini', 1)", [chat]).unwrap();
         assert_eq!(db.export(chat).unwrap(), "# Hi\n\n**You**\n\nHi\n\n**inkling-2-mini**\n\nHello\n");
+    }
+
+    #[test]
+    fn export_has_commands_and_diffs_but_not_what_was_read() {
+        let (_t, db) = fresh();
+        let (chat, _) = db.create_chat("Fix", None, None).unwrap();
+        let call = |name: &str, args: serde_json::Value, result: &str| {
+            serde_json::json!({"name": name, "args": args.to_string(), "result": result}).to_string()
+        };
+        let read = call("read_file", serde_json::json!({"path": "a.py"}), "SECRET_FILE_TEXT");
+        db.save_tool(chat, None, "Read a.py", &read).unwrap();
+        let ran = call(
+            "run_command",
+            serde_json::json!({"command": "make test\necho ```"}),
+            "The command ended with exit code 2.\nOUTPUT_TEXT",
+        );
+        db.save_tool(chat, None, "Run make test", &ran).unwrap();
+        let edit = call("edit_file", serde_json::json!({"path": "a.py", "old": "x = 1\ny = 2", "new": "x = 3"}), "ok");
+        db.save_tool(chat, None, "Edit a.py", &edit).unwrap();
+        db.save_tool(
+            chat,
+            None,
+            "Create b.py",
+            &call("create_file", serde_json::json!({"path": "b.py", "text": "z"}), "ok"),
+        )
+        .unwrap();
+        db.conn
+            .execute("INSERT INTO messages (chat, role, text, created) VALUES (?1, 'thinking', 'THOUGHT', 1)", [chat])
+            .unwrap();
+        db.conn
+            .execute("INSERT INTO messages (chat, role, text, created) VALUES (?1, 'check', 'Tests passed', 1)", [chat])
+            .unwrap();
+        let md = db.export(chat).unwrap();
+        assert!(md.contains("*Read a.py*"), "{md}");
+        assert!(md.contains("````sh\nmake test\necho ```\n````\nThe command ended with exit code 2.\n"), "{md}");
+        assert!(md.contains("`a.py`\n```diff\n-x = 1\n-y = 2\n+x = 3\n```"), "{md}");
+        assert!(md.contains("`b.py`, new\n```diff\n+z\n```"), "{md}");
+        assert!(md.contains("*Tests passed*"), "{md}");
+        for hidden in ["SECRET_FILE_TEXT", "OUTPUT_TEXT", "THOUGHT"] {
+            assert!(!md.contains(hidden), "{hidden} in {md}");
+        }
+    }
+
+    #[test]
+    fn storage_counts_each_part_on_disk_and_not_through_links() {
+        let (t, db) = fresh();
+        std::fs::create_dir_all(t.0.join("undo/3")).unwrap();
+        std::fs::write(t.0.join("undo/3/a"), vec![1u8; 100_000]).unwrap();
+        std::fs::create_dir_all(t.0.join("work")).unwrap();
+        std::fs::write(t.0.join("big"), vec![1u8; 1_000_000]).unwrap();
+        std::os::unix::fs::symlink(t.0.join("big"), t.0.join("work/link")).unwrap();
+        let got: BTreeMap<String, u64> = db.storage().into_iter().map(|s| (s.part, s.bytes)).collect();
+        assert_eq!(got.len(), 6);
+        assert!(got["Undo copies"] >= 100_000 && got["Undo copies"] < 200_000, "{got:?}");
+        assert!(got["Chats, settings and log"] > 0);
+        assert!(got["Commands' scratch space"] < 100_000, "a link isn't followed: {got:?}");
+        assert_eq!((got["Command output"], got["Upgrade backup"]), (0, 0));
+    }
+
+    #[test]
+    fn log_pages_never_split_a_second_so_none_is_skipped() {
+        let (_t, db) = fresh();
+        db.conn.execute("DELETE FROM log", []).unwrap();
+        for (time, n) in [(10u64, 60), (20, 60), (30, 50)] {
+            for i in 0..n {
+                db.conn.execute("INSERT INTO log VALUES (?1, 'k', ?2)", params![time, format!("{time}-{i}")]).unwrap();
+            }
+        }
+        let (mut all, mut before, mut pages) = (Vec::new(), None, 0);
+        loop {
+            let (entries, more) = db.log_page(before).unwrap();
+            pages += 1;
+            before = entries.last().map(|e| e.time);
+            all.extend(entries);
+            if !more {
+                break;
+            }
+        }
+        assert_eq!(all.len(), 170, "every line, once");
+        assert_eq!(all.iter().map(|e| &e.text).collect::<BTreeSet<_>>().len(), 170);
+        assert_eq!(pages, 2, "the 100th line is at 20 s: all 110 at 30 and 20 s, then the 60 at 10 s");
+        assert_eq!(db.log_page(Some(10)).unwrap(), (vec![], false));
+    }
+
+    #[test]
+    fn clearing_the_log_leaves_one_line_saying_so() {
+        let (_t, db) = fresh();
+        db.log("chat", "chat 1 deleted").unwrap();
+        db.clear_log().unwrap();
+        let (entries, more) = db.log_page(None).unwrap();
+        assert_eq!(
+            (entries.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(), more),
+            (vec!["activity log cleared"], false)
+        );
     }
 
     #[test]

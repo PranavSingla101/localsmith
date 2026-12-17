@@ -311,10 +311,9 @@ fn handle(db: &Db, ask: Ask, sh: &Shared, out: &Out) -> Result<Reply, String> {
             sh.hidden.store(!a.on, Ordering::Relaxed);
             Reply::Done {}
         }
-        Ask::LogGet(a) => {
-            let (entries, more) = db.log_page(a.before)?;
-            Reply::Log { entries, more }
-        }
+        Ask::LogGet(a) => db.log_page(a.before).map(|(entries, more)| Reply::Log { entries, more })?,
+        Ask::LogClear(_) => done(db.clear_log())?,
+        Ask::DataGet(_) => Reply::Data { storage: db.storage(), filevault: crate::files::filevault() },
         a @ (Ask::ProjectAdd(_) | Ask::ProjectSet(_) | Ask::ProjectRemove(_)) => project::handle(db, a)?,
         a @ (Ask::UndoPreview(_) | Ask::UndoApply(_)) => crate::files::handle(db, &sh.turns, a)?,
         a @ (Ask::FilesFind(_) | Ask::FilesList(_) | Ask::FilesRead(_)) => crate::files::browse(db, a)?,
