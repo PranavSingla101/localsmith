@@ -820,7 +820,7 @@ pub fn model_list(db: &Db, loaded: Option<&str>) -> Result<Vec<ModelInfo>, Strin
         let size = m.size + m.draft.as_ref().map_or(0, |d| d.1);
         let efforts = efforts("llama", m.facts.efforts);
         let file = json!({"file": m.file, "draft": m.draft.map(|d| d.0)}).to_string();
-        found.push((m.key, m.facts.name.replace('-', " "), EngineKind::Llama, file, size, efforts, m.facts));
+        found.push((m.key, m.name.replace('-', " "), EngineKind::Llama, file, size, efforts, m.facts));
     }
     for l in ollama::list(&Addr::Local(ollama::PORT)).unwrap_or_default() {
         let efforts = efforts("ollama", l.thinking);

@@ -411,3 +411,15 @@ Started on `stage-7`, from `main`, after Stages 3 to 6 were merged.
 - **The fix:** a later part whose only tensors are `per_layer_token_embd` is read as a "table" and left out of the size. Found by reading the part's tensor names, at most 4 of them.
 - **Not yet checked:** a real Qwen 4 load in Localsmith, which also needs a llama.cpp with Qwen 4 support.
 - Limit: `models.rs` 340 lines.
+
+## 17 Dec 2026: models of one name from different accounts are both listed (Stage 7 fix, asked for by you)
+
+- **The bug:** ISTA-DASLab's and Unsloth's Qwen 4 both call themselves "Qwen4-35B-A3B" inside the file. Models were keyed by that name and one per key was kept, so ISTA's didn't show.
+- **The fix, as you asked:** when two files share a name, each gets its Hugging Face account in front: "ISTA-DASLab-Qwen4-35B-A3B", "unsloth-Qwen4-35B-A3B". Outside the cache, the folder's name is used. The same account's file found twice is still listed once. The saved header keeps the file's own name.
+- Limit: `models.rs` 360 lines.
+
+## 17 Dec 2026: a model named only "Bf16" is named by its file (Stage 7, a small gap filled)
+
+- **The gap:** Unbound's Qwen 4 file has no basename, and its name field says only "Bf16", the format it was converted from. It would have been listed as "Bf16".
+- **The fix:** a missing name, or one that is only a number format (bf16, f16, fp16, f32, fp32), is replaced by the file's name without `.gguf` and the `-00001-of-00002` part: "Qwen4-35B-A3B-Unbound-RCO-IQ3_XXS".
+- Limit: `models.rs` 370 lines.

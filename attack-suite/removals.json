@@ -4608,5 +4608,19 @@
   "old": "        _ if table => \"table\",",
   "new": "        _ if false && table => \"table\",",
   "what": "Qwen 4's n-gram table part isn't counted as memory"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/models.rs",
+  "old": "        m.name = format!(\"{}-{}\", owner(&m.file), m.facts.name);",
+  "new": "        m.name = m.facts.name.clone();",
+  "what": "models of one name from different accounts are both listed"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/models.rs",
+  "old": "        facts.name = file_label(path); // a header named only by its number format, such as \"Bf16\"",
+  "new": "        facts.name = facts.name.clone();",
+  "what": "a model named only Bf16 is named by its file"
  }
 ]

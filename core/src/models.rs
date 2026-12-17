@@ -126,6 +126,9 @@ pub fn read_header(path: &Path) -> Result<Facts, String> {
         }
     }
     facts.efforts = template.contains("reasoning_effort");
+    if ["", "bf16", "f16", "fp16", "f32", "fp32"].contains(&facts.name.to_lowercase().as_str()) {
+        facts.name = file_label(path); // a header named only by its number format, such as "Bf16"
+    }
     let table = split > 0 && tensors > 0 && tensors <= 4 && only_table(&mut h, tensors)?;
     facts.kind = match () {
         _ if ty == "mmproj" || facts.arch == "clip" => "vision",
@@ -139,6 +142,13 @@ pub fn read_header(path: &Path) -> Result<Facts, String> {
         return Err("the header's sizes are impossible".into());
     }
     Ok(facts)
+}
+
+/// A file's name without `.gguf` and any `-00001-of-00002` part number.
+fn file_label(path: &Path) -> String {
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("model");
+    let split = stem.rsplit_once("-of-").and_then(|(head, _)| head.rsplit_once('-')).map(|(name, _)| name);
+    split.unwrap_or(stem).to_string()
 }
 
 /// True if every tensor is the n-gram table, `per_layer_token_embd`. llama.cpp reads it from
@@ -162,6 +172,9 @@ fn only_table<R: Read + Seek>(h: &mut Header<R>, tensors: u64) -> Result<bool, S
 #[derive(Debug, Clone, PartialEq)]
 pub struct Found {
     pub key: String,
+    /// The name shown: the header's, with the Hugging Face account in front when two
+    /// accounts' files share it, such as "ISTA-DASLab-Qwen4-35B-A3B".
+    pub name: String,
     pub file: PathBuf,
     pub size: u64,
     pub draft: Option<(PathBuf, u64)>,
@@ -181,7 +194,8 @@ pub fn find(folders: &[PathBuf], known: &dyn Fn(&Path, u64, u64) -> Option<Facts
             let facts = known(&file, meta.len(), modified).or_else(|| read_header(&file).ok())?;
             let key = facts.name.to_lowercase().replace(' ', "-");
             let size = if facts.kind == "model" { whole_size(&file, meta.len())? } else { meta.len() };
-            Some(Found { key, file, size, draft: None, facts: Facts { modified, ..facts } })
+            let name = facts.name.clone();
+            Some(Found { key, name, file, size, draft: None, facts: Facts { modified, ..facts } })
         })
         .collect();
     let drafts: Vec<Found> = all.iter().filter(|f| f.facts.kind == "draft").cloned().collect();
@@ -190,9 +204,22 @@ pub fn find(folders: &[PathBuf], known: &dyn Fn(&Path, u64, u64) -> Option<Facts
         let same = |d: &&Found| d.facts.name == m.facts.name && d.facts.tokenizer == m.facts.tokenizer;
         m.draft = drafts.iter().find(same).map(|d| (d.file.clone(), d.size));
     }
+    let keys: Vec<String> = all.iter().map(|m| m.key.clone()).collect();
+    for m in all.iter_mut().filter(|m| keys.iter().filter(|k| **k == m.key).count() > 1) {
+        m.name = format!("{}-{}", owner(&m.file), m.facts.name);
+        m.key = m.name.to_lowercase().replace(' ', "-");
+    }
     all.sort_by(|a, b| a.key.cmp(&b.key));
-    all.dedup_by(|a, b| a.key == b.key);
+    all.dedup_by(|a, b| a.key == b.key); // the same account's file twice, such as in two snapshots
     all
+}
+
+/// Who a file came from: the account in a Hugging Face cache folder (`models--<account>--<repo>`),
+/// or else the folder it's in.
+fn owner(file: &Path) -> String {
+    let account = |p: &Path| Some(p.file_name()?.to_str()?.strip_prefix("models--")?.split("--").next()?.to_string());
+    let folder = || file.parent()?.file_name()?.to_str().map(str::to_string);
+    file.ancestors().find_map(account).or_else(folder).unwrap_or_default()
 }
 
 /// A model's size with every part, for the memory check: a split model's first file is named
@@ -524,6 +551,41 @@ pub mod tests {
         assert_eq!(read_header(&part).unwrap().kind, "part", "a part with real weights is counted");
         let found = find(&[t.0.join("hub")], &|_, _, _| None);
         assert_eq!(found[0].size, std::fs::metadata(&first).unwrap().len() + 50_000);
+    }
+
+    #[test]
+    fn two_accounts_models_of_one_name_are_both_listed_with_the_account_in_front() {
+        let t = Tmp::new("clash");
+        t.put("hub/models--ISTA-DASLab--Q-GGUF/snapshots/1/Q-IQ3_XXS.gguf", &small("Qwen4", "llama"));
+        t.put("hub/models--unsloth--Q-GGUF/snapshots/1/Q-UD-Q2.gguf", &small("Qwen4", "llama"));
+        t.put("hub/models--unsloth--Q-GGUF/snapshots/2/Q-UD-Q2.gguf", &small("Qwen4", "llama"));
+        t.put("hub/models--unsloth--T-GGUF/snapshots/1/T.gguf", &small("Tiny", "llama"));
+        let found = find(&[t.0.join("hub")], &|_, _, _| None);
+        let seen: Vec<_> = found.iter().map(|f| (f.key.as_str(), f.name.as_str())).collect();
+        assert_eq!(
+            seen,
+            [("ista-daslab-qwen4", "ISTA-DASLab-Qwen4"), ("tiny", "Tiny"), ("unsloth-qwen4", "unsloth-Qwen4")],
+            "one account's file twice is listed once; a name nobody shares keeps no account"
+        );
+        assert!(found.iter().all(|f| f.facts.name != "ISTA-DASLab-Qwen4"), "the saved header is left as it is");
+    }
+
+    #[test]
+    fn a_header_named_only_bf16_is_named_by_its_file() {
+        let t = Tmp::new("bf16");
+        let mut b = gguf(&[
+            kv("general.architecture", s("llama")),
+            kv("general.name", s("Bf16")),
+            kv("llama.block_count", n(4)),
+            kv("llama.attention.head_count_kv", n(2)),
+            kv("llama.attention.key_length", n(64)),
+            kv("llama.attention.value_length", n(64)),
+        ]);
+        let unbound = t.put("Qwen4-Unbound-RCO-IQ3_XXS-00001-of-00002.gguf", &b);
+        assert_eq!(read_header(&unbound).unwrap().name, "Qwen4-Unbound-RCO-IQ3_XXS");
+        b = small("Tiny", "llama");
+        assert_eq!(read_header(&t.put("Tiny-Q4.gguf", &b)).unwrap().name, "Tiny", "a real name is kept");
+        assert_eq!(file_label(Path::new("/m/Solo-Q4.gguf")), "Solo-Q4");
     }
 
     #[test]
