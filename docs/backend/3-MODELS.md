@@ -36,6 +36,7 @@ Start with [0-MAP.md](0-MAP.md).
 2. List its models.
 3. Drop any with a remote host or remote model, under 1 MB, or ending in `-cloud`.
 4. Ask for each one's details: abilities, context, template.
+5. Drop any that Ollama says can't both chat and use tools, such as a "decision" or embedding model. An Ollama too old to say keeps them.
 
 **GGUF files**
 1. Look in the Hugging Face cache and folders you add.

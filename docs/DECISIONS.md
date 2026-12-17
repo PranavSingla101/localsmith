@@ -399,3 +399,8 @@ Started on `stage-7`, from `main`, after Stages 3 to 6 were merged.
 - **The bug:** a model split into parts was sized by its first file only. Unsloth's 2-bit Qwen 4 (27.7 GB in two files) showed as 16.2 GB, so the memory check would have let it load on a 32 GB Mac.
 - **The fix:** the parts named `-0000k-of-0000n` beside the first file are added in. A model with a part missing isn't listed, as the engine couldn't load it.
 - Limit: `models.rs` 320 lines.
+
+## 17 Dec 2026: Ollama models that can't chat and use tools aren't listed (Stage 7 fix, asked for by you)
+
+- **The bug:** Nemotron 3.5 Decision can only make "decisions": no chat, no tools. Localsmith listed it anyway, and loading it would fail with an unclear error.
+- **The fix:** a model is listed only if Ollama's abilities include both chat (`completion`) and `tools`. An Ollama too old to report abilities keeps its models, as before.
