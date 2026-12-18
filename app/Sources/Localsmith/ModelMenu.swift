@@ -42,7 +42,7 @@ struct ModelMenu: View {
                 ContextRing(facts: RingFacts(c), summarise: { model.summarise(id) })
             }
         }
-        .font(.callout)
+        .zfont(.callout)
         .onAppear { if model.models.isEmpty { model.loadModels() } }
         .alert(
             notFittingTitle, isPresented: notFittingShown, presenting: model.notFitting

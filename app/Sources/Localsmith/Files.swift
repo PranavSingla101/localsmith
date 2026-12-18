@@ -170,7 +170,7 @@ struct FilesPanel: View {
     private var header: some View {
         HStack(spacing: 10) {
             if b.tabs.isEmpty {
-                Text(project.name).font(.headline)
+                Text(project.name).zfont(.headline)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 4) { ForEach(b.tabs, id: \.path) { tab($0) } }
@@ -192,7 +192,7 @@ struct FilesPanel: View {
             Button {
                 model.browsers[project.project]?.close(t.path)
             } label: {
-                Image(systemName: "xmark").font(.system(size: 9))
+                Image(systemName: "xmark").zfont(size: 9)
             }
             .buttonStyle(.plain).accessibilityLabel("Close \(name)")
         }
@@ -236,16 +236,16 @@ struct FilesPanel: View {
         let open = b.expanded.contains(path)
         return HStack(spacing: 5) {
             Image(systemName: e.folder ? (open ? "chevron.down" : "chevron.right") : "doc.text")
-                .font(.system(size: 10)).frame(width: 12).foregroundStyle(symbol(e))
+                .zfont(size: 10).frame(width: 12).foregroundStyle(symbol(e))
             Text(e.name).lineLimit(1).foregroundStyle(Color(e.ignored ? Look.quiet : Look.text))
             Spacer()
-            if e.secret { Image(systemName: "lock").font(.system(size: 9)).foregroundStyle(Color(Look.quiet)) }
+            if e.secret { Image(systemName: "lock").zfont(size: 9).foregroundStyle(Color(Look.quiet)) }
             if let c = e.change {
-                Text(c == "created" ? "A" : "M").font(.system(size: 10, weight: .bold))
+                Text(c == "created" ? "A" : "M").zfont(size: 10, weight: .bold)
                     .foregroundStyle(Color(c == "created" ? Look.green : Look.amber))
             }
         }
-        .font(.system(size: 12)).padding(.leading, CGFloat(depth) * 12 + 8).padding(.trailing, 8)
+        .zfont(size: 12).padding(.leading, CGFloat(depth) * 12 + 8).padding(.trailing, 8)
         .padding(.vertical, 3).contentShape(.rect)
         .background(b.current == path ? Color(Look.hover) : .clear)
         .onTapGesture(count: 2) { if !e.folder { model.openFile(path, in: project, keep: true) } }
@@ -269,7 +269,7 @@ struct FilesPanel: View {
     private func viewer(_ path: String) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Text(Browser.crumbs(path)).font(.system(size: 12)).foregroundStyle(Color(Look.quiet)).lineLimit(1)
+                Text(Browser.crumbs(path)).zfont(size: 12).foregroundStyle(Color(Look.quiet)).lineLimit(1)
                     .truncationMode(.head)
                 Spacer()
                 if Browser.isMarkdown(path) {
@@ -376,7 +376,7 @@ private struct CodeLines: View {
                 }
             }
         }
-        .font(.system(size: 12, design: .monospaced)).padding(10)
+        .zfont(size: 12, design: .monospaced).padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

@@ -97,7 +97,7 @@ struct BrowserNotes: View {
                 Text(
                     "BrowserOS neo's tools changed since Localsmith was checked against them, so Browser is still off."
                 )
-                .font(.callout)
+                .zfont(.callout)
                 Detail(text: n.changed.map { Approval.codes($0, strict: true) }.joined(separator: "\n")) {}
                 HStack {
                     Spacer()
@@ -109,9 +109,9 @@ struct BrowserNotes: View {
         }
         if let w = model.browserWarnings[chat], model.browsing(chat) {
             HStack(alignment: .firstTextBaseline) {
-                Text(w).font(.caption).foregroundStyle(Color(Look.amber)).frame(
+                Text(w).zfont(.caption).foregroundStyle(Color(Look.amber)).frame(
                     maxWidth: .infinity, alignment: .leading)
-                Button("Dismiss") { model.browserWarnings[chat] = nil }.buttonStyle(.plain).font(.caption)
+                Button("Dismiss") { model.browserWarnings[chat] = nil }.buttonStyle(.plain).zfont(.caption)
                     .foregroundStyle(Color(Look.quiet))
             }
         }

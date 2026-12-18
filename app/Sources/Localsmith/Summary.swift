@@ -33,11 +33,11 @@ struct SummaryOffer: View {
     var body: some View {
         if model.summariseAsked.contains(chat) {
             Text("Older messages will be summarised before the next step.")
-                .font(.caption).foregroundStyle(Color(Look.quiet)).frame(maxWidth: .infinity, alignment: .leading)
+                .zfont(.caption).foregroundStyle(Color(Look.quiet)).frame(maxWidth: .infinity, alignment: .leading)
         } else if model.offersSummary(chat) {
             HStack {
                 Text("This chat is \(Int((model.fullness(chat) * 100).rounded()))% full. Summarise older messages?")
-                    .font(.callout)
+                    .zfont(.callout)
                 Spacer()
                 Button("Summarise") { model.summarise(chat) }
                 Button("Not now") { model.summaryDeclined.insert(chat) }.buttonStyle(.plain)

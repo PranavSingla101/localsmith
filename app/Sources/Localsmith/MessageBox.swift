@@ -88,7 +88,7 @@ private struct Round: ButtonStyle {
     let on: Bool
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 12, weight: .bold)).frame(width: 26, height: 26)
+        configuration.label.zfont(size: 12, weight: .bold).frame(width: 26, height: 26)
             .foregroundStyle(Color(on ? Look.onButton : Look.quiet))
             .background(Color(on ? Look.button : Look.hover), in: .circle)
             .opacity(configuration.isPressed ? 0.7 : 1)
@@ -115,7 +115,7 @@ private struct FilePicker: View {
                 .buttonStyle(.plain).accessibilityLabel("Attach \(f.path)")
             }
         }
-        .font(.system(size: 12))
+        .zfont(size: 12)
     }
 }
 
@@ -130,7 +130,7 @@ private struct BigChoice: View {
             Button("All") { model.pick(file, all: true) }
             Button("Part") { model.pick(file, all: false) }.help("Type the lines, as :20-60")
         }
-        .font(.system(size: 12))
+        .zfont(size: 12)
     }
 }
 
@@ -152,7 +152,7 @@ private struct Tags: View {
                         }
                         .buttonStyle(.plain).accessibilityLabel("Remove \(a.path)")
                     }
-                    .font(.system(size: 11)).padding(.horizontal, 8).padding(.vertical, 3)
+                    .zfont(size: 11).padding(.horizontal, 8).padding(.vertical, 3)
                     .background(Color(Look.hover), in: .capsule)
                 }
             }

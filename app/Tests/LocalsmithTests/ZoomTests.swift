@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import Localsmith
@@ -23,4 +24,23 @@ import Testing
     #expect(m.zoom == 1 && Zoom.saved(d) == 1)
     d.set(7.0, forKey: Zoom.key)
     #expect(Zoom.saved(d) == 1, "a saved zoom that isn't a step is ignored")
+}
+
+@Test func textStylesHaveMacOSSizes() {
+    #expect(Font.TextStyle.body.points == 13)
+    #expect(Font.TextStyle.callout.points == 12)
+    #expect(Font.TextStyle.caption.points == 10)
+    #expect(Font.TextStyle.title2.points == 17)
+}
+
+/// Zoom scales text only through `zfont`, so a plain `.font(` would stay small when zoomed.
+@Test func everyFontInTheAppIsZoomed() throws {
+    let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .appendingPathComponent("../../Sources/Localsmith").standardized
+    var plain: [String] = []
+    for name in try FileManager.default.contentsOfDirectory(atPath: sources.path) where name.hasSuffix(".swift") {
+        let text = try String(contentsOf: sources.appendingPathComponent(name), encoding: .utf8)
+        if name != "Zoom.swift", text.contains(".font(") { plain.append(name) }
+    }
+    #expect(plain.isEmpty, "use .zfont: \(plain)")
 }

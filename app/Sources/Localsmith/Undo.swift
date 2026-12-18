@@ -57,13 +57,13 @@ struct UndoSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Undo to here").font(.headline)
+            Text("Undo to here").zfont(.headline)
             if undoing.items.isEmpty {
                 Text("No files changed after this message.")
             }
             ForEach(undoing.items) { item in row(item) }
             Text("Commands and websites can't be undone. Your current files are kept, so you can undo this too.")
-                .font(.caption).foregroundStyle(Color(Look.quiet))
+                .zfont(.caption).foregroundStyle(Color(Look.quiet))
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { model.undoing = nil }.keyboardShortcut(.cancelAction)
@@ -84,7 +84,7 @@ struct UndoSheet: View {
             Toggle(isOn: chosen(item.path)) {
                 VStack(alignment: .leading) {
                     Text(Undoing.line(item))
-                    Text("You edited it since. Ticking this replaces your edits.").font(.caption)
+                    Text("You edited it since. Ticking this replaces your edits.").zfont(.caption)
                         .foregroundStyle(Color(Look.red))
                 }
             }

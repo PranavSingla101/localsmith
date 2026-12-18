@@ -13,7 +13,7 @@ struct MissionView: View {
             VStack(alignment: .leading, spacing: 14) {
                 if let f = model.mission {
                     let page = AppModel.page(f)
-                    Text(f.heading).font(.title2).padding(.bottom, 4)
+                    Text(f.heading).zfont(.title2).padding(.bottom, 4)
                     if !page.needs.isEmpty { group { ForEach(page.needs, id: \.key) { needRow($0) } } }
                     if !page.running.isEmpty {
                         section("Running") { ForEach(page.running, id: \.message) { runningRow($0) } }
@@ -34,7 +34,7 @@ struct MissionView: View {
 
     private func section<C: View>(_ title: String, @ViewBuilder _ rows: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.headline).foregroundStyle(Color(Look.quiet))
+            Text(title).zfont(.headline).foregroundStyle(Color(Look.quiet))
             group(rows)
         }
     }
@@ -141,17 +141,17 @@ struct MissionRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: symbol).font(.system(size: 11, weight: .bold)).foregroundStyle(Color(colour))
+            Image(systemName: symbol).zfont(size: 11, weight: .bold).foregroundStyle(Color(colour))
                 .frame(width: 16).padding(.top, 3).accessibilityLabel(word)
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
                     Text(title).fontWeight(bold ? .semibold : .regular).lineLimit(1)
                     if let warning {
-                        Text(warning).font(.caption).foregroundStyle(Color(Look.amber))
+                        Text(warning).zfont(.caption).foregroundStyle(Color(Look.amber))
                     }
                 }
                 if !under.isEmpty {
-                    Text(under).font(.caption).foregroundStyle(Color(Look.quiet)).lineLimit(1)
+                    Text(under).zfont(.caption).foregroundStyle(Color(Look.quiet)).lineLimit(1)
                 }
             }
             .help(help ?? "")
@@ -184,14 +184,14 @@ struct ProjectDetails: View {
     var body: some View {
         let p = project
         VStack(alignment: .leading, spacing: 6) {
-            if let why = p.why { Text(why).font(.caption).foregroundStyle(Color(Look.amber)) }
+            if let why = p.why { Text(why).zfont(.caption).foregroundStyle(Color(Look.amber)) }
             fact(
                 "Last", p.commit.map { c in p.committed.map { "\(c) · \(AppModel.ago($0, now: model.now()))" } ?? c },
                 source: "git" + (p.read.map { ", read \(AppModel.ago($0, now: model.now())) ago" } ?? ""))
             fact("Next", p.next?.text, source: p.next?.source)
             fact("Changes", changes(p), source: "git")
             ForEach(p.notes?.conflicts ?? [], id: \.self) { c in
-                Text("Notes disagree: \(c)").font(.caption).foregroundStyle(Color(Look.amber))
+                Text("Notes disagree: \(c)").zfont(.caption).foregroundStyle(Color(Look.amber))
             }
             tests(p)
         }
@@ -199,9 +199,9 @@ struct ProjectDetails: View {
 
     private func fact(_ name: String, _ value: String?, source: String?) -> some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(name).font(.caption).foregroundStyle(Color(Look.quiet)).frame(width: 60, alignment: .leading)
-            Text(value ?? "Not known").font(.callout).textSelection(.enabled)
-            if let source, value != nil { Text(source).font(.caption).foregroundStyle(Color(Look.quiet)) }
+            Text(name).zfont(.caption).foregroundStyle(Color(Look.quiet)).frame(width: 60, alignment: .leading)
+            Text(value ?? "Not known").zfont(.callout).textSelection(.enabled)
+            if let source, value != nil { Text(source).zfont(.caption).foregroundStyle(Color(Look.quiet)) }
         }
     }
 
@@ -217,17 +217,17 @@ struct ProjectDetails: View {
         let state = model.testing[p.id]
         let check = model.checkCommand(p.id)
         return HStack(alignment: .firstTextBaseline) {
-            Text("Tests").font(.caption).foregroundStyle(Color(Look.quiet)).frame(width: 60, alignment: .leading)
+            Text("Tests").zfont(.caption).foregroundStyle(Color(Look.quiet)).frame(width: 60, alignment: .leading)
             if let state {
                 Text(state == "running" ? "Running \(check ?? "")…" : "Waiting for a task to finish changing files")
-                    .font(.callout)
+                    .zfont(.callout)
             } else if let t = p.tests {
-                Text(Self.result(t)).font(.callout).foregroundStyle(Color(Self.colour(t)))
+                Text(Self.result(t)).zfont(.callout).foregroundStyle(Color(Self.colour(t)))
                     .help(String(t.output.suffix(2000)))
-                Text("Run tests, \(AppModel.ago(t.at, now: model.now())) ago").font(.caption)
+                Text("Run tests, \(AppModel.ago(t.at, now: model.now())) ago").zfont(.caption)
                     .foregroundStyle(Color(Look.quiet))
             } else {
-                Text("Not run").font(.callout)
+                Text("Not run").zfont(.callout)
             }
             Spacer()
             Button("Run tests") { model.runTests(p.id) }

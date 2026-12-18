@@ -48,9 +48,9 @@ private struct General: View {
             Text(
                 "Only while Localsmith isn't in front. They name the project, never code. macOS has its own switch too."
             )
-            .foregroundStyle(Color(Look.quiet)).font(.callout)
+            .foregroundStyle(Color(Look.quiet)).zfont(.callout)
             Text("Editor and sleep come with the stages that use them.")
-                .foregroundStyle(Color(Look.quiet)).font(.callout)
+                .foregroundStyle(Color(Look.quiet)).zfont(.callout)
         }
         .formStyle(.grouped)
     }
@@ -82,8 +82,8 @@ private struct Models: View {
             }
             Section("Busy files") {
                 Text("While any of these exists, no model is loaded. One per line; ~ is your home folder.")
-                    .font(.callout).foregroundStyle(Color(Look.quiet))
-                TextEditor(text: $busy).font(.system(.body, design: .monospaced)).frame(height: 70)
+                    .zfont(.callout).foregroundStyle(Color(Look.quiet))
+                TextEditor(text: $busy).zfont(.body, design: .monospaced).frame(height: 70)
                     .accessibilityLabel("Busy files")
                 Button("Save busy files") { model.set("busy_files", busy) }
                     .disabled(busy == (model.settings["busy_files"] ?? ""))
@@ -119,7 +119,7 @@ private struct Safety: View {
                 Text(
                     "Files with these names stay closed to the model, like .env. A * matches any part of a name, as in *.vault."
                 )
-                .font(.callout).foregroundStyle(Color(Look.quiet))
+                .zfont(.callout).foregroundStyle(Color(Look.quiet))
                 if model.projects.isEmpty {
                     Text("Add a project first.").foregroundStyle(Color(Look.quiet))
                 } else {
@@ -145,7 +145,7 @@ private struct Safety: View {
         if p.secrets.isEmpty { Text("None added.").foregroundStyle(Color(Look.quiet)) }
         ForEach(p.secrets, id: \.self) { s in
             HStack {
-                Text(s).font(.system(.body, design: .monospaced))
+                Text(s).zfont(.body, design: .monospaced)
                 Spacer()
                 Button("Remove") { model.removeSecret(s, from: p.project) }
                     .accessibilityLabel("Remove \(s)")
@@ -173,7 +173,7 @@ private struct DataTab: View {
         VStack(alignment: .leading, spacing: 10) {
             Storage(facts: model.dataFacts)
             HStack {
-                Text("Activity").font(.headline)
+                Text("Activity").zfont(.headline)
                 Spacer()
                 Button("Export Log…") { exportLog() }
                 Button("Clear Log…") { clearing = true }
@@ -192,7 +192,7 @@ private struct DataTab: View {
                 if model.logMore { Button("Show older") { model.loadLog(more: true) } }
             }
             HStack {
-                Text("Chats are exported from the sidebar: right-click one.").font(.callout)
+                Text("Chats are exported from the sidebar: right-click one.").zfont(.callout)
                     .foregroundStyle(Color(Look.quiet))
                 Spacer()
                 Button("Delete everything…", role: .destructive) { asking = true }
@@ -238,7 +238,7 @@ private struct Storage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Storage").font(.headline)
+            Text("Storage").zfont(.headline)
             if let facts {
                 ForEach(facts.storage, id: \.part) { s in
                     HStack {
@@ -253,7 +253,7 @@ private struct Storage: View {
                     Text(size(facts.storage.reduce(0) { $0 + $1.bytes })).monospacedDigit().bold()
                 }
                 if let line = fileVaultLine(facts.filevault) {
-                    Text(line).font(.callout).foregroundStyle(Color(Look.amber))
+                    Text(line).zfont(.callout).foregroundStyle(Color(Look.amber))
                 }
             } else {
                 Text("Reading…").foregroundStyle(Color(Look.quiet))

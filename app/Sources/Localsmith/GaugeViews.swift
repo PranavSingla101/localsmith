@@ -35,7 +35,7 @@ struct RamCard: View {
                 .background(Color(Look.lines))
             }
             .frame(height: 4).clipShape(.capsule)
-            Text(r.summary + (r.swapGrowing ? " · swap growing" : "")).font(.caption)
+            Text(r.summary + (r.swapGrowing ? " · swap growing" : "")).zfont(.caption)
                 .foregroundStyle(Color(Look.quiet))
         }
         .padding(10).background(Color(Look.card), in: .rect(cornerRadius: 10))
@@ -110,7 +110,7 @@ struct ContextRing: View {
                     Spacer()
                     Text("\(Int((facts.share * 100).rounded()))%")
                 }
-                .font(.headline)
+                .zfont(.headline)
                 ForEach(facts.parts, id: \.0) { p in
                     HStack {
                         Text(p.0)

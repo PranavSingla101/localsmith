@@ -42,7 +42,14 @@ struct ChatList: NSViewRepresentable {
         context.coordinator.undo = undo
         context.coordinator.editSteer = editSteer
         context.coordinator.deleteSteer = deleteSteer
-        guard let table = scroll.documentView as? NSTableView, context.coordinator.rows != rows else { return }
+        guard let table = scroll.documentView as? NSTableView else { return }
+        // Each row is its own hosting view, which the zoom value doesn't reach, so it's passed on.
+        if context.coordinator.zoom != context.environment.zoom {
+            context.coordinator.zoom = context.environment.zoom
+            table.reloadData()
+            table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<table.numberOfRows))
+        }
+        guard context.coordinator.rows != rows else { return }
         let clip = scroll.contentView
         let atBottom = clip.bounds.maxY >= table.frame.height - 40
         context.coordinator.rows = rows
@@ -68,6 +75,7 @@ final class ListTable: NSTableView {
     var undo: ((UInt64) -> Void)?
     var editSteer: (UInt64) -> Void = { _ in }
     var deleteSteer: (UInt64) -> Void = { _ in }
+    var zoom: Double = 1
     weak var table: NSTableView?
     /// Rows whose thinking is open, kept here so a row keeps it while the reply streams.
     private(set) var open: Set<String> = []
@@ -80,12 +88,13 @@ final class ListTable: NSTableView {
         let row: Int
         let width: Int
         let open: Bool
+        let zoom: Double
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        NSHostingView(rootView: view(for: row))
+        NSHostingView(rootView: zoomed(row))
     }
 
     /// The row's height at the table's width: a reply that wraps gets a row tall enough for all of
@@ -96,9 +105,9 @@ final class ListTable: NSTableView {
 
     func height(of row: Int, width: CGFloat) -> CGFloat {
         let r = rows[row]
-        let key = Key(id: r.id, row: r.hashValue, width: Int(width.rounded()), open: open.contains(r.id))
+        let key = Key(id: r.id, row: r.hashValue, width: Int(width.rounded()), open: open.contains(r.id), zoom: zoom)
         if let h = measured[key] { return h }
-        let fits = NSHostingController(rootView: view(for: row))
+        let fits = NSHostingController(rootView: zoomed(row))
             .sizeThatFits(in: CGSize(width: max(width, 1), height: .greatestFiniteMagnitude))
         let h = max(ceil(fits.height), 1)
         if measured.count > 4000 { measured.removeAll() }
@@ -111,6 +120,11 @@ final class ListTable: NSTableView {
         guard let table, let i = rows.firstIndex(where: { $0.id == id }) else { return }
         table.reloadData(forRowIndexes: [i], columnIndexes: [0])
         table.noteHeightOfRows(withIndexesChanged: [i])
+    }
+
+    /// The row with the window's base font and zoom, which a hosting view doesn't inherit.
+    private func zoomed(_ row: Int) -> some View {
+        view(for: row).zfont(.body).environment(\.zoom, zoom)
     }
 
     private func view(for row: Int) -> RowView {
@@ -148,7 +162,7 @@ struct RowView: View {
                         .background(Color(Look.card), in: .rect(cornerRadius: 14))
                         .accessibilityLabel("You: \(text)")
                     if let undo {
-                        Button("↶ Undo to here") { undo(id) }.buttonStyle(.plain).font(.caption)
+                        Button("↶ Undo to here") { undo(id) }.buttonStyle(.plain).zfont(.caption)
                             .foregroundStyle(Color(Look.quiet))
                             .help("Shows what would change, then puts files back as they were before this message")
                     }
@@ -168,7 +182,7 @@ struct RowView: View {
                             Button("Edit") { editSteer(id) }.buttonStyle(.plain)
                             Button("Delete") { deleteSteer(id) }.buttonStyle(.plain)
                         }
-                        .font(.caption).foregroundStyle(Color(Look.quiet))
+                        .zfont(.caption).foregroundStyle(Color(Look.quiet))
                     }
                 }
             }
@@ -184,14 +198,14 @@ struct RowView: View {
         case .divider(let id, let text, let canUndo):
             HStack {
                 line
-                Text(text).font(.caption).foregroundStyle(Color(Look.quiet))
+                Text(text).zfont(.caption).foregroundStyle(Color(Look.quiet))
                 if canUndo, let undo {
-                    Button("Undo the undo") { undo(id) }.buttonStyle(.plain).font(.caption)
+                    Button("Undo the undo") { undo(id) }.buttonStyle(.plain).zfont(.caption)
                 }
                 line
             }
         case .state(_, let text, let problem), .step(_, let text, let problem):
-            wrapping(text).font(.callout).foregroundStyle(Color(problem ? Look.red : Look.quiet))
+            wrapping(text).zfont(.callout).foregroundStyle(Color(problem ? Look.red : Look.quiet))
         case .resume:
             Button("Continue", action: resume).accessibilityHint("Sends “Continue” as your message")
         case .evidence(_, let line, let details, let problem):
@@ -227,10 +241,10 @@ struct EvidenceView: View {
             .accessibilityLabel("Checked by Localsmith: \(line)")
             if open {
                 ForEach(details, id: \.self) { Text($0).textSelection(.enabled) }
-                    .font(.callout).foregroundStyle(Color(Look.quiet)).padding(.leading, 14)
+                    .zfont(.callout).foregroundStyle(Color(Look.quiet)).padding(.leading, 14)
             }
         }
-        .font(.callout)
+        .zfont(.callout)
         .padding(.top, 4)
     }
 }

@@ -459,5 +459,11 @@ Started on `stage-7`, from `main`, after Stages 3 to 6 were merged.
 ## 18 Dec 2026: Zoom, and Mission Control moves to ⇧⌘M (Stage 7, your request)
 
 - **Why:** you asked for ⌘+ and ⌘− to make things bigger and smaller, as in Claude.
-- **What changed:** the View menu has Zoom In (`⌘+`, the `=` key), Zoom Out (`⌘−`) and Actual Size (`⌘0`). The whole window is laid out smaller and scaled up, in steps of 80%, 90%, 100%, 110%, 125%, 150%, 175% and 200%. It's kept between launches. Menus and pop-ups keep macOS's own size.
+- **What changed:** the View menu has Zoom In (`⌘+`, the `=` key), Zoom Out (`⌘−`) and Actual Size (`⌘0`). Every text size in the app is multiplied by the zoom, in steps of 80%, 90%, 100%, 110%, 125%, 150%, 175% and 200%, as Mail and Messages do. It's kept between launches. Spacing, icons, menus and the sidebar's section headers keep macOS's own size.
+- **Fixed the same day:** the first version scaled the whole window as a picture. macOS kept its controls at their unzoomed places, so clicks missed what you saw. Scaling the window's coordinates instead didn't make clicks follow either. Zooming the text keeps the layout real, so clicks land. Every font now goes through `zfont`, and a test fails if a view sets a plain `.font(`. The sidebar rows and the chat's messages are drawn in their own macOS views, so the zoom is handed to them directly.
 - `⌘0` was Mission Control (15 Dec). Since `⌘0` means actual size in Claude and most Mac apps, Mission Control moves to `⇧⌘M`; the sidebar row still opens it.
+
+## 18 Dec 2026: GitHub CI runs only when started by hand (your request)
+
+- **Why:** the repo is private, and GitHub counts macOS minutes 10× against the free 2,000 a month. CI ran on every push: 30 runs this month, about 1,500 of the 2,000 minutes. Spending stays at zero.
+- **What changed:** `.github/workflows/ci.yml` runs on `workflow_dispatch` only, never on push. Start it from the Actions tab or with `gh workflow run ci.yml --ref <branch>`; I start it only when you ask. `make ci` on this Mac is the same check and costs nothing.
