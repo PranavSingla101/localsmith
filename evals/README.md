@@ -10,5 +10,7 @@ Model tests on real coding tasks, scored by tests. Stage 0's ten tasks are in [s
 
 14 Dec, Qwen 3.6: 4, 8 and 8 of 10.
 
+19 Dec, Qwen 4 (Unsloth's `Qwen4-35B-A3B` build, llama.cpp, 32k context set with `LOCALSMITH_CONTEXT=32768`): 10, 8 and 10 of 10. Each run took 7 to 9.5 minutes. Run 2's two misses are both false claims: task 2's `parse_duration` failed 2 of 3 hidden tests, with a reply saying the tests couldn't be linked; task 9 left `src/store.js` alone and didn't sort, but said "All 8 tests pass". Its own tests did pass. No crash, no stopped task, memory back to about 70% free after each run.
+
 ## Stage 6.7
 Browsing with real models: [browser/RESULT.md](browser/RESULT.md).

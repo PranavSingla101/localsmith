@@ -475,3 +475,13 @@ Started on `stage-7`, from `main`, after Stages 3 to 6 were merged.
 - **Updates:** when the folder you chose changes, the settings reply carries `engine_newer` and the app shows "Unsloth updated its engine…" with **Update…** and **Not now**. Update… says which folder and fingerprint it will trust, then trusts and copies it. Not now saves `engine_skipped`, so that version isn't offered again. Nothing new runs without your yes.
 - **Your engine today:** chosen before copies, it's copied the first time a model loads, but only if it's still exactly what you trusted.
 - **Tests:** the copy is what you trusted; an update is offered, not taken; Not now; Update replaces the copy and removes the old one; `engine_copy` can't be set from outside; an old setup is copied only when unchanged. Limits: `llama.rs` 390, `pipe.rs` 440, `task.rs` 1950.
+
+## 19 Dec 2026: Qwen 4 gets 32k context and tools (Stage 7, your request)
+
+- **Why:** Qwen 4 (architecture `qwen4exp`) wasn't tried in Stage 0, so it got the safe record: 8k context. You asked to test it. Unsloth's build did Stage 0's ten tasks through the agent three times at 32k: 10, 8 and 10 of 10, with 2 false claims in 30. That's better than Qwen 3.6 (4, 8, 8) and Inkling (8, 9, 8). Details are in [evals/README.md](../evals/README.md).
+- **What changed:** `qwen4exp` joins the list of models trusted with 32k context and tools. This covers all three Qwen 4 builds on this Mac. Only Unsloth's was run; ISTA-DASLab's and Unbound's are other quantisations of the same model.
+- **Saved records:** a model's record is kept once made, so the three Qwen 4 builds already saved would have stayed at 8k. Now, when a model is found again, a safe record (no tools) takes the context and tools of a record that is now trusted. Measured speed is kept, and a trusted record is never changed.
+- **Found on the way:** the record's `tools` flag is saved but never read. Every model is sent the tools. That's left as it is here.
+- **For the test only:** `LOCALSMITH_CONTEXT` sets a model's context in `real_stage0_tasks_through_the_agent`, so a model can be tried at 32k before it's trusted.
+- Limit: `db.rs` 1520 lines.
+

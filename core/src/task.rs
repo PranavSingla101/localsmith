@@ -860,10 +860,10 @@ pub fn model_fit(db: &Db, key: &str, ours: u64) -> Result<(String, Option<String
     })
 }
 
-/// A new model's settings record (Backend 3 section 3). Models tried in Stage 0 get 32k context
-/// and tools; others are safe until tested: 8k and no tools.
+/// A new model's settings record (Backend 3 section 3). Models tried in Stage 0, and Qwen 4
+/// (19 Dec), get 32k context and tools; others are safe until tested: 8k and no tools.
 fn record(arch: &str) -> Value {
-    let known = ["inkling2", "qwen35moe", "qwen35", "gemma4", "gemma4_unified"].contains(&arch);
+    let known = ["inkling2", "qwen35moe", "qwen35", "gemma4", "gemma4_unified", "qwen4exp"].contains(&arch);
     json!({"context": if known { 32768 } else { 8192 }, "reply": 4096, "thinking": 2048, "tools": known})
 }
 
@@ -2822,6 +2822,13 @@ mod tests {
         hold(&sh.slot).unload(&mut |_| {}).unwrap();
     }
 
+    #[test]
+    fn qwen_4_is_trusted_with_32k_and_tools_and_unknown_models_are_not() {
+        assert_eq!(record("qwen4exp"), json!({"context": 32768, "reply": 4096, "thinking": 2048, "tools": true}));
+        assert_eq!(record("qwen3moe")["context"], 8192);
+        assert_eq!(record("qwen3moe")["tools"], false);
+    }
+
     /// 4.7 by hand, with your go-ahead: Stage 0's ten tasks through the real agent, in Accept
     /// edits with every ask allowed. Each copied project, the last reply and the events go to
     /// `LOCALSMITH_OUT/<task>`; `evals/score47.py` scores them with the hidden checks.
@@ -2838,6 +2845,12 @@ mod tests {
         let ending = std::fs::read_to_string(tasks.join("ending.md")).unwrap();
         let (sh, mut words) = (Arc::new(Shared::default()), HashMap::new());
         model_list(&db, None).unwrap();
+        // `LOCALSMITH_CONTEXT`: try a model not yet trusted with more than its safe 8k.
+        if let Ok(context) = std::env::var("LOCALSMITH_CONTEXT") {
+            let c = rusqlite::Connection::open(t.0.join("data/localsmith.db")).unwrap();
+            let sql = "UPDATE models SET settings = json_set(settings, '$.context', ?2) WHERE key = ?1";
+            assert_eq!(c.execute(sql, rusqlite::params![model, context.parse::<u32>().unwrap()]).unwrap(), 1);
+        }
         load(&db, &mut hold(&sh.slot), &model, true, &mut |_| {}).expect("the model loads");
         let mut names: Vec<String> = std::fs::read_dir(&tasks)
             .unwrap()
