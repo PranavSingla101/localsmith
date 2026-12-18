@@ -485,3 +485,12 @@ Started on `stage-7`, from `main`, after Stages 3 to 6 were merged.
 - **For the test only:** `LOCALSMITH_CONTEXT` sets a model's context in `real_stage0_tasks_through_the_agent`, so a model can be tried at 32k before it's trusted.
 - Limit: `db.rs` 1520 lines.
 
+
+## 19 Dec 2026: A call written as text isn't sent back to the model (Stage 7, your choice)
+
+- **Why:** Qwen3 Coder on Ollama sometimes leaves out the `<tool_call>` token before `<function=…>`, so its call arrives as text. Ollama's token list showed the model itself skips it, 6 times in 10 on one task's first request. Localsmith sent the broken reply back with its refusal, and the model copied its own broken call until 5 in a row stopped the task. That happened in 6 of 30 tasks, task 1 in all three runs. A fresh try works about half the time on replays, less inside real tasks.
+- **What changed:** the prompt leaves out a text-written call and the reply that wrote it, so the next try starts from the same messages as the first. This changes the 9 Dec rule, under which the model was told to call the tool itself.
+- **Unchanged:** the call is never made. It's still saved and shown to you as a failed step, and it still counts toward the 5 broken calls in a row (GUARDRAILS section 15).
+- You chose this over reading the text as a call, which would have reversed "never made".
+- **Result:** task 1 on Qwen3 Coder got past its first step in 3 of 5 tries, against 0 of 4 before. Broken first calls stay common for this model (16 of 19), so it still often stops; it stays untrusted.
+- 1 removal added to `removals.json`; its test fails without the rule.

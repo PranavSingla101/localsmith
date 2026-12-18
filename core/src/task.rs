@@ -19,7 +19,7 @@ use crate::ollama::{self, Ollama};
 use crate::paths::Project;
 use crate::pipe::{Out, say};
 use crate::project;
-use crate::prompt::{self, Row, Words};
+use crate::prompt::{self, Row, WRITTEN, Words};
 use crate::proto::{
     AnswerAsk, CheckEnd, CheckResult, ContextParts, Effort, EngineKind, Event, Evidence, FileChange, Id, ModelInfo,
     NotesFile, Part, State, StepState, Tokens,
@@ -924,9 +924,6 @@ enum Flow {
 
 /// What the chat keeps of an approved secret read (GUARDRAILS section 8).
 const SECRET_NOT_SAVED: &str = "[secret not saved]";
-
-/// The tool name a call written as text is saved under; no tool has it, so it's never made.
-const WRITTEN: &str = "written_as_text";
 
 /// Whether a reply with no calls ends like a tool call written out as text, as Qwen sometimes
 /// sends through Ollama: its last line closes a call. A reply that only mentions one goes on.
@@ -4577,7 +4574,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tool_call_written_as_text_is_never_made_and_the_model_is_told() {
+    fn a_tool_call_written_as_text_is_never_made_and_the_model_tries_afresh() {
         let written = "[run_command]\n<parameter=command>\ntouch pwned\n</parameter>\n</function>\n</tool_call>\n";
         let (mut s, root, _) = project(&[], Mode::AcceptEdits, vec![vec![text(written)]]);
         s.run_next();
@@ -4586,9 +4583,8 @@ mod tests {
         assert_eq!(s.steps(), [("Call written as text".into(), "failed".into(), String::new())]);
         let seen = s.seen.lock().unwrap();
         assert_eq!(seen.len(), 2);
-        let told = seen[1].last().unwrap();
-        assert_eq!(told.role, "tool");
-        assert!(told.text.contains("written as text"), "{}", told.text);
+        let said = |i: usize| seen[i].iter().map(|m| (m.role, m.text.clone(), m.calls.len())).collect::<Vec<_>>();
+        assert_eq!(said(1), said(0), "neither the broken reply nor its refusal is sent back");
     }
 
     #[test]

@@ -350,10 +350,21 @@ fn sent_with(r: &Row, w: &Words) -> Vec<String> {
     files.iter().filter_map(named).filter_map(|(name, t)| label(&t, &name).ok()).collect()
 }
 
+/// The tool name a call written as text is saved under; no tool has it, so it's never made.
+pub const WRITTEN: &str = "written_as_text";
+
 /// A tool row: its call joins the step's assistant message, and its result follows.
+/// A call written as text is left out with the reply that wrote it: shown its own broken call,
+/// a model writes it again, so it tries afresh instead (DECISIONS, 19 Dec).
 fn tool(out: &mut Vec<Said>, group: &mut Option<(usize, u64)>, r: &Row, thinking: &mut Option<String>, w: &Words) {
     let Some(t) = r.output.as_deref().and_then(|o| serde_json::from_str::<Value>(o).ok()) else { return };
     let s = |k: &str| t[k].as_str().unwrap_or("").to_string();
+    if s("name") == WRITTEN {
+        if out.last().is_some_and(|l| l.role == "assistant" && l.calls.is_empty()) {
+            out.pop();
+        }
+        return;
+    }
     let (called, step) = (Called { id: s("id"), name: s("name"), args: s("args") }, t["step"].as_u64().unwrap_or(0));
     let at = match (*group, out.last()) {
         (Some((at, n)), _) if n == step => at,

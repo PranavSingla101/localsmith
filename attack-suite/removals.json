@@ -1690,6 +1690,13 @@
   "what": "a reply that only mentions a call is taken for one"
  },
  {
+  "stage": "7",
+  "file": "core/src/prompt.rs",
+  "old": "    if s(\"name\") == WRITTEN {\n        if out.last().is_some_and(|l| l.role == \"assistant\" && l.calls.is_empty()) {\n            out.pop();\n        }\n        return;\n    }\n",
+  "new": "",
+  "what": "a call written as text is sent back, so the model copies it"
+ },
+ {
   "stage": "2.7",
   "file": "core/src/guard.rs",
   "old": "        self.answered.retain(|(c, ..)| *c != chat);\n",
