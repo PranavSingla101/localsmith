@@ -81,6 +81,8 @@ final class AppModel {
     var problem: String?
     /// The chat whose model didn't fit, while its "it doesn't fit" problem shows: Load Anyway.
     var tooBig: UInt64?
+    /// Update… was pressed on the engine notice; asks before the new version is trusted.
+    var confirmingEngine = false
     /// Mission Control's facts, once asked for; each project's Run tests while it waits or runs;
     /// and whether a `mission.get` is out, with another wanted after it (Mission.swift).
     var mission: MissionFacts? {

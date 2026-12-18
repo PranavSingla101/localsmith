@@ -19,6 +19,12 @@ struct MainView: View {
             }
             .background(Color(Look.background))
         }
+        .alert("Use the updated engine?", isPresented: $model.confirmingEngine) {
+            Button("Update") { model.updateEngine() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(model.engineUpdateText)
+        }
         .zfont(.body)  // text with no style of its own
         .environment(\.zoom, model.zoom)
         .frame(minWidth: 900, minHeight: 600)
@@ -30,13 +36,18 @@ struct MainView: View {
 
     private func problemBar(_ p: String) -> some View {
         HStack {
-            Image(systemName: "xmark.octagon").foregroundStyle(Color(Look.red))
+            if p == AppModel.engineNotice {
+                Image(systemName: "arrow.down.circle").foregroundStyle(Color(Look.blue))
+            } else {
+                Image(systemName: "xmark.octagon").foregroundStyle(Color(Look.red))
+            }
             Text(p).textSelection(.enabled)
             Spacer()
             if let fix = model.problemAction() {
                 Button(fix) { model.fixProblem() }.buttonStyle(.plain).foregroundStyle(Color.accentColor)
             }
-            Button("Dismiss") { model.clearProblem() }.buttonStyle(.plain).foregroundStyle(Color(Look.quiet))
+            Button(p == AppModel.engineNotice ? "Not now" : "Dismiss") { model.dismissProblem() }.buttonStyle(.plain)
+                .foregroundStyle(Color(Look.quiet))
         }
         .padding(10).background(Color(Look.card))
     }
@@ -66,7 +77,16 @@ struct Sidebar: View {
             }
             .zfont(.body, zoom: model.zoom)
             .tag(AppModel.Screen.mission)
+            // Headers are rows: macOS draws a Section header in its own fixed font, so it can't zoom.
             Section {
+                heading("Projects") {
+                    Button {
+                        if let path = chooseFolder() { model.lookAt(path) }
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .buttonStyle(.plain).help("Add a project folder").accessibilityLabel("Add a project")
+                }
                 ForEach(model.projects, id: \.project) { p in
                     DisclosureGroup {
                         ForEach(model.chats(in: p.project), id: \.chat) { chatRow($0) }
@@ -75,23 +95,10 @@ struct Sidebar: View {
                             .dropDestination(for: String.self) { items, _ in model.dropChats(items, into: p) }
                     }
                 }
-            } header: {
-                HStack {
-                    Text("Projects")
-                    Spacer()
-                    Button {
-                        if let path = chooseFolder() { model.lookAt(path) }
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                    .buttonStyle(.plain).help("Add a project folder").accessibilityLabel("Add a project")
-                }
-                .zfont(.subheadline, zoom: model.zoom, weight: .semibold)
             }
             Section {
+                heading("Recents") { EmptyView() }
                 ForEach(model.chats(in: nil), id: \.chat) { chatRow($0) }
-            } header: {
-                Text("Recents").zfont(.subheadline, zoom: model.zoom, weight: .semibold)
             }
         }
         .scrollContentBackground(.hidden)
@@ -131,6 +138,19 @@ struct Sidebar: View {
         }
         .sheet(item: $model.adding) { a in AddingSheet(model: model, adding: a) }
         .sheet(item: $model.undoing) { u in UndoSheet(model: model, undoing: u) }
+    }
+
+    /// A section's heading, drawn as a row that can't be selected.
+    private func heading(_ title: String, @ViewBuilder trailing: () -> some View) -> some View {
+        HStack {
+            Text(title).foregroundStyle(Color(Look.quiet))
+            Spacer()
+            trailing()
+        }
+        .zfont(.subheadline, zoom: model.zoom, weight: .semibold)
+        .padding(.top, 8)
+        .selectionDisabled()
+        .accessibilityAddTraits(.isHeader)
     }
 
     private func chatRow(_ c: ChatSummary) -> some View {

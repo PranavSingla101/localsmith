@@ -4720,5 +4720,33 @@
   "old": "        defaults.set(zoom, forKey: Zoom.key)",
   "new": "        _ = defaults",
   "what": "zoom is kept between launches"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "        return Ok((copy, trusted));",
+  "new": "        return Ok((chosen, trusted));",
+  "what": "the trusted copy is what runs"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "    if crate::llama::fingerprint(folder).ok().as_ref() != Some(&trusted) {",
+  "new": "    if false {",
+  "what": "an old engine is copied only if it's still what you trusted"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/llama.rs",
+  "old": "now == trusted || now == skipped {",
+  "new": "now == trusted {",
+  "what": "Not now isn't offered again for that version"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/db.rs",
+  "old": "            \"engine_trusted\" | \"engine_copy\" => return Err(",
+  "new": "            \"engine_trusted\" => return Err(",
+  "what": "the engine copy can't be set from outside"
  }
 ]

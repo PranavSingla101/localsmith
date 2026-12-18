@@ -805,10 +805,7 @@ pub fn load(db: &Db, slot: &mut Slot, key: &str, anyway: bool, say: models::Say)
     let need = need_of(&engine, size, &facts);
     let e: Box<dyn Engine> = if engine == "llama" {
         let at: Value = serde_json::from_str(&file).map_err(|e| e.to_string())?;
-        let (program, trusted) = (db.setting("engine_program")?, db.setting("engine_trusted")?);
-        if program.is_empty() {
-            return Err("choose llama.cpp's llama-server first".into());
-        }
+        let (program, trusted) = engine_to_run(db)?;
         let path = |k: &str| at[k].as_str().map(PathBuf::from);
         let (model, draft) = (path("file").ok_or("no file")?, path("draft"));
         Box::new(Llama::new(Path::new(&program), &trusted, &model, draft.as_deref(), context as u32))
@@ -819,6 +816,28 @@ pub fn load(db: &Db, slot: &mut Slot, key: &str, anyway: bool, say: models::Say)
     db.measured(key, m.load_ms, m.memory, m.speed)?;
     db.log("model", &format!("{key} loaded in {:.1} s", m.load_ms as f64 / 1000.0))?;
     Ok(m)
+}
+
+/// The engine program to run, and its trusted fingerprint: Localsmith's copy of the one you chose.
+/// One chosen before copies (18 Dec) is copied now if it's still what you trusted; else it's run
+/// as it is, and its start says it changed.
+fn engine_to_run(db: &Db) -> Result<(String, String), String> {
+    let (chosen, trusted, copy) =
+        (db.setting("engine_program")?, db.setting("engine_trusted")?, db.setting("engine_copy")?);
+    if chosen.is_empty() {
+        return Err("choose llama.cpp's llama-server first".into());
+    }
+    if !copy.is_empty() {
+        return Ok((copy, trusted));
+    }
+    let folder = Path::new(&chosen).parent().ok_or("no folder")?;
+    if crate::llama::fingerprint(folder).ok().as_ref() != Some(&trusted) {
+        return Ok((chosen, trusted));
+    }
+    let (copy, print) = crate::llama::keep_copy(Path::new(&chosen), db.dir())?;
+    let copy = copy.to_string_lossy().into_owned();
+    db.trust_engine(&print, &copy)?;
+    Ok((copy, print))
 }
 
 /// A saved model's memory need. llama.cpp's size counts a draft; Ollama keeps context in 16 bits.
@@ -2439,6 +2458,29 @@ mod tests {
         assert_eq!(done, [json!(a), json!(b)], "{:?}", s.events());
     }
 
+    /// An engine chosen before copies (18 Dec) is copied the first time it runs, but only if it's
+    /// still what you trusted; a changed one isn't, and its start then refuses it.
+    #[test]
+    fn an_engine_chosen_before_copies_is_copied_only_if_unchanged() {
+        let t = Tmp::new();
+        let (db, _) = Db::open(&t.0).unwrap();
+        let theirs = t.0.join("unsloth");
+        std::fs::create_dir(&theirs).unwrap();
+        std::fs::write(theirs.join("llama-server"), b"program").unwrap();
+        let program = theirs.join("llama-server").to_string_lossy().into_owned();
+        db.set_setting("engine_program", &program).unwrap();
+        db.trust_engine(&crate::llama::fingerprint(&theirs).unwrap(), "").unwrap();
+        std::fs::write(theirs.join("llama-server"), b"changed").unwrap();
+        assert_eq!(engine_to_run(&db).unwrap().0, program, "changed: run as it is, and refused at start");
+        assert_eq!(db.setting("engine_copy").unwrap(), "");
+        db.trust_engine(&crate::llama::fingerprint(&theirs).unwrap(), "").unwrap();
+        let (copy, _) = engine_to_run(&db).unwrap();
+        assert!(copy.starts_with(&*t.0.join("engine").to_string_lossy()) && Path::new(&copy).exists());
+        assert_eq!(db.setting("engine_copy").unwrap(), copy, "kept, so it isn't copied again");
+        std::fs::write(theirs.join("llama-server"), b"updated by Unsloth").unwrap();
+        assert_eq!(engine_to_run(&db).unwrap().0, copy, "the copy still runs after the chosen folder changes");
+    }
+
     /// Stop with a real model: within 1 s while writing and 5 s while reading (Stage 0.2). Loads
     /// Inkling with your yes, as `load --anyway` does. Needs your go-ahead; by hand only:
     /// `cargo build && cargo test --release -- --ignored real_stop --nocapture --test-threads 1`.
@@ -2449,7 +2491,7 @@ mod tests {
         let (db, _) = Db::open(&t.0).unwrap();
         let program = std::env::var("HOME").unwrap() + "/.unsloth/llama.cpp/build/bin/llama-server";
         db.set_setting("engine_program", &program).unwrap();
-        db.trust_engine(&crate::llama::fingerprint(Path::new(&program).parent().unwrap()).unwrap()).unwrap();
+        db.trust_engine(&crate::llama::fingerprint(Path::new(&program).parent().unwrap()).unwrap(), "").unwrap();
         model_list(&db, None).unwrap();
         let sh = Arc::new(Shared::default());
         let t0 = Instant::now();
@@ -2510,7 +2552,7 @@ mod tests {
         let (db, _) = Db::open(&t.0).unwrap();
         let program = std::env::var("HOME").unwrap() + "/.unsloth/llama.cpp/build/bin/llama-server";
         db.set_setting("engine_program", &program).unwrap();
-        db.trust_engine(&crate::llama::fingerprint(Path::new(&program).parent().unwrap()).unwrap()).unwrap();
+        db.trust_engine(&crate::llama::fingerprint(Path::new(&program).parent().unwrap()).unwrap(), "").unwrap();
         model_list(&db, None).unwrap();
         let sh = Arc::new(Shared::default());
         let out = Arc::new(Mutex::new(Vec::<u8>::new()));
@@ -2573,7 +2615,7 @@ mod tests {
         let home = std::env::var("HOME").unwrap();
         let program = home.clone() + "/.unsloth/llama.cpp/build/bin/llama-server";
         db.set_setting("engine_program", &program).unwrap();
-        db.trust_engine(&crate::llama::fingerprint(Path::new(&program).parent().unwrap()).unwrap()).unwrap();
+        db.trust_engine(&crate::llama::fingerprint(Path::new(&program).parent().unwrap()).unwrap(), "").unwrap();
         db.set_setting("busy_files", "~/Documents/Projects/refundtrail/.git/refundtrail-eval.lock").unwrap();
         let only = std::env::var("LOCALSMITH_ONLY").unwrap_or_default();
         let models = model_list(&db, None).unwrap();
@@ -2717,7 +2759,7 @@ mod tests {
         let (db, _) = Db::open(&t.0.join("data")).unwrap();
         let program = std::env::var("HOME").unwrap() + "/.unsloth/llama.cpp/build/bin/llama-server";
         db.set_setting("engine_program", &program).unwrap();
-        db.trust_engine(&crate::llama::fingerprint(Path::new(&program).parent().unwrap()).unwrap()).unwrap();
+        db.trust_engine(&crate::llama::fingerprint(Path::new(&program).parent().unwrap()).unwrap(), "").unwrap();
         db.set_setting("busy_files", "~/Documents/Projects/refundtrail/.git/refundtrail-eval.lock").unwrap();
         let model = std::env::var("LOCALSMITH_MODEL").expect("LOCALSMITH_MODEL: one model's key");
         (t, db, model)
@@ -2976,7 +3018,7 @@ mod tests {
         let (db, _) = Db::open(&t.0).unwrap();
         let program = std::env::var("HOME").unwrap() + "/.unsloth/llama.cpp/build/bin/llama-server";
         db.set_setting("engine_program", &program).unwrap();
-        db.trust_engine(&crate::llama::fingerprint(Path::new(&program).parent().unwrap()).unwrap()).unwrap();
+        db.trust_engine(&crate::llama::fingerprint(Path::new(&program).parent().unwrap()).unwrap(), "").unwrap();
         db.set_setting("busy_files", "~/Documents/Projects/refundtrail/.git/refundtrail-eval.lock").unwrap();
         let model = std::env::var("LOCALSMITH_ONLY").expect("LOCALSMITH_ONLY: one model's key");
         let (sh, mut words, mut passed) = (Arc::new(Shared::default()), HashMap::new(), 0);
@@ -5590,7 +5632,7 @@ mod tests {
         let home = std::env::var("HOME").unwrap();
         let program = home.clone() + "/.unsloth/llama.cpp/build/bin/llama-server";
         db.set_setting("engine_program", &program).unwrap();
-        db.trust_engine(&crate::llama::fingerprint(Path::new(&program).parent().unwrap()).unwrap()).unwrap();
+        db.trust_engine(&crate::llama::fingerprint(Path::new(&program).parent().unwrap()).unwrap(), "").unwrap();
         db.set_setting("busy_files", "~/Documents/Projects/refundtrail/.git/refundtrail-eval.lock").unwrap();
         let model = std::env::var("LOCALSMITH_ONLY").expect("LOCALSMITH_ONLY names one model");
         let info = model_list(&db, None).unwrap().into_iter().find(|m| m.model == model).expect("a local model");

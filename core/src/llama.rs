@@ -43,6 +43,41 @@ pub fn fingerprint(folder: &Path) -> Result<String, String> {
     Ok(hex(&all.finalize()))
 }
 
+/// Localsmith's own copy of the engine you trusted, in the data folder: an update of the folder
+/// you chose (Unsloth's app updates its own) then can't stop it (18 Dec). Copies the folder's
+/// files, checks the copy's fingerprint, and removes older copies. Gives the copy's program and
+/// the fingerprint, which is what you trust.
+pub fn keep_copy(program: &Path, data: &Path) -> Result<(PathBuf, String), String> {
+    let (source, name) = (program.parent().ok_or("no folder")?, program.file_name().ok_or("no program")?);
+    let print = fingerprint(source)?;
+    let root = data.join("engine");
+    let dest = root.join(&print[..16]);
+    if fingerprint(&dest).ok().as_deref() != Some(print.as_str()) {
+        let _ = fs::remove_dir_all(&dest);
+        DirBuilder::new().recursive(true).mode(0o700).create(&dest).map_err(|e| e.to_string())?;
+        for e in fs::read_dir(source).map_err(|e| e.to_string())?.flatten() {
+            if fs::metadata(e.path()).is_ok_and(|m| m.is_file()) {
+                fs::copy(e.path(), dest.join(e.file_name())).map_err(|x| format!("{}: {x}", e.path().display()))?;
+            }
+        }
+        if fingerprint(&dest)? != print {
+            let _ = fs::remove_dir_all(&dest);
+            return Err("the engine changed while it was copied; choose it again".into());
+        }
+    }
+    for old in fs::read_dir(&root).map_err(|e| e.to_string())?.flatten().filter(|e| e.path() != dest) {
+        let _ = fs::remove_dir_all(old.path());
+    }
+    Ok((dest.join(name), print))
+}
+
+/// The fingerprint of the folder you chose, when it's changed since you trusted it and isn't the
+/// version you said Not now to; else "". An update is offered, never taken by itself.
+pub fn newer(chosen: &str, trusted: &str, skipped: &str) -> String {
+    let now = Path::new(chosen).parent().and_then(|f| fingerprint(f).ok()).unwrap_or_default();
+    if chosen.is_empty() || now.is_empty() || now == trusted || now == skipped { String::new() } else { now }
+}
+
 /// What the engine is told to load. A split model gets links in its private folder, named as
 /// the parts are, since the engine finds the rest by name beside the first and the real files
 /// may be named by their hashes (Hugging Face's cache). The sandbox names each real file.
@@ -132,7 +167,11 @@ impl Llama {
         let folder = program.parent().ok_or("the engine has no folder")?.to_path_buf();
         let now = fingerprint(&folder)?;
         if now != self.trusted {
-            return Err(format!("engine_changed: the engine's files changed since you trusted them (now {:.12})", now));
+            return Err(format!(
+                "the model engine changed since you trusted it, perhaps an update (now {:.12}). To use it, \
+                 choose it again in Settings → Models",
+                now
+            ));
         }
         let parts: Vec<PathBuf> =
             crate::models::parts(&self.model).iter().map(|p| found(p)).collect::<Result<_, _>>()?;
@@ -556,7 +595,7 @@ mod tests {
         let mut e = s.engine();
         fs::write(s.dir.join("engine/libggml.dylib"), b"library, changed").unwrap();
         let err = e.load().unwrap_err();
-        assert!(err.starts_with("engine_changed: "), "{err}");
+        assert!(err.starts_with("the model engine changed since you trusted it"), "{err}");
         assert!(e.run.is_none(), "nothing was started");
     }
 
@@ -565,7 +604,7 @@ mod tests {
         let s = Setup::new("added", json!({}));
         let mut e = s.engine();
         fs::write(s.dir.join("engine/libextra.dylib"), b"new code").unwrap();
-        assert!(e.load().unwrap_err().starts_with("engine_changed: "));
+        assert!(e.load().unwrap_err().starts_with("the model engine changed since you trusted it"));
         fs::remove_file(s.dir.join("engine/libextra.dylib")).unwrap();
         assert!(e.load().is_ok(), "the same files as trusted load again");
     }
@@ -576,7 +615,10 @@ mod tests {
         let mut e = s.engine();
         fs::rename(&s.program, s.dir.join("real-server")).unwrap();
         std::os::unix::fs::symlink(s.dir.join("real-server"), &s.program).unwrap();
-        assert!(e.load().unwrap_err().starts_with("engine_changed: "), "the link points the folder elsewhere");
+        assert!(
+            e.load().unwrap_err().starts_with("the model engine changed since you trusted it"),
+            "the link points the folder elsewhere"
+        );
     }
 
     #[test]

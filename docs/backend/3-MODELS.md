@@ -124,7 +124,7 @@ None → Checking → Unloading old → Starting → Loading → Testing → Rea
 
 ### Inkling (llama.cpp)
 
-1. Check the engine folder's fingerprint. If it changed, ask you.
+1. Run Localsmith's copy of the engine you trusted (`engine/<fingerprint>/` in the data folder), and check its fingerprint. If it changed, refuse and say so. An engine chosen before copies is copied the first time, only if it's still what you trusted.
 2. Make a private folder, a random key file, and the socket path. A split model (`-00001-of-0000n`, up to 8 parts) gets links in that folder named as its parts, since llama.cpp finds the rest by name and Hugging Face's cache names the real files by hash. Every part must be there.
 3. Start it through the keeper, in its own sandbox. The sandbox may read each part's real file, named exactly, and nothing beside them:
 
@@ -277,7 +277,7 @@ tools → app instructions → effort → project notes → summary → messages
 | Engine stops mid-reply | "Interrupted" | Keeps the text so far, offers reload |
 | Ollama not running | Greyed out, "Start Ollama" | Nothing |
 | Ollama updated | — | Reads abilities again |
-| Engine updated | "Engine changed. Trust it?" | Waits for you |
+| Engine updated | "Unsloth updated its engine. Localsmith keeps using the version you trusted." Update… or Not now | Keeps running the trusted copy; Update… asks, then trusts and copies the new folder; Not now isn't asked again for that version |
 | Socket already there | — | Uses a new random one |
 | Draft fails | "Running without its helper" | Reloads without it once |
 | Another program loads a big model | Memory warning | Never closes it |

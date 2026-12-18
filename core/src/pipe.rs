@@ -320,7 +320,7 @@ fn handle(db: &Db, ask: Ask, sh: &Shared, out: &Out) -> Result<Reply, String> {
             done(db.log("export", &format!("chat {} exported", a.chat)))?
         }
         Ask::TaskStop(a) => stop_task(db, a.message, sh, out)?,
-        Ask::SettingsGet(_) => Reply::Settings { settings: db.settings()?.into_iter().collect() },
+        Ask::SettingsGet(_) => Reply::Settings { settings: settings(db)? },
         Ask::SettingsSet(a) if a.key == "engine_program" => done(set_engine(db, &a.value))?,
         Ask::SettingsSet(a) if a.key == "tool_folders" => done(set_tool_folders(db, &a.value))?,
         Ask::SettingsSet(a) => done(db.set_setting(&a.key, &a.value))?,
@@ -340,15 +340,25 @@ fn handle(db: &Db, ask: Ask, sh: &Shared, out: &Out) -> Result<Reply, String> {
     })
 }
 
-/// The llama-server you chose, trusted as it is now.
+/// The llama-server you chose, trusted as it is now, and copied: the copy is what runs.
 fn set_engine(db: &Db, value: &str) -> Result<(), String> {
     let p = Path::new(value);
     if p.file_name().is_none_or(|n| n != "llama-server") {
         return Err("choose llama.cpp's llama-server program".into());
     }
-    let fingerprint = llama::fingerprint(p.parent().ok_or("no folder")?)?;
+    let (copy, fingerprint) = llama::keep_copy(p, db.dir())?;
     db.set_setting("engine_program", value)?;
-    db.trust_engine(&fingerprint)
+    db.trust_engine(&fingerprint, &copy.to_string_lossy())
+}
+
+/// Every setting, and `engine_newer`: the chosen folder's fingerprint when it's been updated
+/// since you trusted it (llama::newer), so the app offers Update.
+fn settings(db: &Db) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let mut all: std::collections::BTreeMap<_, _> = db.settings()?.into_iter().collect();
+    let s = |k: &str| all.get(k).cloned().unwrap_or_default();
+    let newer = llama::newer(&s("engine_program"), &s("engine_trusted"), &s("engine_skipped"));
+    all.insert("engine_newer".into(), newer);
+    Ok(all)
 }
 
 fn stop_task(db: &Db, message: Option<proto::Id>, sh: &Shared, out: &Out) -> Result<Reply, String> {
@@ -659,6 +669,53 @@ mod tests {
         assert_eq!(w.db.mode(w.chat).unwrap(), crate::guard::Mode::AcceptEdits, "for the next action");
         w.say(proto::Choice::Deny).unwrap();
         assert!(matches!(w.join(), Answered::Deny { .. }));
+    }
+
+    /// Unsloth's app updates its own engine folder; Localsmith runs its copy of what you trusted,
+    /// and an update is only offered (18 Dec).
+    #[test]
+    fn the_trusted_engine_is_copied_and_an_update_is_offered_not_taken() {
+        let t = crate::db::tests::Tmp::new();
+        let (db, _) = Db::open(&t.0).unwrap();
+        let (sh, out) = (Shared::default(), Arc::new(Mutex::new(Vec::<u8>::new())) as Out);
+        let theirs = t.0.join("unsloth");
+        std::fs::create_dir(&theirs).unwrap();
+        std::fs::write(theirs.join("llama-server"), b"program v1").unwrap();
+        std::fs::write(theirs.join("libggml.dylib"), b"library v1").unwrap();
+        let program = theirs.join("llama-server").to_string_lossy().into_owned();
+        let set = |k: &str, v: &str| {
+            handle(&db, Ask::SettingsSet(proto::SettingsSet { key: k.into(), value: v.into() }), &sh, &out)
+        };
+        let get = || match handle(&db, Ask::SettingsGet(proto::NoFields {}), &sh, &out).unwrap() {
+            Reply::Settings { settings } => settings,
+            r => panic!("{r:?}"),
+        };
+        set("engine_program", &program).unwrap();
+        let s = get();
+        let (copy, v1) = (s["engine_copy"].clone(), s["engine_trusted"].clone());
+        assert!(copy.starts_with(&*t.0.join("engine").to_string_lossy()), "{copy}");
+        assert_eq!(llama::fingerprint(Path::new(&copy).parent().unwrap()).unwrap(), v1, "the copy is what you trusted");
+        assert_eq!((s["engine_program"].as_str(), s["engine_newer"].as_str()), (program.as_str(), ""));
+
+        std::fs::write(theirs.join("libggml.dylib"), b"library v2").unwrap(); // Unsloth updates
+        let s = get();
+        let v2 = llama::fingerprint(&theirs).unwrap();
+        assert_eq!(s["engine_newer"], v2, "offered");
+        assert_eq!(
+            (s["engine_copy"].as_str(), s["engine_trusted"].as_str()),
+            (copy.as_str(), v1.as_str()),
+            "not taken"
+        );
+        assert_eq!(std::fs::read(Path::new(&copy).with_file_name("libggml.dylib")).unwrap(), b"library v1");
+        assert!(set("engine_copy", "/tmp/x").is_err() && set("engine_skipped", "abc").is_err());
+
+        set("engine_skipped", &v2).unwrap(); // Not now
+        assert_eq!(get()["engine_newer"], "", "not offered again until it changes again");
+        set("engine_program", &program).unwrap(); // Update
+        let s = get();
+        assert_eq!((s["engine_trusted"].as_str(), s["engine_newer"].as_str()), (v2.as_str(), ""));
+        assert_ne!(s["engine_copy"], copy);
+        assert!(!Path::new(&copy).exists(), "the old copy is removed");
     }
 
     #[test]
