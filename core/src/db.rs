@@ -881,10 +881,15 @@ impl Db {
         self.conn.execute(sql, params![key, load_ms, memory, now(), speed]).map(drop).map_err(err)
     }
 
-    /// Saves the chosen engine's fingerprint as trusted. Only choosing the engine does this.
-    pub fn trust_engine(&self, fingerprint: &str) -> Result<()> {
+    /// Saves the chosen engine's fingerprint as trusted, and Localsmith's copy of it that runs
+    /// ("" before copies). Only choosing the engine does this.
+    pub fn trust_engine(&self, fingerprint: &str, copy: &str) -> Result<()> {
         self.conn
-            .execute("INSERT OR REPLACE INTO settings VALUES ('engine_trusted', ?1)", [fingerprint])
+            .execute(
+                "INSERT OR REPLACE INTO settings VALUES ('engine_trusted', ?1), ('engine_copy', ?2),
+                 ('engine_skipped', '')",
+                [fingerprint, copy],
+            )
             .map_err(err)?;
         self.log("engine", &format!("engine chosen; fingerprint {fingerprint:.12}"))
     }
@@ -912,7 +917,8 @@ impl Db {
             "default_effort" => word::<Effort>(value).is_some(),
             "busy_files" | "tool_folders" => value.len() <= 4000,
             "engine_program" => value.starts_with('/') && value.len() <= 1000,
-            "engine_trusted" => return Err("the engine is trusted by choosing it".into()),
+            "engine_trusted" | "engine_copy" => return Err("the engine is trusted by choosing it".into()),
+            "engine_skipped" => value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()),
             "neo_accepted" => return Err("neo's changed tools are accepted by turning Browser on".into()),
             "neo_port" => value.parse::<u16>().is_ok_and(|p| p >= 1024),
             _ => !value.trim().is_empty() && value.len() <= 200,
@@ -1437,13 +1443,16 @@ pub type Task = (Id, Id, String, Option<Effort>);
 pub type ModelRow = (String, String, u64, String, String);
 
 /// Settings and their defaults: Inkling 2 Mini at low effort (REQUIREMENTS D31). No engine is
-/// chosen at first; `engine_trusted` is its folder's fingerprint, saved only when it's chosen.
+/// chosen at first; `engine_trusted` is its folder's fingerprint and `engine_copy` the copy that
+/// runs, saved only when it's chosen; `engine_skipped` a newer version you said Not now to.
 const SETTINGS: &[(&str, &str)] = &[
     ("default_model", "inkling-2-mini"),
     ("default_effort", "low"),
     ("busy_files", ""),
     ("engine_program", ""),
     ("engine_trusted", ""),
+    ("engine_copy", ""),
+    ("engine_skipped", ""),
     ("tool_folders", ""),
     ("neo_port", "9010"),
     ("neo_accepted", ""),

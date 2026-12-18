@@ -467,3 +467,11 @@ Started on `stage-7`, from `main`, after Stages 3 to 6 were merged.
 
 - **Why:** the repo is private, and GitHub counts macOS minutes 10× against the free 2,000 a month. CI ran on every push: 30 runs this month, about 1,500 of the 2,000 minutes. Spending stays at zero.
 - **What changed:** `.github/workflows/ci.yml` runs on `workflow_dispatch` only, never on push. Start it from the Actions tab or with `gh workflow run ci.yml --ref <branch>`; I start it only when you ask. `make ci` on this Mac is the same check and costs nothing.
+
+## 18 Dec 2026: Localsmith runs its own copy of the trusted engine (guardrail, your OK: option 1)
+
+- **Why:** Unsloth's app updates its own llama.cpp folder. Each update changed the fingerprint, so the engine stopped loading until you trusted it again in Settings.
+- **What changed:** choosing the engine trusts its folder's fingerprint, as before, and copies the folder into `engine/<fingerprint>/` in Localsmith's data folder. The copy is what runs, checked by the same fingerprint on every start; older copies are removed. On APFS the copy shares the files' space until one side changes.
+- **Updates:** when the folder you chose changes, the settings reply carries `engine_newer` and the app shows "Unsloth updated its engine…" with **Update…** and **Not now**. Update… says which folder and fingerprint it will trust, then trusts and copies it. Not now saves `engine_skipped`, so that version isn't offered again. Nothing new runs without your yes.
+- **Your engine today:** chosen before copies, it's copied the first time a model loads, but only if it's still exactly what you trusted.
+- **Tests:** the copy is what you trusted; an update is offered, not taken; Not now; Update replaces the copy and removes the old one; `engine_copy` can't be set from outside; an old setup is copied only when unchanged. Limits: `llama.rs` 390, `pipe.rs` 440, `task.rs` 1950.

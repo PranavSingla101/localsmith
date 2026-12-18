@@ -10,6 +10,7 @@ extension AppModel {
         ask(.settingsGet) { [weak self] r in
             guard case .settings(let s) = r else { return }
             self?.settings = s
+            self?.noticeEngine()
         }
     }
 

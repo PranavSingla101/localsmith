@@ -104,7 +104,35 @@ extension AppModel {
 
     /// A problem you fix in Settings gets a button there: no llama-server chosen yet (a new
     /// install's first message says only that).
+    /// Shown when the engine folder you chose was updated (the core's `engine_newer`). Localsmith runs
+    /// its own copy of the version you trusted, so nothing stops; Update is offered, never taken.
+    static let engineNotice = "Unsloth updated its engine. Localsmith keeps using the version you trusted."
+
+    func noticeEngine() {
+        if settings["engine_newer"]?.isEmpty == false, problem == nil { problem = Self.engineNotice }
+    }
+
+    /// Update, after you confirm: trusts and copies the folder as it is now.
+    func updateEngine() {
+        clearProblem()
+        if let p = settings["engine_program"], !p.isEmpty { set("engine_program", p) }
+    }
+
+    var engineUpdateText: String {
+        let folder = URL(fileURLWithPath: settings["engine_program"] ?? "").deletingLastPathComponent().path
+        let print = (settings["engine_newer"] ?? "").prefix(12)
+        return "Localsmith will trust the files now in \(folder) (fingerprint \(print)) and keep its own copy. "
+            + "Choose Update only if you updated Unsloth yourself."
+    }
+
+    /// Dismiss; on the engine notice that's Not now, so this version isn't offered again.
+    func dismissProblem() {
+        if problem == Self.engineNotice, let v = settings["engine_newer"], !v.isEmpty { set("engine_skipped", v) }
+        clearProblem()
+    }
+
     func problemAction() -> String? {
+        if problem == Self.engineNotice { return "Update…" }
         if tooBig != nil, problem?.hasPrefix("it doesn't fit") == true { return "Load Anyway" }
         return problem?.contains("llama-server") == true ? "Choose llama-server…" : nil
     }
@@ -115,6 +143,8 @@ extension AppModel {
             guard let chat = tooBig else { return }
             clearProblem()
             resume(chat, anyway: true)  // macOS squeezes other apps; red pressure still refuses
+        case "Update…":
+            confirmingEngine = true
         case .some:
             settingsTab = .models
             showSettings?()

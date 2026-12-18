@@ -395,6 +395,7 @@ Model asks for an action
 - Started in offline mode, with its web page, file tools and settings changes turned off.
 - Its own sandbox: read its model and libraries, use the GPU, no network, no project access. *(To prove in Stage 0.)*
 - You choose the engine program once. If its fingerprint changes, you're asked again. The fingerprint covers **every file in its folder**, because the program itself is a 33 KB starter and the code is in libraries beside it.
+- Localsmith runs **its own copy** of the folder you trusted, kept in its data folder and checked by the same fingerprint on every start. An update of the folder you chose (Unsloth's app updates its own) doesn't change what runs: Localsmith offers **Update…**, says what it will trust, and only takes it when you confirm *(18 Dec, with your OK)*.
 
 **Shared Mac**
 - Localsmith unloads only models it loaded.

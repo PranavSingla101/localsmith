@@ -260,3 +260,25 @@ private func model(_ core: FakeCore) -> AppModel {
     m.send()
     #expect(core.asked.contains(.chatSend(chat: 4, text: "no")), "the approval is denied by a message")
 }
+
+@MainActor @Test func anUpdatedEngineIsOfferedAndOnlyTakenWhenYouConfirm() {
+    let core = FakeCore()
+    let m = model(core)
+    let v2 = String(repeating: "b", count: 64)
+    m.settings = ["engine_program": "/u/bin/llama-server", "engine_newer": v2]
+    m.noticeEngine()
+    #expect(m.problem == AppModel.engineNotice && m.problemAction() == "Update…")
+    #expect(core.asked.isEmpty, "offered, not taken")
+    m.fixProblem()
+    #expect(m.confirmingEngine && core.asked.isEmpty, "Update… asks first")
+    m.updateEngine()
+    #expect(core.asked.first == .settingsSet(key: "engine_program", value: "/u/bin/llama-server"))
+    #expect(m.problem == nil)
+    core.asked = []
+    m.noticeEngine()
+    m.dismissProblem()
+    #expect(core.asked.first == .settingsSet(key: "engine_skipped", value: v2), "Not now remembers this version")
+    m.settings["engine_newer"] = ""
+    m.noticeEngine()
+    #expect(m.problem == nil, "nothing newer, no notice")
+}
