@@ -38,7 +38,10 @@ struct MessageBox: View {
                 .textFieldStyle(.plain).lineLimit(1...8).focused($focused)
                 .frame(minHeight: 26)  // the buttons' height, so one line sits in their middle
                 .onKeyPress(.return, phases: .down) { press in
-                    if press.modifiers.contains(.shift) { return .ignored }
+                    if press.modifiers.contains(.shift) {  // a new line at the cursor, as in Claude
+                        NSApp.sendAction(#selector(NSTextView.insertNewlineIgnoringFieldEditor(_:)), to: nil, from: nil)
+                        return .handled
+                    }
                     if let first = model.found.first, model.choosing == nil {
                         model.pick(first)  // Return takes the picker's first answer
                         return .handled

@@ -59,7 +59,7 @@ Each model has one saved record:
 | Context | 32,768 | 32,768 |
 | Reply limit | 4,096 | 4,096 |
 | Temperature and sampling | From its file: 1.0, no cuts | From its file |
-| Effort | Low 0.2, Medium 0.7, High 0.9 | `think` off or on |
+| Effort | The words `low`, `medium`, `high` (Inkling's template makes them 0.2, 0.7, 0.9). Only those the template names are offered: Qwen 4's has no `medium` | `think` off or on |
 | Thinking limit | 2,048 tokens | Counted by Localsmith |
 | Draft | DSpark, when it fits | — |
 | Stop words | From its template | Localsmith's list |
@@ -102,8 +102,9 @@ Inkling runs some layers more than once. If those passes keep separate memory, t
 |---|---|
 | At least 3 GB to spare | Loads |
 | Fits, under 3 GB to spare | Loads with a "Low memory" note |
-| Doesn't fit | Asks first, with the numbers. Offers a smaller context or model |
-| Memory pressure already red | Doesn't load |
+| Doesn't fit | Asked as you pick the model (`model.fit`): a pop-up with the numbers, **Load Anyway** and Cancel. Cancel keeps the chat's model. If memory changes and it no longer fits when you send, the problem bar offers Load Anyway too. Either way it's for that chat's next task only; macOS then squeezes other apps |
+| More than macOS lets the graphics chip use (about two thirds of memory up to 36 GB) | Doesn't load, even anyway |
+| Memory pressure already red | Doesn't load, even anyway |
 
 ## 5. Loading, step by step
 
@@ -124,8 +125,8 @@ None → Checking → Unloading old → Starting → Loading → Testing → Rea
 ### Inkling (llama.cpp)
 
 1. Check the engine folder's fingerprint. If it changed, ask you.
-2. Make a private folder, a random key file, and the socket path.
-3. Start it through the keeper, in its own sandbox:
+2. Make a private folder, a random key file, and the socket path. A split model (`-00001-of-0000n`, up to 8 parts) gets links in that folder named as its parts, since llama.cpp finds the rest by name and Hugging Face's cache names the real files by hash. Every part must be there.
+3. Start it through the keeper, in its own sandbox. The sandbox may read each part's real file, named exactly, and nothing beside them:
 
 ```
 llama-server
@@ -238,12 +239,12 @@ tools → app instructions → effort → project notes → summary → messages
 
 ## 9. Switching models
 
-1. You choose in the menu. Nothing happens until you send.
+1. You choose in the menu. The app asks whether it fits now (section 4); nothing loads until you send.
 2. Does the chat fit the new model? If not: summarise first with the current one, or cancel.
 3. Unload, load, read the whole chat with progress, and continue.
 4. Your messages, replies, tool calls and results are sent. Thinking isn't.
 5. A divider is added to the chat.
-6. If loading fails, the chat stays on the old model, and you're told why.
+6. If loading fails, you're told why. The chat keeps the model you picked; pick another yourself.
 
 ## 10. Unloading
 

@@ -423,3 +423,41 @@ Started on `stage-7`, from `main`, after Stages 3 to 6 were merged.
 - **The gap:** Unbound's Qwen 4 file has no basename, and its name field says only "Bf16", the format it was converted from. It would have been listed as "Bf16".
 - **The fix:** a missing name, or one that is only a number format (bf16, f16, fp16, f32, fp32), is replaced by the file's name without `.gguf` and the `-00001-of-00002` part: "Qwen4-35B-A3B-Unbound-RCO-IQ3_XXS".
 - Limit: `models.rs` 370 lines.
+
+## 17 Dec 2026: Load Anyway when a model doesn't fit (Stage 7, a guardrail's wording, approved by you)
+
+- **Why:** you asked whether the memory check was too aggressive. It counts as freeable only what macOS gives up at once (free memory, cached files, purgeable). It leaves out idle apps' memory, which macOS can compress or swap. GUARDRAILS and Backend 3 said it should warn and ask, but the app only refused, with Dismiss.
+- **What changed:** "it doesn't fit" now offers **Load Anyway**. It sends "Continue" in that chat with `anyway: true`, and that chat's next task loads its model anyway, once, marked "Low memory". The core already had `--anyway` for tests by hand.
+- **Still refused, even anyway:** red memory pressure, and a model over the graphics chip's limit (about two thirds of memory up to 36 GB). That limit used to be folded into "doesn't fit". It now has its own message, "it can't load on this Mac", with no Load Anyway.
+- **The cost:** a loaded model's memory can't be compressed or swapped, so other apps are squeezed instead. If they're busy, the Mac slows.
+- Limit: `mac.rs` 260 lines.
+
+## 18 Dec 2026: Ask about fit when you pick a model, and keep the model you picked (Stage 7, your request)
+
+- **Why:** you picked Qwen 4 Unbound, sent, and got "it doesn't fit". The core then put the chat back on gemma4:12b (the 6 Dec rule), so Load Anyway loaded gemma. You asked for the choice as you pick the model, and for the chat never to switch back by itself.
+- **What changed:** a new ask, `model.fit`, makes the same memory check loading makes. The app asks it when you pick a model. If it doesn't fit, a pop-up gives the numbers with **Load Anyway** and Cancel. Over the graphics chip's limit or at red pressure, it says why, with OK only, and the model isn't taken.
+- Load Anyway goes with `chat.set` (or `chat.create` on New) as `anyway: true`, for the chat's next task. Picking another model without it takes it back.
+- A failed load no longer puts the chat back on its old model. The 6 Dec rule is replaced: you're told why, and you pick another model yourself.
+- If the core can't answer, the pick is taken and loading checks again.
+- 35 asks now; map, samples and both sides' tests updated.
+- Limits: `pipe.rs` 420, `proto.rs` 810, `task.rs` 1910 lines.
+
+## 18 Dec 2026: The engine may read each part of a split model (Stage 7, a guardrail, approved by you)
+
+- **Why:** Qwen 4 failed with "failed to load model". Every Qwen 4 download is split into 2 files. Localsmith gave llama.cpp the first file's real path, a hashed name in Hugging Face's cache, so llama.cpp couldn't find `-00002-of-00002` beside it. And the engine's sandbox let it read exactly one model file (plus a draft), so it couldn't have read the second anyway. No split model had loaded before.
+- **What changed:** the engine's private folder gets a `model` folder of links named as the parts, pointing at the real files. llama.cpp is told to load the first link. The sandbox (`engine.sb`) names each part's real file exactly, in slots PART2 to PART8; unused slots repeat the first part. No folder is opened up, so other downloads beside the parts stay unreadable. Every part must exist before the engine starts. A file that isn't split runs as before, with no links.
+- **Tests:** a split model stored like Hugging Face's cache loads in the real sandbox; the fake engine now reads every part as llama.cpp does, and a file beside the parts is denied. Memory counts every part the engine has mapped.
+- You approved it on 18 Dec ("Yes, fix it").
+
+## 18 Dec 2026: Effort is sent as a word, and only efforts a model's template names are offered (Stage 7)
+
+- **Why:** Qwen 4 loaded, then every reply failed: its chat template refused effort 0.2 ("Supported efforts are xhigh, high, low and off").
+- **What changed:** llama.cpp models get `reasoning_effort` as `low`, `medium` or `high`, not 0.2, 0.7 or 0.9. Inkling's template maps those words to the same numbers, so Inkling is unchanged.
+- A model's header now records which of the three words its template names. Qwen 4 names `low` and `high`, so its menu offers Low and High; a chat on Medium sends the model's own default instead, as for any effort a model doesn't offer. A template naming none offers all three, as before. Headers saved before this are read again once.
+- Limits: `models.rs` 390, `task.rs` 1930 lines.
+
+## 18 Dec 2026: Zoom, and Mission Control moves to ⇧⌘M (Stage 7, your request)
+
+- **Why:** you asked for ⌘+ and ⌘− to make things bigger and smaller, as in Claude.
+- **What changed:** the View menu has Zoom In (`⌘+`, the `=` key), Zoom Out (`⌘−`) and Actual Size (`⌘0`). The whole window is laid out smaller and scaled up, in steps of 80%, 90%, 100%, 110%, 125%, 150%, 175% and 200%. It's kept between launches. Menus and pop-ups keep macOS's own size.
+- `⌘0` was Mission Control (15 Dec). Since `⌘0` means actual size in Claude and most Mac apps, Mission Control moves to `⇧⌘M`; the sidebar row still opens it.

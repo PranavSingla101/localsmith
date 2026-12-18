@@ -105,13 +105,21 @@ extension AppModel {
     /// A problem you fix in Settings gets a button there: no llama-server chosen yet (a new
     /// install's first message says only that).
     func problemAction() -> String? {
-        problem?.contains("llama-server") == true ? "Choose llama-server…" : nil
+        if tooBig != nil, problem?.hasPrefix("it doesn't fit") == true { return "Load Anyway" }
+        return problem?.contains("llama-server") == true ? "Choose llama-server…" : nil
     }
 
     func fixProblem() {
-        guard problemAction() != nil else { return }
-        settingsTab = .models
-        showSettings?()
+        switch problemAction() {
+        case "Load Anyway":
+            guard let chat = tooBig else { return }
+            clearProblem()
+            resume(chat, anyway: true)  // macOS squeezes other apps; red pressure still refuses
+        case .some:
+            settingsTab = .models
+            showSettings?()
+        case nil: return
+        }
     }
 
     /// The mode the screen shows: New's choice, or the chat's own. None without a project

@@ -28,6 +28,10 @@ pub struct Facts {
     pub window: u32,
     pub short: Vec<bool>,
     pub efforts: bool,
+    /// The efforts the chat template names ("low", "medium", "high"); Qwen 4's has no medium.
+    /// None: saved before this was read, so the header is read again.
+    #[serde(default)]
+    pub levels: Option<Vec<String>>,
     pub tokenizer: String,
     pub modified: u64,
 }
@@ -126,6 +130,8 @@ pub fn read_header(path: &Path) -> Result<Facts, String> {
         }
     }
     facts.efforts = template.contains("reasoning_effort");
+    let named = |w: &&&str| template.contains(&format!("\"{w}\"")) || template.contains(&format!("'{w}'"));
+    facts.levels = Some(["low", "medium", "high"].iter().filter(named).map(|w| w.to_string()).collect());
     if ["", "bf16", "f16", "fp16", "f32", "fp32"].contains(&facts.name.to_lowercase().as_str()) {
         facts.name = file_label(path); // a header named only by its number format, such as "Bf16"
     }
@@ -222,17 +228,23 @@ fn owner(file: &Path) -> String {
     file.ancestors().find_map(account).or_else(folder).unwrap_or_default()
 }
 
-/// A model's size with every part, for the memory check: a split model's first file is named
-/// `-00001-of-0000n`, and the engine loads the rest beside it. An n-gram table part is left
-/// out, as it stays on the disk. None if a part is missing, as the engine couldn't load it.
+/// A model's files, in order: a split model's first file is named `-00001-of-0000n`, and the
+/// engine finds the rest beside it by name. A file that isn't split is its only part.
+pub fn parts(first: &Path) -> Vec<PathBuf> {
+    let name = first.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".gguf"));
+    let split = name.and_then(|n| n.rsplit_once("-00001-of-"));
+    let Some((stem, count, n)) = split.and_then(|(s, c)| Some((s, c, c.parse::<u32>().ok()?))) else {
+        return vec![first.into()];
+    };
+    (1..=n).map(|k| first.with_file_name(format!("{stem}-{k:05}-of-{count}.gguf"))).collect()
+}
+
+/// A model's size with every part, for the memory check. An n-gram table part is left out, as
+/// it stays on the disk. None if a part is missing, as the engine couldn't load it.
 fn whole_size(first: &Path, size: u64) -> Option<u64> {
-    let name = first.file_name()?.to_str()?.strip_suffix(".gguf")?;
-    let Some((stem, count)) = name.rsplit_once("-00001-of-") else { return Some(size) };
-    let Ok(n) = count.parse::<u32>() else { return Some(size) };
-    (2..=n).try_fold(size, |total, k| {
-        let part = first.with_file_name(format!("{stem}-{k:05}-of-{count}.gguf"));
-        let len = std::fs::metadata(&part).ok()?.len();
-        Some(total + if read_header(&part).is_ok_and(|f| f.kind == "table") { 0 } else { len })
+    parts(first).iter().skip(1).try_fold(size, |total, part| {
+        let len = std::fs::metadata(part).ok()?.len();
+        Some(total + if read_header(part).is_ok_and(|f| f.kind == "table") { 0 } else { len })
     })
 }
 
@@ -321,6 +333,7 @@ impl Slot {
         let ours = self.engine.as_ref().map_or(0, |e| e.memory());
         let low_memory = match crate::mac::memory().map(|m| fit(need, &m, ours)) {
             Some(Fit::Red) => return Err("memory pressure is red, so nothing new is loaded".into()),
+            Some(Fit::OverGpu(why)) => return Err(format!("it can't load on this Mac: {why}")),
             Some(Fit::TooBig(why)) if !anyway => return Err(format!("it doesn't fit: {why}")),
             Some(Fit::TooBig(_)) => true, // you chose to load it anyway
             fits => fits == Some(Fit::LowMemory),
@@ -571,6 +584,28 @@ pub mod tests {
     }
 
     #[test]
+    fn the_efforts_a_chat_template_names_are_read() {
+        let t = Tmp::new("levels");
+        let with = |template: &str| {
+            let b = gguf(&[
+                kv("general.architecture", s("llama")),
+                kv("general.name", s("M")),
+                kv("tokenizer.chat_template", s(template)),
+                kv("llama.block_count", n(4)),
+                kv("llama.attention.head_count_kv", n(2)),
+                kv("llama.attention.key_length", n(64)),
+                kv("llama.attention.value_length", n(64)),
+            ]);
+            read_header(&t.put("M.gguf", &b)).unwrap().levels.unwrap()
+        };
+        let qwen4 = "{%- if reasoning_effort not in ('xhigh', 'high', 'low', 'off') -%}";
+        assert_eq!(with(qwen4), ["low", "high"], "Qwen 4's names no medium");
+        let inkling = r#"{%- set effort_map = {"low": 0.2, "medium": 0.7, "high": 0.9} -%} reasoning_effort"#;
+        assert_eq!(with(inkling), ["low", "medium", "high"]);
+        assert!(with("no efforts here").is_empty());
+    }
+
+    #[test]
     fn a_header_named_only_bf16_is_named_by_its_file() {
         let t = Tmp::new("bf16");
         let mut b = gguf(&[
@@ -632,10 +667,17 @@ pub mod tests {
         let e =
             slot.load("a", Box::new(says(&["OK"])), 0, &lock.display().to_string(), false, &mut |_| {}).unwrap_err();
         assert!(e.ends_with("eval.lock exists, so no model is loaded"), "{e}");
-        let e = slot.load("a", Box::new(says(&["OK"])), 1 << 50, "", false, &mut |_| {}).unwrap_err();
+        let gpu = crate::mac::memory().unwrap().gpu_limit;
+        let e = slot.load("a", Box::new(says(&["OK"])), gpu + 1, "", true, &mut |_| {}).unwrap_err();
+        assert!(e.starts_with("it can't load on this Mac: needs about"), "over the GPU limit, even anyway: {e}");
+        assert_eq!(slot.loaded(), None);
+        if crate::mac::memory().unwrap().can_free >= gpu {
+            return println!("this Mac can free more than its GPU limit, so nothing is too big under it");
+        }
+        let e = slot.load("a", Box::new(says(&["OK"])), gpu, "", false, &mut |_| {}).unwrap_err();
         assert!(e.starts_with("it doesn't fit: needs about"), "{e}");
         assert_eq!(slot.loaded(), None);
-        let m = slot.load("a", Box::new(says(&["OK"])), 1 << 50, "", true, &mut |_| {}).unwrap();
+        let m = slot.load("a", Box::new(says(&["OK"])), gpu, "", true, &mut |_| {}).unwrap();
         assert!(m.low_memory && slot.loaded() == Some("a"), "with your yes it loads, marked low memory");
     }
 

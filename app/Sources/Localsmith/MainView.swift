@@ -19,6 +19,7 @@ struct MainView: View {
             }
             .background(Color(Look.background))
         }
+        .modifier(Zoomed(scale: model.zoom))
         .frame(minWidth: 900, minHeight: 600)
     }
 

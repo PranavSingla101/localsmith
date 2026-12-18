@@ -128,6 +128,55 @@ private func model(_ core: FakeCore) -> AppModel {
     #expect(core.asked == [.chatSend(chat: 7, text: "Continue")])
 }
 
+@MainActor @Test func aModelThatDoesntFitOffersLoadAnyway() {
+    let core = FakeCore()
+    let m = model(core)
+    let why = "it doesn't fit: needs about 8.8 GB, 7.8 GB can be freed"
+    m.apply(.task(TaskEvent(chat: 3, message: 5, state: .failed, why: why, tokens: nil)))
+    #expect(m.problemAction() == "Load Anyway")
+    m.fixProblem()
+    let sends = core.asked.filter { if case .chatSend = $0 { true } else { false } }
+    #expect(sends == [.chatSend(chat: 3, text: "Continue", anyway: true)])
+    #expect(m.problem == nil && m.problemAction() == nil, "pressed once, then gone")
+    let over = "it can't load on this Mac: needs about 25.0 GB, more than the 21.3 GB macOS lets the graphics chip use"
+    m.apply(.task(TaskEvent(chat: 3, message: 6, state: .failed, why: over, tokens: nil)))
+    #expect(m.problemAction() == nil, "over the graphics chip's limit there's no Load Anyway")
+    m.apply(.task(TaskEvent(chat: 3, message: 7, state: .failed, why: why, tokens: nil)))
+    m.apply(.error(ErrorEvent(code: "disk", text: "the disk is full", chat: nil)))
+    #expect(m.problemAction() == nil, "another problem in its place isn't one Load Anyway fixes")
+}
+
+@MainActor @Test func pickingAModelThatWontFitAsksBeforeItsTaken() {
+    let core = FakeCore()
+    var fit = ModelFit(fit: "too_big", why: "needs about 17.1 GB, 11.2 GB can be freed")
+    core.answer = { a in if case .modelFit = a { .success(.fit(fit)) } else { .success(.done) } }
+    let m = model(core)
+    let sets = { core.asked.filter { if case .chatSet = $0 { true } else { false } } }
+    m.open(.chat(3))
+    m.choose(model: "qwen4")
+    #expect(m.notFitting?.model == "qwen4" && sets().isEmpty, "asked first; the chat keeps its model meanwhile")
+    #expect(ModelMenu.notFittingText(m.notFitting!.fit).contains("needs about 17.1 GB"))
+    m.notFitting = nil  // Cancel
+    #expect(sets().isEmpty)
+    m.choose(model: "qwen4")
+    m.take("qwen4", anyway: true)  // Load Anyway
+    #expect(sets() == [.chatSet(chat: 3, model: "qwen4", anyway: true)] && m.notFitting == nil)
+    fit = ModelFit(fit: "low", why: nil)
+    m.choose(model: "gemma")
+    #expect(sets().last == .chatSet(chat: 3, model: "gemma"), "one that fits is taken at once, without anyway")
+    fit = ModelFit(fit: "over_gpu", why: "needs about 25.0 GB, more than the 21.3 GB macOS lets the graphics chip use")
+    m.choose(model: "huge")
+    #expect(m.notFitting?.fit.fit == "over_gpu" && sets().count == 2, "never taken")
+    m.open(.new)
+    fit = ModelFit(fit: "too_big", why: "needs about 17.1 GB, 11.2 GB can be freed")
+    m.choose(model: "qwen4")
+    m.take("qwen4", anyway: true)
+    m.drafts[.new] = "hi"
+    m.send()
+    let creates = core.asked.filter { if case .chatCreate = $0 { true } else { false } }
+    #expect(creates == [.chatCreate(text: "hi", model: "qwen4", anyway: true)], "New's first task loads it anyway")
+}
+
 @MainActor @Test func aRefusedAskSaysWhy() {
     let core = FakeCore()
     core.answer = { _ in .failure(Problem(code: "failed", text: "no such chat")) }

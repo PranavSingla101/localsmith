@@ -47,15 +47,31 @@ extension AppModel {
         }
     }
 
+    /// Asks first whether it fits now. If not, you're asked (`notFitting`); otherwise it's taken.
+    /// If the core can't say, it's taken: loading checks again.
     func choose(model: String) {
+        guard canAsk else { return take(model) }
+        let fitted: @MainActor (Reply) -> Void = { [weak self] r in
+            guard let self else { return }
+            if case .fit(let f) = r, !f.fits {
+                notFitting = (model, f)
+            } else {
+                take(model)
+            }
+        }
+        ask(.modelFit(model: model), failed: { [weak self] _ in self?.take(model) }, then: fitted)
+    }
+
+    /// The model you picked, for this chat or New. `anyway`: you chose Load Anyway.
+    func take(_ model: String, anyway: Bool = false) {
+        notFitting = nil
         let keep = shownEffort()
         let effort = efforts(model).contains(keep ?? .low) ? keep : efforts(model).first
         switch screen {
         case .new:
-            newModel = model
-            newEffort = effort
+            (newModel, newEffort, newAnyway) = (model, effort, anyway)
         case .chat(let id):
-            ask(.chatSet(chat: id, model: model, effort: effort)) { [weak self] _ in self?.refresh() }
+            ask(.chatSet(chat: id, model: model, effort: effort, anyway: anyway)) { [weak self] _ in self?.refresh() }
         case .mission: break
         }
     }

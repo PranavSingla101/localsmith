@@ -1035,8 +1035,8 @@
  {
   "stage": "2.5b",
   "file": "app/Sources/Localsmith/AppModel.swift",
-  "old": "ask(.chatSend(chat: chat, text: \"Continue\"))",
-  "new": "ask(.chatSend(chat: chat, text: \"Go\"))"
+  "old": "ask(.chatSend(chat: chat, text: \"Continue\", anyway: anyway))",
+  "new": "ask(.chatSend(chat: chat, text: \"Go\", anyway: anyway))"
  },
  {
   "stage": "2.5c",
@@ -1430,8 +1430,8 @@
  {
   "stage": "2.6a",
   "file": "app/Sources/Localsmith/AppModel.swift",
-  "old": "effort: newEffort, project: newProject, mode: mode, files: files)",
-  "new": "effort: newEffort, mode: mode, files: files)",
+  "old": "text: text, model: newModel, effort: newEffort, project: newProject, mode: mode, files: files,",
+  "new": "text: text, model: newModel, effort: newEffort, mode: mode, files: files,",
   "what": "send in the project"
  },
  {
@@ -4591,8 +4591,8 @@
  {
   "stage": "7",
   "file": "core/src/models.rs",
-  "old": "        let len = std::fs::metadata(&part).ok()?.len();",
-  "new": "        let len = 0 * std::fs::metadata(&part).ok()?.len();",
+  "old": "        let len = std::fs::metadata(part).ok()?.len();",
+  "new": "        let len = 0 * std::fs::metadata(part).ok()?.len();",
   "what": "a split model's size counts every part"
  },
  {
@@ -4622,5 +4622,103 @@
   "old": "        facts.name = file_label(path); // a header named only by its number format, such as \"Bf16\"",
   "new": "        facts.name = facts.name.clone();",
   "what": "a model named only Bf16 is named by its file"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/pipe.rs",
+  "old": "        sh.allow_anyway(a.chat);",
+  "new": "        let _ = a.chat;",
+  "what": "Load Anyway lets that chat's next task load its model"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/models.rs",
+  "old": "            Some(Fit::OverGpu(why)) => return Err(format!(\"it can't load on this Mac: {why}\")),",
+  "new": "            Some(Fit::OverGpu(_)) if !anyway => return Err(\"it doesn't fit\".into()),",
+  "what": "a model over the graphics chip's limit never loads, even anyway"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "        hold(&self.anyway).remove(&chat)",
+  "new": "        hold(&self.anyway).contains(&chat)",
+  "what": "Load Anyway is for one task only"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Projects.swift",
+  "old": "        if tooBig != nil, problem?.hasPrefix(\"it doesn't fit\") == true { return \"Load Anyway\" }",
+  "new": "        if tooBig != nil { return \"Load Anyway\" }",
+  "what": "Load Anyway is offered only when a model doesn't fit"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/pipe.rs",
+  "old": "        (true, false) => _ = sh.take_anyway(a.chat), // another model: an earlier Load Anyway lapses",
+  "new": "        (true, false) => {}",
+  "what": "picking another model takes back an earlier Load Anyway"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "        Some(Fit::OverGpu(why)) => (\"over_gpu\".into(), Some(why)),",
+  "new": "        Some(Fit::OverGpu(why)) => (\"too_big\".into(), Some(why)),",
+  "what": "a model over the graphics chip's limit is never offered Load Anyway as you pick it"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "        load(db, slot, model, anyway, &mut |e| say(out, e))?; // the chat keeps the model you picked",
+  "new": "        load(db, slot, model, anyway, &mut |e| say(out, e)).inspect_err(|_| { let _ = db.set_chat(chat, None, before.as_deref(), None); })?;",
+  "what": "a failed load keeps the model you picked"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/ModelChoice.swift",
+  "old": "            if case .fit(let f) = r, !f.fits {",
+  "new": "            if case .fit(let f) = r, f.fits {",
+  "what": "a model that won't fit is asked about before it's taken"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/engine.sb",
+  "old": "  (literal (param \"PART2\")) (literal (param \"PART3\"))",
+  "new": "  (literal (param \"PART3\"))",
+  "what": "the engine may read a split model's second part"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/llama.rs",
+  "old": "    if real.len() == 1 {\n        return Ok(real[0].clone());\n    }",
+  "new": "    if !real.is_empty() {\n        return Ok(real[0].clone());\n    }",
+  "what": "a split model is loaded through links named as its parts"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/llama.rs",
+  "old": "        Some(Effort::Medium) => \"medium\",",
+  "new": "        Some(Effort::Medium) => \"0.7\",",
+  "what": "effort is sent as a word templates take"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "        f.levels.as_ref().is_none_or(|l| l.is_empty() || l.iter().any(|w| w == word))",
+  "new": "        f.levels.as_ref().is_none_or(|_| true) || word.is_empty()",
+  "what": "only efforts a model's template names are offered"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Zoom.swift",
+  "old": "        return steps[min(max(at + by, 0), steps.count - 1)]",
+  "new": "        return steps[min(max(at, 0), steps.count - 1)]",
+  "what": "zoom steps up and down"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Zoom.swift",
+  "old": "        defaults.set(zoom, forKey: Zoom.key)",
+  "new": "        _ = defaults",
+  "what": "zoom is kept between launches"
  }
 ]

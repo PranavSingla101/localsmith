@@ -33,8 +33,9 @@ private func ask(_ f: [String: Any]) -> Ask? {
         let mode = s("mode").flatMap(ChatMode.init(rawValue:))
         return .chatCreate(
             text: s("text")!, model: s("model"), effort: e("effort"), project: n("project"), mode: mode,
-            files: files(f))
-    case "chat.send": return .chatSend(chat: n("chat")!, text: s("text")!, files: files(f))
+            files: files(f), anyway: f["anyway"] as? Bool ?? false)
+    case "chat.send":
+        return .chatSend(chat: n("chat")!, text: s("text")!, files: files(f), anyway: f["anyway"] as? Bool ?? false)
     case "files.find": return .filesFind(project: n("project")!, text: s("text")!)
     case "files.list": return .filesList(project: n("project")!, path: s("path")!, chat: n("chat"))
     case "files.read": return .filesRead(project: n("project")!, path: s("path")!)
@@ -43,7 +44,7 @@ private func ask(_ f: [String: Any]) -> Ask? {
         let mode = s("mode").flatMap(ChatMode.init(rawValue:))
         return .chatSet(
             chat: n("chat")!, title: s("title"), model: s("model"), effort: e("effort"), mode: mode,
-            project: n("project"))
+            project: n("project"), anyway: f["anyway"] as? Bool ?? false)
     case "chat.delete": return .chatDelete(chat: n("chat")!)
     case "chat.summarise": return .chatSummarise(chat: n("chat")!)
     case "chat.browse": return .chatBrowse(chat: n("chat")!, on: f["on"] as! Bool, accept: s("accept"))
@@ -57,6 +58,7 @@ private func ask(_ f: [String: Any]) -> Ask? {
     case "task.steer": return .taskSteer(chat: n("chat")!, text: s("text")!, steer: n("steer"))
     case "task.unsteer": return .taskUnsteer(steer: n("steer")!)
     case "model.list": return .modelList
+    case "model.fit": return s("model").map { .modelFit(model: $0) }
     case "mission.get": return .missionGet
     case "mission.hide": return .missionHide(key: s("key")!, until: n("until"))
     case "project.check": return .projectCheck(project: n("project")!)
@@ -96,7 +98,7 @@ private func anyAsk(_ name: String) -> Ask {
     let all: [Ask] = [
         .chatList, .chatCreate(text: ""), .chatSend(chat: 0, text: ""), .chatOpen(chat: 0), .chatSet(chat: 0),
         .chatDelete(chat: 0), .chatExport(chat: 0, path: ""), .chatSummarise(chat: 0), .taskStopAll, .modelList,
-        .modelUnload,
+        .modelUnload, .modelFit(model: ""),
         .memoryWatch(on: true),
         .settingsGet, .settingsSet(key: "", value: ""), .logGet(), .logClear, .dataDelete, .dataGet,
         .answer(approval: "", fingerprint: "", say: .deny), .projectAdd(path: ""), .projectSet(project: 0),
@@ -117,6 +119,7 @@ private func replyJSON(_ r: Reply) -> Any {
     case .sent(let message): ["message": message]
     case .messages(let m, let more, let tasks): ["messages": json(m), "more": more, "tasks": json(tasks)]
     case .models(let m): ["models": json(m)]
+    case .fit(let f): json(f)
     case .settings(let s): ["settings": s]
     case .log(let l, let more): ["entries": json(l), "more": more]
     case .data(let d): json(d)
@@ -169,7 +172,7 @@ private func eventJSON(_ e: Event) -> Any {
         #expect(same(back, line), "\(line)")
         names.insert(request.ask.name)
     }
-    #expect(names.count == 34, "every ask so far has a sample")
+    #expect(names.count == 35, "every ask so far has a sample")
 }
 
 @Test func sampleAnswersReadAsTheirAsk() throws {

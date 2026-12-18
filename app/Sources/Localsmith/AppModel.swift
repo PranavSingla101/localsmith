@@ -79,6 +79,8 @@ final class AppModel {
     var found: [Found] = []
     var choosing: Found?
     var problem: String?
+    /// The chat whose model didn't fit, while its "it doesn't fit" problem shows: Load Anyway.
+    var tooBig: UInt64?
     /// Mission Control's facts, once asked for; each project's Run tests while it waits or runs;
     /// and whether a `mission.get` is out, with another wanted after it (Mission.swift).
     var mission: MissionFacts? {
@@ -104,6 +106,10 @@ final class AppModel {
     /// The model and effort chosen on New before sending; nil means the defaults.
     var newModel: String?
     var newEffort: Effort?
+    /// Load Anyway, chosen as you picked New's model.
+    var newAnyway = false
+    /// A model you picked that won't fit now, waiting for Load Anyway or Cancel.
+    var notFitting: (model: String, fit: ModelFit)?
     /// The latest memory reading, and each chat's latest context use.
     private(set) var memory: MemoryEvent?
     /// Whether the core was last told to read memory; it starts on. Whether the window can be
@@ -126,6 +132,8 @@ final class AppModel {
     /// `⌥⌘M` opens the model list; `⌘\` hides the sidebar.
     var pickingModel = false
     var sidebarShown = true
+    /// The window's zoom (Zoom.swift), 1 at actual size.
+    var zoom = Zoom.saved()
     /// Tells VoiceOver something once, such as a reply that ended (UI.md section 17).
     var announce: @MainActor (String) -> Void = { _ in }
     /// Notifications and the Dock badge (Alerts.swift), set by the app: whether Localsmith is in
@@ -137,6 +145,8 @@ final class AppModel {
     var badge: @MainActor (Int) -> Void = { _ in }
 
     private weak var link: Asking?
+    /// Whether an ask can reach the core now, or will once it first starts.
+    var canAsk: Bool { link != nil && (coreRunning || !coreRan) }
 
     /// A model made with its link is ready to ask (tests); the app attaches the link later and
     /// asks wait in `starting` until the core runs.
@@ -193,11 +203,13 @@ final class AppModel {
         case .new:
             let mode = newProject == nil || newMode == .manual ? nil : newMode
             let new = Ask.chatCreate(
-                text: text, model: newModel, effort: newEffort, project: newProject, mode: mode, files: files)
+                text: text, model: newModel, effort: newEffort, project: newProject, mode: mode, files: files,
+                anyway: newAnyway)
             ask(new, failed: back) { [weak self] r in
                 guard case .created(let chat, _) = r else { return }
                 self?.newModel = nil
                 self?.newEffort = nil
+                self?.newAnyway = false
                 self?.newMode = .manual
                 self?.refresh()
                 self?.open(.chat(chat))
@@ -244,9 +256,10 @@ final class AppModel {
         approvals[chat]?.readToEnd = true
     }
 
-    /// Continue: an ordinary message you can see (Backend map section 7).
-    func resume(_ chat: UInt64) {
-        ask(.chatSend(chat: chat, text: "Continue")) { [weak self] r in
+    /// Continue: an ordinary message you can see (Backend map section 7). `anyway`: Load
+    /// Anyway, so the model loads though it doesn't fit.
+    func resume(_ chat: UInt64, anyway: Bool = false) {
+        ask(.chatSend(chat: chat, text: "Continue", anyway: anyway)) { [weak self] r in
             guard case .sent = r else { return }
             self?.refresh()
             self?.open(.chat(chat))
@@ -305,7 +318,10 @@ final class AppModel {
         case .task(let t):
             setState(t.message, in: t.chat, t.state)
             if [.done, .stopped, .failed, .interrupted].contains(t.state) {
-                if let why = t.why, [.failed, .stopped].contains(t.state) { problem = why }  // a limit says why
+                if let why = t.why, [.failed, .stopped].contains(t.state) {
+                    problem = why  // a limit says why
+                    tooBig = why.hasPrefix("it doesn't fit") ? t.chat : nil
+                }
                 announce(ending(t))
                 alert(.failure(t, project: projectName(of: t.chat)))
                 summariseAsked.remove(t.chat)
@@ -389,7 +405,7 @@ final class AppModel {
     }
 
     func clearProblem() {
-        problem = nil
+        (problem, tooBig) = (nil, nil)
     }
 
     // MARK: Helpers

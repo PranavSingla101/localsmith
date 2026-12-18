@@ -377,7 +377,8 @@ With a warning, a second line. With something to see, it's below:
 | Key | Does |
 |---|---|
 | `⌘N` | New chat |
-| `⌘0` | Mission Control |
+| `⇧⌘M` | Mission Control |
+| `⌘+` / `⌘−` / `⌘0` | Zoom in / out / actual size (80% to 200%, kept) |
 | `⌘1`–`⌘9` | Switch to a chat in the sidebar |
 | `⌥⌘M` | Model menu |
 | `⇧⇥` | Next permission mode |

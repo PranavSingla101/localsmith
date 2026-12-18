@@ -64,16 +64,16 @@ localsmith-core (Rust)
 | File | Lines, at most | Job |
 |---|---|---|
 | `main.rs` | 160 | Start, check, quit |
-| `pipe.rs` | 400 | Messages with the app |
-| `proto.rs` | 780 | The message types |
+| `pipe.rs` | 420 | Messages with the app |
+| `proto.rs` | 810 | The message types |
 | `db.rs` | 1510 | All database reads and writes |
 | `queue.rs` | 200 | Whose turn; one writer per project, Run tests included; the 60-second rule |
-| `task.rs` | 1890 | The loop and `act()` |
+| `task.rs` | 1930 | The loop and `act()` |
 | `prompt.rs` | 400 | Build, count, summarise, fake markers |
 | `engine.rs` | 150 | The `Engine` interface and reply events |
 | `llama.rs` | 350 | llama.cpp |
 | `ollama.rs` | 320 | Ollama |
-| `models.rs` | 370 | Find, read headers, will it fit |
+| `models.rs` | 390 | Find, read headers, will it fit |
 | `http.rs` | 440 | Small local HTTP reader, also used for neo; which addresses are public |
 | `tools.rs` | 440 | The model's tools: check input, call `act()` |
 | `guard.rs` | 510 | Every rule. No reading, writing or network |
@@ -86,7 +86,7 @@ localsmith-core (Rust)
 | `mission.rs` | 500 | Mission Control |
 | `install.rs` | 445 | Install cards and Check |
 | `browser.rs` | 1250 | neo: its tools, addresses, tabs, redirects; the model's web tools; names that always ask or are refused; quote checking |
-| `mac.rs` | 250 | The only file with unsafe code: memory and process calls |
+| `mac.rs` | 260 | The only file with unsafe code: memory and process calls |
 | **Total** | **about 8,500** | |
 
 The Swift app should be about 5,000 lines.
@@ -135,7 +135,7 @@ Versions and licences were checked on crates.io on 24 Nov 2026, and again with e
 
 ## 7. Every button, mapped
 
-**34 messages from the app to the core.**
+**35 messages from the app to the core.**
 
 | You do | Message | Code | Saved in |
 |---|---|---|---|
@@ -154,6 +154,7 @@ Versions and licences were checked on crates.io on 24 Nov 2026, and again with e
 | Check (install) | `install.check` | install | actions |
 | Open model menu | `model.list` | models | models |
 | Unload model | `model.unload` | engine | — |
+| Pick a model | `model.fit` | models | models |
 | Window hidden or shown | `memory.watch` | pipe | — |
 | Add project | `project.add` | project, paths | projects |
 | Check command, notes, `.env`, rename | `project.set` | project | projects |
@@ -175,6 +176,8 @@ Versions and licences were checked on crates.io on 24 Nov 2026, and again with e
 - Trust a changed engine, and Allow or Deny changed tests, are `answer`.
 - Remove an always-allowed command is `project.set`.
 - A file you attach in Recents goes with `chat.send`, from the Mac's file window.
+- Picking a model asks `model.fit` first. If it doesn't fit, you're asked; Load Anyway is `chat.set` (or `chat.create`, on New) with `anyway: true`.
+- Load Anyway on a "doesn't fit" problem is `chat.send` with "Continue" and `anyway: true`. Either way, only that chat's next task loads its model though it doesn't fit.
 
 **Done by the app alone:** opening and closing panels, resizing, tabs, themes, Open in editor, Show in Finder, Copy path, menus.
 
