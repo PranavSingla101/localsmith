@@ -115,9 +115,9 @@ struct InstallCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(card.title).font(.headline)
+            Text(card.title).zfont(.headline)
             HStack(alignment: .firstTextBaseline) {
-                Text(card.command).font(.system(.body, design: .monospaced)).lineLimit(4)
+                Text(card.command).zfont(.body, design: .monospaced).lineLimit(4)
                     .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityLabel("Install command: \(card.command)")
                 Button("Copy") {
@@ -133,7 +133,7 @@ struct InstallCard: View {
                 row("Network", [Approval.Line(text: "Internet, for this command only")])
                 row("Changes", [Approval.Line(text: install.files.joined(separator: ", "))])
             }
-            .font(.callout)
+            .zfont(.callout)
             if let why = card.detail, Approval.lines(why) > Approval.longLines {
                 // A long reason scrolls; Run wakes once it's read to the end, like any approval.
                 Detail(text: why) { model.readToEnd(in: chat) }
@@ -200,11 +200,11 @@ struct ToolFolders: View {
             Text(
                 "Commands may read and run programs from these folders, such as Node's. At most four; never your home folder or Documents."
             )
-            .font(.callout).foregroundStyle(Color(Look.quiet))
+            .zfont(.callout).foregroundStyle(Color(Look.quiet))
             if model.toolFolders.isEmpty { Text("None added.").foregroundStyle(Color(Look.quiet)) }
             ForEach(model.toolFolders, id: \.self) { f in
                 HStack {
-                    Text(f).font(.system(.body, design: .monospaced)).textSelection(.enabled)
+                    Text(f).zfont(.body, design: .monospaced).textSelection(.enabled)
                     Spacer()
                     Button("Remove") { model.removeToolFolder(f) }.accessibilityLabel("Remove \(f)")
                 }

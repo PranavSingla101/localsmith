@@ -843,6 +843,11 @@ mod tests {
         assert_eq!(r.changed, vec!["x.txt"]);
         assert_eq!(b.run("exit 3").end, End::Exit(3));
         assert_eq!(r.ended, 0);
+        for e in std::fs::read_dir(&b.t.0).unwrap() {
+            let name = e.unwrap().file_name().to_string_lossy().into_owned();
+            let test_only = ["project", "outside", "data"].contains(&name.as_str());
+            assert!(test_only || crate::OURS.contains(&name.as_str()), "delete everything would refuse {name}");
+        }
     }
 
     #[test]

@@ -36,13 +36,17 @@ Start with [0-MAP.md](0-MAP.md).
 2. List its models.
 3. Drop any with a remote host or remote model, under 1 MB, or ending in `-cloud`.
 4. Ask for each one's details: abilities, context, template.
+5. Drop any that Ollama says can't both chat and use tools, such as a "decision" or embedding model. An Ollama too old to say keeps them.
 
 **GGUF files**
 1. Look in the Hugging Face cache and folders you add.
 2. Read only the header: a few MB of facts such as layers, context and chat template. The model isn't loaded.
 3. Sort each file: model, draft, vision part, or a piece of a split model.
 4. Attach drafts and vision parts to their model by name and matching facts.
-5. Refuse damaged headers and impossible sizes.
+5. A model split into parts (`-00001-of-00003` and so on) is listed once, sized with every part, as the memory check needs the whole. If a part is missing it isn't listed, as it couldn't load. A part holding only Qwen 4's n-gram table (`per_layer_token_embd`) isn't counted: llama.cpp reads it from the disk a row at a time.
+6. Two files from different Hugging Face accounts with the same model name are both listed, each with its account in front, such as "ISTA-DASLab-Qwen4-35B-A3B" and "unsloth-Qwen4-35B-A3B". A name nobody shares keeps no account.
+7. A header with no name, or named only by its number format ("Bf16", "F16", "F32"), is named by its file instead, without `.gguf` and the part number.
+8. Refuse damaged headers and impossible sizes.
 
 Runs at opening and when you open the model menu. Results are remembered by file size and time, so it's quick.
 
@@ -55,7 +59,7 @@ Each model has one saved record:
 | Context | 32,768 | 32,768 |
 | Reply limit | 4,096 | 4,096 |
 | Temperature and sampling | From its file: 1.0, no cuts | From its file |
-| Effort | Low 0.2, Medium 0.7, High 0.9 | `think` off or on |
+| Effort | The words `low`, `medium`, `high` (Inkling's template makes them 0.2, 0.7, 0.9). Only those the template names are offered: Qwen 4's has no `medium` | `think` off or on |
 | Thinking limit | 2,048 tokens | Counted by Localsmith |
 | Draft | DSpark, when it fits | — |
 | Stop words | From its template | Localsmith's list |
@@ -98,8 +102,9 @@ Inkling runs some layers more than once. If those passes keep separate memory, t
 |---|---|
 | At least 3 GB to spare | Loads |
 | Fits, under 3 GB to spare | Loads with a "Low memory" note |
-| Doesn't fit | Asks first, with the numbers. Offers a smaller context or model |
-| Memory pressure already red | Doesn't load |
+| Doesn't fit | Asked as you pick the model (`model.fit`): a pop-up with the numbers, **Load Anyway** and Cancel. Cancel keeps the chat's model. If memory changes and it no longer fits when you send, the problem bar offers Load Anyway too. Either way it's for that chat's next task only; macOS then squeezes other apps |
+| More than macOS lets the graphics chip use (about two thirds of memory up to 36 GB) | Doesn't load, even anyway |
+| Memory pressure already red | Doesn't load, even anyway |
 
 ## 5. Loading, step by step
 
@@ -120,8 +125,8 @@ None → Checking → Unloading old → Starting → Loading → Testing → Rea
 ### Inkling (llama.cpp)
 
 1. Check the engine folder's fingerprint. If it changed, ask you.
-2. Make a private folder, a random key file, and the socket path.
-3. Start it through the keeper, in its own sandbox:
+2. Make a private folder, a random key file, and the socket path. A split model (`-00001-of-0000n`, up to 8 parts) gets links in that folder named as its parts, since llama.cpp finds the rest by name and Hugging Face's cache names the real files by hash. Every part must be there.
+3. Start it through the keeper, in its own sandbox. The sandbox may read each part's real file, named exactly, and nothing beside them:
 
 ```
 llama-server
@@ -234,12 +239,12 @@ tools → app instructions → effort → project notes → summary → messages
 
 ## 9. Switching models
 
-1. You choose in the menu. Nothing happens until you send.
+1. You choose in the menu. The app asks whether it fits now (section 4); nothing loads until you send.
 2. Does the chat fit the new model? If not: summarise first with the current one, or cancel.
 3. Unload, load, read the whole chat with progress, and continue.
 4. Your messages, replies, tool calls and results are sent. Thinking isn't.
 5. A divider is added to the chat.
-6. If loading fails, the chat stays on the old model, and you're told why.
+6. If loading fails, you're told why. The chat keeps the model you picked; pick another yourself.
 
 ## 10. Unloading
 

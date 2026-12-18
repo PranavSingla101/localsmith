@@ -4,6 +4,8 @@ Where the work stands. The plan and its ticks are in [PLAN.md](../PLAN.md); deci
 
 ## Now
 
+**Stage 7, daily use**, started 17 Dec on `stage-7`, from `main`. Stages 3 to 6 were merged into `main` that day. Built so far: the rest of F23 (export with commands and diffs, storage used, FileVault, activity log export and clear). Left: your two weeks of use on real projects in git.
+
 **Stage 1: chat app**, on branch `stage-1`, all committed and pushed; not merged into `main`. Every item, 1.1 to 1.6, is built (3–6 Dec). Before Stage 1 is done:
 
 1. You chat with three models for a day.
@@ -21,6 +23,13 @@ The soak passed on 7 Dec.
 **Stage 4, coding comfort**, started 11 Dec on `stage-4`, branched from `stage-3`; committed and pushed 14 Dec. Every item, 4.1 to 4.7, is built and checked. Before Stage 4 is done, you use it for a small real feature in a copied project, and try 4.3, 4.5 and the install card by hand.
 
 **Stage 3, undo, steer, auto-check**, started 9 Dec on `stage-3`, branched from `stage-2` (committed, not pushed). Stage 2's own check (two bugs fixed in a copied project, in each mode) was run in the real app on 10 Dec with Inkling: passed in Manual, Accept edits and Plan, after building the missing mode menu.
+
+## Stage 7
+
+| Step | State | Notes |
+|---|---|---|
+| Export and delete-everything (F23) | Built, 17 Dec | Export now has commands whole with how they ended, edits as diffs and check lines; what a step read isn't in it. Settings, Data shows storage by part, says when FileVault is off or unknown, and exports or clears the activity log. Found and fixed: delete-everything refused a data folder holding `work`, which every command makes, and "Show older" skipped log lines that shared a second with a page's last one. |
+| Two weeks of daily use | Not started | Yours |
 
 ## Stage 6
 

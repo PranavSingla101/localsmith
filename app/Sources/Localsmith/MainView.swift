@@ -19,6 +19,8 @@ struct MainView: View {
             }
             .background(Color(Look.background))
         }
+        .zfont(.body)  // text with no style of its own
+        .environment(\.zoom, model.zoom)
         .frame(minWidth: 900, minHeight: 600)
     }
 
@@ -51,23 +53,25 @@ struct Sidebar: View {
 
     var body: some View {
         List(selection: selected) {
-            Label("New", systemImage: "plus").tag(AppModel.Screen.new)
+            // The sidebar list sets its own row font, so each row is zoomed here.
+            Label("New", systemImage: "plus").zfont(.body, zoom: model.zoom).tag(AppModel.Screen.new)
             HStack {
                 Label("Mission Control", systemImage: "square.grid.2x2")
                 Spacer()
                 if model.needsYou > 0 {  // the number that need you (UI.md section 3)
-                    Text("\(model.needsYou)").font(.caption.bold()).foregroundStyle(Color(Look.onButton))
+                    Text("\(model.needsYou)").zfont(.caption, weight: .bold).foregroundStyle(Color(Look.onButton))
                         .padding(.horizontal, 6).background(Capsule().fill(Color(Look.amber)))
                         .accessibilityLabel("\(model.needsYou) need you")
                 }
             }
+            .zfont(.body, zoom: model.zoom)
             .tag(AppModel.Screen.mission)
             Section {
                 ForEach(model.projects, id: \.project) { p in
                     DisclosureGroup {
                         ForEach(model.chats(in: p.project), id: \.chat) { chatRow($0) }
                     } label: {
-                        ProjectLabel(project: p).contextMenu { projectMenu(p) }
+                        ProjectLabel(project: p).zfont(.body, zoom: model.zoom).contextMenu { projectMenu(p) }
                             .dropDestination(for: String.self) { items, _ in model.dropChats(items, into: p) }
                     }
                 }
@@ -82,9 +86,12 @@ struct Sidebar: View {
                     }
                     .buttonStyle(.plain).help("Add a project folder").accessibilityLabel("Add a project")
                 }
+                .zfont(.subheadline, zoom: model.zoom, weight: .semibold)
             }
-            Section("Recents") {
+            Section {
                 ForEach(model.chats(in: nil), id: \.chat) { chatRow($0) }
+            } header: {
+                Text("Recents").zfont(.subheadline, zoom: model.zoom, weight: .semibold)
             }
         }
         .scrollContentBackground(.hidden)
@@ -132,6 +139,7 @@ struct Sidebar: View {
             Spacer()
             Mark(state: c.state)
         }
+        .zfont(.body, zoom: model.zoom)
         .tag(AppModel.Screen.chat(c.chat))
         .draggable(AppModel.dragged(c))  // a Recents chat drags into a project (UI.md section 3)
         .contextMenu {
@@ -190,7 +198,7 @@ private struct NewChat: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Spacer()
-            Text("What would you like to do?").font(.title2)
+            Text("What would you like to do?").zfont(.title2)
             MessageBox(model: model, prompt: "Describe a task or ask a question", stop: nil)
             HStack {
                 ProjectMenu(model: model)
@@ -228,9 +236,9 @@ private struct ChatScreen: View {
         let summary = model.chats.first { $0.chat == chat }
         return VStack(spacing: 0) {
             HStack {
-                Text(summary?.title ?? "").font(.headline).lineLimit(1)
+                Text(summary?.title ?? "").zfont(.headline).lineLimit(1)
                 let label = model.privacy(of: chat)
-                Text(label.text).font(.caption).foregroundStyle(Color(label.open ? Look.amber : Look.quiet))
+                Text(label.text).zfont(.caption).foregroundStyle(Color(label.open ? Look.amber : Look.quiet))
                 Spacer()
                 Button {
                     model.toggleTasks(in: chat)

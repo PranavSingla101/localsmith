@@ -13,6 +13,7 @@ use crate::guard::{self, Answered, Approvals, Ask, Authorized, Class, Decision, 
 use crate::http::Addr;
 use crate::install;
 use crate::llama::Llama;
+use crate::mac::Fit;
 use crate::models::{self, Facts, Slot};
 use crate::ollama::{self, Ollama};
 use crate::paths::Project;
@@ -68,6 +69,8 @@ pub struct Shared {
     steers: Mutex<Steers>,
     /// Chats whose older messages you asked to summarise, before their next step (F18).
     summarise: Mutex<HashSet<Id>>,
+    /// Chats whose model you chose to load though it doesn't fit, for their next task only.
+    anyway: Mutex<HashSet<Id>>,
     /// The time limit, free-disk floor and hold, if not 60 minutes, 5 GB and 60 s; for tests.
     time: Option<Duration>,
     disk: std::sync::atomic::AtomicU64,
@@ -141,6 +144,16 @@ impl Shared {
 
     fn take_summary(&self, chat: Id) -> bool {
         hold(&self.summarise).remove(&chat)
+    }
+
+    /// You chose Load Anyway: the chat's next task loads its model though it doesn't fit.
+    /// Red memory pressure and the graphics chip's limit still refuse it.
+    pub fn allow_anyway(&self, chat: Id) {
+        hold(&self.anyway).insert(chat);
+    }
+
+    pub(crate) fn take_anyway(&self, chat: Id) -> bool {
+        hold(&self.anyway).remove(&chat)
     }
 
     /// The task running now, and its model.
@@ -442,7 +455,7 @@ fn reply(db: &Db, sh: &Shared, words: &mut HashMap<String, Words>, task: &Task, 
         return Ok(None);
     }
     let mut slot = hold(&sh.slot);
-    let mut divider = switch(db, &mut slot, chat, message, model, out)?;
+    let mut divider = switch(db, &mut slot, (chat, message, model), sh.take_anyway(chat), out)?;
     if !words.contains_key(model) {
         words.insert(model.into(), Words::new(&markers(db, model)?)?);
     }
@@ -627,14 +640,11 @@ type Answer = Result<Option<(Ended, Option<(State, String)>)>, String>;
 /// Loads the chat's model if another is loaded (Backend 3 section 9). If the chat's last reply
 /// came from another model, it's a switch: once loaded, a divider is saved and returned. If
 /// loading fails, the chat goes back to its old model and says why.
-fn switch(db: &Db, slot: &mut Slot, chat: Id, message: Id, model: &str, out: &Out) -> Result<Option<Row>, String> {
+fn switch(db: &Db, slot: &mut Slot, task: (Id, Id, &str), anyway: bool, out: &Out) -> Result<Option<Row>, String> {
+    let (chat, message, model) = task;
     let before = db.last_model(chat, message)?.filter(|b| b != model);
-    if slot.loaded() != Some(model)
-        && let Err(e) = load(db, slot, model, false, &mut |e| say(out, e))
-    {
-        let Some(old) = before else { return Err(e) };
-        db.set_chat(chat, None, Some(&old), None)?;
-        return Err(format!("{e}; the chat stays on {old}"));
+    if slot.loaded() != Some(model) {
+        load(db, slot, model, anyway, &mut |e| say(out, e))?; // the chat keeps the model you picked
     }
     let Some(_) = before else { return Ok(None) };
     let text = format!("Switched to {model}");
@@ -655,7 +665,16 @@ pub fn efforts(engine: &str, has: bool) -> Vec<Effort> {
 fn offered(db: &Db, key: &str) -> Result<Vec<Effort>, String> {
     let (engine, _, _, header, _) = db.model(key)?.ok_or(format!("{key} wasn't found on this Mac"))?;
     let facts: Facts = serde_json::from_str(&header).map_err(|e| e.to_string())?;
-    Ok(efforts(&engine, facts.efforts))
+    Ok(if engine == "llama" { llama_efforts(&facts) } else { efforts(&engine, facts.efforts) })
+}
+
+/// The efforts a llama.cpp model offers: those its chat template names, or all if it names none.
+fn llama_efforts(f: &Facts) -> Vec<Effort> {
+    let named = |e: &Effort| {
+        let word = crate::llama::effort(Some(*e));
+        f.levels.as_ref().is_none_or(|l| l.is_empty() || l.iter().any(|w| w == word))
+    };
+    efforts("llama", f.efforts).into_iter().filter(named).collect()
 }
 
 /// A model's context, from its settings record.
@@ -783,7 +802,8 @@ pub fn load(db: &Db, slot: &mut Slot, key: &str, anyway: bool, say: models::Say)
     let facts: Facts = serde_json::from_str(&header).map_err(|e| e.to_string())?;
     let context =
         serde_json::from_str::<Value>(&record).map_err(|e| e.to_string())?["context"].as_u64().unwrap_or(8192);
-    let (e, need): (Box<dyn Engine>, u64) = if engine == "llama" {
+    let need = need_of(&engine, size, &facts);
+    let e: Box<dyn Engine> = if engine == "llama" {
         let at: Value = serde_json::from_str(&file).map_err(|e| e.to_string())?;
         let (program, trusted) = (db.setting("engine_program")?, db.setting("engine_trusted")?);
         if program.is_empty() {
@@ -791,16 +811,34 @@ pub fn load(db: &Db, slot: &mut Slot, key: &str, anyway: bool, say: models::Say)
         }
         let path = |k: &str| at[k].as_str().map(PathBuf::from);
         let (model, draft) = (path("file").ok_or("no file")?, path("draft"));
-        let need = models::need(size, &facts, 0, 1.0625); // the size counts the draft
-        (Box::new(Llama::new(Path::new(&program), &trusted, &model, draft.as_deref(), context as u32)), need)
+        Box::new(Llama::new(Path::new(&program), &trusted, &model, draft.as_deref(), context as u32))
     } else {
-        let need = models::need(size, &facts, 0, 2.0); // Ollama keeps context memory in 16 bits
-        (Box::new(Ollama::new(Addr::Local(ollama::PORT), &file, context as u32)), need)
+        Box::new(Ollama::new(Addr::Local(ollama::PORT), &file, context as u32))
     };
     let m = slot.load(key, e, need, &db.setting("busy_files")?, anyway, say)?;
     db.measured(key, m.load_ms, m.memory, m.speed)?;
     db.log("model", &format!("{key} loaded in {:.1} s", m.load_ms as f64 / 1000.0))?;
     Ok(m)
+}
+
+/// A saved model's memory need. llama.cpp's size counts a draft; Ollama keeps context in 16 bits.
+fn need_of(engine: &str, size: u64, facts: &Facts) -> u64 {
+    models::need(size, facts, 0, if engine == "llama" { 1.0625 } else { 2.0 })
+}
+
+/// Whether a model would load now, as you pick it: the same check `load` makes. `ours`: what
+/// Localsmith's loaded model gives back. Unknown memory counts as fitting; loading checks again.
+pub fn model_fit(db: &Db, key: &str, ours: u64) -> Result<(String, Option<String>), String> {
+    let (engine, _, size, header, _) = db.model(key)?.ok_or(format!("{key} wasn't found on this Mac"))?;
+    let facts: Facts = serde_json::from_str(&header).map_err(|e| e.to_string())?;
+    let fit = crate::mac::memory().map(|m| crate::mac::fit(need_of(&engine, size, &facts), &m, ours));
+    Ok(match fit {
+        Some(Fit::TooBig(why)) => ("too_big".into(), Some(why)),
+        Some(Fit::OverGpu(why)) => ("over_gpu".into(), Some(why)),
+        Some(Fit::Red) => ("red".into(), Some("memory pressure is red".into())),
+        Some(Fit::LowMemory) => ("low".into(), None),
+        Some(Fit::Loads) | None => ("loads".into(), None),
+    })
 }
 
 /// A new model's settings record (Backend 3 section 3). Models tried in Stage 0 get 32k context
@@ -815,12 +853,13 @@ fn record(arch: &str) -> Value {
 pub fn model_list(db: &Db, loaded: Option<&str>) -> Result<Vec<ModelInfo>, String> {
     let known =
         |f: &Path, size, modified| db.header(f, size, modified).ok()?.and_then(|h| serde_json::from_str(&h).ok());
+    let known = |f: &Path, size, modified| known(f, size, modified).filter(|k: &Facts| k.levels.is_some()); // else read again
     let mut found = vec![];
     for m in models::find(&[hf_cache()], &known) {
         let size = m.size + m.draft.as_ref().map_or(0, |d| d.1);
-        let efforts = efforts("llama", m.facts.efforts);
+        let efforts = llama_efforts(&m.facts);
         let file = json!({"file": m.file, "draft": m.draft.map(|d| d.0)}).to_string();
-        found.push((m.key, m.facts.name.replace('-', " "), EngineKind::Llama, file, size, efforts, m.facts));
+        found.push((m.key, m.name.replace('-', " "), EngineKind::Llama, file, size, efforts, m.facts));
     }
     for l in ollama::list(&Addr::Local(ollama::PORT)).unwrap_or_default() {
         let efforts = efforts("ollama", l.thinking);
@@ -2044,6 +2083,18 @@ mod tests {
         assert_eq!(efforts("ollama", true), [Effort::Off, Effort::On]);
         assert_eq!(efforts("llama", true), [Effort::Low, Effort::Medium, Effort::High]);
         assert!(efforts("llama", false).is_empty(), "a model with no effort shows none");
+        let named = |levels: Option<&[&str]>| {
+            let levels = levels.map(|l| l.iter().map(|w| w.to_string()).collect());
+            llama_efforts(&Facts { efforts: true, levels, ..Facts::default() })
+        };
+        assert_eq!(named(Some(&["low", "high"])), [Effort::Low, Effort::High], "Qwen 4: no Medium");
+        assert_eq!(named(Some(&[])), [Effort::Low, Effort::Medium, Effort::High], "a template naming none: all");
+        assert_eq!(named(None), [Effort::Low, Effort::Medium, Effort::High]);
+        assert_eq!(
+            [None, Some(Effort::Low), Some(Effort::Medium), Some(Effort::High)].map(crate::llama::effort),
+            ["low", "low", "medium", "high"],
+            "words both templates take; Inkling maps them to 0.2, 0.7 and 0.9 as before"
+        );
     }
 
     /// A chat whose first reply, with its thinking, came from `other`; then `second` is sent.
@@ -2087,7 +2138,7 @@ mod tests {
     }
 
     #[test]
-    fn a_switch_that_fails_to_load_leaves_the_chat_on_its_old_model() {
+    fn a_switch_that_fails_to_load_keeps_the_model_you_picked() {
         let mut s = setup(vec![text("no")], 0, 8192);
         s.db.found("ghost", "llama", r#"{"file": "/nowhere.gguf"}"#, 1, "{}", r#"{"context": 8192}"#).unwrap();
         let (chat, _) = answered_by(&s, "fake", "second");
@@ -2095,9 +2146,22 @@ mod tests {
         s.run_next();
         let end = s.last_task();
         assert_eq!(end["state"], "failed");
-        assert!(end["why"].as_str().unwrap().ends_with("; the chat stays on fake"), "{end}");
-        assert_eq!(s.db.chats().unwrap()[0].model, "fake");
+        assert!(!end["why"].as_str().unwrap().contains("stays on"), "{end}");
+        assert_eq!(s.db.chats().unwrap()[0].model, "ghost", "not put back on the old model");
         assert!(s.seen.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn picking_a_model_says_whether_it_fits() {
+        let s = setup(vec![text("no")], 0, 8192);
+        let facts = serde_json::to_string(&Facts::default()).unwrap();
+        s.db.found("tiny", "llama", r#"{"file": "/t.gguf"}"#, 1, &facts, r#"{"context": 8192}"#).unwrap();
+        s.db.found("huge", "ollama", "huge", 1 << 50, &facts, r#"{"context": 8192}"#).unwrap();
+        assert_eq!(model_fit(&s.db, "tiny", 0).unwrap(), ("loads".into(), None));
+        let (fit, why) = model_fit(&s.db, "huge", 0).unwrap();
+        assert_eq!(fit, "over_gpu", "never Load Anyway");
+        assert!(why.unwrap().contains("graphics chip"));
+        assert!(model_fit(&s.db, "ghost", 0).unwrap_err().contains("wasn't found"));
     }
 
     #[test]

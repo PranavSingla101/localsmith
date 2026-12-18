@@ -221,7 +221,10 @@ pub enum Fit {
     Loads,
     /// Fits, under 3 GB to spare.
     LowMemory,
+    /// More than macOS can free now. You may load it anyway: macOS then squeezes other apps.
     TooBig(String),
+    /// More than macOS lets the graphics chip use. Never loaded, even anyway.
+    OverGpu(String),
     Red,
 }
 
@@ -231,8 +234,15 @@ pub fn fit(need: u64, m: &Memory, ours: u64) -> Fit {
     if m.pressure == Pressure::Critical {
         return Fit::Red;
     }
-    let have = (m.can_free + ours).min(m.gpu_limit);
     let gb = |b: u64| b as f64 / 1e9;
+    if need > m.gpu_limit {
+        return Fit::OverGpu(format!(
+            "needs about {:.1} GB, more than the {:.1} GB macOS lets the graphics chip use",
+            gb(need),
+            gb(m.gpu_limit)
+        ));
+    }
+    let have = (m.can_free + ours).min(m.gpu_limit);
     match have.checked_sub(need) {
         Some(spare) if spare >= 3 * crate::models::GB => Fit::Loads,
         Some(_) => Fit::LowMemory,
@@ -327,7 +337,8 @@ mod tests {
         assert_eq!(fit(14 * GB, &m, 0), Fit::LowMemory);
         assert!(matches!(fit(17 * GB, &m, 0), Fit::TooBig(w) if w == "needs about 18.3 GB, 17.2 GB can be freed"));
         assert_eq!(fit(17 * GB, &m, 4 * GB), Fit::Loads, "our own model's memory comes back");
-        assert!(matches!(fit(22 * GB, &m, 20 * GB), Fit::TooBig(_)), "the GPU limit caps it");
+        assert!(matches!(fit(22 * GB, &m, 20 * GB), Fit::OverGpu(w) if w.contains("graphics chip")), "the GPU limit");
+        assert!(matches!(fit(20 * GB, &m, 3 * GB), Fit::TooBig(_)), "under the GPU limit: too big, not over it");
         assert_eq!(fit(1, &Memory { pressure: Pressure::Critical, ..m }, 0), Fit::Red);
     }
 }

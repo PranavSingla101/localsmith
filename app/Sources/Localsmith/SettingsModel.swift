@@ -25,6 +25,34 @@ extension AppModel {
         }
     }
 
+    /// Storage used by part, and whether FileVault is on.
+    func loadData() {
+        ask(.dataGet) { [weak self] r in
+            guard case .data(let d) = r else { return }
+            self?.dataFacts = d
+        }
+    }
+
+    /// Empties the activity log; the core keeps one line saying so.
+    func clearLog() {
+        ask(.logClear) { [weak self] _ in self?.loadLog() }
+    }
+
+    /// The whole activity log as plain text, oldest first, read page by page.
+    func wholeLog(_ done: @escaping @MainActor (String) -> Void) {
+        func page(_ before: UInt64?, _ got: [LogEntry]) {
+            ask(.logGet(before: before)) { r in
+                guard case .log(let entries, let more) = r else { return }
+                if more, let last = entries.last {
+                    page(last.time, got + entries)
+                } else {
+                    done(logText(got + entries))
+                }
+            }
+        }
+        page(nil, [])
+    }
+
     /// Writes one chat as Markdown to a file you chose.
     func export(_ chat: UInt64, to path: String) {
         ask(.chatExport(chat: chat, path: path)) { _ in }
@@ -66,4 +94,14 @@ extension AppModel {
                 self?.refresh()
             })
     }
+}
+
+/// The log as lines of "time  text", oldest first, in your time zone.
+func logText(_ newestFirst: [LogEntry], zone: TimeZone = .current) -> String {
+    let f = DateFormatter()
+    (f.locale, f.timeZone, f.dateFormat) = (Locale(identifier: "en_US_POSIX"), zone, "yyyy-MM-dd HH:mm:ss")
+    return newestFirst.reversed().map {
+        "\(f.string(from: Date(timeIntervalSince1970: TimeInterval($0.time))))  \($0.text)\n"
+    }
+    .joined()
 }

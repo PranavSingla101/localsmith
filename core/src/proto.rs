@@ -48,6 +48,7 @@ words!(EngineKind: Llama, Ollama);
 record!(NoFields {});
 record!(
     /// `files`: what you attached with `@` or by dropping (F15), in a project chat only.
+    /// `anyway`: you chose Load Anyway when you picked its model.
     ChatCreate {
         text: String,
         model: Option<String>,
@@ -55,13 +56,18 @@ record!(
         project: Option<Id>,
         mode: Option<ChatMode>,
         files: Option<Vec<Attach>>,
+        anyway: Option<bool>,
     }
 );
 record!(
     /// One step in the model's task list; only the model adds, ticks and removes them.
     TaskItem { text: String, done: bool }
 );
-record!(ChatSend { chat: Id, text: String, files: Option<Vec<Attach>> });
+record!(
+    /// `anyway`: you pressed Load Anyway, so this task loads the chat's model though it
+    /// doesn't fit (Backend 3 section 4).
+    ChatSend { chat: Id, text: String, files: Option<Vec<Attach>>, anyway: Option<bool> }
+);
 record!(
     /// A file or folder you attached, by its path in the project. `from` and `to` are the lines
     /// of `@cart.py:20-60`, counted from 1; a folder gives only its names. In Recents, `path` is
@@ -99,8 +105,21 @@ record!(
 words!(ChatMode: Manual, Plan, AcceptEdits);
 type Opt<T> = Option<T>;
 record!(
-    /// `project` moves a Recents chat into a project.
-    ChatSet { chat: Id, title: Opt<String>, model: Opt<String>, effort: Opt<Effort>, mode: Opt<ChatMode>, project: Opt<Id> }
+    /// `project` moves a Recents chat into a project. `anyway`: with `model`, you chose Load Anyway,
+    /// for the chat's next task; a model picked without it takes back an earlier one.
+    ChatSet {
+        chat: Id,
+        title: Opt<String>,
+        model: Opt<String>,
+        effort: Opt<Effort>,
+        mode: Opt<ChatMode>,
+        project: Opt<Id>,
+        anyway: Opt<bool>,
+    }
+);
+record!(
+    /// Whether a model would load now, asked as you pick it (Backend 3 section 4).
+    ModelFit { model: String }
 );
 record!(
     /// A folder you chose in the Mac's folder window. Without `save` it's only looked at. `notes`
@@ -312,12 +331,15 @@ asks! {
     "task.unsteer" => TaskUnsteer(TaskUnsteer),
     "model.list" => ModelList(NoFields),
     "model.unload" => ModelUnload(NoFields),
+    "model.fit" => ModelFit(ModelFit),
     "memory.watch" => MemoryWatch(MemoryWatch),
     "settings.get" => SettingsGet(NoFields),
     "settings.set" => SettingsSet(SettingsSet),
     "log.get" => LogGet(LogGet),
     "answer" => Answer(AnswerAsk),
     "data.delete" => DataDelete(NoFields),
+    "data.get" => DataGet(NoFields),
+    "log.clear" => LogClear(NoFields),
     "project.add" => ProjectAdd(ProjectAdd),
     "project.set" => ProjectSet(ProjectSet),
     "project.remove" => ProjectRemove(ProjectRef),
@@ -532,6 +554,10 @@ record!(ModelInfo {
     loaded: bool,
 });
 record!(LogEntry { time: u64, text: String });
+record!(
+    /// One part of the data folder and its size on disk (Settings, Data).
+    Stored { part: String, bytes: u64 }
+);
 
 /// What `ok` holds, by ask. Asks with nothing to return answer `{}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -561,12 +587,23 @@ pub enum Reply {
     Models {
         models: Vec<ModelInfo>,
     },
+    /// `fit`: "loads", "low" (under 3 GB to spare), "too_big" (Load Anyway may load it),
+    /// "over_gpu" or "red" (it won't load). `why`: the numbers, when it doesn't load.
+    Fit {
+        fit: String,
+        why: Option<String>,
+    },
     Settings {
         settings: BTreeMap<String, String>,
     },
     Log {
         entries: Vec<LogEntry>,
         more: bool,
+    },
+    /// The data folder by part, and whether FileVault is on (None if macOS didn't say).
+    Data {
+        storage: Vec<Stored>,
+        filevault: Option<bool>,
     },
     Undo {
         items: Vec<UndoItem>,
@@ -849,8 +886,8 @@ pub mod tests {
     }
 
     #[test]
-    fn the_32_asks_are_the_maps_32() {
-        let table = MAP.split("**32 messages from the app to the core.**").nth(1).unwrap();
+    fn the_35_asks_are_the_maps_35() {
+        let table = MAP.split("**35 messages from the app to the core.**").nth(1).unwrap();
         let table = table.split("**Buttons that reuse").next().unwrap();
         let mut in_map: Vec<&str> = table
             .split('`')
@@ -862,7 +899,7 @@ pub mod tests {
         in_map.dedup();
         let mut ours: Vec<&str> = NOW.to_vec();
         ours.sort();
-        assert_eq!(ours.len(), 32, "an ask is listed twice");
+        assert_eq!(ours.len(), 35, "an ask is listed twice");
         assert_eq!(in_map, ours);
     }
 
@@ -875,8 +912,10 @@ pub mod tests {
             Reply::Sent { .. } => "chat.send",
             Reply::Messages { .. } => "chat.open",
             Reply::Models { .. } => "model.list",
+            Reply::Fit { .. } => "model.fit",
             Reply::Settings { .. } => "settings.get",
             Reply::Log { .. } => "log.get",
+            Reply::Data { .. } => "data.get",
             Reply::Done {} => "chat.delete",
             Reply::Undo { .. } => "undo.preview",
             Reply::Undone { .. } => "undo.apply",
@@ -921,9 +960,12 @@ pub mod tests {
     fn size_limit_is_exact_both_ways() {
         assert_eq!(code(&decode(&send_of_len(MAX_LINE))), "ok");
         assert_eq!(code(&decode(&send_of_len(MAX_LINE + 1))), "too_big");
-        let ask = |n| Request { id: 1, ask: Ask::ChatSend(ChatSend { chat: 1, text: "a".repeat(n), files: None }) };
+        let ask = |n| Request {
+            id: 1,
+            ask: Ask::ChatSend(ChatSend { chat: 1, text: "a".repeat(n), files: None, anyway: None }),
+        };
         // The text length that makes the line exactly MAX_LINE.
-        let fits = MAX_LINE - br#"{"id":1,"ask":"chat.send","chat":1,"text":"","files":null}"#.len();
+        let fits = MAX_LINE - br#"{"id":1,"ask":"chat.send","chat":1,"text":"","files":null,"anyway":null}"#.len();
         assert_eq!(encode_request(&ask(fits)).unwrap().len(), MAX_LINE);
         assert_eq!(encode_request(&ask(fits + 1)).unwrap_err().code, "too_big");
     }

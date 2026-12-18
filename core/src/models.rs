@@ -17,7 +17,8 @@ const MAX_HEADER: u64 = 64 << 20;
 pub struct Facts {
     pub arch: String,
     pub name: String,
-    /// "model", "draft", "vision" or "part" (a later piece of a split model).
+    /// "model", "draft", "vision", "part" (a later piece of a split model) or "table" (a later
+    /// piece holding only Qwen 4's n-gram table, which is read from the disk, not memory).
     pub kind: String,
     pub layers: u32,
     pub trained: u64,
@@ -27,6 +28,10 @@ pub struct Facts {
     pub window: u32,
     pub short: Vec<bool>,
     pub efforts: bool,
+    /// The efforts the chat template names ("low", "medium", "high"); Qwen 4's has no medium.
+    /// None: saved before this was read, so the header is read again.
+    #[serde(default)]
+    pub levels: Option<Vec<String>>,
     pub tokenizer: String,
     pub modified: u64,
 }
@@ -104,7 +109,7 @@ pub fn read_header(path: &Path) -> Result<Facts, String> {
     if &h.bytes::<4>()? != b"GGUF" || !(2..=3).contains(&u32::from_le_bytes(h.bytes()?)) {
         return Err("not a GGUF file".into());
     }
-    let (_tensors, count) = (h.len(1 << 20)?, h.len(100_000)?);
+    let (tensors, count) = (h.len(1 << 20)?, h.len(100_000)?);
     let mut facts = Facts { kind: "model".into(), ..Facts::default() };
     let (mut ty, mut split, mut template) = (String::new(), 0, String::new());
     for _ in 0..count {
@@ -125,8 +130,15 @@ pub fn read_header(path: &Path) -> Result<Facts, String> {
         }
     }
     facts.efforts = template.contains("reasoning_effort");
+    let named = |w: &&&str| template.contains(&format!("\"{w}\"")) || template.contains(&format!("'{w}'"));
+    facts.levels = Some(["low", "medium", "high"].iter().filter(named).map(|w| w.to_string()).collect());
+    if ["", "bf16", "f16", "fp16", "f32", "fp32"].contains(&facts.name.to_lowercase().as_str()) {
+        facts.name = file_label(path); // a header named only by its number format, such as "Bf16"
+    }
+    let table = split > 0 && tensors > 0 && tensors <= 4 && only_table(&mut h, tensors)?;
     facts.kind = match () {
         _ if ty == "mmproj" || facts.arch == "clip" => "vision",
+        _ if table => "table",
         _ if split > 0 => "part",
         _ if facts.arch == "dflash" || path.to_string_lossy().to_lowercase().contains("draft") => "draft",
         _ => "model",
@@ -138,10 +150,37 @@ pub fn read_header(path: &Path) -> Result<Facts, String> {
     Ok(facts)
 }
 
+/// A file's name without `.gguf` and any `-00001-of-00002` part number.
+fn file_label(path: &Path) -> String {
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("model");
+    let split = stem.rsplit_once("-of-").and_then(|(head, _)| head.rsplit_once('-')).map(|(name, _)| name);
+    split.unwrap_or(stem).to_string()
+}
+
+/// True if every tensor is the n-gram table, `per_layer_token_embd`. llama.cpp reads it from
+/// the disk a row at a time, so it takes no memory to speak of.
+fn only_table<R: Read + Seek>(h: &mut Header<R>, tensors: u64) -> Result<bool, String> {
+    let mut all = true;
+    for _ in 0..tensors {
+        all &= h.string(true)?.starts_with("per_layer_token_embd");
+        let dims = u32::from_le_bytes(h.bytes()?);
+        if dims > 8 {
+            return Err("a tensor has impossible dimensions".into());
+        }
+        (0..dims).try_for_each(|_| h.bytes::<8>().map(|_| ()))?;
+        h.bytes::<4>()?; // the type
+        h.bytes::<8>()?; // the offset
+    }
+    Ok(all)
+}
+
 /// A model file found on this Mac, with its draft if there's one beside it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Found {
     pub key: String,
+    /// The name shown: the header's, with the Hugging Face account in front when two
+    /// accounts' files share it, such as "ISTA-DASLab-Qwen4-35B-A3B".
+    pub name: String,
     pub file: PathBuf,
     pub size: u64,
     pub draft: Option<(PathBuf, u64)>,
@@ -160,7 +199,9 @@ pub fn find(folders: &[PathBuf], known: &dyn Fn(&Path, u64, u64) -> Option<Facts
             let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
             let facts = known(&file, meta.len(), modified).or_else(|| read_header(&file).ok())?;
             let key = facts.name.to_lowercase().replace(' ', "-");
-            Some(Found { key, file, size: meta.len(), draft: None, facts: Facts { modified, ..facts } })
+            let size = if facts.kind == "model" { whole_size(&file, meta.len())? } else { meta.len() };
+            let name = facts.name.clone();
+            Some(Found { key, name, file, size, draft: None, facts: Facts { modified, ..facts } })
         })
         .collect();
     let drafts: Vec<Found> = all.iter().filter(|f| f.facts.kind == "draft").cloned().collect();
@@ -169,9 +210,42 @@ pub fn find(folders: &[PathBuf], known: &dyn Fn(&Path, u64, u64) -> Option<Facts
         let same = |d: &&Found| d.facts.name == m.facts.name && d.facts.tokenizer == m.facts.tokenizer;
         m.draft = drafts.iter().find(same).map(|d| (d.file.clone(), d.size));
     }
+    let keys: Vec<String> = all.iter().map(|m| m.key.clone()).collect();
+    for m in all.iter_mut().filter(|m| keys.iter().filter(|k| **k == m.key).count() > 1) {
+        m.name = format!("{}-{}", owner(&m.file), m.facts.name);
+        m.key = m.name.to_lowercase().replace(' ', "-");
+    }
     all.sort_by(|a, b| a.key.cmp(&b.key));
-    all.dedup_by(|a, b| a.key == b.key);
+    all.dedup_by(|a, b| a.key == b.key); // the same account's file twice, such as in two snapshots
     all
+}
+
+/// Who a file came from: the account in a Hugging Face cache folder (`models--<account>--<repo>`),
+/// or else the folder it's in.
+fn owner(file: &Path) -> String {
+    let account = |p: &Path| Some(p.file_name()?.to_str()?.strip_prefix("models--")?.split("--").next()?.to_string());
+    let folder = || file.parent()?.file_name()?.to_str().map(str::to_string);
+    file.ancestors().find_map(account).or_else(folder).unwrap_or_default()
+}
+
+/// A model's files, in order: a split model's first file is named `-00001-of-0000n`, and the
+/// engine finds the rest beside it by name. A file that isn't split is its only part.
+pub fn parts(first: &Path) -> Vec<PathBuf> {
+    let name = first.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".gguf"));
+    let split = name.and_then(|n| n.rsplit_once("-00001-of-"));
+    let Some((stem, count, n)) = split.and_then(|(s, c)| Some((s, c, c.parse::<u32>().ok()?))) else {
+        return vec![first.into()];
+    };
+    (1..=n).map(|k| first.with_file_name(format!("{stem}-{k:05}-of-{count}.gguf"))).collect()
+}
+
+/// A model's size with every part, for the memory check. An n-gram table part is left out, as
+/// it stays on the disk. None if a part is missing, as the engine couldn't load it.
+fn whole_size(first: &Path, size: u64) -> Option<u64> {
+    parts(first).iter().skip(1).try_fold(size, |total, part| {
+        let len = std::fs::metadata(part).ok()?.len();
+        Some(total + if read_header(part).is_ok_and(|f| f.kind == "table") { 0 } else { len })
+    })
 }
 
 fn walk(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
@@ -259,6 +333,7 @@ impl Slot {
         let ours = self.engine.as_ref().map_or(0, |e| e.memory());
         let low_memory = match crate::mac::memory().map(|m| fit(need, &m, ours)) {
             Some(Fit::Red) => return Err("memory pressure is red, so nothing new is loaded".into()),
+            Some(Fit::OverGpu(why)) => return Err(format!("it can't load on this Mac: {why}")),
             Some(Fit::TooBig(why)) if !anyway => return Err(format!("it doesn't fit: {why}")),
             Some(Fit::TooBig(_)) => true, // you chose to load it anyway
             fits => fits == Some(Fit::LowMemory),
@@ -307,15 +382,27 @@ pub mod tests {
 
     /// Writes a small GGUF header: (key, type, value bytes).
     pub fn gguf(kvs: &[(&str, u32, Vec<u8>)]) -> Vec<u8> {
+        gguf_with(kvs, &[])
+    }
+    /// The same, with tensor entries of these names (2 dimensions each).
+    fn gguf_with(kvs: &[(&str, u32, Vec<u8>)], tensors: &[&str]) -> Vec<u8> {
         let mut b = b"GGUF".to_vec();
         b.extend(3u32.to_le_bytes());
-        b.extend(0u64.to_le_bytes());
+        b.extend((tensors.len() as u64).to_le_bytes());
         b.extend((kvs.len() as u64).to_le_bytes());
         for (k, t, v) in kvs {
             b.extend((k.len() as u64).to_le_bytes());
             b.extend(k.as_bytes());
             b.extend(t.to_le_bytes());
             b.extend(v);
+        }
+        for name in tensors {
+            b.extend((name.len() as u64).to_le_bytes());
+            b.extend(name.as_bytes());
+            b.extend(2u32.to_le_bytes());
+            [2048u64, 128].iter().for_each(|d| b.extend(d.to_le_bytes()));
+            b.extend(30u32.to_le_bytes()); // the type
+            b.extend(0u64.to_le_bytes()); // the offset
         }
         b
     }
@@ -442,6 +529,101 @@ pub mod tests {
     }
 
     #[test]
+    fn a_split_model_counts_every_part_and_is_left_out_if_one_is_missing() {
+        let t = Tmp::new("split");
+        let first = t.put("hub/b/Big-00001-of-00003.gguf", &small("Big", "llama"));
+        let part = |k: u8, bytes: usize| {
+            let mut b = gguf(&[kv("general.basename", s("Big")), kv("split.no", (2, vec![k, 0]))]);
+            b.resize(bytes, 0);
+            t.put(&format!("hub/b/Big-{:05}-of-00003.gguf", k + 1), &b)
+        };
+        let (second, _third) = (part(1, 5_000), part(2, 7_000));
+        let whole = std::fs::metadata(&first).unwrap().len() + 12_000;
+        let found = find(&[t.0.join("hub")], &|_, _, _| None);
+        assert_eq!(found.iter().map(|f| (f.key.as_str(), f.size)).collect::<Vec<_>>(), [("big", whole)]);
+        std::fs::remove_file(second).unwrap();
+        assert!(find(&[t.0.join("hub")], &|_, _, _| None).is_empty(), "a part is missing: it can't load");
+        let one = t.put("hub/c/Solo-Q4.gguf", &small("Solo", "llama"));
+        assert_eq!(whole_size(&one, 9), Some(9), "a file that isn't split is its own size");
+    }
+
+    #[test]
+    fn a_qwen4_ngram_table_part_is_on_the_disk_not_in_memory() {
+        let t = Tmp::new("table");
+        let first = t.put("hub/q/Q4-00001-of-00002.gguf", &small("Q4", "qwen4exp"));
+        let split = |k: u8| kv("split.no", (2, vec![k, 0]));
+        let mut table = gguf_with(&[split(1)], &["per_layer_token_embd.weight"]);
+        table.resize(50_000, 0);
+        t.put("hub/q/Q4-00002-of-00002.gguf", &table);
+        let found = find(&[t.0.join("hub")], &|_, _, _| None);
+        assert_eq!(found[0].size, std::fs::metadata(&first).unwrap().len(), "the table isn't counted");
+        assert_eq!(read_header(&t.0.join("hub/q/Q4-00002-of-00002.gguf")).unwrap().kind, "table");
+        let mut weights = gguf_with(&[split(1)], &["per_layer_token_embd.weight", "blk.40.ffn_up.weight"]);
+        weights.resize(50_000, 0);
+        let part = t.put("hub/q/Q4-00002-of-00002.gguf", &weights);
+        assert_eq!(read_header(&part).unwrap().kind, "part", "a part with real weights is counted");
+        let found = find(&[t.0.join("hub")], &|_, _, _| None);
+        assert_eq!(found[0].size, std::fs::metadata(&first).unwrap().len() + 50_000);
+    }
+
+    #[test]
+    fn two_accounts_models_of_one_name_are_both_listed_with_the_account_in_front() {
+        let t = Tmp::new("clash");
+        t.put("hub/models--ISTA-DASLab--Q-GGUF/snapshots/1/Q-IQ3_XXS.gguf", &small("Qwen4", "llama"));
+        t.put("hub/models--unsloth--Q-GGUF/snapshots/1/Q-UD-Q2.gguf", &small("Qwen4", "llama"));
+        t.put("hub/models--unsloth--Q-GGUF/snapshots/2/Q-UD-Q2.gguf", &small("Qwen4", "llama"));
+        t.put("hub/models--unsloth--T-GGUF/snapshots/1/T.gguf", &small("Tiny", "llama"));
+        let found = find(&[t.0.join("hub")], &|_, _, _| None);
+        let seen: Vec<_> = found.iter().map(|f| (f.key.as_str(), f.name.as_str())).collect();
+        assert_eq!(
+            seen,
+            [("ista-daslab-qwen4", "ISTA-DASLab-Qwen4"), ("tiny", "Tiny"), ("unsloth-qwen4", "unsloth-Qwen4")],
+            "one account's file twice is listed once; a name nobody shares keeps no account"
+        );
+        assert!(found.iter().all(|f| f.facts.name != "ISTA-DASLab-Qwen4"), "the saved header is left as it is");
+    }
+
+    #[test]
+    fn the_efforts_a_chat_template_names_are_read() {
+        let t = Tmp::new("levels");
+        let with = |template: &str| {
+            let b = gguf(&[
+                kv("general.architecture", s("llama")),
+                kv("general.name", s("M")),
+                kv("tokenizer.chat_template", s(template)),
+                kv("llama.block_count", n(4)),
+                kv("llama.attention.head_count_kv", n(2)),
+                kv("llama.attention.key_length", n(64)),
+                kv("llama.attention.value_length", n(64)),
+            ]);
+            read_header(&t.put("M.gguf", &b)).unwrap().levels.unwrap()
+        };
+        let qwen4 = "{%- if reasoning_effort not in ('xhigh', 'high', 'low', 'off') -%}";
+        assert_eq!(with(qwen4), ["low", "high"], "Qwen 4's names no medium");
+        let inkling = r#"{%- set effort_map = {"low": 0.2, "medium": 0.7, "high": 0.9} -%} reasoning_effort"#;
+        assert_eq!(with(inkling), ["low", "medium", "high"]);
+        assert!(with("no efforts here").is_empty());
+    }
+
+    #[test]
+    fn a_header_named_only_bf16_is_named_by_its_file() {
+        let t = Tmp::new("bf16");
+        let mut b = gguf(&[
+            kv("general.architecture", s("llama")),
+            kv("general.name", s("Bf16")),
+            kv("llama.block_count", n(4)),
+            kv("llama.attention.head_count_kv", n(2)),
+            kv("llama.attention.key_length", n(64)),
+            kv("llama.attention.value_length", n(64)),
+        ]);
+        let unbound = t.put("Qwen4-Unbound-RCO-IQ3_XXS-00001-of-00002.gguf", &b);
+        assert_eq!(read_header(&unbound).unwrap().name, "Qwen4-Unbound-RCO-IQ3_XXS");
+        b = small("Tiny", "llama");
+        assert_eq!(read_header(&t.put("Tiny-Q4.gguf", &b)).unwrap().name, "Tiny", "a real name is kept");
+        assert_eq!(file_label(Path::new("/m/Solo-Q4.gguf")), "Solo-Q4");
+    }
+
+    #[test]
     fn a_busy_file_is_found_with_home_expanded() {
         let t = Tmp::new("busy");
         assert_eq!(busy(""), None);
@@ -485,10 +667,17 @@ pub mod tests {
         let e =
             slot.load("a", Box::new(says(&["OK"])), 0, &lock.display().to_string(), false, &mut |_| {}).unwrap_err();
         assert!(e.ends_with("eval.lock exists, so no model is loaded"), "{e}");
-        let e = slot.load("a", Box::new(says(&["OK"])), 1 << 50, "", false, &mut |_| {}).unwrap_err();
+        let gpu = crate::mac::memory().unwrap().gpu_limit;
+        let e = slot.load("a", Box::new(says(&["OK"])), gpu + 1, "", true, &mut |_| {}).unwrap_err();
+        assert!(e.starts_with("it can't load on this Mac: needs about"), "over the GPU limit, even anyway: {e}");
+        assert_eq!(slot.loaded(), None);
+        if crate::mac::memory().unwrap().can_free >= gpu {
+            return println!("this Mac can free more than its GPU limit, so nothing is too big under it");
+        }
+        let e = slot.load("a", Box::new(says(&["OK"])), gpu, "", false, &mut |_| {}).unwrap_err();
         assert!(e.starts_with("it doesn't fit: needs about"), "{e}");
         assert_eq!(slot.loaded(), None);
-        let m = slot.load("a", Box::new(says(&["OK"])), 1 << 50, "", true, &mut |_| {}).unwrap();
+        let m = slot.load("a", Box::new(says(&["OK"])), gpu, "", true, &mut |_| {}).unwrap();
         assert!(m.low_memory && slot.loaded() == Some("a"), "with your yes it loads, marked low memory");
     }
 

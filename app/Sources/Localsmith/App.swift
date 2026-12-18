@@ -103,6 +103,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.stopEverything()
     }
 
+    @objc func zoom(_ sender: NSMenuItem) {
+        model.zoom(by: sender.tag)
+    }
+
     @objc func toggleSidebar() {
         model.sidebarShown.toggle()
     }
@@ -143,7 +147,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.target = self
         chat.addItem(withTitle: "Stop Everything", action: #selector(stopEverything), keyEquivalent: ".").target = self
         let view = NSMenu(title: "View")
-        view.addItem(withTitle: "Mission Control", action: #selector(openMission), keyEquivalent: "0").target = self
+        let mission = view.addItem(withTitle: "Mission Control", action: #selector(openMission), keyEquivalent: "m")
+        (mission.keyEquivalentModifierMask, mission.target) = ([.command, .shift], self)
+        view.addItem(.separator())
+        for (title, key, by) in [("Zoom In", "=", 1), ("Zoom Out", "-", -1), ("Actual Size", "0", 0)] {
+            let item = view.addItem(withTitle: title, action: #selector(zoom), keyEquivalent: key)
+            (item.target, item.tag) = (self, by)
+        }
+        view.addItem(.separator())
         view.addItem(withTitle: "Show or Hide Sidebar", action: #selector(toggleSidebar), keyEquivalent: "\\").target =
             self
         let edit = NSMenu(title: "Edit")

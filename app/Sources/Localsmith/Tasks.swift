@@ -42,7 +42,7 @@ struct TasksPanel: View {
                 .onTapGesture(count: 2) { width = 300 }
                 .onHover { $0 ? NSCursor.resizeLeftRight.push() : NSCursor.pop() }
             VStack(alignment: .leading, spacing: 8) {
-                Text("Tasks").font(.headline)
+                Text("Tasks").zfont(.headline)
                 if tasks.isEmpty {
                     Text("No tasks yet. The model adds them as it works.").foregroundStyle(Color(Look.quiet))
                 }
@@ -54,7 +54,7 @@ struct TasksPanel: View {
                     }
                 }
                 if !tasks.isEmpty {
-                    Text(AppModel.tally(tasks)).font(.caption).foregroundStyle(Color(Look.quiet))
+                    Text(AppModel.tally(tasks)).zfont(.caption).foregroundStyle(Color(Look.quiet))
                 }
             }
             .padding(14).frame(width: width, alignment: .topLeading)
@@ -65,7 +65,7 @@ struct TasksPanel: View {
     private func row(_ t: TaskItem, now: Bool) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: t.done ? "checkmark" : now ? "circle.fill" : "circle")
-                .font(.system(size: now ? 8 : 10)).frame(width: 12)
+                .zfont(size: now ? 8 : 10).frame(width: 12)
             Text(t.text).foregroundStyle(t.done ? Color(Look.quiet) : .primary)
         }
         .accessibilityElement(children: .combine)

@@ -331,7 +331,7 @@ Starts only if 0.7 passed.
 - [ ] Note each failure, surprise and annoyance.
 - [ ] Fix the ones that matter, weekly.
 - [ ] Watch memory, speed, and how often you approve without reading.
-- [ ] Finish export and delete-everything (F23).
+- [x] Finish export and delete-everything (F23).
 
 **Done when:** two weeks pass with no guardrail failure, no lost work, and no serious bug open.
 

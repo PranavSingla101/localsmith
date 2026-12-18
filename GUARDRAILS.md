@@ -68,7 +68,7 @@ Model asks for an action
 |---|---|---|
 | Localsmith.app (Swift) | Show screens, ask you, open files you click | Run model actions |
 | localsmith-core (Rust) | Decide, and start limited actions | Show its own approval or approve itself |
-| Model engine | Read its model file, use the GPU, answer the core | Read your projects or use the internet |
+| Model engine | Read its model's files (each part of a split model, named exactly *(18 Dec, with your OK)*), use the GPU, answer the core | Read your projects or use the internet |
 | Sandboxed command | Work in one project folder | Reach the network, other folders or secrets |
 | BrowserOS neo | Browse, through five tools | Receive a tool call the core hasn't checked |
 
@@ -403,7 +403,7 @@ Model asks for an action
 - It can't always tell whether another program is using the same Ollama model, so it asks before unloading one that was already there.
 
 **Memory**
-- Before loading, it estimates the need and warns if it's unlikely to fit.
+- Before loading, it estimates the need and warns if it's unlikely to fit. It asks as you pick the model; you may then press Load Anyway, for that chat's next task only. A model over the graphics chip's limit never loads *(Load Anyway added 17 Dec, with your OK)*.
 - At red memory pressure it starts nothing new and offers to unload. It never closes other apps.
 - llama.cpp's own prompt cache is off. This build's default is 8 GB.
 

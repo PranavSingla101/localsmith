@@ -43,7 +43,7 @@ struct ApprovalPanel: View {
     private func approval(_ ready: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(card.what).font(.system(.body, design: .monospaced)).lineLimit(4)
+                Text(card.what).zfont(.body, design: .monospaced).lineLimit(4)
                     .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityLabel("Approval: \(card.what)")
                 if card.isPlan {
@@ -60,7 +60,7 @@ struct ApprovalPanel: View {
                 }
             }
             if let risk = card.risk {
-                Text(risk).font(.callout).foregroundStyle(.red).accessibilityLabel("Risk: \(risk)")
+                Text(risk).zfont(.callout).foregroundStyle(.red).accessibilityLabel("Risk: \(risk)")
             }
             if let detail = card.detail {
                 Detail(text: detail) { model.readToEnd(in: chat) }
@@ -105,7 +105,7 @@ struct Detail: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(lines, id: \.0) { _, line in
-                    Text(line.isEmpty ? " " : line).font(.system(.caption, design: .monospaced))
+                    Text(line.isEmpty ? " " : line).zfont(.caption, design: .monospaced)
                 }
                 Color.clear.frame(height: 1).onAppear(perform: reachedEnd)
             }

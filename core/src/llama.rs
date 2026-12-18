@@ -17,6 +17,8 @@ use std::time::{Duration, Instant};
 const PROFILE: &str = include_str!("engine.sb");
 const READY_WITHIN: Duration = Duration::from_secs(180);
 const QUICK: Duration = Duration::from_secs(10);
+/// The sandbox names each part of a split model; engine.sb has this many slots.
+pub const MOST_PARTS: usize = 8;
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -39,6 +41,22 @@ pub fn fingerprint(folder: &Path) -> Result<String, String> {
         all.update(Sha256::digest(&data));
     }
     Ok(hex(&all.finalize()))
+}
+
+/// What the engine is told to load. A split model gets links in its private folder, named as
+/// the parts are, since the engine finds the rest by name beside the first and the real files
+/// may be named by their hashes (Hugging Face's cache). The sandbox names each real file.
+fn link_parts(first: &Path, real: &[PathBuf], work: &Path) -> Result<PathBuf, String> {
+    if real.len() == 1 {
+        return Ok(real[0].clone());
+    }
+    let dir = work.join("model");
+    fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    for (name, to) in crate::models::parts(first).iter().zip(real) {
+        let link = dir.join(name.file_name().ok_or("a part has no name")?);
+        std::os::unix::fs::symlink(to, &link).map_err(|e| format!("{}: {e}", link.display()))?;
+    }
+    Ok(dir.join(first.file_name().ok_or("the model has no name")?))
 }
 
 /// The engine's options, in order. Every one is in this build's own help text (Stage 0).
@@ -116,16 +134,25 @@ impl Llama {
         if now != self.trusted {
             return Err(format!("engine_changed: the engine's files changed since you trusted them (now {:.12})", now));
         }
-        let (model, draft) = (found(&self.model)?, self.draft.as_deref().map(found).transpose()?);
+        let parts: Vec<PathBuf> =
+            crate::models::parts(&self.model).iter().map(|p| found(p)).collect::<Result<_, _>>()?;
+        if parts.len() > MOST_PARTS {
+            return Err(format!("a model in more than {MOST_PARTS} parts can't load"));
+        }
+        let draft = self.draft.as_deref().map(found).transpose()?;
         let (root, key) = self.prepare()?;
         let (work, sock) = (root.join("work"), root.join("work/e.sock"));
+        let model = link_parts(&self.model, &parts, &work).inspect_err(|_| drop(fs::remove_dir_all(&root)))?;
         let args = arguments(&model, draft.as_deref(), &sock, &work.join("key"), self.context);
         let param = |k: &str, v: &Path| ["-D".to_string(), format!("{k}={}", v.display())];
-        let mut boxed: Vec<String> = [("PROGRAM", &program), ("ENGINE", &folder), ("MODEL", &model)]
+        let mut boxed: Vec<String> = [("PROGRAM", &program), ("ENGINE", &folder), ("MODEL", &parts[0])]
             .iter()
             .flat_map(|(k, v)| param(k, v))
             .collect();
-        boxed.extend(param("DRAFT", draft.as_deref().unwrap_or(&model)));
+        for k in 2..=MOST_PARTS {
+            boxed.extend(param(&format!("PART{k}"), parts.get(k - 1).unwrap_or(&parts[0]))); // unused: the first
+        }
+        boxed.extend(param("DRAFT", draft.as_deref().unwrap_or(&parts[0])));
         boxed.extend([param("WORK", &work), param("FAKEHOME", &root.join("home")), param("SOCK", &sock)].concat());
         boxed.extend(["-p".into(), PROFILE.into(), program.display().to_string()]);
         boxed.extend(args);
@@ -164,18 +191,20 @@ impl Llama {
             return Err(format!("the context is {ctx}, not {}", self.context));
         }
         let path = props["model_path"].as_str().map(PathBuf::from);
-        if path.is_some_and(|p| fs::canonicalize(&self.model).ok() != Some(p)) {
+        if path.is_some_and(|p| fs::canonicalize(&p).ok() != fs::canonicalize(&self.model).ok()) {
             return Err("the engine loaded a different model".into());
         }
         Ok(self.context)
     }
 }
 
-fn effort(e: Option<Effort>) -> f64 {
+/// The effort as the chat template's word. Inkling's template maps these to 0.2, 0.7 and 0.9;
+/// Qwen 4's takes only words (xhigh, high, low, off) and has no medium, so it isn't offered there.
+pub fn effort(e: Option<Effort>) -> &'static str {
     match e {
-        Some(Effort::High) => 0.9,
-        Some(Effort::Medium) => 0.7,
-        _ => 0.2,
+        Some(Effort::High) => "high",
+        Some(Effort::Medium) => "medium",
+        _ => "low",
     }
 }
 
@@ -277,11 +306,9 @@ impl Engine for Llama {
     fn memory(&self) -> u64 {
         let Some(r) = self.run.as_ref() else { return 0 };
         let Some(own) = crate::mac::footprint(r.kept.pid) else { return 0 };
-        let files: Vec<PathBuf> = [Some(&self.model), self.draft.as_ref()]
-            .into_iter()
-            .flatten()
-            .filter_map(|p| p.canonicalize().ok())
-            .collect();
+        let mut files = crate::models::parts(&self.model);
+        files.extend(self.draft.clone());
+        let files: Vec<PathBuf> = files.iter().filter_map(|p| p.canonicalize().ok()).collect();
         own + crate::mac::mapped(r.kept.pid, &|p| files.iter().any(|f| f == p)).unwrap_or(0)
     }
 
@@ -390,6 +417,30 @@ mod tests {
         for bad in ["--tools", "--mcp-config", "--hf-repo", "-hf", "--port", "--api-key", "--rpc", "--slot-save-path"] {
             assert_eq!(never_used(&[bad.to_string()]).map(String::as_str), Some(bad));
         }
+    }
+
+    #[test]
+    fn a_split_model_in_the_hugging_face_cache_loads_and_only_its_parts_are_read() {
+        let peek = std::env::temp_dir().join(format!("lsm-llama-split-{}/blobs/other", std::process::id()));
+        let mut s = Setup::new("split", json!({"peek": peek}));
+        fs::create_dir_all(s.dir.join("blobs")).unwrap();
+        fs::create_dir_all(s.dir.join("snap")).unwrap();
+        for (blob, k) in [("aaa", 1), ("bbb", 2)] {
+            fs::write(s.dir.join("blobs").join(blob), b"GGUF").unwrap();
+            let link = s.dir.join(format!("snap/Big-{k:05}-of-00002.gguf"));
+            std::os::unix::fs::symlink(format!("../blobs/{blob}"), link).unwrap();
+        }
+        fs::write(s.dir.join("blobs/other"), b"not a part").unwrap();
+        s.model = s.dir.join("snap/Big-00001-of-00002.gguf");
+        let mut e = s.engine();
+        e.load().expect("both parts are read, by the names the engine looks for");
+        let work = e.run.as_ref().unwrap().root.join("work");
+        assert_eq!(fs::read_to_string(work.join("peek.txt")).unwrap(), "denied", "a file beside the parts isn't");
+        let args: Vec<String> = serde_json::from_slice(&fs::read(work.join("args.json")).unwrap()).unwrap();
+        assert_eq!(args[2], work.join("model/Big-00001-of-00002.gguf").display().to_string());
+        e.unload().unwrap();
+        fs::remove_file(s.dir.join("blobs/bbb")).unwrap();
+        assert!(s.engine().load().unwrap_err().contains("Big-00002-of-00002"), "a missing part stops it first");
     }
 
     #[test]

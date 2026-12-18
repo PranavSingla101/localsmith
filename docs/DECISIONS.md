@@ -380,3 +380,90 @@ Each rule in GUARDRAILS section 13 was matched to a test. Three rules written th
 - **Old projects:** ones saved the old way ask once to be chosen again. Taking the folder number alone would have trusted any disk mounted at that path.
 - Limits: `paths.rs` 380 lines, `mac.rs` 250.
 - **Second bug, found choosing them again:** "Choose Folder Again" said "is already added" when the folder was still at its path. The app's first look didn't say which project it was for. It does now, and the core refuses only when another project already has that folder.
+
+## 17 Dec 2026: Stage 7, the rest of F23
+
+Started on `stage-7`, from `main`, after Stages 3 to 6 were merged.
+
+- **Two messages, 34 now:** `data.get` (storage by part, and FileVault) and `log.clear`. The app exports the log itself from `log.get` pages, so that needs no message.
+- **Export** gives commands whole with the line saying how they ended, edits and new files as diffs, and check lines. It leaves out what a step read (files, command output) and the model's thinking, so it holds what was done, not what was seen.
+- **Storage** counts space on disk by part, and doesn't follow links.
+- **FileVault** is read with `/usr/bin/fdesetup status`, from `files.rs`, one of the files allowed to start programs. The app says only when it's off or unknown (GUARDRAILS section 18).
+- **Clearing the log** keeps one line saying it was cleared (GUARDRAILS section 19 says you can clear it).
+- **The delete dialog** now says Time Machine copies and snapshots can't be reached (Backend 2 section 13).
+- **Two bugs found while building it:** delete-everything refused any data folder holding `work`, which every command makes, so it never worked once a command had run. And log pages ended at 100 lines even partway through a second, so "Show older" skipped lines in that second. A page now takes the whole second.
+- Limits: `db.rs` 1510 lines, `files.rs` 940, `proto.rs` 780.
+
+## 17 Dec 2026: a split model's size counts every part (Stage 7 fix, asked for by you)
+
+- **The bug:** a model split into parts was sized by its first file only. Unsloth's 2-bit Qwen 4 (27.7 GB in two files) showed as 16.2 GB, so the memory check would have let it load on a 32 GB Mac.
+- **The fix:** the parts named `-0000k-of-0000n` beside the first file are added in. A model with a part missing isn't listed, as the engine couldn't load it.
+- Limit: `models.rs` 320 lines.
+
+## 17 Dec 2026: Ollama models that can't chat and use tools aren't listed (Stage 7 fix, asked for by you)
+
+- **The bug:** Nemotron 3.5 Decision can only make "decisions": no chat, no tools. Localsmith listed it anyway, and loading it would fail with an unclear error.
+- **The fix:** a model is listed only if Ollama's abilities include both chat (`completion`) and `tools`. An Ollama too old to report abilities keeps its models, as before.
+
+## 17 Dec 2026: Qwen 4's n-gram table isn't counted as memory (Stage 7 fix, asked for by you)
+
+- **The bug:** every Qwen 4 build's second file is an n-gram table (11.5 GB in Unsloth's builds, 22 or 41 GB in ISTA-DASLab's). llama.cpp reads it from the disk a row at a time, so it takes almost no memory, but the split-model fix above counted it, so every Qwen 4 build looked too big.
+- **The fix:** a later part whose only tensors are `per_layer_token_embd` is read as a "table" and left out of the size. Found by reading the part's tensor names, at most 4 of them.
+- **Not yet checked:** a real Qwen 4 load in Localsmith, which also needs a llama.cpp with Qwen 4 support.
+- Limit: `models.rs` 340 lines.
+
+## 17 Dec 2026: models of one name from different accounts are both listed (Stage 7 fix, asked for by you)
+
+- **The bug:** ISTA-DASLab's and Unsloth's Qwen 4 both call themselves "Qwen4-35B-A3B" inside the file. Models were keyed by that name and one per key was kept, so ISTA's didn't show.
+- **The fix, as you asked:** when two files share a name, each gets its Hugging Face account in front: "ISTA-DASLab-Qwen4-35B-A3B", "unsloth-Qwen4-35B-A3B". Outside the cache, the folder's name is used. The same account's file found twice is still listed once. The saved header keeps the file's own name.
+- Limit: `models.rs` 360 lines.
+
+## 17 Dec 2026: a model named only "Bf16" is named by its file (Stage 7, a small gap filled)
+
+- **The gap:** Unbound's Qwen 4 file has no basename, and its name field says only "Bf16", the format it was converted from. It would have been listed as "Bf16".
+- **The fix:** a missing name, or one that is only a number format (bf16, f16, fp16, f32, fp32), is replaced by the file's name without `.gguf` and the `-00001-of-00002` part: "Qwen4-35B-A3B-Unbound-RCO-IQ3_XXS".
+- Limit: `models.rs` 370 lines.
+
+## 17 Dec 2026: Load Anyway when a model doesn't fit (Stage 7, a guardrail's wording, approved by you)
+
+- **Why:** you asked whether the memory check was too aggressive. It counts as freeable only what macOS gives up at once (free memory, cached files, purgeable). It leaves out idle apps' memory, which macOS can compress or swap. GUARDRAILS and Backend 3 said it should warn and ask, but the app only refused, with Dismiss.
+- **What changed:** "it doesn't fit" now offers **Load Anyway**. It sends "Continue" in that chat with `anyway: true`, and that chat's next task loads its model anyway, once, marked "Low memory". The core already had `--anyway` for tests by hand.
+- **Still refused, even anyway:** red memory pressure, and a model over the graphics chip's limit (about two thirds of memory up to 36 GB). That limit used to be folded into "doesn't fit". It now has its own message, "it can't load on this Mac", with no Load Anyway.
+- **The cost:** a loaded model's memory can't be compressed or swapped, so other apps are squeezed instead. If they're busy, the Mac slows.
+- Limit: `mac.rs` 260 lines.
+
+## 18 Dec 2026: Ask about fit when you pick a model, and keep the model you picked (Stage 7, your request)
+
+- **Why:** you picked Qwen 4 Unbound, sent, and got "it doesn't fit". The core then put the chat back on gemma4:12b (the 6 Dec rule), so Load Anyway loaded gemma. You asked for the choice as you pick the model, and for the chat never to switch back by itself.
+- **What changed:** a new ask, `model.fit`, makes the same memory check loading makes. The app asks it when you pick a model. If it doesn't fit, a pop-up gives the numbers with **Load Anyway** and Cancel. Over the graphics chip's limit or at red pressure, it says why, with OK only, and the model isn't taken.
+- Load Anyway goes with `chat.set` (or `chat.create` on New) as `anyway: true`, for the chat's next task. Picking another model without it takes it back.
+- A failed load no longer puts the chat back on its old model. The 6 Dec rule is replaced: you're told why, and you pick another model yourself.
+- If the core can't answer, the pick is taken and loading checks again.
+- 35 asks now; map, samples and both sides' tests updated.
+- Limits: `pipe.rs` 420, `proto.rs` 810, `task.rs` 1910 lines.
+
+## 18 Dec 2026: The engine may read each part of a split model (Stage 7, a guardrail, approved by you)
+
+- **Why:** Qwen 4 failed with "failed to load model". Every Qwen 4 download is split into 2 files. Localsmith gave llama.cpp the first file's real path, a hashed name in Hugging Face's cache, so llama.cpp couldn't find `-00002-of-00002` beside it. And the engine's sandbox let it read exactly one model file (plus a draft), so it couldn't have read the second anyway. No split model had loaded before.
+- **What changed:** the engine's private folder gets a `model` folder of links named as the parts, pointing at the real files. llama.cpp is told to load the first link. The sandbox (`engine.sb`) names each part's real file exactly, in slots PART2 to PART8; unused slots repeat the first part. No folder is opened up, so other downloads beside the parts stay unreadable. Every part must exist before the engine starts. A file that isn't split runs as before, with no links.
+- **Tests:** a split model stored like Hugging Face's cache loads in the real sandbox; the fake engine now reads every part as llama.cpp does, and a file beside the parts is denied. Memory counts every part the engine has mapped.
+- You approved it on 18 Dec ("Yes, fix it").
+
+## 18 Dec 2026: Effort is sent as a word, and only efforts a model's template names are offered (Stage 7)
+
+- **Why:** Qwen 4 loaded, then every reply failed: its chat template refused effort 0.2 ("Supported efforts are xhigh, high, low and off").
+- **What changed:** llama.cpp models get `reasoning_effort` as `low`, `medium` or `high`, not 0.2, 0.7 or 0.9. Inkling's template maps those words to the same numbers, so Inkling is unchanged.
+- A model's header now records which of the three words its template names. Qwen 4 names `low` and `high`, so its menu offers Low and High; a chat on Medium sends the model's own default instead, as for any effort a model doesn't offer. A template naming none offers all three, as before. Headers saved before this are read again once.
+- Limits: `models.rs` 390, `task.rs` 1930 lines.
+
+## 18 Dec 2026: Zoom, and Mission Control moves to ⇧⌘M (Stage 7, your request)
+
+- **Why:** you asked for ⌘+ and ⌘− to make things bigger and smaller, as in Claude.
+- **What changed:** the View menu has Zoom In (`⌘+`, the `=` key), Zoom Out (`⌘−`) and Actual Size (`⌘0`). Every text size in the app is multiplied by the zoom, in steps of 80%, 90%, 100%, 110%, 125%, 150%, 175% and 200%, as Mail and Messages do. It's kept between launches. Spacing, icons, menus and the sidebar's section headers keep macOS's own size.
+- **Fixed the same day:** the first version scaled the whole window as a picture. macOS kept its controls at their unzoomed places, so clicks missed what you saw. Scaling the window's coordinates instead didn't make clicks follow either. Zooming the text keeps the layout real, so clicks land. Every font now goes through `zfont`, and a test fails if a view sets a plain `.font(`. The sidebar rows and the chat's messages are drawn in their own macOS views, so the zoom is handed to them directly.
+- `⌘0` was Mission Control (15 Dec). Since `⌘0` means actual size in Claude and most Mac apps, Mission Control moves to `⇧⌘M`; the sidebar row still opens it.
+
+## 18 Dec 2026: GitHub CI runs only when started by hand (your request)
+
+- **Why:** the repo is private, and GitHub counts macOS minutes 10× against the free 2,000 a month. CI ran on every push: 30 runs this month, about 1,500 of the 2,000 minutes. Spending stays at zero.
+- **What changed:** `.github/workflows/ci.yml` runs on `workflow_dispatch` only, never on push. Start it from the Actions tab or with `gh workflow run ci.yml --ref <branch>`; I start it only when you ask. `make ci` on this Mac is the same check and costs nothing.

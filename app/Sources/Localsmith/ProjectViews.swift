@@ -24,7 +24,7 @@ struct ProjectLabel: View {
             }
             Spacer()
             if project.missing {
-                Text("Missing").font(.caption).foregroundStyle(Color(Look.amber))
+                Text("Missing").zfont(.caption).foregroundStyle(Color(Look.amber))
                     .help("The folder was moved, renamed or replaced. Choose it again from this menu.")
             } else if project.notes == .changed {
                 Image(systemName: "exclamationmark.triangle").foregroundStyle(Color(Look.amber))
@@ -104,8 +104,8 @@ struct AddingSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(adding.project == nil ? "Add \(adding.name)?" : "Project notes for \(adding.name)").font(.title3)
-            Text(adding.path).font(.caption).foregroundStyle(Color(Look.quiet)).textSelection(.enabled)
+            Text(adding.project == nil ? "Add \(adding.name)?" : "Project notes for \(adding.name)").zfont(.title3)
+            Text(adding.path).zfont(.caption).foregroundStyle(Color(Look.quiet)).textSelection(.enabled)
             if let w = adding.look.warning {
                 Label(w, systemImage: "exclamationmark.triangle").foregroundStyle(Color(Look.amber))
             }
@@ -132,10 +132,10 @@ struct AddingSheet: View {
 
     @ViewBuilder private var notes: some View {
         if let n = adding.look.notes {
-            Text("Notes in \(n.file), about \(n.tokens) tokens").font(.headline)
+            Text("Notes in \(n.file), about \(n.tokens) tokens").zfont(.headline)
             Text("The model reads these at the start of every task. They can't change modes, rules, limits or tools.")
-                .font(.caption).foregroundStyle(Color(Look.quiet))
-            Text(n.text).font(.system(.body, design: .monospaced)).textSelection(.enabled)
+                .zfont(.caption).foregroundStyle(Color(Look.quiet))
+            Text(n.text).zfont(.body, design: .monospaced).textSelection(.enabled)
                 .padding(8).frame(maxWidth: .infinity, alignment: .leading).background(Color(Look.card))
             if !adding.notesUsable {
                 Text("Over 2,000 tokens, so they can't be used. Shorten them first.").foregroundStyle(Color(Look.red))
@@ -157,14 +157,14 @@ struct AddingSheet: View {
                 ? "Looked at the first \(l.looked) files and folders, then stopped."
                 : "Looked at \(l.looked) files and folders."
         )
-        .font(.caption).foregroundStyle(Color(Look.quiet))
+        .zfont(.caption).foregroundStyle(Color(Look.quiet))
     }
 
     @ViewBuilder private func list(_ title: String, _ names: [String]) -> some View {
         if !names.isEmpty {
-            Text(title).font(.headline)
+            Text(title).zfont(.headline)
             Text(names.joined(separator: "\n") + (names.count == 20 ? "\nand more" : ""))
-                .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                .zfont(.caption, design: .monospaced).textSelection(.enabled)
         }
     }
 }

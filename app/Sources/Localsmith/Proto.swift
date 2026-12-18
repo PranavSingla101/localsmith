@@ -49,11 +49,13 @@ enum Choice: String, Codable, Sendable {
 /// The asks so far. The others in the backend map come in later stages.
 enum Ask: Equatable, Sendable {
     case chatList
+    /// `anyway`: Load Anyway, chosen as you picked the model; also on `chatSet`, with a model.
     case chatCreate(
         text: String, model: String? = nil, effort: Effort? = nil, project: UInt64? = nil, mode: ChatMode? = nil,
-        files: [Attach]? = nil)
+        files: [Attach]? = nil, anyway: Bool = false)
     /// `files`: what you attached with `@` or by dropping (F15), in a project's chat only.
-    case chatSend(chat: UInt64, text: String, files: [Attach]? = nil)
+    /// `anyway`: Load Anyway was pressed, so this task loads the chat's model though it doesn't fit.
+    case chatSend(chat: UInt64, text: String, files: [Attach]? = nil, anyway: Bool = false)
     /// The `@` picker: names in the project holding `text`'s letters in order.
     case filesFind(project: UInt64, text: String)
     /// The Files panel: a folder's names ("." is the top), and one file's text.
@@ -62,7 +64,9 @@ enum Ask: Equatable, Sendable {
     case chatOpen(chat: UInt64, before: UInt64? = nil)
     case chatSet(
         chat: UInt64, title: String? = nil, model: String? = nil, effort: Effort? = nil, mode: ChatMode? = nil,
-        project: UInt64? = nil)
+        project: UInt64? = nil, anyway: Bool = false)
+    /// Whether a model would load now, asked as you pick it.
+    case modelFit(model: String)
     case chatDelete(chat: UInt64)
     case chatExport(chat: UInt64, path: String)
     case chatSummarise(chat: UInt64)
@@ -87,7 +91,9 @@ enum Ask: Equatable, Sendable {
     case settingsGet
     case settingsSet(key: String, value: String)
     case logGet(before: UInt64? = nil)
+    case logClear
     case dataDelete
+    case dataGet
     case answer(approval: String, fingerprint: String, say: Choice)
     /// A folder you chose: looked at, or saved with `save`; `notes` approves the notes you saw.
     case projectAdd(path: String, save: Bool? = nil, notes: String? = nil, again: UInt64? = nil)
@@ -123,11 +129,14 @@ enum Ask: Equatable, Sendable {
         case .taskUnsteer: "task.unsteer"
         case .modelList: "model.list"
         case .modelUnload: "model.unload"
+        case .modelFit: "model.fit"
         case .memoryWatch: "memory.watch"
         case .settingsGet: "settings.get"
         case .settingsSet: "settings.set"
         case .logGet: "log.get"
+        case .logClear: "log.clear"
         case .dataDelete: "data.delete"
+        case .dataGet: "data.get"
         case .answer: "answer"
         case .projectAdd: "project.add"
         case .projectSet: "project.set"
@@ -147,19 +156,23 @@ struct Request: Encodable, Equatable, Sendable {
         try c.encode(id, forKey: "id")
         try c.encode(ask.name, forKey: "ask")
         switch ask {
-        case .chatList, .modelList, .modelUnload, .settingsGet, .dataDelete, .missionGet:
+        case .chatList, .modelList, .modelUnload, .settingsGet, .dataDelete, .dataGet, .logClear, .missionGet:
             break
-        case .chatCreate(let text, let model, let effort, let project, let mode, let files):
+        case .chatCreate(let text, let model, let effort, let project, let mode, let files, let anyway):
             try c.encode(text, forKey: "text")
             try c.encodeIfPresent(model, forKey: "model")
             try c.encodeIfPresent(effort, forKey: "effort")
             try c.encodeIfPresent(project, forKey: "project")
             try c.encodeIfPresent(mode, forKey: "mode")
             try c.encodeIfPresent(files, forKey: "files")
-        case .chatSend(let chat, let text, let files):
+            if anyway { try c.encode(true, forKey: "anyway") }
+        case .modelFit(let model):
+            try c.encode(model, forKey: "model")
+        case .chatSend(let chat, let text, let files, let anyway):
             try c.encode(chat, forKey: "chat")
             try c.encode(text, forKey: "text")
             try c.encodeIfPresent(files, forKey: "files")
+            if anyway { try c.encode(true, forKey: "anyway") }
         case .filesFind(let project, let text):
             try c.encode(project, forKey: "project")
             try c.encode(text, forKey: "text")
@@ -173,13 +186,14 @@ struct Request: Encodable, Equatable, Sendable {
         case .chatOpen(let chat, let before):
             try c.encode(chat, forKey: "chat")
             try c.encodeIfPresent(before, forKey: "before")
-        case .chatSet(let chat, let title, let model, let effort, let mode, let project):
+        case .chatSet(let chat, let title, let model, let effort, let mode, let project, let anyway):
             try c.encode(chat, forKey: "chat")
             try c.encodeIfPresent(title, forKey: "title")
             try c.encodeIfPresent(model, forKey: "model")
             try c.encodeIfPresent(effort, forKey: "effort")
             try c.encodeIfPresent(mode, forKey: "mode")
             try c.encodeIfPresent(project, forKey: "project")
+            if anyway { try c.encode(true, forKey: "anyway") }
         case .chatDelete(let chat), .chatSummarise(let chat):
             try c.encode(chat, forKey: "chat")
         case .chatBrowse(let chat, let on, let accept):
@@ -533,6 +547,18 @@ struct LogEntry: Codable, Equatable, Sendable {
     let text: String
 }
 
+/// One part of the data folder and the space it takes (Settings, Data).
+struct Stored: Codable, Equatable, Sendable {
+    let part: String
+    let bytes: UInt64
+}
+
+/// The data folder by part, and whether FileVault is on (nil if macOS didn't say).
+struct DataFacts: Codable, Equatable, Sendable {
+    let storage: [Stored]
+    let filevault: Bool?
+}
+
 /// Whether a chat may browse now (F22). If neo's tools changed, it's off: `changed` says how, and
 /// `accept` is what to send back to accept exactly that.
 struct Browsing: Codable, Equatable, Sendable {
@@ -540,6 +566,15 @@ struct Browsing: Codable, Equatable, Sendable {
     let changed: [String]
     let accept: String?
     let warning: String?
+}
+
+/// Whether a model would load now: "loads", "low", "too_big" (Load Anyway may load it),
+/// "over_gpu" or "red" (it won't). `why`: the numbers, when it doesn't load.
+struct ModelFit: Codable, Equatable, Sendable {
+    let fit: String
+    let why: String?
+
+    var fits: Bool { fit == "loads" || fit == "low" }
 }
 
 /// What `ok` holds, by the ask it answers.
@@ -551,8 +586,10 @@ enum Reply: Equatable, Sendable {
     /// A chat's messages, and the model's task list for it.
     case messages([Message], more: Bool, tasks: [TaskItem] = [])
     case models([ModelInfo])
+    case fit(ModelFit)
     case settings([String: String])
     case log([LogEntry], more: Bool)
+    case data(DataFacts)
     case undo([UndoItem])
     /// The undo's divider (undo to it to undo the undo), and the files left alone.
     case undone(divider: UInt64, restored: UInt32, skipped: [String])
@@ -659,10 +696,12 @@ extension Incoming {
             let m = try ok(line, Messages.self)
             return .messages(m.messages, more: m.more, tasks: m.tasks)
         case .modelList: return .models(try ok(line, Models.self).models)
+        case .modelFit: return .fit(try ok(line, ModelFit.self))
         case .settingsGet: return .settings(try ok(line, Settings.self).settings)
         case .logGet:
             let l = try ok(line, Log.self)
             return .log(l.entries, more: l.more)
+        case .dataGet: return .data(try ok(line, DataFacts.self))
         case .undoPreview: return .undo(try ok(line, Undo.self).items)
         case .undoApply:
             let u = try ok(line, Undone.self)
@@ -680,7 +719,7 @@ extension Incoming {
         case .missionGet: return .mission(try ok(line, MissionFacts.self))
         case .projectCheck: return .tests(try ok(line, TestsDone.self))
         case .chatSet, .chatDelete, .chatExport, .taskStop, .taskStopAll, .modelUnload, .memoryWatch, .settingsSet,
-            .dataDelete, .answer, .projectRemove, .taskUnsteer, .chatSummarise, .missionHide:
+            .dataDelete, .logClear, .answer, .projectRemove, .taskUnsteer, .chatSummarise, .missionHide:
             _ = try ok(line, Nothing.self)
             return .done
         }

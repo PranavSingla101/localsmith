@@ -143,7 +143,7 @@ fn check(db: &db::Db, key: &str, anyway: bool, out: &pipe::Out) -> ExitCode {
 /// What may be in the data folder. Anything else means it isn't ours, so nothing is deleted.
 const OURS: &[&str] = &[
     "localsmith.db", "localsmith.db-wal", "localsmith.db-shm", "backup.db", "core.lock", "core.log", "outputs", "undo",
-    "homes", "packages",
+    "homes", "packages", "work",
 ];
 
 fn delete_everything(dir: &Path) -> Result<(), String> {
@@ -159,6 +159,22 @@ fn delete_everything(dir: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delete_everything_takes_only_a_folder_of_localsmiths_own() {
+        let t = crate::db::tests::Tmp::new();
+        let dir = t.0.join("Localsmith");
+        for name in OURS {
+            std::fs::create_dir_all(dir.join(name)).unwrap();
+        }
+        std::fs::create_dir_all(dir.join("work/abc")).unwrap();
+        delete_everything(&dir).unwrap();
+        assert!(!dir.exists());
+        std::fs::create_dir_all(dir.join("undo")).unwrap();
+        std::fs::write(dir.join("notes.txt"), "mine").unwrap();
+        assert!(delete_everything(&dir).unwrap_err().contains("isn't Localsmith's"));
+        assert!(dir.join("notes.txt").exists() && dir.join("undo").exists(), "nothing deleted");
+    }
 
     #[test]
     fn version_line_names_the_core() {

@@ -35,6 +35,12 @@ fn is_cloud(entry: &Value, details: &Value) -> bool {
     remote(entry) || remote(details) || entry["size"].as_u64().unwrap_or(0) < 1_000_000 || tag.contains("cloud")
 }
 
+/// A coding agent needs chat and tools. A model Ollama says can't do both, such as a
+/// "decision" or embedding model, isn't listed; an Ollama too old to say keeps the model.
+fn can_code(caps: Option<&Vec<Value>>) -> bool {
+    caps.is_none_or(|c| ["completion", "tools"].iter().all(|need| c.iter().any(|x| x == need)))
+}
+
 /// Checks it's Ollama, then lists its local models with their details.
 pub fn list(addr: &Addr) -> Result<Vec<Listed>, String> {
     let v = http::json(addr, "/api/version", None, None, QUICK)?;
@@ -63,6 +69,9 @@ pub fn list(addr: &Addr) -> Result<Vec<Listed>, String> {
             }
         }
         let caps = details["capabilities"].as_array().or(entry["capabilities"].as_array());
+        if !can_code(caps) {
+            continue;
+        }
         let thinking = caps.is_some_and(|c| c.iter().any(|x| x == "thinking"));
         facts.efforts = thinking; // Ollama's effort is thinking on or off
         let title = info["general.basename"].as_str().map_or(name.to_string(), |b| b.replace('-', " "));
@@ -426,6 +435,26 @@ pub mod tests {
         let (addr, _st) = fake(with_models());
         let names: Vec<String> = list(&addr).unwrap().into_iter().map(|l| l.name).collect();
         assert_eq!(names, ["qwen3.6:35b"], "remote host, remote model, tiny, -cloud and show-only remote are dropped");
+    }
+
+    #[test]
+    fn only_models_that_can_chat_and_use_tools_are_listed() {
+        let mut st = State::default();
+        for (name, caps) in [
+            ("coder:30b", json!(["completion", "tools"])),
+            ("decide:8b", json!(["decision"])),
+            ("embed:1b", json!(["embedding"])),
+            ("notools:7b", json!(["completion", "vision"])),
+            ("old:7b", Value::Null),
+        ] {
+            st.tags.push(json!({"name": name, "model": name, "size": 9_000_000_000u64}));
+            let mut d = details();
+            d["capabilities"] = caps;
+            st.show.insert(name.into(), d);
+        }
+        let (addr, _st) = fake(st);
+        let names: Vec<String> = list(&addr).unwrap().into_iter().map(|l| l.name).collect();
+        assert_eq!(names, ["coder:30b", "old:7b"], "an Ollama too old to say keeps its models");
     }
 
     #[test]

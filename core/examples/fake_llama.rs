@@ -1,6 +1,7 @@
 //! A fake `llama-server` for the core's tests: no model, the same socket, key and answers.
 //! It runs in the real engine sandbox under the real keeper. A `fake.json` beside it changes
-//! what it does: {"ctx": N, "die": true, "redirect": true, "model_path": "..."}.
+//! what it does: {"ctx": N, "die": true, "redirect": true, "model_path": "...", "peek": "/a/file"}.
+//! Like llama.cpp, it reads the model and a split model's other parts beside it, by name.
 
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -26,6 +27,22 @@ fn main() {
     let key = std::fs::read_to_string(arg(&args, "--api-key-file")).unwrap().trim().to_string();
     if let Ok(dir) = std::env::var("TMPDIR") {
         let _ = std::fs::write(format!("{dir}/args.json"), json!(args).to_string()); // for the tests to check
+    }
+    let given = arg(&args, "--model");
+    let name = given.strip_suffix(".gguf").unwrap_or(&given).to_string();
+    let parts: Vec<String> = match name.rsplit_once("-00001-of-").map(|(s, c)| (s, c, c.parse::<u32>())) {
+        Some((stem, count, Ok(n))) => (1..=n).map(|k| format!("{stem}-{k:05}-of-{count}.gguf")).collect(),
+        _ => vec![given.clone()],
+    };
+    for p in &parts {
+        if let Err(e) = std::fs::read(p) {
+            eprintln!("failed to load model '{p}': {e}");
+            std::process::exit(1);
+        }
+    }
+    if let (Some(peek), Ok(dir)) = (setup["peek"].as_str(), std::env::var("TMPDIR")) {
+        let seen = if std::fs::read(peek).is_ok() { "read" } else { "denied" };
+        let _ = std::fs::write(format!("{dir}/peek.txt"), seen);
     }
     let ctx = setup["ctx"].as_u64().unwrap_or_else(|| arg(&args, "--ctx-size").parse().unwrap());
     let model = setup["model_path"].as_str().map_or(arg(&args, "--model"), String::from);

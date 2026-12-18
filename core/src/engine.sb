@@ -12,11 +12,14 @@
 (deny process-info*)
 (allow process-info* (target self))
 
-; Reading: macOS, the engine's own folder, and exactly two model files
+; Reading: macOS, the engine's own folder, and exactly the model's files: up to 8 parts of a
+; split model (unused slots repeat the first) and a draft
 (allow file-read-metadata)
 (allow file-read*
   (literal "/") (subpath "/usr/lib") (subpath "/usr/share") (subpath "/System") (subpath "/Library/GPUBundles")
   (subpath (param "ENGINE")) (literal (param "MODEL")) (literal (param "DRAFT"))
+  (literal (param "PART2")) (literal (param "PART3")) (literal (param "PART4")) (literal (param "PART5"))
+  (literal (param "PART6")) (literal (param "PART7")) (literal (param "PART8"))
   (subpath (param "WORK")) (subpath (param "FAKEHOME")))
 
 ; Writing: its private folder only

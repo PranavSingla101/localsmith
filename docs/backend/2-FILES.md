@@ -210,7 +210,7 @@ log      (time, kind, summary)
 
 ## 14. Export
 
-Markdown, to a place you choose in the Mac's save window. It has messages, diffs and commands. Secrets aren't in it, because they were never saved.
+Markdown, to a place you choose in the Mac's save window. It has messages, diffs and commands. Secrets aren't in it, because they were never saved. Commands are given whole, with the line saying how they ended, and edits as diffs. What a step read, such as a file or a command's output, is left out.
 
 ## 15. How it's tested
 

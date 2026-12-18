@@ -4,10 +4,12 @@
 # rust-toolchain.toml, and the checkout action by its commit. This Mac has Xcode 27.2; the
 # xcode-27 runner wasn't available to this account (3 Dec 2026), so CI uses the newest Xcode
 # on macos-26. A problem only Xcode 27 has shows up on this Mac, not in CI.
+# Runs only when started by hand (Actions tab, or `gh workflow run ci.yml --ref <branch>`), never
+# on push: the repo is private and macOS minutes are counted 10x against the free 2,000 a month,
+# and spending stays at zero (18 Dec 2026). `make ci` on the Mac is the same check, for free.
 name: ci
 
 on:
-  push:
   workflow_dispatch:
 
 permissions:

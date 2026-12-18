@@ -40,7 +40,7 @@ struct Mark: View {
 
     var body: some View {
         if let (symbol, colour, word) = Mark.look(state) {
-            Image(systemName: symbol).font(.system(size: 9, weight: .bold)).foregroundStyle(Color(colour))
+            Image(systemName: symbol).zfont(size: 9, weight: .bold).foregroundStyle(Color(colour))
                 .help(word).accessibilityLabel(word)
         }
     }

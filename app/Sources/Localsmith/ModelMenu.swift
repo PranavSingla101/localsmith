@@ -42,8 +42,41 @@ struct ModelMenu: View {
                 ContextRing(facts: RingFacts(c), summarise: { model.summarise(id) })
             }
         }
-        .font(.callout)
+        .zfont(.callout)
         .onAppear { if model.models.isEmpty { model.loadModels() } }
+        .alert(
+            notFittingTitle, isPresented: notFittingShown, presenting: model.notFitting
+        ) { n in
+            if n.fit.fit == "too_big" {
+                Button("Load Anyway") { model.take(n.model, anyway: true) }
+                Button("Cancel", role: .cancel) {}
+            } else {
+                Button("OK", role: .cancel) {}
+            }
+        } message: { n in
+            Text(ModelMenu.notFittingText(n.fit))
+        }
+    }
+
+    private var notFittingShown: Binding<Bool> {
+        Binding(get: { model.notFitting != nil }, set: { if !$0 { model.notFitting = nil } })
+    }
+
+    private var notFittingTitle: String {
+        guard let n = model.notFitting else { return "" }
+        let name = model.name(n.model)
+        return n.fit.fit == "too_big" ? "\(name) may not fit in memory" : "\(name) can't load now"
+    }
+
+    /// The pop-up's words: the numbers, and what Load Anyway costs.
+    static func notFittingText(_ f: ModelFit) -> String {
+        switch f.fit {
+        case "too_big":
+            "It \(f.why ?? "needs more memory than macOS can free now"). Loading it anyway makes macOS "
+                + "squeeze your other apps, so the Mac may slow down. It's loaded for this chat's next reply."
+        case "red": "Memory pressure is red. Close some apps, then pick it again."
+        default: "It \(f.why ?? "needs more memory than this Mac has")."
+        }
     }
 
     private func label(_ m: String, _ e: Effort?) -> String {
