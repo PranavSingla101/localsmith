@@ -313,3 +313,15 @@ private func model(_ core: FakeCore) -> AppModel {
     #expect(!m.typeIntoBox("x"), "Mission Control has no box")
     #expect(!m.typeIntoBox("\u{7F}"), "nor do keys that aren't letters")
 }
+
+@MainActor @Test func eachProjectsArrowOpensOnlyThatProjectAndIsKept() {
+    let defaults = UserDefaults(suiteName: "open-\(UUID())")!
+    let m = model(FakeCore())
+    m.openProjects = []
+    m.setOpen(1, true, defaults: defaults)
+    m.setOpen(3, true, defaults: defaults)
+    #expect(m.openProjects == [1, 3], "opening one doesn't close another")
+    m.setOpen(1, false, defaults: defaults)
+    #expect(m.openProjects == [3], "closing one leaves the other open")
+    #expect(AppModel.savedOpen(defaults) == [3], "kept for the next launch")
+}

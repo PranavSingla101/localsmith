@@ -152,6 +152,9 @@ final class AppModel {
         return true
     }
 
+    /// Projects open in the sidebar (Projects.swift).
+    var openProjects = AppModel.savedOpen()
+
     /// The window's zoom (Zoom.swift), 1 at actual size.
     var zoom = Zoom.saved()
     /// Tells VoiceOver something once, such as a reply that ended (UI.md section 17).
@@ -198,6 +201,7 @@ final class AppModel {
         guard case .chat(let chat) = screen else { return }
         withdraw(chat)  // you're looking at it now
         newProject = chats.first { $0.chat == chat }?.project  // New starts in the project you were in
+        if let p = newProject, !openProjects.contains(p) { setOpen(p, true) }  // so its row shows picked
         ask(.chatOpen(chat: chat)) { [weak self] r in
             guard case .messages(let list, let more, let tasks) = r else { return }
             self?.messages[chat] = list.reversed()

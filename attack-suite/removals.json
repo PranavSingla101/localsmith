@@ -4881,5 +4881,12 @@
   "old": "(self.screen, notFitting) = (screen, nil)",
   "new": "self.screen = screen",
   "what": "a memory warning follows you to another screen"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Projects.swift",
+  "old": "        if open { openProjects.insert(project) } else { openProjects.remove(project) }",
+  "new": "        if open { openProjects = [project] } else { openProjects.remove(project) }",
+  "what": "opening one project closes the others"
  }
 ]

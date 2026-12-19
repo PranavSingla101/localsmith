@@ -88,11 +88,9 @@ struct Sidebar: View {
                     .buttonStyle(.plain).help("Add a project folder").accessibilityLabel("Add a project")
                 }
                 ForEach(model.projects, id: \.project) { p in
-                    DisclosureGroup {
-                        ForEach(model.chats(in: p.project), id: \.chat) { chatRow($0) }
-                    } label: {
-                        ProjectLabel(project: p).zfont(.body, zoom: model.zoom).contextMenu { projectMenu(p) }
-                            .dropDestination(for: String.self) { items, _ in model.dropChats(items, into: p) }
+                    projectRow(p)
+                    if model.openProjects.contains(p.project) {
+                        ForEach(model.chats(in: p.project), id: \.chat) { chatRow($0).padding(.leading, 18) }
                     }
                 }
             }
@@ -211,6 +209,29 @@ struct Sidebar: View {
         panel.nameFieldStringValue = c.title.replacingOccurrences(of: "/", with: "-") + ".md"
         panel.allowedContentTypes = [.init(filenameExtension: "md")!]
         if panel.runModal() == .OK, let url = panel.url { model.export(c.chat, to: url.path) }
+    }
+
+    /// A project and its own arrow; a click anywhere on it opens or closes it. macOS's outline
+    /// arrows (DisclosureGroup) opened the wrong project, or none, when clicked (19 Dec).
+    private func projectRow(_ p: ProjectInfo) -> some View {
+        let open = model.openProjects.contains(p.project)
+        return Button {
+            model.setOpen(p.project, !open)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "chevron.right").zfont(.caption, zoom: model.zoom, weight: .semibold)
+                    .foregroundStyle(Color(Look.quiet)).rotationEffect(.degrees(open ? 90 : 0)).frame(width: 14)
+                ProjectLabel(project: p)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .zfont(.body, zoom: model.zoom)
+        .selectionDisabled()
+        .accessibilityLabel("\(p.name), \(open ? "open" : "closed")")
+        .accessibilityHint(open ? "Hides its chats" : "Shows its chats")
+        .contextMenu { projectMenu(p) }
+        .dropDestination(for: String.self) { items, _ in model.dropChats(items, into: p) }
     }
 
     private var selected: Binding<AppModel.Screen?> {

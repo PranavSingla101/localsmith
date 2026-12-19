@@ -179,3 +179,18 @@ extension AppModel {
         ask(.chatSet(chat: chat, project: project)) { [weak self] _ in self?.refresh() }
     }
 }
+
+extension AppModel {
+    static let openKey = "openProjects"
+
+    /// Opens or closes a project in the sidebar, kept between launches.
+    func setOpen(_ project: UInt64, _ open: Bool, defaults: UserDefaults = .standard) {
+        if open { openProjects.insert(project) } else { openProjects.remove(project) }
+        defaults.set(openProjects.sorted().map { Int($0) }, forKey: AppModel.openKey)
+    }
+
+    /// The projects open in the sidebar when the app last closed.
+    static func savedOpen(_ defaults: UserDefaults = .standard) -> Set<UInt64> {
+        Set((defaults.array(forKey: openKey) as? [Int] ?? []).map { UInt64($0) })
+    }
+}

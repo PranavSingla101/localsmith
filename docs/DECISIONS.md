@@ -552,3 +552,9 @@ Started on `stage-7`, from `main`, after Stages 3 to 6 were merged.
 - **New:** the memory note sits over the space below the menus, so the centred box doesn't jump when it comes and goes.
 - 3 removals added to `removals.json`, 3 of 3 caught. The sidebar's keyboard has a test of the rules; where the letters land was checked in the app.
 
+## 19 Dec 2026: The sidebar draws its own project arrows (Stage 7, a gap you found)
+
+- **Why:** the arrows beside projects didn't work. Tried in the app: one click opened shop-manual and closed shop-plan; another opened shop-plan when shop-accept's arrow was clicked. Holding the open state in the app didn't help: the click no longer reached it at all. macOS's outline arrows (SwiftUI's DisclosureGroup in a List) were out of step with the rows drawn.
+- **What changed:** each project row is a plain button with its own arrow; a click anywhere on it opens or closes that project, and its chats are listed under it, indented. Which projects are open is kept between launches, and opening a chat opens its project, so its row shows picked. The right-click menu and dropping chats on a project are unchanged.
+- Checked in the app: each of the three arrows opens and closes only its own project, and a chat in a project opens and stays highlighted. 1 removal added to `removals.json`, caught.
+
