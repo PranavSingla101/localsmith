@@ -478,6 +478,14 @@ struct Message: Codable, Equatable, Sendable {
     let time: UInt64
     /// On your message once its task has ended in a project: the app's own account of it.
     var evidence: Evidence? = nil
+    /// On a step: its tool and how it ended.
+    var step: StepInfo? = nil
+}
+
+/// A saved step's tool and how it ended, for its icon and mark.
+struct StepInfo: Codable, Equatable, Sendable {
+    let tool: String
+    let state: StepState
 }
 
 /// What a finished task changed and ran, from the core's records, never the model's words

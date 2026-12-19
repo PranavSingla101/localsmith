@@ -9,8 +9,8 @@ enum ChatRow: Hashable, Identifiable {
     case agent(id: UInt64, text: String, thinking: String?)
     /// Switching models and undoing leave a divider. An undo's can be undone (`undo`).
     case divider(id: UInt64, text: String, undo: Bool = false)
-    /// A tool call: "Read src/a.rs · 48 lines".
-    case step(id: UInt64, text: String, problem: Bool)
+    /// A tool call: "Read src/a.rs · 48 lines", with its tool (for the icon) and how it ended.
+    case step(id: UInt64, text: String, problem: Bool, tool: String = "", state: StepState = .done)
     /// What a task is doing now: "Waiting for the model", "Loading", "Writing", or why it ended.
     case state(id: UInt64, text: String, problem: Bool)
     /// "Continue" under the chat's last task when it stopped or was interrupted (UI.md section 6).
@@ -26,7 +26,7 @@ enum ChatRow: Hashable, Identifiable {
         case .agent(let id, _, _): "a\(id)"
         case .divider(let id, _, _): "d\(id)"
         case .state(let id, _, _): "s\(id)"
-        case .step(let id, _, _): "t\(id)"
+        case .step(let id, _, _, _, _): "t\(id)"
         case .resume(let id): "r\(id)"
         case .evidence(let id, _, _, _): "e\(id)"
         }
@@ -73,9 +73,16 @@ enum ChatRow: Hashable, Identifiable {
             case .steer:
                 rows.append(.steer(id: m.message, text: m.text, waiting: false))
             case .tool:
-                rows.append(.step(id: m.message, text: m.text, problem: false))
+                let state = m.step?.state ?? .done
+                rows.append(
+                    .step(
+                        id: m.message, text: m.text, problem: [.failed, .blocked, .denied].contains(state),
+                        tool: m.step?.tool ?? "", state: state))
             case .check:  // the app's own run of your check command; its text says so
-                rows.append(.step(id: m.message, text: m.text, problem: m.state == .failed))
+                rows.append(
+                    .step(
+                        id: m.message, text: m.text, problem: m.state == .failed, tool: "check",
+                        state: m.state == .failed ? .failed : .done))
             case .summary:  // the model's summary; you still see every message (F18)
                 rows.append(.divider(id: m.message, text: "Older messages summarised for the model"))
             case .divider:
@@ -116,11 +123,13 @@ enum ChatRow: Hashable, Identifiable {
             switch s.state {
             case .done: s.result
             case .waiting: "needs you"
-            case .running: "…"
+            case .running: nil  // a spinner shows it
             default: s.result.map { "\(s.state.rawValue): \($0)" } ?? s.state.rawValue
             }
         let problem = [.failed, .blocked, .denied].contains(s.state)
-        return .step(id: s.step, text: [s.what, after].compactMap { $0 }.joined(separator: " · "), problem: problem)
+        return .step(
+            id: s.step, text: [s.what, after].compactMap { $0 }.joined(separator: " · "), problem: problem,
+            tool: s.tool, state: s.state)
     }
 
     /// The state line under your message, or nil once it's done.

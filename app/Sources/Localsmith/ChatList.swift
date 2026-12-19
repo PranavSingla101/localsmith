@@ -213,6 +213,8 @@ struct RowView: View {
     var deleteSteer: (UInt64) -> Void = { _ in }
     /// Opens or closes the row's thinking or evidence.
     var toggle: () -> Void = {}
+    /// The pointer is over your message: Undo shows only then, like Claude's message actions.
+    @State private var hovering = false
 
     var body: some View {
         content.frame(maxWidth: Look.column, alignment: .leading).padding(.horizontal, 24).padding(.top, gap)
@@ -232,9 +234,11 @@ struct RowView: View {
                         Button("↶ Undo to here") { undo(id) }.buttonStyle(.plain).zfont(.caption)
                             .foregroundStyle(Color(Look.quiet))
                             .help("Shows what would change, then puts files back as they were before this message")
+                            .opacity(hovering ? 1 : 0)  // keeps its room, so rows don't move
                     }
                 }
             }
+            .onHover { hovering = $0 }
         case .steer(let id, let text, let waiting):
             HStack(alignment: .top) {
                 Spacer(minLength: 80)
@@ -279,8 +283,10 @@ struct RowView: View {
                 }
                 line
             }
-        case .state(_, let text, let problem), .step(_, let text, let problem):
+        case .state(_, let text, let problem):
             wrapping(text).zfont(.callout).foregroundStyle(Color(problem ? Look.red : Look.quiet))
+        case .step(_, let text, let problem, let tool, let state):
+            StepLine(text: text, problem: problem, tool: tool, state: state)
         case .resume:
             Button("Continue", action: resume).accessibilityHint("Sends “Continue” as your message")
         case .evidence(_, let line, let details, let problem):
@@ -321,5 +327,60 @@ struct EvidenceView: View {
         }
         .zfont(.callout)
         .padding(.top, 4)
+    }
+}
+
+/// One of the agent's steps: an icon for its tool, a command in code type, and a mark for how it
+/// ended. They looked like the reply's own text, and a failed one like one that worked (19 Dec).
+struct StepLine: View {
+    let text: String
+    let problem: Bool
+    let tool: String
+    let state: StepState
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 7) {
+            Image(systemName: StepLine.icon(tool)).frame(width: 16)
+            words.textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            mark
+        }
+        .zfont(.callout)
+        .foregroundStyle(Color(problem ? Look.red : Look.quiet))
+    }
+
+    /// "Run make test" shows "make test" in code type after "Run".
+    private var words: Text {
+        guard tool == "run_command", text.hasPrefix("Run ") else { return Text(text) }
+        let rest = text.dropFirst(4)
+        let (command, after) =
+            rest.range(of: " · ").map { (rest[..<$0.lowerBound], String(rest[$0.lowerBound...])) } ?? (rest, "")
+        return Text("Run ") + Text(command).monospaced() + Text(after)
+    }
+
+    @ViewBuilder private var mark: some View {
+        switch state {
+        case .running: ProgressView().controlSize(.mini)
+        case .done: Image(systemName: "checkmark").foregroundStyle(Color(Look.green)).accessibilityLabel("done")
+        case .waiting: EmptyView()  // its text says "needs you"
+        case .cancelled: Image(systemName: "minus").accessibilityLabel("cancelled")
+        case .failed, .blocked, .denied: Image(systemName: "xmark").accessibilityLabel(state.rawValue)
+        }
+    }
+
+    static func icon(_ tool: String) -> String {
+        switch tool {
+        case "read_file": "doc.text"
+        case "list_files": "folder"
+        case "create_file": "doc.badge.plus"
+        case "edit_file": "pencil"
+        case "delete_file": "trash"
+        case "run_command": "terminal"
+        case "update_tasks": "checklist"
+        case "submit_plan": "list.bullet.clipboard"
+        case "check": "checkmark.seal"
+        case "propose_install": "shippingbox"
+        case let t where t.hasPrefix("web_"): "globe"
+        default: "wrench.and.screwdriver"
+        }
     }
 }

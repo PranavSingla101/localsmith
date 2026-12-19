@@ -516,7 +516,12 @@ record!(Message {
     model: Option<String>,
     time: u64,
     evidence: Option<Evidence>,
+    step: Option<StepInfo>,
 });
+record!(
+    /// A saved step's tool and how it ended, so the app can mark it.
+    StepInfo { tool: String, state: StepState }
+);
 record!(
     /// The app's own account of a finished task (GUARDRAILS section 16), from what it recorded,
     /// never from the model's words: files changed, commands run, and the line you see. `quotes`:

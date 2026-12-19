@@ -581,3 +581,11 @@ Started on `stage-7`, from `main`, after Stages 3 to 6 were merged.
 - **What changed:** the label left the chat header. Under the box, first in the row: a laptop and **Local**; while browsing it becomes an amber **Browser on**, which turns Browser off when clicked. It replaces the separate amber Browser chip, so there's one place for both. New shows **Local** too.
 - **Guardrail wording (GUARDRAILS section 13), changed at your request:** the label that changes when the chat can reach the internet is now "Local", not "Private". What it does is the same: it never says Local while browsing or installing packages. Tested in `BrowsingTests`.
 
+## 19 Dec 2026: Steps get icons and marks; Undo shows on hover (Stage 7, your pick from the visual list)
+
+- **Why:** the agent's steps ("Delete index.html", "Run mv …") looked like the reply's own text, and a failed one looked the same as one that worked. "Undo to here" under every message of yours was the noisiest thing on screen.
+- **Steps:** each has an icon for its tool (file, pencil, trash, terminal, …), a command in code type, and a mark: a spinner while it runs, a green ✓ when done, a red ✗ and red text when it failed, was blocked or denied. To mark saved steps, the core now saves how each step ended (the `state` of its tool row) and sends it with the tool's name (`step` on a message). Steps saved before today have no state: a refusal or a command's non-zero exit code counts as failed.
+- **Undo to here:** shows only while the pointer is over your message. It keeps its room, so rows don't move, and VoiceOver can still reach it.
+- 2 new tests; 3 removals added to `removals.json`, 3 of 3 caught. Hover isn't tested: tests here have no pointer.
+- `db.rs` limit raised from 1540 to 1570 (map section 4) for the step state.
+

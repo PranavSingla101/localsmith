@@ -4916,5 +4916,26 @@
   "old": "        app += &format!(\" {TASKS}\");",
   "new": "        app += \"\";",
   "what": "the model isn't told when to keep a task list"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "            self.db.step_ended(row, a.state)?;\n",
+  "new": "",
+  "what": "a failed step is saved as done, so the chat shows it as worked"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/db.rs",
+  "old": "        || result.strip_prefix(\"The command ended with exit code \").is_some_and(|r| !r.starts_with(\"0.\"));",
+  "new": "        ;",
+  "what": "an older failed command shows as worked"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/ChatRows.swift",
+  "old": "                        id: m.message, text: m.text, problem: [.failed, .blocked, .denied].contains(state),",
+  "new": "                        id: m.message, text: m.text, problem: false,",
+  "what": "a saved failed step isn't red"
  }
 ]

@@ -1335,6 +1335,7 @@ impl<'a> Cx<'a> {
                 self.secrets.borrow_mut().insert(saved.clone(), record(&a.model).to_string());
             }
             self.db.save_tool(self.chat, Some(row), &what, &saved)?;
+            self.db.step_ended(row, a.state)?;
             self.show(row, &name, &what, a.state, a.you);
             told.push(a.model);
             if flow == Flow::Go {
@@ -3680,6 +3681,16 @@ mod tests {
         s.send("hi");
         s.run_next();
         assert!(!s.seen.lock().unwrap()[0][0].text.contains(TASKS), "no tools, no list");
+    }
+
+    #[test]
+    fn a_failed_step_is_saved_as_failed_so_the_chat_marks_it() {
+        let read = call(0, "read_file", json!({"path": "missing.txt"}));
+        let (mut s, _, _) = project(&[], Mode::Manual, vec![vec![read], vec![text("Done.")]]);
+        s.run_next();
+        let (shown, _) = s.db.messages(1, None).unwrap();
+        let step = shown.iter().find_map(|m| m.step.clone()).expect("a step row");
+        assert_eq!((step.tool.as_str(), step.state), ("read_file", StepState::Failed));
     }
 
     #[test]

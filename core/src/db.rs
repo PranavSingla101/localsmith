@@ -5,7 +5,7 @@ use crate::guard::{Mode, RULE_SECS, Rule};
 use crate::prompt::Row;
 use crate::proto::{
     ChatSummary, CheckResult, Effort, Evidence, FileChange, Id, LogEntry, Message, MissionTask, RanCommand, Role,
-    State, Stored, Tokens,
+    State, StepInfo, StepState, Stored, Tokens,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::{BTreeMap, BTreeSet};
@@ -343,7 +343,7 @@ impl Db {
                 title: r.get(1)?,
                 model: r.get(2)?,
                 effort: effort.and_then(|e| word(&e)),
-                state: state.and_then(|s| word(&s)).unwrap_or(State::Done),
+                state: state.as_deref().and_then(word).unwrap_or(State::Done),
                 updated: r.get(4)?,
                 project: r.get(5)?,
                 mode: word(&r.get::<_, String>(6)?).unwrap_or(crate::proto::ChatMode::Manual),
@@ -451,7 +451,7 @@ impl Db {
                    (SELECT t.text FROM messages t WHERE t.chat = m.chat AND t.role = 'thinking' AND t.id < m.id
                       AND t.id > (SELECT IFNULL(MAX(p.id), 0) FROM messages p
                                   WHERE p.chat = m.chat AND p.role <> 'thinking' AND p.id < m.id)
-                    ORDER BY t.id DESC LIMIT 1), evidence
+                    ORDER BY t.id DESC LIMIT 1), evidence, json_extract(output, '$.name'), json_extract(output, '$.result')
                  FROM messages m WHERE chat = ?1 AND id < ?2 AND (role IN ('you', 'agent', 'tool', 'check', 'summary') OR (role = 'divider' AND model IS NULL))
                  ORDER BY id DESC LIMIT ?3",
             )
@@ -472,10 +472,12 @@ impl Db {
                 },
                 text: r.get(2)?,
                 thinking: r.get(6)?,
-                state: state.and_then(|s| word(&s)).unwrap_or(State::Done),
+                state: state.as_deref().and_then(word).unwrap_or(State::Done),
                 model: r.get(4)?,
                 time: r.get(5)?,
                 evidence: r.get::<_, Option<String>>(7)?.and_then(|e| serde_json::from_str(&e).ok()),
+                step: (role == "tool")
+                    .then(|| step_info(r.get(8).ok().flatten(), state.as_deref(), r.get(9).ok().flatten())),
             })
         });
         let mut out: Vec<Message> = rows.map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)?;
@@ -613,6 +615,12 @@ impl Db {
         let output = serde_json::json!({ "keep": keep }).to_string();
         self.conn.execute(sql, params![chat, text, output, model, now()]).map_err(err)?;
         Ok(self.conn.last_insert_rowid() as Id)
+    }
+
+    /// How a tool row's step ended, for its mark in the chat.
+    pub fn step_ended(&self, row: Id, state: StepState) -> Result<()> {
+        let sql = "UPDATE messages SET state = ?2 WHERE id = ?1 AND role = 'tool'";
+        self.conn.execute(sql, params![row, name(state)]).map(|_| ()).map_err(err)
     }
 
     /// Saves a tool row: the line you see, and its call and result for the model.
@@ -1524,6 +1532,16 @@ fn file_name(p: &Path) -> String {
 }
 
 /// A lowercase word as one of the proto's word enums.
+/// A saved step's tool and end. Rows saved before 19 Dec have no state: a refusal or a command's
+/// non-zero exit code counts as failed, anything else as done.
+fn step_info(tool: Option<String>, state: Option<&str>, result: Option<String>) -> StepInfo {
+    let result = result.unwrap_or_default();
+    let failed = result.starts_with("Refused:")
+        || result.strip_prefix("The command ended with exit code ").is_some_and(|r| !r.starts_with("0."));
+    let guess = if failed { StepState::Failed } else { StepState::Done };
+    StepInfo { tool: tool.unwrap_or_default(), state: state.and_then(word).unwrap_or(guess) }
+}
+
 fn word<T: serde::de::DeserializeOwned>(w: &str) -> Option<T> {
     serde_json::from_value(serde_json::Value::String(w.to_string())).ok()
 }
@@ -1732,6 +1750,32 @@ pub mod tests {
         let (chat, _) = db.create_chat("Hi", None, None).unwrap();
         db.conn.execute("INSERT INTO messages (chat, role, text, model, created) VALUES (?1, 'agent', 'Hello', 'inkling-2-mini', 1)", [chat]).unwrap();
         assert_eq!(db.export(chat).unwrap(), "# Hi\n\n**You**\n\nHi\n\n**inkling-2-mini**\n\nHello\n");
+    }
+
+    #[test]
+    fn a_saved_step_comes_back_with_its_tool_and_how_it_ended() {
+        let (_t, db) = fresh();
+        let (chat, _) = db.create_chat("Fix", None, None).unwrap();
+        let call =
+            |name: &str, result: &str| serde_json::json!({"name": name, "args": "{}", "result": result}).to_string();
+        let edit = db.save_tool(chat, None, "Edit a.py", &call("edit_file", "ok")).unwrap();
+        db.step_ended(edit, StepState::Denied).unwrap();
+        db.save_tool(chat, None, "Run make", &call("run_command", "The command ended with exit code 2.\nx")).unwrap();
+        db.save_tool(chat, None, "Run ls", &call("run_command", "The command ended with exit code 0.\nx")).unwrap();
+        db.save_tool(chat, None, "Read b", &call("read_file", "Refused: outside the project")).unwrap();
+        let (shown, _) = db.messages(chat, None).unwrap();
+        let steps: Vec<_> =
+            shown.iter().rev().filter_map(|m| m.step.clone().map(|s| Some((s.tool, s.state)))).collect();
+        assert_eq!(
+            steps,
+            [
+                Some(("edit_file".into(), StepState::Denied)),
+                Some(("run_command".into(), StepState::Failed)),
+                Some(("run_command".into(), StepState::Done)),
+                Some(("read_file".into(), StepState::Failed)),
+            ],
+            "saved state first; for older rows a non-zero exit or a refusal is a failure"
+        );
     }
 
     #[test]

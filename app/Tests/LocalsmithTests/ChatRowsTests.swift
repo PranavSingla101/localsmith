@@ -55,12 +55,18 @@ private func msg(_ id: UInt64, _ role: Role, _ text: String, _ state: TaskState 
     let rows = ChatRow.build([msg(1, .user, "fix", .waiting)], live: [1: live], names: [:])
     #expect(
         Array(rows.dropFirst(2).prefix(3)) == [
-            .step(id: 5, text: "Read a.rs · 48 lines", problem: false),
-            .step(id: 6, text: "Run make · needs you", problem: false),
-            .step(id: 7, text: "Edit b.rs · denied", problem: true),
+            .step(id: 5, text: "Read a.rs · 48 lines", problem: false, tool: "read_file", state: .done),
+            .step(id: 6, text: "Run make · needs you", problem: false, tool: "read_file", state: .waiting),
+            .step(id: 7, text: "Edit b.rs · denied", problem: true, tool: "read_file", state: .denied),
         ])
     let saved = ChatRow.build([msg(1, .user, "fix"), msg(2, .tool, "Read a.rs")], live: [1: live], names: [:])
     #expect(saved == [.you(id: 1, text: "fix"), .step(id: 2, text: "Read a.rs", problem: false)], "not shown twice")
+    var failed = msg(3, .tool, "Run make")
+    failed.step = StepInfo(tool: "run_command", state: .failed)
+    #expect(
+        ChatRow.build([failed], live: [:], names: [:])
+            == [.step(id: 3, text: "Run make", problem: true, tool: "run_command", state: .failed)],
+        "a saved step keeps its tool and shows red when it failed")
 }
 
 @Test @MainActor func aStepEventReplacesItsOwnRow() {
@@ -154,7 +160,8 @@ private func ended(_ id: UInt64, _ line: String, files: [Evidence.FileChange] = 
         [msg(1, .user, "hi", .working)], live: [1: live], names: [:], steers: [AppModel.Steer(id: 2, text: "later")])
     #expect(
         rows.suffix(3) == [
-            .step(id: 5, text: "Read a", problem: false), .steer(id: 6, text: "tabs", waiting: false),
+            .step(id: 5, text: "Read a", problem: false, tool: "read_file"),
+            .steer(id: 6, text: "tabs", waiting: false),
             .steer(id: 2, text: "later", waiting: true),
         ])
     let saved = ChatRow.build([msg(1, .user, "hi"), msg(2, .steer, "tabs")], live: [:], names: [:])
@@ -176,7 +183,11 @@ private func checkedTask(_ end: Evidence.Check.End, tests: [String] = [], stale:
     let rows = ChatRow.build(
         [msg(1, .user, "fix"), msg(2, .check, "Localsmith check: make test · ✕ Check failed", .failed)],
         live: [:], names: [:])
-    #expect(rows.last == .step(id: 2, text: "Localsmith check: make test · ✕ Check failed", problem: true))
+    #expect(
+        rows.last
+            == .step(
+                id: 2, text: "Localsmith check: make test · ✕ Check failed", problem: true, tool: "check",
+                state: .failed))
 }
 
 @Test func aPassedCheckShowsItsTriesAndIsNoProblem() {
