@@ -27,7 +27,7 @@ Sketches show layout, and their contents are examples. A clickable mock-up comes
 - All text colours were checked at 4.5:1 contrast or better on these backgrounds.
 - Colour is never the only signal. Each state has its own symbol. Sidebar marks show the symbol only, with the word on hover and for VoiceOver.
 - Fonts: the Mac's own (SF Pro for text, SF Mono for code).
-- Chat column: 760 points wide, centred.
+- Chat column: 900 points wide, centred (760 until 19 Dec).
 - Movement is minimal, and off when macOS "Reduce motion" is on.
 
 ## 2. Main window

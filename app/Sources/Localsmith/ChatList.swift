@@ -24,7 +24,7 @@ struct ChatList: NSViewRepresentable {
         table.headerView = nil
         table.selectionHighlightStyle = .none
         table.backgroundColor = Look.background
-        table.intercellSpacing = NSSize(width: 0, height: 14)
+        table.intercellSpacing = NSSize(width: 0, height: 0)  // each row's own gap (RowView.gap)
         table.dataSource = context.coordinator
         table.delegate = context.coordinator
         table.setAccessibilityLabel("Messages")
@@ -85,6 +85,7 @@ final class ListTable: NSTableView {
     private struct Key: Hashable {
         let id: String
         let row: Int
+        let gap: CGFloat
         let width: Int
         let open: Bool
         let zoom: Double
@@ -134,7 +135,9 @@ final class ListTable: NSTableView {
 
     func height(of row: Int, width: CGFloat) -> CGFloat {
         let r = rows[row]
-        let key = Key(id: r.id, row: r.hashValue, width: Int(width.rounded()), open: open.contains(r.id), zoom: zoom)
+        let key = Key(
+            id: r.id, row: r.hashValue, gap: gap(row), width: Int(width.rounded()), open: open.contains(r.id),
+            zoom: zoom)
         if let h = measured[key] { return h }
         let fits = NSHostingController(rootView: zoomed(row))
             .sizeThatFits(in: CGSize(width: max(width, 1), height: .greatestFiniteMagnitude))
@@ -158,19 +161,29 @@ final class ListTable: NSTableView {
         AnyView(view(for: row).zfont(.body).environment(\.zoom, zoom))
     }
 
+    /// The space above a row: steps in a run sit close, like one list; anything else gets room
+    /// (each row had the same 14-point gap, so steps were far apart and replies looked cramped, 19 Dec).
+    func gap(_ row: Int) -> CGFloat {
+        guard row > 0 else { return 0 }
+        if case .step = rows[row], case .step = rows[row - 1] { return 4 }
+        return 16
+    }
+
     private func view(for row: Int) -> RowView {
         let r = rows[row]
         return RowView(
-            row: r, thinkingOpen: open.contains(r.id), resume: { [weak self] in self?.resume() },
+            row: r, gap: gap(row), thinkingOpen: open.contains(r.id), resume: { [weak self] in self?.resume() },
             undo: undo, editSteer: { [weak self] in self?.editSteer($0) },
             deleteSteer: { [weak self] in self?.deleteSteer($0) },
             toggle: { [weak self] in self?.toggle(r.id) })
     }
 }
 
-/// One row, centred in the 760-point column. Text wraps; nothing in a row is cut short.
+/// One row, centred in the chat column (Look.column). Text wraps; nothing in a row is cut short.
 struct RowView: View {
     let row: ChatRow
+    /// The space above the row (Lister.gap).
+    var gap: CGFloat = 0
     /// The row's thinking or evidence is open.
     var thinkingOpen = false
     var resume: () -> Void = {}
@@ -181,7 +194,7 @@ struct RowView: View {
     var toggle: () -> Void = {}
 
     var body: some View {
-        content.frame(maxWidth: Look.column, alignment: .leading).padding(.horizontal, 24)
+        content.frame(maxWidth: Look.column, alignment: .leading).padding(.horizontal, 24).padding(.top, gap)
             .frame(maxWidth: .infinity)
     }
 
@@ -220,13 +233,13 @@ struct RowView: View {
                 }
             }
         case .agent(_, let text, let thinking):
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 12) {
                 if let thinking {
                     Button(thinkingOpen ? "▾ Thinking" : "▸ Thinking", action: toggle)
                         .buttonStyle(.plain).foregroundStyle(Color(Look.quiet))
-                    if thinkingOpen { wrapping(thinking).foregroundStyle(Color(Look.quiet)) }
+                    if thinkingOpen { MarkdownText(text: thinking).foregroundStyle(Color(Look.quiet)) }
                 }
-                wrapping(text)
+                MarkdownText(text: text)
             }
         case .divider(let id, let text, let canUndo):
             HStack {

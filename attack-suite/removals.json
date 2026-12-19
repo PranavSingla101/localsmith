@@ -4888,5 +4888,26 @@
   "old": "        if open { openProjects.insert(project) } else { openProjects.remove(project) }",
   "new": "        if open { openProjects = [project] } else { openProjects.remove(project) }",
   "what": "opening one project closes the others"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Markdown.swift",
+  "old": "            a[range].link = nil",
+  "new": "            _ = range",
+  "what": "a link in a reply can be clicked open"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Markdown.swift",
+  "old": "if (1...6).contains(hashes), trimmed.dropFirst(hashes).first == \" \" {",
+  "new": "if false {",
+  "what": "a reply's headings show as ## text"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/ChatList.swift",
+  "old": "        if case .step = rows[row], case .step = rows[row - 1] { return 4 }",
+  "new": "        _ = 0",
+  "what": "steps in a run are as far apart as replies"
  }
 ]

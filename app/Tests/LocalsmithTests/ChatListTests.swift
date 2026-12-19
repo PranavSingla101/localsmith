@@ -94,7 +94,7 @@ private let long =
     #expect(
         table.view(atColumn: 0, row: 1, makeIfNecessary: false) === views[1],
         "the reply's view is updated, not replaced")
-    #expect(table.rect(ofRow: 1).height > short * 2, "and its row grows")
+    #expect(table.rect(ofRow: 1).height - l.gap(1) > (short - l.gap(1)) * 2, "and its row grows")
     l.show([.agent(id: 2, text: "OK", thinking: nil)])
     #expect(table.numberOfRows == 1, "rows taken away: the whole list is read again")
 }
@@ -107,4 +107,16 @@ private let long =
     #expect(table.rect(ofRow: 0).height > shut * 3, "the table is told the row grew")
     l.show([.evidence(id: 4, line: "6 files changed · 1 command", details: details, problem: false)])
     #expect(l.open.contains("e4") && table.rect(ofRow: 0).height > shut * 3, "still open after the row changes")
+}
+
+@MainActor @Test func stepsInARunSitCloseAndOtherRowsGetRoom() {
+    let l = Lister()
+    l.rows = [
+        .you(id: 1, text: "explain"), .step(id: 2, text: "Read A", problem: false),
+        .step(id: 3, text: "Read B", problem: false), .agent(id: 4, text: "Sure", thinking: nil),
+    ]
+    #expect(l.gap(0) == 0)
+    #expect(l.gap(1) == 16, "the first step is set off from your message")
+    #expect(l.gap(2) == 4, "the next step sits close")
+    #expect(l.gap(3) == 16, "the reply gets room")
 }

@@ -558,3 +558,12 @@ Started on `stage-7`, from `main`, after Stages 3 to 6 were merged.
 - **What changed:** each project row is a plain button with its own arrow; a click anywhere on it opens or closes that project, and its chats are listed under it, indented. Which projects are open is kept between launches, and opening a chat opens its project, so its row shows picked. The right-click menu and dropping chats on a project are unchanged.
 - Checked in the app: each of the three arrows opens and closes only its own project, and a chat in a project opens and stays highlighted. 1 removal added to `removals.json`, caught.
 
+## 19 Dec 2026: Replies are drawn from their Markdown (Stage 7, a gap you found)
+
+- **Why:** replies showed `**`, `##` and `- ` as typed. SwiftUI reads Markdown only in text written into the code, and never draws headings, lists or code blocks.
+- **What changed:** `Markdown.swift`, written here with no library (map section 5): headings, paragraphs, bullet and numbered lists with nesting, quotes, rules and code blocks, and bold, italic, code and struck text within a line. Used for replies and their thinking. A code block not yet closed, as while a reply streams, runs to the end. Your own messages stay plain text.
+- **Links and images (GUARDRAILS section 18):** never loaded or opened. A link shows its text and then its full address, with nothing to click; an image shows its description and address. This keeps the rule stricter than "clicking shows the address first".
+- 2 removals added to `removals.json`, 2 of 2 caught.
+
+- **Chat column:** widened from 760 to 900 points, as you asked: the empty sides were too wide. The message box follows it.
+- **Chat spacing:** every row had the same 14-point gap, so "Read …" steps sat far apart while a reply's Thinking and text were cramped. Now steps in a run sit 4 points apart, other rows 16, and Thinking sits 12 above its reply. 1 removal added, caught.

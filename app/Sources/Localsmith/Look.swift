@@ -18,7 +18,7 @@ enum Look {
     static let green = pair(0x4CC38A, 0x19714A)
 
     /// The chat column's width.
-    static let column: CGFloat = 760
+    static let column: CGFloat = 900
 
     static func pair(_ dark: UInt32, _ light: UInt32) -> NSColor {
         NSColor(name: nil) { a in
