@@ -112,16 +112,17 @@ final class ListTable: NSTableView {
     /// it scrolls in.
     private func redraw(_ row: Int) {
         let view = table?.view(atColumn: 0, row: row, makeIfNecessary: false) as? NSHostingView<AnyView>
-        view?.rootView = zoomed(row)
+        view?.rootView = pinned(row)
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         if let reused = tableView.makeView(withIdentifier: Lister.rowID, owner: nil) as? NSHostingView<AnyView> {
-            reused.rootView = zoomed(row)
+            reused.rootView = pinned(row)
             return reused
         }
-        let made = NSHostingView(rootView: zoomed(row))
+        let made = NSHostingView(rootView: pinned(row))
         made.identifier = Lister.rowID
+        made.clipsToBounds = true  // an opening row shows its text as it grows, not over the next
         return made
     }
 
@@ -149,11 +150,31 @@ final class ListTable: NSTableView {
 
     /// Opens or closes a row's thinking or evidence, kept here so it stays open while the reply
     /// streams, and tells the table the row's height changed.
+    /// Opening grows the row smoothly with its text already there; closing shrinks the row first
+    /// and drops the text after, so nothing jumps (it opened and closed in one step, 19 Dec).
     func toggle(_ id: String) {
-        if open.remove(id) == nil { open.insert(id) }
+        let opening = open.remove(id) == nil
+        if opening { open.insert(id) }
         guard let i = rows.firstIndex(where: { $0.id == id }) else { return }
-        redraw(i)
-        table?.noteHeightOfRows(withIndexesChanged: [i])
+        if opening { redraw(i) }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Lister.slide
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            table?.noteHeightOfRows(withIndexesChanged: [i])
+        } completionHandler: { [weak self] in
+            if !opening, let self, !self.open.contains(id), let j = self.rows.firstIndex(where: { $0.id == id }) {
+                self.redraw(j)
+            }
+        }
+    }
+
+    /// How long a row takes to open or close.
+    static let slide: TimeInterval = 0.2
+
+    /// The row as the table shows it: at its full height, held to the top. While a row opens or
+    /// closes it is shorter than its text, and a hosting view would centre and squeeze it.
+    private func pinned(_ row: Int) -> AnyView {
+        AnyView(zoomed(row).fixedSize(horizontal: false, vertical: true).frame(maxHeight: .infinity, alignment: .top))
     }
 
     /// The row with the window's base font and zoom, which a hosting view doesn't inherit.
@@ -235,8 +256,16 @@ struct RowView: View {
         case .agent(_, let text, let thinking):
             VStack(alignment: .leading, spacing: 12) {
                 if let thinking {
-                    Button(thinkingOpen ? "▾ Thinking" : "▸ Thinking", action: toggle)
-                        .buttonStyle(.plain).foregroundStyle(Color(Look.quiet))
+                    Button(action: toggle) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "chevron.right").zfont(.caption2, weight: .semibold)
+                                .frame(width: 12, height: 12)  // square, so it turns in place
+                                .rotationEffect(.degrees(thinkingOpen ? 90 : 0))
+                            Text("Thinking")
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain).foregroundStyle(Color(Look.quiet))
                     if thinkingOpen { MarkdownText(text: thinking).foregroundStyle(Color(Look.quiet)) }
                 }
                 MarkdownText(text: text)

@@ -567,3 +567,4 @@ Started on `stage-7`, from `main`, after Stages 3 to 6 were merged.
 
 - **Chat column:** widened from 760 to 900 points, as you asked: the empty sides were too wide. The message box follows it.
 - **Chat spacing:** every row had the same 14-point gap, so "Read …" steps sat far apart while a reply's Thinking and text were cramped. Now steps in a run sit 4 points apart, other rows 16, and Thinking sits 12 above its reply. 1 removal added, caught.
+- **Opening Thinking (and the evidence line) slides:** the row grows or shrinks over 0.2 s instead of jumping. Opening draws the text first and lets the row reveal it; closing shrinks the row first and drops the text after. Rows are held to the top and clipped while they move. A turning chevron swung about mid-turn, so it flips at once.
