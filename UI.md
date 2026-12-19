@@ -197,7 +197,7 @@ Fixed the discount calculation.
 - While the agent works, the button is **■ Stop**. Typing and sending **steers**: "Will be read after this step", with edit and delete.
 - `+` opens files and a **Browser** switch, which lets this chat use websites. The switch needs a chat, so it isn't on New yet. Browser shows in the row only while it's on; click to turn it off.
 - `@` opens the file picker. Dropping a file does the same.
-- "This Mac · Private" sits beside the chat's title. It becomes **Browser on** in amber while browsing is on.
+- Under the box, at the left: a laptop and **Local**. It becomes **Browser on** in amber while browsing is on; click it to turn Browser off. (Beside the title as "This Mac · Private" until 19 Dec.)
 
 **Mode menu:** Manual, Plan, Accept edits, each with one line of explanation.
 

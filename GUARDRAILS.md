@@ -351,7 +351,7 @@ Model asks for an action
 **What it is:** limits on what the agent can do through neo, which may hold your logins.
 
 **Reaching pages**
-- Off until you turn it on for a chat. The "Private" label then becomes "Browser on".
+- Off until you turn it on for a chat. The "Local" label under the box then becomes "Browser on". *(Was "Private", beside the title, until 19 Dec.)*
 - Blocked: `file:`, `javascript:`, `data:`, browser pages, `localhost`, and private network addresses.
 - You approve each site once per chat.
 - **Redirects are caught, not prevented.** The browser loads a redirect before the core hears of it. So before every call on a page, the core checks the tab's current site; if it isn't approved, nothing is read or done there, the tab is closed, and you're asked.

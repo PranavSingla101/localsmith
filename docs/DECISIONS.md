@@ -575,3 +575,9 @@ Started on `stage-7`, from `main`, after Stages 3 to 6 were merged.
 - **What changed:** in a project chat with tools, outside Plan mode, the model is told: for a job of three or more steps, list them first with update_tasks and tick each as it's done; skip the list for a question or a one-step job. A test checks it's said, and not in a Recents chat or Plan mode. 1 removal added, caught.
 - **Measured on Qwen 4** (ten tasks, evals/README.md): the first wording gave lists in 2 of 10 and 9 of 10 passed. Firmer wording ("your first tool call is update_tasks… right after you finish each step, call it again") gave lists in 3 of 10, ticked as it went, and 9 of 10 passed. Kept the firmer wording. The model still skips some multi-step jobs; the app doesn't make lists itself.
 
+## 19 Dec 2026: "Local" under the box, in place of "This Mac · Private" by the title (Stage 7, your request)
+
+- **Why:** you asked for it to look like Claude's: a laptop and "Local" under the message box.
+- **What changed:** the label left the chat header. Under the box, first in the row: a laptop and **Local**; while browsing it becomes an amber **Browser on**, which turns Browser off when clicked. It replaces the separate amber Browser chip, so there's one place for both. New shows **Local** too.
+- **Guardrail wording (GUARDRAILS section 13), changed at your request:** the label that changes when the chat can reach the internet is now "Local", not "Private". What it does is the same: it never says Local while browsing or installing packages. Tested in `BrowsingTests`.
+
