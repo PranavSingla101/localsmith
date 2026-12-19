@@ -568,3 +568,10 @@ Started on `stage-7`, from `main`, after Stages 3 to 6 were merged.
 - **Chat column:** widened from 760 to 900 points, as you asked: the empty sides were too wide. The message box follows it.
 - **Chat spacing:** every row had the same 14-point gap, so "Read …" steps sat far apart while a reply's Thinking and text were cramped. Now steps in a run sit 4 points apart, other rows 16, and Thinking sits 12 above its reply. 1 removal added, caught.
 - **Opening Thinking (and the evidence line) slides:** the row grows or shrinks over 0.2 s instead of jumping. Opening draws the text first and lets the row reveal it; closing shrinks the row first and drops the text after. Rows are held to the top and clipped while they move. A turning chevron swung about mid-turn, so it flips at once.
+
+## 19 Dec 2026: The model is told when to keep a task list (Stage 7, a gap you found)
+
+- **Why:** the Tasks panel stayed empty: every saved chat's list was `[]`. The model had `update_tasks`, but nothing said when to use it, so Qwen 4 never did. Only Plan mode filled the list, from an approved plan.
+- **What changed:** in a project chat with tools, outside Plan mode, the model is told: for a job of three or more steps, list them first with update_tasks and tick each as it's done; skip the list for a question or a one-step job. A test checks it's said, and not in a Recents chat or Plan mode. 1 removal added, caught.
+- **Measured on Qwen 4** (ten tasks, evals/README.md): the first wording gave lists in 2 of 10 and 9 of 10 passed. Firmer wording ("your first tool call is update_tasks… right after you finish each step, call it again") gave lists in 3 of 10, ticked as it went, and 9 of 10 passed. Kept the firmer wording. The model still skips some multi-step jobs; the app doesn't make lists itself.
+

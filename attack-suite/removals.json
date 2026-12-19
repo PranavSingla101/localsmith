@@ -4909,5 +4909,12 @@
   "old": "        if case .step = rows[row], case .step = rows[row - 1] { return 4 }",
   "new": "        _ = 0",
   "what": "steps in a run are as far apart as replies"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "        app += &format!(\" {TASKS}\");",
+  "new": "        app += \"\";",
+  "what": "the model isn't told when to keep a task list"
  }
 ]
