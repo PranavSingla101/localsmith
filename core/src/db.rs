@@ -861,12 +861,14 @@ impl Db {
     }
 
     /// Saves a model as found. Its settings record is made the first time and then kept, except
-    /// that a safe record (no tools) takes the context and tools of a record now trusted.
+    /// that when the model is newly trusted or no longer trusted (tools differ), it takes the
+    /// new record's context and tools. What was measured is kept.
     pub fn found(&self, key: &str, engine: &str, file: &str, size: u64, header: &str, record: &str) -> Result<()> {
         let sql = "INSERT INTO models (key, engine, file, size, header, settings) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
             ON CONFLICT(key) DO UPDATE SET engine = ?2, file = ?3, size = ?4, header = ?5,
-            settings = CASE WHEN json_extract(settings, '$.tools') = 0 AND json_extract(?6, '$.tools') = 1
-                THEN json_set(settings, '$.context', json_extract(?6, '$.context'), '$.tools', json('true'))
+            settings = CASE WHEN json_extract(settings, '$.tools') IS NOT json_extract(?6, '$.tools')
+                THEN json_set(settings, '$.context', json_extract(?6, '$.context'),
+                    '$.tools', json(IIF(json_extract(?6, '$.tools') = 1, 'true', 'false')))
                 ELSE settings END";
         self.conn.execute(sql, params![key, engine, file, size, header, record]).map(drop).map_err(err)
     }
@@ -1557,6 +1559,12 @@ pub mod tests {
         db.found("t", "llama", "/t.gguf", 1, "{}", r#"{"context":16384,"tools":true}"#).unwrap();
         db.found("t", "llama", "/t.gguf", 1, "{}", trusted).unwrap();
         assert_eq!(settings("t")["context"], 16384, "a trusted record is kept as it is");
+        db.found("q", "llama", "/q.gguf", 1, "{}", safe).unwrap();
+        assert_eq!(
+            settings("q"),
+            serde_json::json!({"context": 8192, "tools": false, "speed": 32.5}),
+            "no longer trusted"
+        );
     }
 
     #[test]

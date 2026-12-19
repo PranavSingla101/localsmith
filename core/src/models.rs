@@ -34,6 +34,10 @@ pub struct Facts {
     pub levels: Option<Vec<String>>,
     pub tokenizer: String,
     pub modified: u64,
+    /// Only every nth layer keeps full context; the others keep a small fixed state (Qwen 3.6,
+    /// 3.8 and 4: 4). Some(0): every layer. None: saved before this was read, so read again.
+    #[serde(default)]
+    pub full_every: Option<u32>,
 }
 
 impl Facts {
@@ -48,6 +52,7 @@ impl Facts {
             "attention.key_length_swa" | "attention.value_length_swa" => self.kv_len_short += one as u32,
             "attention.sliding_window" => self.window = one as u32,
             "attention.sliding_window_pattern" => self.short = nums.iter().map(|&n| n != 0).collect(),
+            "full_attention_interval" => self.full_every = Some(one as u32),
             _ => {}
         }
     }
@@ -110,7 +115,7 @@ pub fn read_header(path: &Path) -> Result<Facts, String> {
         return Err("not a GGUF file".into());
     }
     let (tensors, count) = (h.len(1 << 20)?, h.len(100_000)?);
-    let mut facts = Facts { kind: "model".into(), ..Facts::default() };
+    let mut facts = Facts { kind: "model".into(), full_every: Some(0), ..Facts::default() };
     let (mut ty, mut split, mut template) = (String::new(), 0, String::new());
     for _ in 0..count {
         let key = h.string(true)?;
@@ -261,10 +266,12 @@ fn walk(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
 }
 
 /// Context memory in bytes, as (full layers, short layers). Short layers keep their window
-/// plus one batch of 512 tokens.
+/// plus one batch of 512 tokens. With `full_every`, only every nth layer keeps context, as
+/// llama.cpp counts them: the others hold a fixed state, within the 1 GB spare.
 pub fn context_bytes(f: &Facts, tokens: u64, bytes_per: f64) -> (u64, u64) {
     let (mut full, mut short) = (0.0, 0.0);
-    for layer in 0..f.layers as usize {
+    let every = f.full_every.unwrap_or(0).max(1) as usize;
+    for layer in (0..f.layers as usize).filter(|l| (l + 1) % every == 0) {
         let heads = f.kv_heads.get(layer).or(f.kv_heads.first()).copied().unwrap_or(1) as f64;
         let len = if f.kv_len_short > 0 { f.kv_len_short } else { f.kv_len } as f64;
         if f.short.get(layer).copied().unwrap_or(false) && f.window > 0 {
@@ -481,6 +488,30 @@ pub mod tests {
         assert_eq!(read_header(&t.put("dflash.gguf", &small("Tiny Model", "dflash"))).unwrap().kind, "draft");
         let vision = gguf(&[kv("general.architecture", s("clip")), kv("general.type", s("mmproj"))]);
         assert_eq!(read_header(&t.put("v.gguf", &vision)).unwrap().kind, "vision");
+    }
+
+    #[test]
+    fn a_hybrid_model_counts_context_only_on_every_nth_layer() {
+        let t = Tmp::new("hybrid");
+        let header = |every: Option<u32>| {
+            let mut kvs = vec![
+                kv("general.architecture", s("qwen35")),
+                kv("qwen35.block_count", n(65)),
+                kv("qwen35.attention.head_count_kv", n(4)),
+                kv("qwen35.attention.key_length", n(256)),
+                kv("qwen35.attention.value_length", n(256)),
+            ];
+            kvs.extend(every.map(|e| kv("qwen35.full_attention_interval", n(e))));
+            read_header(&t.put("q.gguf", &gguf(&kvs))).unwrap()
+        };
+        let (hybrid, plain) = (header(Some(4)), header(None));
+        assert_eq!((hybrid.full_every, plain.full_every), (Some(4), Some(0)));
+        let per_layer = 32768 * 4 * 512 * 2;
+        assert_eq!(context_bytes(&hybrid, 32768, 2.0).0, 16 * per_layer, "layers 4, 8, ... 64: 16 of 65");
+        assert_eq!(context_bytes(&plain, 32768, 2.0).0, 65 * per_layer);
+        // Qwen 3.8 27B on Ollama: 15.18 GB file, refused at 25.0 GB before; under the 22.9 GB limit now.
+        let need = need(15_183_993_522, &hybrid, 0, 2.0) as f64 / 1e9;
+        assert!((18.2..18.5).contains(&need), "{need}");
     }
 
     #[test]

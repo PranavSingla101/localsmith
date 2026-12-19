@@ -862,9 +862,15 @@ pub fn model_fit(db: &Db, key: &str, ours: u64) -> Result<(String, Option<String
 
 /// A new model's settings record (Backend 3 section 3). Models tried in Stage 0, and Qwen 4
 /// (19 Dec), get 32k context and tools; others are safe until tested: 8k and no tools.
+/// Gemma 4 12B (`gemma4_unified`) failed its screen on 19 Dec, so it's safe again.
 fn record(arch: &str) -> Value {
-    let known = ["inkling2", "qwen35moe", "qwen35", "gemma4", "gemma4_unified", "qwen4exp"].contains(&arch);
+    let known = ["inkling2", "qwen35moe", "qwen35", "gemma4", "qwen4exp"].contains(&arch);
     json!({"context": if known { 32768 } else { 8192 }, "reply": 4096, "thinking": 2048, "tools": known})
+}
+
+/// Whether a saved header has every fact read today; one saved before a fact was read is read again.
+fn read_fully(f: &Facts) -> bool {
+    f.levels.is_some() && f.full_every.is_some()
 }
 
 /// Models on this Mac: GGUF files in the Hugging Face cache, and Ollama's local models when it
@@ -872,7 +878,7 @@ fn record(arch: &str) -> Value {
 pub fn model_list(db: &Db, loaded: Option<&str>) -> Result<Vec<ModelInfo>, String> {
     let known =
         |f: &Path, size, modified| db.header(f, size, modified).ok()?.and_then(|h| serde_json::from_str(&h).ok());
-    let known = |f: &Path, size, modified| known(f, size, modified).filter(|k: &Facts| k.levels.is_some()); // else read again
+    let known = |f: &Path, size, modified| known(f, size, modified).filter(read_fully);
     let mut found = vec![];
     for m in models::find(&[hf_cache()], &known) {
         let size = m.size + m.draft.as_ref().map_or(0, |d| d.1);
@@ -2820,10 +2826,19 @@ mod tests {
     }
 
     #[test]
+    fn a_header_saved_before_the_layer_interval_was_read_is_read_again() {
+        let saved = Facts { levels: Some(vec![]), ..Facts::default() };
+        assert!(!read_fully(&saved));
+        assert!(read_fully(&Facts { full_every: Some(0), ..saved.clone() }));
+        assert!(!read_fully(&Facts { full_every: Some(4), levels: None, ..saved }));
+    }
+
+    #[test]
     fn qwen_4_is_trusted_with_32k_and_tools_and_unknown_models_are_not() {
         assert_eq!(record("qwen4exp"), json!({"context": 32768, "reply": 4096, "thinking": 2048, "tools": true}));
         assert_eq!(record("qwen3moe")["context"], 8192);
         assert_eq!(record("qwen3moe")["tools"], false);
+        assert_eq!(record("gemma4_unified")["tools"], false, "Gemma 4 12B failed its screen");
     }
 
     /// 4.7 by hand, with your go-ahead: Stage 0's ten tasks through the real agent, in Accept

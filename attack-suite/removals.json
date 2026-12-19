@@ -4755,5 +4755,40 @@
   "old": "            \"engine_trusted\" | \"engine_copy\" => return Err(",
   "new": "            \"engine_trusted\" => return Err(",
   "what": "the engine copy can't be set from outside"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/models.rs",
+  "old": "            \"full_attention_interval\" => self.full_every = Some(one as u32),\n",
+  "new": "",
+  "what": "the layer interval isn't read, so hybrid models look too big"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/models.rs",
+  "old": "(0..f.layers as usize).filter(|l| (l + 1) % every == 0)",
+  "new": "(0..f.layers as usize)",
+  "what": "every layer of a hybrid model counts context memory"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "    f.levels.is_some() && f.full_every.is_some()",
+  "new": "    f.levels.is_some()",
+  "what": "headers saved before the layer interval was read are kept"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/ollama.rs",
+  "old": "    Duration::from_secs_f64((limit as f64 / speed * 1.5).max(60.0))",
+  "new": "    Duration::from_secs(60)",
+  "what": "a slow Ollama model writing a long tool call is cut off after 60 s"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/ollama.rs",
+  "old": "                if speed > 0.0 {\n                    self.speed = speed;\n                }\n",
+  "new": "",
+  "what": "Ollama's quiet limit never learns the model's speed"
  }
 ]

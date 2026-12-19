@@ -494,3 +494,24 @@ Started on `stage-7`, from `main`, after Stages 3 to 6 were merged.
 - You chose this over reading the text as a call, which would have reversed "never made".
 - **Result:** task 1 on Qwen3 Coder got past its first step in 3 of 5 tries, against 0 of 4 before. Broken first calls stay common for this model (16 of 19), so it still often stops; it stays untrusted.
 - 1 removal added to `removals.json`; its test fails without the rule.
+
+## 19 Dec 2026: Gemma 4 12B is untrusted again; saved records follow the trusted list both ways (Stage 7, agreed before the screen)
+
+- **Why:** a three-task screen of the models trusted only by family. Gemma 4 12B (`gemma4_unified`) passed 0 of 3: it repeated a call until stopped, got two of four answers about the code wrong, and hit 30 steps. Gemma 4 26B passed 2 of 3 and stays. Details in [evals/README.md](../evals/README.md).
+- **What changed:** `gemma4_unified` leaves the trusted list, so Gemma 4 12B gets 8k and no tools. A saved record now takes the new record's context and tools whenever the model's trust changes either way, not only when it's raised. Measured speed is kept, and a record whose trust hasn't changed is left alone.
+
+## 19 Dec 2026: The memory estimate counts context only on layers that keep it (Stage 7, a guardrail, approved by you)
+
+- **Why:** Qwen 3.8 27B couldn't load: "needs about 25.0 GB, more than the 22.9 GB macOS lets the graphics chip use". Qwen 3.6, 3.8 and 4 keep full context on only every 4th layer (`full_attention_interval` 4); the others hold a small fixed state. The estimate counted every layer, so Qwen 3.8's context memory at 32k was taken as about 8.7 GB, not about 2.2 GB. That's probably also why Qwen 4 Unbound was reported as not fitting on 18 Dec.
+- **What changed:** the interval is read from GGUF headers and from Ollama's model facts. Only layers 4, 8, 12 and so on count context memory, as llama.cpp counts them. The fixed state of the other layers is left to the 1 GB spare. Qwen 3.8's need is now about 18.3 GB.
+- GGUF headers saved before this are read again once. Ollama's facts are read on every listing anyway.
+- **Unchanged:** GUARDRAILS section 15's rules. A model over the graphics chip's limit never loads, and Load Anyway works as before. The estimate still assumes 32k whatever a model's own context is, which overcounts for 8k models; that's left as it is.
+- You approved it on 19 Dec ("Yes, fix it"). 3 removals added to `removals.json`, 3 of 3 caught.
+
+## 19 Dec 2026: An Ollama reply may go quiet as long as the whole reply could take (Stage 7, your request)
+
+- **Why:** Ollama sends a tool call only once it's whole. Timed on Qwen 3.8 27B: an 837-token `create_file` call at 7.5 tokens/s was silent for 109 s. The core stopped any reply silent for 60 s after its first word, so slow models were cut off while writing a file: Qwen 3.8's task 9 today, a Qwen3 Coder task, and Qwen 3.6's first 4.7 run on 14 Dec. llama.cpp streams calls as they're written, so it isn't affected.
+- **What changed:** the Ollama engine keeps its writing speed from each reply, including the load's test reply. The silence allowed after the first word is the reply limit at that speed, plus half again, at least 60 s: about 13.7 minutes for Qwen 3.8 at 4096 tokens. While the speed isn't known it's 10 minutes. Stop still ends a reply at any moment. The message now says "no words mid-reply for longer than the whole reply should take".
+- **The cost:** a truly hung Ollama engine takes longer to be noticed.
+- 2 removals added to `removals.json`, 2 of 2 caught. Swapping the call back to a fixed 60 s isn't caught by a quick test, since that needs a minute of silence; the real rerun of task 9 is the check.
+- Limit: `ollama.rs` 330 lines.

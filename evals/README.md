@@ -16,5 +16,17 @@ Model tests on real coding tasks, scored by tests. Stage 0's ten tasks are in [s
 
 After the fix that leaves a text-written call out of what's sent back (DECISIONS, 19 Dec), task 1 five times: 3 of 5 got past the first step, against 0 of 4 before; none passed (two hit the 5 broken calls, one hit 30 steps, one stopped when Ollama went silent for a minute, one finished wrong). The first call was broken 16 times in 19 tries. Replaying the first request: broken 5 of 10 streamed, 7 of 10 whole, so streaming isn't the cause.
 
+19 Dec, three-task screen (tasks 1, 5 and 9, once each) on the models trusted by family but never run on tasks:
+
+| Model | Task 1 | Task 5 | Task 9 | Passed |
+|---|---|---|---|---|
+| Gemma 4 26B (`gemma4-26b-iq4`) | Pass, 70 s | Fail: answer 2 wrong | Pass, 141 s | 2 of 3 |
+| Gemma 4 12B (`gemma4:12b`) | Fail: same call 3 times | Fail: answers 2 and 3 wrong | Fail: 30 steps | 0 of 3 |
+| Qwen 3.8 27B (`qwen3.8-27b-iq4`) | Pass, 370 s | Fail: answer 2 wrong | Pass, 254 s, on a rerun (see below) | 2 of 3 |
+
+Gemma 4 12B goes back to 8k and no tools. Qwen 3.8 was refused by the memory check, at 32k and at 16k: "needs about 25.0 GB, more than the 22.9 GB macOS lets the graphics chip use". The estimate counts all 65 of its layers as keeping full context, but only every 4th does (`full_attention_interval` 4).
+After the memory fix (DECISIONS, 19 Dec) it loaded at 32k: Ollama shows 16 GB, all on the graphics chip, against an estimate of 18.3 GB with its 1 GB spare. Answer 2 of task 5 was wrong for all three models screened.
+Qwen 3.8's first try at task 9 was cut off when Ollama sent nothing for over a minute: it sends a tool call only once it's whole, and an 837-token call at 7.5 tokens/s took 109 s. After the quiet-limit fix (DECISIONS, 19 Dec) the rerun passed in 254 s. Qwen 3.8 and Gemma 4 26B stay trusted.
+
 ## Stage 6.7
 Browsing with real models: [browser/RESULT.md](browser/RESULT.md).
