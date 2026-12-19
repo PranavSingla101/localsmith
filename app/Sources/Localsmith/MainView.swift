@@ -101,6 +101,12 @@ struct Sidebar: View {
                 ForEach(model.chats(in: nil), id: \.chat) { chatRow($0) }
             }
         }
+        // A click here keeps the keyboard here, so the picked row stays highlighted; typing a
+        // letter moves it to the message box with that letter, as in Mail's search.
+        .onKeyPress(phases: .down) { press in
+            guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
+            return model.typeIntoBox(press.characters) ? .handled : .ignored
+        }
         .scrollContentBackground(.hidden)
         .background(Color(Look.sidebar))
         .safeAreaInset(edge: .bottom) { RamCard(model: model).padding(10) }
@@ -208,7 +214,7 @@ struct Sidebar: View {
     }
 
     private var selected: Binding<AppModel.Screen?> {
-        Binding(get: { model.screen }, set: { if let s = $0 { model.open(s) } })
+        Binding(get: { model.screen }, set: { if let s = $0 { model.open(s, fromSidebar: true) } })
     }
 }
 
@@ -224,6 +230,9 @@ private struct NewChat: View {
                 ProjectMenu(model: model)
                 ModeMenu(model: model)
                 ModelMenu(model: model)
+            }
+            .overlay(alignment: .topLeading) {  // below the row, without moving the centred box
+                FitNote(model: model).padding(.top, 28)
             }
             Spacer()
         }
@@ -298,6 +307,7 @@ private struct ChatScreen: View {
                     ModelMenu(model: model)
                     BrowserChip(model: model, chat: chat)
                 }
+                FitNote(model: model)
             }
             .frame(maxWidth: Look.column).padding(16).frame(maxWidth: .infinity)
         }

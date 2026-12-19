@@ -542,3 +542,13 @@ Started on `stage-7`, from `main`, after Stages 3 to 6 were merged.
 - **Scores saved on 19 Dec** from evals/README.md and Stage 0: Qwen 4 (Unsloth) 28 of 30, Inkling 2 Mini 25 of 30 (Stage 0's runs), Qwen 3.6 20 of 30, Qwen3 Coder 5 of 30, Muse Glimmer 1.5 3 of 3, Gemma 4 26B 2 of 3, Qwen 3.8 2 of 3, Gemma 4 12B 0 of 3. Muse Glimmer 1.5 is trusted by this score; the two Ollama Muse Glimmer builds and the other two Qwen 4 builds aren't checked.
 - 5 removals added to `removals.json`, 5 of 5 caught. Limits: `db.rs` 1540, `main.rs` 190, `models.rs` 450, `proto.rs` 830, `task.rs` 2010 lines.
 
+## 19 Dec 2026: Smoother clicks (Stage 7, your choice)
+
+- **Why:** you found clicks glitchy in the sidebar, the menus under the box and inside a chat, and some missed. Tried by hand in the app, then traced in the code.
+- **Inside a chat:** every change, each streamed word included, replaced every row's view. A click could land on a view being replaced, and the whole chat was drawn again. Now only rows that changed are drawn again, rows added at the end are inserted, and row views are reused. Anything else (rows taken away, another chat) reads the whole list again, as before.
+- **Evidence lines:** "▸ 1 file changed…" kept its open state inside the row, so each change closed it, and opening it didn't tell the list the row grew, so it was cut off. The list now holds it, as it does for Thinking.
+- **The memory warning as you pick a model:** after a pick nothing changed for 1 to 2 seconds, then a pop-up blocked the window. It's now a note under the box with Load Anyway and Cancel. What it does is unchanged (GUARDRAILS section 15): it still asks as you pick, the chat keeps its model until you answer, and a model over the graphics chip's limit never loads. It goes when you switch screens.
+- **Sidebar:** a picked row flashed blue, then turned grey as the message box took the keyboard. Now a sidebar click keeps the keyboard in the sidebar, so the row stays highlighted, as in Mail; typing a letter there moves it to the message box with that letter. Opening a screen any other way still puts the cursor in the box. (Making the list unable to take the keyboard was tried first: it lost New's highlight.)
+- **New:** the memory note sits over the space below the menus, so the centred box doesn't jump when it comes and goes.
+- 3 removals added to `removals.json`, 3 of 3 caught. The sidebar's keyboard has a test of the rules; where the letters land was checked in the app.
+

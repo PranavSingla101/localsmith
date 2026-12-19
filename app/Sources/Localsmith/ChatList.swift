@@ -52,8 +52,7 @@ struct ChatList: NSViewRepresentable {
         guard context.coordinator.rows != rows else { return }
         let clip = scroll.contentView
         let atBottom = clip.bounds.maxY >= table.frame.height - 40
-        context.coordinator.rows = rows
-        table.reloadData()
+        context.coordinator.show(rows)
         if atBottom, !rows.isEmpty { table.scrollRowToVisible(rows.count - 1) }
     }
 }
@@ -93,9 +92,39 @@ final class ListTable: NSTableView {
 
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
-    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        NSHostingView(rootView: zoomed(row))
+    /// New rows. Only rows that changed are drawn again, and rows added at the end are inserted,
+    /// so the others keep their views: a click on a button can't land on a view that's being
+    /// replaced, and a streamed word doesn't redraw the whole chat. Anything else reloads.
+    func show(_ new: [ChatRow]) {
+        let old = rows
+        rows = new
+        guard let table else { return }
+        let kept = old.count <= new.count && zip(old, new).allSatisfy { $0.id == $1.id }
+        guard kept, table.numberOfRows == old.count else { return table.reloadData() }
+        let changed = IndexSet(old.indices.filter { old[$0] != new[$0] })
+        for i in changed { redraw(i) }
+        if !changed.isEmpty { table.noteHeightOfRows(withIndexesChanged: changed) }
+        if new.count > old.count { table.insertRows(at: IndexSet(old.count..<new.count), withAnimation: []) }
     }
+
+    /// Puts a row's new content in its view, if it has one on screen; one off screen is made when
+    /// it scrolls in.
+    private func redraw(_ row: Int) {
+        let view = table?.view(atColumn: 0, row: row, makeIfNecessary: false) as? NSHostingView<AnyView>
+        view?.rootView = zoomed(row)
+    }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        if let reused = tableView.makeView(withIdentifier: Lister.rowID, owner: nil) as? NSHostingView<AnyView> {
+            reused.rootView = zoomed(row)
+            return reused
+        }
+        let made = NSHostingView(rootView: zoomed(row))
+        made.identifier = Lister.rowID
+        return made
+    }
+
+    private static let rowID = NSUserInterfaceItemIdentifier("row")
 
     /// The row's height at the table's width: a reply that wraps gets a row tall enough for all of
     /// its lines (the automatic height measured one line, so long replies were cut off, 7 Dec).
@@ -115,16 +144,18 @@ final class ListTable: NSTableView {
         return h
     }
 
-    func toggleThinking(_ id: String) {
+    /// Opens or closes a row's thinking or evidence, kept here so it stays open while the reply
+    /// streams, and tells the table the row's height changed.
+    func toggle(_ id: String) {
         if open.remove(id) == nil { open.insert(id) }
-        guard let table, let i = rows.firstIndex(where: { $0.id == id }) else { return }
-        table.reloadData(forRowIndexes: [i], columnIndexes: [0])
-        table.noteHeightOfRows(withIndexesChanged: [i])
+        guard let i = rows.firstIndex(where: { $0.id == id }) else { return }
+        redraw(i)
+        table?.noteHeightOfRows(withIndexesChanged: [i])
     }
 
     /// The row with the window's base font and zoom, which a hosting view doesn't inherit.
-    private func zoomed(_ row: Int) -> some View {
-        view(for: row).zfont(.body).environment(\.zoom, zoom)
+    private func zoomed(_ row: Int) -> AnyView {
+        AnyView(view(for: row).zfont(.body).environment(\.zoom, zoom))
     }
 
     private func view(for row: Int) -> RowView {
@@ -133,19 +164,21 @@ final class ListTable: NSTableView {
             row: r, thinkingOpen: open.contains(r.id), resume: { [weak self] in self?.resume() },
             undo: undo, editSteer: { [weak self] in self?.editSteer($0) },
             deleteSteer: { [weak self] in self?.deleteSteer($0) },
-            toggleThinking: { [weak self] in self?.toggleThinking(r.id) })
+            toggle: { [weak self] in self?.toggle(r.id) })
     }
 }
 
 /// One row, centred in the 760-point column. Text wraps; nothing in a row is cut short.
 struct RowView: View {
     let row: ChatRow
+    /// The row's thinking or evidence is open.
     var thinkingOpen = false
     var resume: () -> Void = {}
     var undo: ((UInt64) -> Void)?
     var editSteer: (UInt64) -> Void = { _ in }
     var deleteSteer: (UInt64) -> Void = { _ in }
-    var toggleThinking: () -> Void = {}
+    /// Opens or closes the row's thinking or evidence.
+    var toggle: () -> Void = {}
 
     var body: some View {
         content.frame(maxWidth: Look.column, alignment: .leading).padding(.horizontal, 24)
@@ -189,7 +222,7 @@ struct RowView: View {
         case .agent(_, let text, let thinking):
             VStack(alignment: .leading, spacing: 6) {
                 if let thinking {
-                    Button(thinkingOpen ? "▾ Thinking" : "▸ Thinking", action: toggleThinking)
+                    Button(thinkingOpen ? "▾ Thinking" : "▸ Thinking", action: toggle)
                         .buttonStyle(.plain).foregroundStyle(Color(Look.quiet))
                     if thinkingOpen { wrapping(thinking).foregroundStyle(Color(Look.quiet)) }
                 }
@@ -209,7 +242,7 @@ struct RowView: View {
         case .resume:
             Button("Continue", action: resume).accessibilityHint("Sends “Continue” as your message")
         case .evidence(_, let line, let details, let problem):
-            EvidenceView(line: line, details: details, problem: problem)
+            EvidenceView(line: line, details: details, problem: problem, open: thinkingOpen, toggle: toggle)
         }
     }
 
@@ -226,13 +259,13 @@ struct EvidenceView: View {
     let line: String
     let details: [String]
     let problem: Bool
-    @State private var open = false
+    /// Held by the list, so it stays open while a reply streams and the row grows to fit.
+    var open = false
+    var toggle: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Button {
-                open.toggle()
-            } label: {
+            Button(action: toggle) {
                 Text("\(details.isEmpty ? "" : open ? "▾ " : "▸ ")\(line)")
                     .foregroundStyle(Color(problem ? Look.red : Look.quiet))
             }

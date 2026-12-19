@@ -35,10 +35,10 @@ private let long =
 @MainActor @Test func openThinkingMakesItsRowTaller() {
     let (l, _) = lister([.agent(id: 1, text: "OK", thinking: long)])
     let shut = l.height(of: 0, width: 600)
-    l.toggleThinking("a1")
+    l.toggle("a1")
     #expect(l.open == ["a1"])
     #expect(l.height(of: 0, width: 600) > shut * 2)
-    l.toggleThinking("a1")
+    l.toggle("a1")
     #expect(l.height(of: 0, width: 600) == shut)
 }
 
@@ -49,9 +49,10 @@ private let long =
     #expect(l.height(of: 0, width: 600) > start * 2)
 }
 
-@MainActor @Test func theTableUsesTheseHeightsAndFollowsItsWidth() {
+/// A table showing the lister's rows, as the chat screen has it.
+@MainActor private func shown(_ rows: [ChatRow]) -> (Lister, ListTable, NSScrollView) {
     let l = Lister()
-    l.rows = [.agent(id: 1, text: "OK", thinking: nil), .agent(id: 2, text: long, thinking: nil)]
+    l.rows = rows
     let table = ListTable()
     let column = NSTableColumn(identifier: .init("row"))
     column.resizingMask = .autoresizingMask
@@ -64,6 +65,12 @@ private let long =
     scroll.documentView = table
     table.sizeLastColumnToFit()
     table.reloadData()
+    return (l, table, scroll)
+}
+
+@MainActor @Test func theTableUsesTheseHeightsAndFollowsItsWidth() {
+    let (l, table, scroll) = shown([.agent(id: 1, text: "OK", thinking: nil), .agent(id: 2, text: long, thinking: nil)])
+    defer { withExtendedLifetime(l) {} }  // the table holds its data source weakly
     let wide = table.rect(ofRow: 1).height
     #expect(table.bounds.width >= 590, "the table fills the scroll view: \(table.bounds.width)")
     #expect(wide >= table.rect(ofRow: 0).height * 2.5, "\(wide)")
@@ -72,4 +79,32 @@ private let long =
     table.sizeLastColumnToFit()
     #expect(table.bounds.width <= 410, "\(table.bounds.width)")
     #expect(table.rect(ofRow: 1).height > wide, "measured again at the new width")
+}
+
+@MainActor @Test func aStreamedWordRedrawsOnlyItsRowAndKeepsTheOthersViews() {
+    let (l, table, _) = shown([.you(id: 1, text: "Fix it"), .agent(id: 2, text: "I'll", thinking: nil)])
+    let views = (0..<2).map { table.view(atColumn: 0, row: $0, makeIfNecessary: true) }
+    let short = table.rect(ofRow: 1).height
+    l.show([
+        .you(id: 1, text: "Fix it"), .agent(id: 2, text: long, thinking: nil),
+        .step(id: 3, text: "Read a.py", problem: false),
+    ])
+    #expect(table.numberOfRows == 3, "the new row is added at the end")
+    #expect(table.view(atColumn: 0, row: 0, makeIfNecessary: false) === views[0], "your message keeps its view")
+    #expect(
+        table.view(atColumn: 0, row: 1, makeIfNecessary: false) === views[1],
+        "the reply's view is updated, not replaced")
+    #expect(table.rect(ofRow: 1).height > short * 2, "and its row grows")
+    l.show([.agent(id: 2, text: "OK", thinking: nil)])
+    #expect(table.numberOfRows == 1, "rows taken away: the whole list is read again")
+}
+
+@MainActor @Test func openEvidenceStaysOpenAndItsRowGrows() {
+    let details = (1...6).map { "src/file\($0).py edited" }
+    let (l, table, _) = shown([.evidence(id: 4, line: "6 files changed", details: details, problem: false)])
+    let shut = table.rect(ofRow: 0).height
+    l.toggle("e4")
+    #expect(table.rect(ofRow: 0).height > shut * 3, "the table is told the row grew")
+    l.show([.evidence(id: 4, line: "6 files changed · 1 command", details: details, problem: false)])
+    #expect(l.open.contains("e4") && table.rect(ofRow: 0).height > shut * 3, "still open after the row changes")
 }

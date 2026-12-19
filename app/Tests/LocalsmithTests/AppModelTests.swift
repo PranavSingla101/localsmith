@@ -282,3 +282,34 @@ private func model(_ core: FakeCore) -> AppModel {
     m.noticeEngine()
     #expect(m.problem == nil, "nothing newer, no notice")
 }
+
+@MainActor @Test func aMemoryWarningGoesWhenYouSwitchScreens() {
+    let core = FakeCore()
+    core.answer = { a in
+        if case .modelFit = a {
+            .success(.fit(ModelFit(fit: "too_big", why: "needs about 17.6 GB")))
+        } else {
+            .success(.done)
+        }
+    }
+    let m = model(core)
+    m.open(.chat(3))
+    m.choose(model: "qwen4")
+    #expect(m.notFitting?.model == "qwen4")
+    m.open(.new)
+    #expect(m.notFitting == nil, "a warning belongs to the screen it was asked on")
+}
+
+@MainActor @Test func aSidebarClickKeepsTheKeyboardAndTypingThereGoesToTheBox() {
+    let m = model(FakeCore())
+    m.wantsBox = false
+    m.open(.chat(3), fromSidebar: true)
+    #expect(!m.wantsBox, "picked in the sidebar: the keyboard stays there")
+    #expect(m.typeIntoBox("h") && m.wantsBox && m.typedAhead == "h", "a letter moves it to the box, letter and all")
+    m.wantsBox = false
+    m.open(.new)
+    #expect(m.wantsBox, "opened another way: the box takes it")
+    m.open(.mission, fromSidebar: true)
+    #expect(!m.typeIntoBox("x"), "Mission Control has no box")
+    #expect(!m.typeIntoBox("\u{7F}"), "nor do keys that aren't letters")
+}

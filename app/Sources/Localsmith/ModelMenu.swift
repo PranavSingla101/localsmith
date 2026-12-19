@@ -54,36 +54,14 @@ struct ModelMenu: View {
         }
         .zfont(.callout)
         .onAppear { if model.models.isEmpty { model.loadModels() } }
-        .alert(
-            notFittingTitle, isPresented: notFittingShown, presenting: model.notFitting
-        ) { n in
-            if n.fit.fit == "too_big" {
-                Button("Load Anyway") { model.take(n.model, anyway: true) }
-                Button("Cancel", role: .cancel) {}
-            } else {
-                Button("OK", role: .cancel) {}
-            }
-        } message: { n in
-            Text(ModelMenu.notFittingText(n.fit))
-        }
     }
 
-    private var notFittingShown: Binding<Bool> {
-        Binding(get: { model.notFitting != nil }, set: { if !$0 { model.notFitting = nil } })
-    }
-
-    private var notFittingTitle: String {
-        guard let n = model.notFitting else { return "" }
-        let name = model.name(n.model)
-        return n.fit.fit == "too_big" ? "\(name) may not fit in memory" : "\(name) can't load now"
-    }
-
-    /// The pop-up's words: the numbers, and what Load Anyway costs.
+    /// The warning's words: the numbers, and what Load Anyway costs.
     static func notFittingText(_ f: ModelFit) -> String {
         switch f.fit {
         case "too_big":
-            "It \(f.why ?? "needs more memory than macOS can free now"). Loading it anyway makes macOS "
-                + "squeeze your other apps, so the Mac may slow down. It's loaded for this chat's next reply."
+            "It \(f.why ?? "needs more memory than macOS can free now"). Loading it anyway may slow the Mac "
+                + "while macOS squeezes your other apps; it's loaded for this chat's next reply only."
         case "red": "Memory pressure is red. Close some apps, then pick it again."
         default: "It \(f.why ?? "needs more memory than this Mac has")."
         }
@@ -174,5 +152,36 @@ private struct Picking: View {
             if model.models.isEmpty { Text("No models found on this Mac") }
         }
         .padding(12).frame(width: 280)
+    }
+}
+
+/// The memory warning as you pick a model (GUARDRAILS section 15), under the box rather than a
+/// pop-up, so nothing blocks the window. The chat keeps its model until you answer.
+struct FitNote: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        if let n = model.notFitting {
+            let tooBig = n.fit.fit == "too_big"
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Image(systemName: "memorychip").foregroundStyle(Color(Look.amber))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(
+                        tooBig
+                            ? "\(model.name(n.model)) may not fit in memory" : "\(model.name(n.model)) can't load now"
+                    )
+                    .zfont(.callout, weight: .semibold)
+                    Text(ModelMenu.notFittingText(n.fit)).zfont(.callout).foregroundStyle(Color(Look.quiet))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                if tooBig {
+                    Button("Load Anyway") { model.take(n.model, anyway: true) }
+                }
+                Button(tooBig ? "Cancel" : "OK") { model.notFitting = nil }.keyboardShortcut(.cancelAction)
+            }
+            .padding(10).background(RoundedRectangle(cornerRadius: 8).fill(Color(Look.card)))
+            .transition(.opacity)
+        }
     }
 }

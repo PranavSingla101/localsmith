@@ -4860,5 +4860,26 @@
   "old": "?? builds.filter(\\.usable).max { $0.score < $1.score } ?? builds[0]",
   "new": "?? builds[0]",
   "what": "a model's row picks its first build, not its best checked one"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/ChatList.swift",
+  "old": "        guard kept, table.numberOfRows == old.count else { return table.reloadData() }",
+  "new": "        return table.reloadData()",
+  "what": "every streamed word replaces every row's view"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/ChatList.swift",
+  "old": "problem: problem, open: thinkingOpen, toggle: toggle)",
+  "new": "problem: problem, open: false, toggle: toggle)",
+  "what": "open evidence closes on the next change and its row doesn't grow"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "(self.screen, notFitting) = (screen, nil)",
+  "new": "self.screen = screen",
+  "what": "a memory warning follows you to another screen"
  }
 ]

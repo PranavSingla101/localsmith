@@ -134,6 +134,24 @@ final class AppModel {
     /// `⌥⌘M` opens the model list; `⌘\` hides the sidebar.
     var pickingModel = false
     var sidebarShown = true
+    /// The message box should take the keyboard: at launch, and when a screen opens other than by
+    /// a sidebar click. The box clears it once it has.
+    var wantsBox = true
+    /// Letters typed in the sidebar, for the message box to put after its text.
+    var typedAhead = ""
+
+    /// A printable key pressed in the sidebar: it goes to the message box, if this screen has one.
+    func typeIntoBox(_ keys: String) -> Bool {
+        guard screen != .mission, !keys.isEmpty,
+            keys.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) })
+        else {
+            return false
+        }
+        typedAhead += keys
+        wantsBox = true
+        return true
+    }
+
     /// The window's zoom (Zoom.swift), 1 at actual size.
     var zoom = Zoom.saved()
     /// Tells VoiceOver something once, such as a reply that ended (UI.md section 17).
@@ -171,8 +189,11 @@ final class AppModel {
         }
     }
 
-    func open(_ screen: Screen) {
-        self.screen = screen
+    /// Shows a screen. Picked in the sidebar, the keyboard stays there; otherwise the message box
+    /// takes it.
+    func open(_ screen: Screen, fromSidebar: Bool = false) {
+        (self.screen, notFitting) = (screen, nil)  // a memory warning belongs to the screen it was asked on
+        wantsBox = !fromSidebar
         if screen == .mission { loadMission() }  // read again each time it's opened
         guard case .chat(let chat) = screen else { return }
         withdraw(chat)  // you're looking at it now
