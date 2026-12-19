@@ -515,3 +515,30 @@ Started on `stage-7`, from `main`, after Stages 3 to 6 were merged.
 - **The cost:** a truly hung Ollama engine takes longer to be noticed.
 - 2 removals added to `removals.json`, 2 of 2 caught. Swapping the call back to a fixed 60 s isn't caught by a quick test, since that needs a minute of silence; the real rerun of task 9 is the check.
 - Limit: `ollama.rs` 330 lines.
+
+## 19 Dec 2026: Ollama's one-number layer pattern is read as a repeat (Stage 7, a guardrail, approved by you)
+
+- **Why:** for Muse Glimmer, Ollama gives `sliding_window_pattern` as one number, 4: three short-window layers, then a full one, repeating. GGUF files list every layer. The number was read as one flag ("layer 1 is short"), so the other 51 layers counted as full: about 1.3 GB too much at 32k, on the safe side.
+- **What changed:** a number over 1 becomes that repeat (short, short, short, full), and a pattern shorter than the model repeats over its layers. A one-flag pattern is read as before, so the count is never lower by mistake. Both Ollama Muse Glimmer builds now count 13 full layers, as the GGUF file does.
+- You approved it on 19 Dec. 2 removals added to `removals.json`, 2 of 2 caught.
+
+## 19 Dec 2026: The fit check uses what a model really used once it has loaded (Stage 7, a guardrail, your choice)
+
+- **Why:** every load saved the memory it used, but nothing read it back, so a misread model stayed misjudged. Qwen 3.8 was taken as 25.0 GB for a day while it uses 16 GB.
+- **What changed:** a load now also saves the context it was measured at. After that, the model's need is what it used, plus or minus the context memory of a different context since, and never less than its file. A model that has never loaded keeps the estimate. Measurements saved before today have no context, so they're not used until the next load.
+- **Found faster:** when the estimate is more than 15% from what a load used, the log says so ("estimated 25.0 GB, used 16.0 GB"), so the next misread shows up at once.
+- **Unchanged:** GUARDRAILS section 15's rules: 3 GB spare, red pressure, the graphics chip's limit, Load Anyway.
+- You chose this on 19 Dec ("Memory, then menu"). 3 removals added to `removals.json`, 3 of 3 caught.
+
+- Limits: `db.rs` 1530, `task.rs` 1970 lines.
+
+## 19 Dec 2026: The model menu shows test scores, and a score decides trust (Stage 7, your choice)
+
+- **Why:** the menu was a raw list of what's on disk: raw tags (`gemma4:12b`), three Qwen 4 builds on three lines, untested and weak models next to good ones. Trust came from a model's family, so builds never run were trusted and Gemma 4 12B was trusted until it failed.
+- **Scores:** a model's test-task score is saved in its record (`"checked": {"passed", "of"}`), set with `localsmith-core checked <model> <passed> <of>` after an eval. From then on the score decides trust: 2 in 3 or better gets 32k context and tools, worse gets 8k and none, and its family no longer changes that. A model with no score is still trusted by family, as before.
+- **The list:** each model has a clean name, the same for every build of it ("Qwen 4 35B"), and a build: who made the file and how it's shrunk ("unsloth UD-Q2_K_XL"). The name comes from the file's header or the Ollama tag; shrinking words, active-size words ("A3B") and "It" are left out of it. It also says whether the model is under the graphics chip's limit, and which one is recommended: the ready model that fits with the best (passed + 1) / (of + 2), so 28 of 30 beats 3 of 3.
+- **The menu:** Ready (a build passed 2 in 3 and fits), best first and numbered; More models in a submenu (not checked, weak, or too big, each saying which); Build of <model> when the model in use has more than one. The ⌥⌘M list shows Ready first, then More.
+- **Left out for now:** a Check a model action in the app. Scores are set from evals by hand until it's built.
+- **Scores saved on 19 Dec** from evals/README.md and Stage 0: Qwen 4 (Unsloth) 28 of 30, Inkling 2 Mini 25 of 30 (Stage 0's runs), Qwen 3.6 20 of 30, Qwen3 Coder 5 of 30, Muse Glimmer 1.5 3 of 3, Gemma 4 26B 2 of 3, Qwen 3.8 2 of 3, Gemma 4 12B 0 of 3. Muse Glimmer 1.5 is trusted by this score; the two Ollama Muse Glimmer builds and the other two Qwen 4 builds aren't checked.
+- 5 removals added to `removals.json`, 5 of 5 caught. Limits: `db.rs` 1540, `main.rs` 190, `models.rs` 450, `proto.rs` 830, `task.rs` 2010 lines.
+

@@ -136,8 +136,8 @@
       { "message": 322, "role": "assistant", "text": "Use `rounded(.toNearestOrEven)`.", "thinking": "They want Swift.", "state": "stopped", "model": "inkling-2-mini", "time": 1796342405 },
       { "message": 323, "role": "steer", "text": "Use tabs, not spaces", "state": "done", "time": 1796342406 } ] } } },
     { "for": "model.list", "line": { "id": 13, "ok": { "models": [
-      { "model": "inkling-2-mini", "name": "Inkling 2 Mini", "engine": "llama", "size": 12884901888, "context": 32768, "efforts": ["low", "medium", "high"], "loaded": true },
-      { "model": "qwen3.6:27b", "name": "Qwen 3.6", "engine": "ollama", "size": 17179869184, "context": 32768, "efforts": ["off", "on"], "loaded": false } ] } } },
+      { "model": "inkling-2-mini", "name": "Inkling 2 Mini", "build": "unsloth UD-IQ3_XXS", "engine": "llama", "size": 12884901888, "context": 32768, "efforts": ["low", "medium", "high"], "loaded": true, "checked": { "passed": 25, "of": 30 }, "fits": true, "recommended": true },
+      { "model": "qwen3.6:27b", "name": "Qwen 3.6 27B", "build": "", "engine": "ollama", "size": 17179869184, "context": 8192, "efforts": ["off", "on"], "loaded": false, "fits": true, "recommended": false } ] } } },
     { "for": "model.fit", "line": { "id": 82, "ok": { "fit": "too_big", "why": "needs about 17.1 GB, 11.2 GB can be freed" } } },
     { "for": "model.fit", "line": { "id": 82, "ok": { "fit": "loads" } } },
     { "for": "settings.get", "line": { "id": 15, "ok": { "settings": { "default_effort": "low", "default_model": "inkling-2-mini" } } } },

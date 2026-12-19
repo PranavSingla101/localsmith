@@ -544,15 +544,28 @@ record!(
     FileChange { path: String, how: String }
 );
 record!(RanCommand { command: String, end: String, ok: bool });
-record!(ModelInfo {
-    model: String,
-    name: String,
-    engine: EngineKind,
-    size: u64,
-    context: u32,
-    efforts: Vec<Effort>,
-    loaded: bool,
-});
+record!(
+    /// How many test tasks a model passed, of how many it ran (evals/README.md).
+    Checked { passed: u32, of: u32 }
+);
+record!(
+    /// `name`: clean, the same for each build of one model; `build`: who made the file and how
+    /// it's shrunk. `fits`: under the graphics chip's limit. `recommended`: the best checked model
+    /// that fits.
+    ModelInfo {
+        model: String,
+        name: String,
+        build: String,
+        engine: EngineKind,
+        size: u64,
+        context: u32,
+        efforts: Vec<Effort>,
+        loaded: bool,
+        checked: Option<Checked>,
+        fits: bool,
+        recommended: bool,
+    }
+);
 record!(LogEntry { time: u64, text: String });
 record!(
     /// One part of the data folder and its size on disk (Settings, Data).

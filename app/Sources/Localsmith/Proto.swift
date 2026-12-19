@@ -521,14 +521,27 @@ struct Evidence: Codable, Equatable, Sendable {
     var quotes: [Quote]? = nil
 }
 
+/// How many test tasks a model passed, of how many it ran.
+struct Checked: Codable, Equatable, Sendable {
+    let passed: UInt32
+    let of: UInt32
+    /// 2 in 3 or better: ready to use.
+    var ready: Bool { of > 0 && passed * 3 >= of * 2 }
+}
+
+/// `name` is the same for each build of one model; `build` says whose file and how it's shrunk.
 struct ModelInfo: Codable, Equatable, Sendable {
     let model: String
     let name: String
+    let build: String
     let engine: EngineKind
     let size: UInt64
     let context: UInt32
     let efforts: [Effort]
     let loaded: Bool
+    let checked: Checked?
+    let fits: Bool
+    let recommended: Bool
 }
 
 enum UndoChange: String, Codable, Sendable { case restore, remove, recreate }

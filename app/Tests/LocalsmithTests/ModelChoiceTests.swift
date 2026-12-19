@@ -2,6 +2,15 @@ import Testing
 
 @testable import Localsmith
 
+func info(
+    _ model: String, _ name: String, engine: EngineKind = .llama, efforts: [Effort] = [], loaded: Bool = false,
+    checked: (UInt32, UInt32)? = nil, fits: Bool = true, recommended: Bool = false
+) -> ModelInfo {
+    ModelInfo(
+        model: model, name: name, build: "", engine: engine, size: 1, context: 1, efforts: efforts, loaded: loaded,
+        checked: checked.map { Checked(passed: $0.0, of: $0.1) }, fits: fits, recommended: recommended)
+}
+
 private final class Core: Asking {
     var asked: [Ask] = []
     var chats: [ChatSummary] = []
@@ -12,15 +21,9 @@ private final class Core: Asking {
             done(
                 .success(
                     .models([
-                        ModelInfo(
-                            model: "ink", name: "Inkling", engine: .llama, size: 1, context: 1,
-                            efforts: [.low, .medium, .high], loaded: true),
-                        ModelInfo(
-                            model: "gem", name: "Gemma", engine: .ollama, size: 1, context: 1, efforts: [.off, .on],
-                            loaded: false),
-                        ModelInfo(
-                            model: "plain", name: "Plain", engine: .ollama, size: 1, context: 1, efforts: [],
-                            loaded: false),
+                        info("ink", "Inkling", efforts: [.low, .medium, .high], loaded: true),
+                        info("gem", "Gemma", engine: .ollama, efforts: [.off, .on]),
+                        info("plain", "Plain", engine: .ollama),
                     ])))
         case .settingsGet: done(.success(.settings(["default_model": "ink", "default_effort": "medium"])))
         case .chatList: done(.success(.chats(chats)))
@@ -138,4 +141,26 @@ private func ready() -> (AppModel, Core) {
     m.coreStopped()
     m.loadModels()
     #expect(m.problem == "The core isn't running.", "a core that stopped later is said")
+}
+
+@Test @MainActor
+func buildsOfOneModelShareARowAndReadyModelsComeFirstBestProvenFirst() {
+    let m = AppModel(link: Core())
+    m.models = [
+        info("q4-other", "Qwen 4 35B"),
+        info("muse", "Muse 30B", checked: (3, 3)),
+        info("coder", "Coder 30B", checked: (5, 30)),
+        info("q4", "Qwen 4 35B", checked: (28, 30), recommended: true),
+        info("big", "Big 70B", checked: (10, 10), fits: false),
+        info("new", "New 8B"),
+    ]
+    let (ready, more) = m.groups()
+    #expect(ready.map(\.name) == ["Qwen 4 35B", "Muse 30B"])
+    #expect(more.map(\.name) == ["Coder 30B", "Big 70B", "New 8B"], "weak, too big and unchecked")
+    #expect(ready[0].builds.map(\.model) == ["q4-other", "q4"])
+    #expect(ready[0].pick(current: "").model == "q4", "the best ready build")
+    #expect(ready[0].pick(current: "q4-other").model == "q4-other", "the build in use stays")
+    #expect(ModelMenu.detail(info("c", "C", checked: (5, 30))).hasPrefix("Passed 5 of 30 test tasks · not recommended"))
+    #expect(ModelMenu.detail(info("n", "N")).hasPrefix("Not checked yet"))
+    #expect(ModelMenu.detail(info("b", "B", fits: false)).hasPrefix("Too big"))
 }

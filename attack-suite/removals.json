@@ -4790,5 +4790,75 @@
   "old": "                if speed > 0.0 {\n                    self.speed = speed;\n                }\n",
   "new": "",
   "what": "Ollama's quiet limit never learns the model's speed"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/models.rs",
+  "old": "            \"attention.sliding_window_pattern\" if nums.len() == 1 && one > 1 => {\n                self.short = (1..=one).map(|i| i < one).collect()\n            }\n",
+  "new": "",
+  "what": "Ollama's one-number layer pattern is read as one flag"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/models.rs",
+  "old": "        let repeat = if f.short.len() > 1 { layer % f.short.len() } else { layer };",
+  "new": "        let repeat = layer;",
+  "what": "a short layer pattern isn't repeated over the model"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "    let (Some(used), Some(at)) = (measured, saved[\"measured_at\"].as_u64()) else {",
+  "new": "    let (Some(used), Some(at), false) = (measured, saved[\"measured_at\"].as_u64(), true) else {",
+  "what": "a model that has loaded is still sized by the estimate"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "(used as i64 + ctx(now) - ctx(at)).max(size as i64) as u64",
+  "new": "(used as i64).max(size as i64) as u64",
+  "what": "a bigger context than the one measured adds no memory"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "(used as i64 + ctx(now) - ctx(at)).max(size as i64) as u64",
+  "new": "(used as i64 + ctx(now) - ctx(at)) as u64",
+  "what": "a measured need can fall below the model's file"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/db.rs",
+  "old": "WHEN json_extract(settings, '$.checked') IS NULL\n                AND json_extract",
+  "new": "WHEN json_extract",
+  "what": "a model's family undoes the trust its test score set"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "c.of > 0 && c.passed * 3 >= c.of * 2",
+  "new": "c.of > 0 && c.passed * 2 >= c.of",
+  "what": "a model passing half its test tasks counts as ready"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "Some(c) if m.fits && ready(c) =>",
+  "new": "Some(c) if ready(c) =>",
+  "what": "a model too big for the graphics chip is recommended"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/models.rs",
+  "old": "        } else if i > 0 && is_shrink(t) {",
+  "new": "        } else if false {",
+  "what": "shrinking words stay in a model's name"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/ModelChoice.swift",
+  "old": "?? builds.filter(\\.usable).max { $0.score < $1.score } ?? builds[0]",
+  "new": "?? builds[0]",
+  "what": "a model's row picks its first build, not its best checked one"
  }
 ]

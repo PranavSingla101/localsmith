@@ -63,17 +63,17 @@ localsmith-core (Rust)
 
 | File | Lines, at most | Job |
 |---|---|---|
-| `main.rs` | 160 | Start, check, quit |
+| `main.rs` | 190 | Start, check, quit |
 | `pipe.rs` | 440 | Messages with the app |
-| `proto.rs` | 810 | The message types |
-| `db.rs` | 1520 | All database reads and writes |
+| `proto.rs` | 830 | The message types |
+| `db.rs` | 1540 | All database reads and writes |
 | `queue.rs` | 200 | Whose turn; one writer per project, Run tests included; the 60-second rule |
-| `task.rs` | 1950 | The loop and `act()` |
+| `task.rs` | 2010 | The loop and `act()` |
 | `prompt.rs` | 400 | Build, count, summarise, fake markers |
 | `engine.rs` | 150 | The `Engine` interface and reply events |
 | `llama.rs` | 390 | llama.cpp |
 | `ollama.rs` | 330 | Ollama |
-| `models.rs` | 390 | Find, read headers, will it fit |
+| `models.rs` | 450 | Find, read headers, will it fit |
 | `http.rs` | 440 | Small local HTTP reader, also used for neo; which addresses are public |
 | `tools.rs` | 440 | The model's tools: check input, call `act()` |
 | `guard.rs` | 510 | Every rule. No reading, writing or network |

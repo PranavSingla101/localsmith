@@ -1,25 +1,35 @@
 import SwiftUI
 
-/// The row under the message box with the model menu (UI.md section 8): each model numbered, with
-/// what it is; Effort, hidden when the model has none.
+/// The row under the message box with the model menu (UI.md section 8): Ready models, checked
+/// on test tasks and numbered, best first; More models in a submenu; the build in use, when the
+/// model has more than one; Effort, hidden when the model has none.
 struct ModelMenu: View {
     @Bindable var model: AppModel
 
     var body: some View {
         let current = model.current.model
         let effort = model.shownEffort()
+        let (ready, more) = model.groups()
         HStack {
             Spacer()
             Menu {
-                ForEach(Array(model.models.enumerated()), id: \.element.model) { i, m in
-                    Button {
-                        model.choose(model: m.model)
-                    } label: {
-                        Text(title(m, current: current))
-                        Text(detail(m))
+                if !ready.isEmpty { Section("Ready") { rows(ready, current: current, numbered: true) } }
+                if !more.isEmpty {
+                    Menu("More models") { rows(more, current: current, numbered: false) }
+                }
+                if let g = (ready + more).first(where: { g in g.builds.contains { $0.model == current } }),
+                    g.builds.count > 1
+                {
+                    Menu("Build of \(g.name)") {
+                        ForEach(g.builds, id: \.model) { b in
+                            Button {
+                                model.choose(model: b.model)
+                            } label: {
+                                Text((b.model == current ? "✓ " : "") + (b.build.isEmpty ? b.model : b.build))
+                                Text(ModelMenu.detail(b))
+                            }
+                        }
                     }
-                    .keyboardShortcut(
-                        i < 9 ? KeyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: []) : nil)
                 }
                 if model.busyElsewhere {
                     Text("Loads when you send")
@@ -84,20 +94,38 @@ struct ModelMenu: View {
         return e.map { "\(name) \(ModelMenu.word($0))" } ?? name
     }
 
-    private func title(_ m: ModelInfo, current: String) -> String {
-        var parts: [String] = []
-        if m.model == model.settings["default_model"] { parts.append("Default") }
-        if m.loaded { parts.append("Loaded") }
-        let mark = m.model == current ? "✓ " : ""
-        return mark + m.name + (parts.isEmpty ? "" : " · " + parts.joined(separator: " · "))
+    @ViewBuilder
+    private func rows(_ groups: [ModelGroup], current: String, numbered: Bool) -> some View {
+        ForEach(Array(groups.enumerated()), id: \.element.name) { i, g in
+            let m = g.pick(current: current)
+            Button {
+                model.choose(model: m.model)
+            } label: {
+                Text(title(g, m, current: current))
+                Text(ModelMenu.detail(m))
+            }
+            .keyboardShortcut(
+                numbered && i < 9 ? KeyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: []) : nil)
+        }
     }
 
-    private func detail(_ m: ModelInfo) -> String {
-        let gb = Double(m.size) / 1_000_000_000
-        return String(
-            format: "%@ · file %.1f GB · %dk context", m.engine == .llama ? "llama.cpp" : "Ollama", gb,
-            Int(m.context / 1024)
-        )
+    private func title(_ g: ModelGroup, _ m: ModelInfo, current: String) -> String {
+        var parts: [String] = []
+        if m.recommended { parts.append("Recommended") }
+        if m.model == model.settings["default_model"] { parts.append("Default") }
+        if m.loaded { parts.append("Loaded") }
+        let mark = g.builds.contains { $0.model == current } ? "✓ " : ""
+        return mark + g.name + (parts.isEmpty ? "" : " · " + parts.joined(separator: " · "))
+    }
+
+    /// What a build is: its test score, file size and context, or why it can't be used.
+    static func detail(_ m: ModelInfo) -> String {
+        let gb = String(format: "%.1f GB", Double(m.size) / 1_000_000_000)
+        let size = "\(gb) · \(Int(m.context / 1024))k context"
+        if !m.fits { return "Too big for this Mac's graphics chip · \(gb)" }
+        guard let c = m.checked else { return "Not checked yet · \(size)" }
+        let verdict = c.ready ? "" : " · not recommended"
+        return "Passed \(c.passed) of \(c.of) test tasks\(verdict) · \(size)"
     }
 
     private func effortBinding(_ e: Effort?) -> Binding<Effort> {
@@ -116,18 +144,25 @@ struct ModelMenu: View {
 }
 
 /// `⌥⌘M`: the same choices as a list you can use by keyboard: a number, or arrows and Return.
+/// Ready models first, then More.
 private struct Picking: View {
     @Bindable var model: AppModel
 
     var body: some View {
+        let current = model.current.model
+        let (ready, more) = model.groups()
         VStack(alignment: .leading, spacing: 2) {
-            ForEach(Array(model.models.prefix(9).enumerated()), id: \.element.model) { i, m in
+            ForEach(Array((ready + more).prefix(9).enumerated()), id: \.element.name) { i, g in
+                let m = g.pick(current: current)
+                if i == ready.count {
+                    Text("More models").foregroundStyle(Color(Look.quiet)).padding(.top, 6)
+                }
                 Button {
                     model.choose(model: m.model)
                     model.pickingModel = false
                 } label: {
                     HStack {
-                        Text((m.model == model.current.model ? "✓ " : "") + m.name)
+                        Text((g.builds.contains { $0.model == current } ? "✓ " : "") + g.name)
                         Spacer()
                         Text("\(i + 1)").foregroundStyle(Color(Look.quiet))
                     }

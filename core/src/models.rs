@@ -51,6 +51,11 @@ impl Facts {
             "attention.key_length" | "attention.value_length" => self.kv_len += one as u32,
             "attention.key_length_swa" | "attention.value_length_swa" => self.kv_len_short += one as u32,
             "attention.sliding_window" => self.window = one as u32,
+            // A GGUF file names each layer; Ollama gives one number, the length of the repeat,
+            // whose last layer is full (as llama.cpp reads it): 4 is short, short, short, full.
+            "attention.sliding_window_pattern" if nums.len() == 1 && one > 1 => {
+                self.short = (1..=one).map(|i| i < one).collect()
+            }
             "attention.sliding_window_pattern" => self.short = nums.iter().map(|&n| n != 0).collect(),
             "full_attention_interval" => self.full_every = Some(one as u32),
             _ => {}
@@ -179,6 +184,60 @@ fn only_table<R: Read + Seek>(h: &mut Header<R>, tensors: u64) -> Result<bool, S
     Ok(all)
 }
 
+/// A clean name and a build from a file's name or an Ollama tag: "Qwen4-35B-A3B-UD-Q2_K_XL"
+/// is "Qwen 4 35B" and "UD-Q2_K_XL"; "gemma4:12b" is "Gemma 4 12B". Shrinking words go to the
+/// build; active-size words ("A3B"), "It" and "Instruct" are left out. `maker`, if any, leads
+/// the build.
+pub fn shown(raw: &str, maker: &str) -> (String, String) {
+    let (mut words, mut build) = (vec![], vec![]);
+    let parts = raw.split(['-', ':', ' ']).filter(|t| !t.is_empty() && !t.eq_ignore_ascii_case("latest"));
+    for (i, t) in parts.enumerate() {
+        let lower = t.to_ascii_lowercase();
+        if is_size(t) {
+            words.push(t.to_ascii_uppercase());
+        } else if (t.len() > 2 && lower.starts_with('a') && is_size(&t[1..]))
+            || ["it", "instruct", "gguf"].contains(&&*lower)
+        {
+            continue;
+        } else if i > 0 && is_shrink(t) {
+            build.push(t.to_ascii_uppercase());
+        } else {
+            words.push(word(t));
+        }
+    }
+    let build = format!("{maker} {}", build.join("-")).trim().to_string();
+    (words.join(" "), build)
+}
+
+/// "35B", "1.5b".
+fn is_size(t: &str) -> bool {
+    let n = t.trim_end_matches(['b', 'B']);
+    n.len() + 1 == t.len() && !n.is_empty() && n.chars().all(|c| c.is_ascii_digit() || c == '.')
+}
+
+/// A shrinking word: "Q4_K_M", "iq2_xxs", "UD", or any word in capitals that isn't a number
+/// ("GSQ", "RCO").
+fn is_shrink(t: &str) -> bool {
+    let l = t.to_ascii_lowercase();
+    let q = l
+        .strip_prefix('i')
+        .unwrap_or(&l)
+        .strip_prefix('q')
+        .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()));
+    let capitals = t.chars().any(|c| c.is_ascii_uppercase()) && !t.chars().any(|c| c.is_ascii_lowercase());
+    q || ["ud", "f16", "bf16", "fp16"].contains(&&*l) || capitals
+}
+
+/// "qwen3.6" is "Qwen 3.6"; "Mini" stays.
+fn word(t: &str) -> String {
+    let letters = t.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(t.len());
+    let mut w = t[..1].to_ascii_uppercase() + &t[1..];
+    if letters >= 3 && t[letters..].starts_with(|c: char| c.is_ascii_digit()) {
+        w.insert(letters, ' ');
+    }
+    w
+}
+
 /// A model file found on this Mac, with its draft if there's one beside it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Found {
@@ -274,7 +333,8 @@ pub fn context_bytes(f: &Facts, tokens: u64, bytes_per: f64) -> (u64, u64) {
     for layer in (0..f.layers as usize).filter(|l| (l + 1) % every == 0) {
         let heads = f.kv_heads.get(layer).or(f.kv_heads.first()).copied().unwrap_or(1) as f64;
         let len = if f.kv_len_short > 0 { f.kv_len_short } else { f.kv_len } as f64;
-        if f.short.get(layer).copied().unwrap_or(false) && f.window > 0 {
+        let repeat = if f.short.len() > 1 { layer % f.short.len() } else { layer }; // a repeat, or each layer
+        if f.short.get(repeat).copied().unwrap_or(false) && f.window > 0 {
             short += tokens.min(f.window as u64 + 512) as f64 * heads * len * bytes_per;
         } else {
             full += tokens as f64 * heads * f.kv_len as f64 * bytes_per;
@@ -512,6 +572,44 @@ pub mod tests {
         // Qwen 3.8 27B on Ollama: 15.18 GB file, refused at 25.0 GB before; under the 22.9 GB limit now.
         let need = need(15_183_993_522, &hybrid, 0, 2.0) as f64 / 1e9;
         assert!((18.2..18.5).contains(&need), "{need}");
+    }
+
+    #[test]
+    fn names_are_clean_and_the_shrinking_goes_to_the_build() {
+        let cases = [
+            ("Qwen4-35B-A3B-UD-Q2_K_XL", "unsloth", ("Qwen 4 35B", "unsloth UD-Q2_K_XL")),
+            ("Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS", "ISTA-DASLab", ("Qwen 4 35B", "ISTA-DASLab GSQ-RCO-IQ3_XXS")),
+            ("Qwen4-35B-A3B-Unbound-RCO-IQ3_XXS", "nokeepai", ("Qwen 4 35B Unbound", "nokeepai RCO-IQ3_XXS")),
+            ("Inkling-2-Mini-UD-IQ3_XXS", "unsloth", ("Inkling 2 Mini", "unsloth UD-IQ3_XXS")),
+            ("Muse-Glimmer-1.5-30B-UD-Q4_K_XL", "unsloth", ("Muse Glimmer 1.5 30B", "unsloth UD-Q4_K_XL")),
+            ("Gemma-4-26B-A4B-It-Q4_K_M", "", ("Gemma 4 26B", "Q4_K_M")),
+            ("gemma4:12b", "", ("Gemma 4 12B", "")),
+            ("muse-glimmer:30b-ud-iq2_xxs", "", ("Muse Glimmer 30B", "UD-IQ2_XXS")),
+            ("qwen3.6-35b-iq3:latest", "", ("Qwen 3.6 35B", "IQ3")),
+            ("qwen3-coder:30b", "", ("Qwen 3 Coder 30B", "")),
+        ];
+        for (raw, maker, (name, build)) in cases {
+            assert_eq!(shown(raw, maker), (name.to_string(), build.to_string()), "{raw}");
+        }
+    }
+
+    #[test]
+    fn ollamas_one_number_pattern_counts_like_the_files_list_of_layers() {
+        // Muse Glimmer: Ollama says 4; its GGUF file lists short, short, short, full, ...
+        let mut ollama = Facts { layers: 52, kv_heads: vec![2], kv_len: 256, window: 2048, ..Facts::default() };
+        let mut file = ollama.clone();
+        ollama.set("attention.sliding_window_pattern", &[4]);
+        file.set("attention.sliding_window_pattern", &(0..52).map(|i| u64::from(i % 4 != 3)).collect::<Vec<_>>());
+        assert_eq!(ollama.short, [true, true, true, false]);
+        assert_eq!(context_bytes(&ollama, 32768, 2.0), context_bytes(&file, 32768, 2.0));
+        assert_eq!(context_bytes(&ollama, 32768, 2.0).0, 13 * 32768 * 2 * 256 * 2, "13 full layers, not 51");
+        let mut one = file.clone();
+        one.set("attention.sliding_window_pattern", &[1]);
+        assert_eq!(
+            context_bytes(&one, 32768, 2.0).0,
+            51 * 32768 * 2 * 256 * 2,
+            "one flag: only layer 1 is short, as before"
+        );
     }
 
     #[test]

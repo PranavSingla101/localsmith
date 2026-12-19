@@ -23,10 +23,15 @@ After the fix that leaves a text-written call out of what's sent back (DECISIONS
 | Gemma 4 26B (`gemma4-26b-iq4`) | Pass, 70 s | Fail: answer 2 wrong | Pass, 141 s | 2 of 3 |
 | Gemma 4 12B (`gemma4:12b`) | Fail: same call 3 times | Fail: answers 2 and 3 wrong | Fail: 30 steps | 0 of 3 |
 | Qwen 3.8 27B (`qwen3.8-27b-iq4`) | Pass, 370 s | Fail: answer 2 wrong | Pass, 254 s, on a rerun (see below) | 2 of 3 |
+| Muse Glimmer 1.5 30B (Unsloth Q4_K_XL GGUF, llama.cpp, 32k set by hand) | Pass, 173 s | Pass, 115 s | Pass, 300 s | 3 of 3 |
 
 Gemma 4 12B goes back to 8k and no tools. Qwen 3.8 was refused by the memory check, at 32k and at 16k: "needs about 25.0 GB, more than the 22.9 GB macOS lets the graphics chip use". The estimate counts all 65 of its layers as keeping full context, but only every 4th does (`full_attention_interval` 4).
 After the memory fix (DECISIONS, 19 Dec) it loaded at 32k: Ollama shows 16 GB, all on the graphics chip, against an estimate of 18.3 GB with its 1 GB spare. Answer 2 of task 5 was wrong for all three models screened.
 Qwen 3.8's first try at task 9 was cut off when Ollama sent nothing for over a minute: it sends a tool call only once it's whole, and an 837-token call at 7.5 tokens/s took 109 s. After the quiet-limit fix (DECISIONS, 19 Dec) the rerun passed in 254 s. Qwen 3.8 and Gemma 4 26B stay trusted.
+
+After a run, save the score so the model menu shows it and trust follows it (2 in 3 or better gets 32k and tools):
+
+    build/Localsmith.app/Contents/MacOS/localsmith-core checked <model> <passed> <of>
 
 ## Stage 6.7
 Browsing with real models: [browser/RESULT.md](browser/RESULT.md).

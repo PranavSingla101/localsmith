@@ -866,11 +866,23 @@ impl Db {
     pub fn found(&self, key: &str, engine: &str, file: &str, size: u64, header: &str, record: &str) -> Result<()> {
         let sql = "INSERT INTO models (key, engine, file, size, header, settings) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
             ON CONFLICT(key) DO UPDATE SET engine = ?2, file = ?3, size = ?4, header = ?5,
-            settings = CASE WHEN json_extract(settings, '$.tools') IS NOT json_extract(?6, '$.tools')
+            settings = CASE WHEN json_extract(settings, '$.checked') IS NULL
+                AND json_extract(settings, '$.tools') IS NOT json_extract(?6, '$.tools')
                 THEN json_set(settings, '$.context', json_extract(?6, '$.context'),
                     '$.tools', json(IIF(json_extract(?6, '$.tools') = 1, 'true', 'false')))
                 ELSE settings END";
         self.conn.execute(sql, params![key, engine, file, size, header, record]).map(drop).map_err(err)
+    }
+
+    /// A model's test-task score. It decides trust from then on: 2 in 3 or better gets 32k
+    /// context and tools, worse gets 8k and none. False if the model isn't saved.
+    pub fn checked(&self, key: &str, passed: u32, of: u32) -> Result<bool> {
+        let trusted = crate::task::ready(&crate::proto::Checked { passed, of });
+        let sql = "UPDATE models SET settings = json_set(settings, '$.checked', json_object('passed', ?2, 'of', ?3),
+            '$.context', ?4, '$.tools', json(?5)) WHERE key = ?1";
+        let (context, tools) = if trusted { (32768, "true") } else { (8192, "false") };
+        let n = self.conn.execute(sql, params![key, passed, of, context, tools]).map_err(err)?;
+        Ok(n == 1)
     }
 
     /// A model's engine, file, size, header facts and settings record, as saved.
@@ -880,11 +892,18 @@ impl Db {
         self.conn.query_row(sql, [key], row).optional().map_err(err)
     }
 
-    /// What a successful load measured. Speed, in tokens per second, goes in the record.
-    pub fn measured(&self, key: &str, load_ms: u64, memory: u64, speed: f64) -> Result<()> {
+    /// What a successful load measured. Speed, in tokens per second, and the context the memory
+    /// was measured at go in the record.
+    pub fn measured(&self, key: &str, load_ms: u64, memory: u64, speed: f64, context: u32) -> Result<()> {
         let sql = "UPDATE models SET load_ms = ?2, memory = ?3, tested = ?4,
-            settings = json_set(settings, '$.speed', round(?5, 1)) WHERE key = ?1";
-        self.conn.execute(sql, params![key, load_ms, memory, now(), speed]).map(drop).map_err(err)
+            settings = json_set(settings, '$.speed', round(?5, 1), '$.measured_at', ?6) WHERE key = ?1";
+        self.conn.execute(sql, params![key, load_ms, memory, now(), speed, context]).map(drop).map_err(err)
+    }
+
+    /// The memory a model's last load measured, if it has loaded.
+    pub fn memory_of(&self, key: &str) -> Result<Option<u64>> {
+        let q = self.conn.query_row("SELECT memory FROM models WHERE key = ?1", [key], |r| r.get(0));
+        Ok(q.optional().map_err(err)?.flatten())
     }
 
     /// Saves the chosen engine's fingerprint as trusted, and Localsmith's copy of it that runs
@@ -1545,24 +1564,49 @@ pub mod tests {
     }
 
     #[test]
+    fn a_score_decides_trust_and_a_family_no_longer_does() {
+        let (_t, db) = fresh();
+        let settings =
+            |k: &str| -> serde_json::Value { serde_json::from_str(&db.model(k).unwrap().unwrap().4).unwrap() };
+        let (safe, trusted) = (r#"{"context":8192,"tools":false}"#, r#"{"context":32768,"tools":true}"#);
+        db.found("q", "llama", "/q.gguf", 1, "{}", safe).unwrap();
+        assert!(db.checked("q", 2, 3).unwrap());
+        let s = settings("q");
+        assert_eq!(
+            (&s["context"], &s["tools"], &s["checked"]),
+            (&32768.into(), &true.into(), &serde_json::json!({"passed": 2, "of": 3}))
+        );
+        db.found("q", "llama", "/q.gguf", 1, "{}", safe).unwrap();
+        assert_eq!(settings("q")["tools"], true, "a family's lower trust doesn't undo a score");
+        assert!(db.checked("q", 1, 3).unwrap());
+        assert_eq!((settings("q")["context"].clone(), settings("q")["tools"].clone()), (8192.into(), false.into()));
+        db.found("q", "llama", "/q.gguf", 1, "{}", trusted).unwrap();
+        assert_eq!(settings("q")["tools"], false, "nor does a family's higher trust");
+        assert!(!db.checked("none", 3, 3).unwrap(), "an unsaved model");
+    }
+
+    #[test]
     fn a_safe_record_takes_a_trusted_one_and_keeps_what_was_measured() {
         let (_t, db) = fresh();
         let settings =
             |k: &str| -> serde_json::Value { serde_json::from_str(&db.model(k).unwrap().unwrap().4).unwrap() };
         let (safe, trusted) = (r#"{"context":8192,"tools":false}"#, r#"{"context":32768,"tools":true}"#);
         db.found("q", "llama", "/q.gguf", 1, "{}", safe).unwrap();
-        db.measured("q", 1, 1, 32.5).unwrap();
+        db.measured("q", 1, 1, 32.5, 8192).unwrap();
         db.found("q", "llama", "/q.gguf", 1, "{}", safe).unwrap();
         assert_eq!(settings("q")["context"], 8192, "a safe record stays safe while the model is unknown");
         db.found("q", "llama", "/q.gguf", 1, "{}", trusted).unwrap();
-        assert_eq!(settings("q"), serde_json::json!({"context": 32768, "tools": true, "speed": 32.5}));
+        assert_eq!(
+            settings("q"),
+            serde_json::json!({"context": 32768, "tools": true, "speed": 32.5, "measured_at": 8192})
+        );
         db.found("t", "llama", "/t.gguf", 1, "{}", r#"{"context":16384,"tools":true}"#).unwrap();
         db.found("t", "llama", "/t.gguf", 1, "{}", trusted).unwrap();
         assert_eq!(settings("t")["context"], 16384, "a trusted record is kept as it is");
         db.found("q", "llama", "/q.gguf", 1, "{}", safe).unwrap();
         assert_eq!(
             settings("q"),
-            serde_json::json!({"context": 8192, "tools": false, "speed": 32.5}),
+            serde_json::json!({"context": 8192, "tools": false, "speed": 32.5, "measured_at": 8192}),
             "no longer trusted"
         );
     }

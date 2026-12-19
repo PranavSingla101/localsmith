@@ -50,11 +50,35 @@ fn main() -> ExitCode {
         Some("run") => run::keeper(&args[1..]),
         Some("load") if args.len() == 2 => run(Some((&args[1], false))),
         Some("load") if args.len() == 3 && args[2] == "--anyway" => run(Some((&args[1], true))),
+        Some("checked") if args.len() == 4 => checked(&args[1], &args[2], &args[3]),
         Some(other) => {
             eprintln!("{NAME}: unknown argument {other:?}");
             ExitCode::from(2)
         }
         None => run(None),
+    }
+}
+
+/// `checked <model> <passed> <of>`: saves a model's test-task score (evals/README.md).
+fn checked(model: &str, passed: &str, of: &str) -> ExitCode {
+    let saved = || -> Result<bool, String> {
+        let (p, o) =
+            (passed.parse().map_err(|_| "passed isn't a number")?, of.parse().map_err(|_| "of isn't a number")?);
+        if p > o || o == 0 {
+            return Err("passed must be 0 to of, and of more than 0".into());
+        }
+        db::Db::open(&data_dir()?)?.0.checked(model, p, o)
+    };
+    match saved() {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => {
+            eprintln!("{NAME}: {model} isn't saved; open the model menu once first");
+            ExitCode::from(1)
+        }
+        Err(e) => {
+            eprintln!("{NAME}: {e}");
+            ExitCode::from(1)
+        }
     }
 }
 

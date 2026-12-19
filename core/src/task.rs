@@ -21,8 +21,8 @@ use crate::pipe::{Out, say};
 use crate::project;
 use crate::prompt::{self, Row, WRITTEN, Words};
 use crate::proto::{
-    AnswerAsk, CheckEnd, CheckResult, ContextParts, Effort, EngineKind, Event, Evidence, FileChange, Id, ModelInfo,
-    NotesFile, Part, State, StepState, Tokens,
+    AnswerAsk, CheckEnd, CheckResult, Checked, ContextParts, Effort, EngineKind, Event, Evidence, FileChange, Id,
+    ModelInfo, NotesFile, Part, State, StepState, Tokens,
 };
 use crate::queue::{Aside, Turns, wait_for_you};
 use crate::run::{self, End};
@@ -800,9 +800,9 @@ fn repeated(text: &str) -> bool {
 pub fn load(db: &Db, slot: &mut Slot, key: &str, anyway: bool, say: models::Say) -> Result<Measured, String> {
     let (engine, file, size, header, record) = db.model(key)?.ok_or(format!("{key} wasn't found on this Mac"))?;
     let facts: Facts = serde_json::from_str(&header).map_err(|e| e.to_string())?;
-    let context =
-        serde_json::from_str::<Value>(&record).map_err(|e| e.to_string())?["context"].as_u64().unwrap_or(8192);
-    let need = need_of(&engine, size, &facts);
+    let saved: Value = serde_json::from_str(&record).map_err(|e| e.to_string())?;
+    let context = saved["context"].as_u64().unwrap_or(8192);
+    let need = need_of(&engine, size, &facts, &saved, db.memory_of(key)?);
     let e: Box<dyn Engine> = if engine == "llama" {
         let at: Value = serde_json::from_str(&file).map_err(|e| e.to_string())?;
         let (program, trusted) = engine_to_run(db)?;
@@ -813,7 +813,12 @@ pub fn load(db: &Db, slot: &mut Slot, key: &str, anyway: bool, say: models::Say)
         Box::new(Ollama::new(Addr::Local(ollama::PORT), &file, context as u32))
     };
     let m = slot.load(key, e, need, &db.setting("busy_files")?, anyway, say)?;
-    db.measured(key, m.load_ms, m.memory, m.speed)?;
+    db.measured(key, m.load_ms, m.memory, m.speed, context as u32)?;
+    let guess = need_of(&engine, size, &facts, &saved, None);
+    if far_off(guess, m.memory) {
+        let gb = |b: u64| b as f64 / 1e9;
+        db.log("model", &format!("{key}: estimated {:.1} GB, used {:.1} GB", gb(guess), gb(m.memory)))?;
+    }
     db.log("model", &format!("{key} loaded in {:.1} s", m.load_ms as f64 / 1000.0))?;
     Ok(m)
 }
@@ -840,17 +845,35 @@ fn engine_to_run(db: &Db) -> Result<(String, String), String> {
     Ok((copy, print))
 }
 
-/// A saved model's memory need. llama.cpp's size counts a draft; Ollama keeps context in 16 bits.
-fn need_of(engine: &str, size: u64, facts: &Facts) -> u64 {
-    models::need(size, facts, 0, if engine == "llama" { 1.0625 } else { 2.0 })
+/// A saved model's memory need. Once it has loaded, what it really used, moved by the context
+/// memory a new context adds or frees, and never under its file. Before that, the estimate:
+/// llama.cpp's size counts a draft; Ollama keeps context in 16 bits.
+fn need_of(engine: &str, size: u64, facts: &Facts, saved: &Value, measured: Option<u64>) -> u64 {
+    let per = if engine == "llama" { 1.0625 } else { 2.0 };
+    let (Some(used), Some(at)) = (measured, saved["measured_at"].as_u64()) else {
+        return models::need(size, facts, 0, per);
+    };
+    let ctx = |tokens: u64| {
+        let (full, short) = models::context_bytes(facts, tokens, per);
+        (full + short * 3) as i64
+    };
+    let now = saved["context"].as_u64().unwrap_or(8192);
+    (used as i64 + ctx(now) - ctx(at)).max(size as i64) as u64
+}
+
+/// An estimate more than 15% from what a load used: logged, so a misread model can be found.
+fn far_off(guess: u64, used: u64) -> bool {
+    used > 0 && (guess as f64 - used as f64).abs() > used as f64 * 0.15
 }
 
 /// Whether a model would load now, as you pick it: the same check `load` makes. `ours`: what
 /// Localsmith's loaded model gives back. Unknown memory counts as fitting; loading checks again.
 pub fn model_fit(db: &Db, key: &str, ours: u64) -> Result<(String, Option<String>), String> {
-    let (engine, _, size, header, _) = db.model(key)?.ok_or(format!("{key} wasn't found on this Mac"))?;
+    let (engine, _, size, header, record) = db.model(key)?.ok_or(format!("{key} wasn't found on this Mac"))?;
     let facts: Facts = serde_json::from_str(&header).map_err(|e| e.to_string())?;
-    let fit = crate::mac::memory().map(|m| crate::mac::fit(need_of(&engine, size, &facts), &m, ours));
+    let saved: Value = serde_json::from_str(&record).map_err(|e| e.to_string())?;
+    let need = need_of(&engine, size, &facts, &saved, db.memory_of(key)?);
+    let fit = crate::mac::memory().map(|m| crate::mac::fit(need, &m, ours));
     Ok(match fit {
         Some(Fit::TooBig(why)) => ("too_big".into(), Some(why)),
         Some(Fit::OverGpu(why)) => ("over_gpu".into(), Some(why)),
@@ -883,24 +906,64 @@ pub fn model_list(db: &Db, loaded: Option<&str>) -> Result<Vec<ModelInfo>, Strin
     for m in models::find(&[hf_cache()], &known) {
         let size = m.size + m.draft.as_ref().map_or(0, |d| d.1);
         let efforts = llama_efforts(&m.facts);
+        let (name, build) = (models::shown(&m.facts.name, "").0, models::shown(&file_stem(&m.file), &maker(&m.file)).1);
         let file = json!({"file": m.file, "draft": m.draft.map(|d| d.0)}).to_string();
-        found.push((m.key, m.name.replace('-', " "), EngineKind::Llama, file, size, efforts, m.facts));
+        found.push((m.key, name, build, EngineKind::Llama, file, size, efforts, m.facts));
     }
     for l in ollama::list(&Addr::Local(ollama::PORT)).unwrap_or_default() {
         let efforts = efforts("ollama", l.thinking);
-        found.push((l.name.clone(), l.title, EngineKind::Ollama, l.name, l.size, efforts, l.facts));
+        let (name, build) = models::shown(&l.name, "");
+        found.push((l.name.clone(), name, build, EngineKind::Ollama, l.name, l.size, efforts, l.facts));
     }
     let mut list = vec![];
-    for (model, name, engine, file, size, efforts, facts) in found {
+    for (model, name, build, engine, file, size, efforts, facts) in found {
         let header = serde_json::to_string(&facts).map_err(|e| e.to_string())?;
         let kind = if engine == EngineKind::Llama { "llama" } else { "ollama" };
         db.found(&model, kind, &file, size, &header, &record(&facts.arch).to_string())?;
         let saved = db.model(&model)?.and_then(|r| serde_json::from_str::<Value>(&r.4).ok()).unwrap_or_default();
         let context = saved["context"].as_u64().unwrap_or(8192) as u32;
+        let checked = serde_json::from_value(saved["checked"].clone()).ok();
+        let fits = model_fit(db, &model, 0)?.0 != "over_gpu";
         let loaded = loaded == Some(model.as_str());
-        list.push(ModelInfo { model, name, engine, size, context, efforts, loaded });
+        let recommended = false;
+        list.push(ModelInfo { model, name, build, engine, size, context, efforts, loaded, checked, fits, recommended });
     }
+    recommend(&mut list);
     Ok(list)
+}
+
+/// Checked models that passed at least 2 in 3 test tasks: ready to use, and trusted.
+pub fn ready(c: &Checked) -> bool {
+    c.of > 0 && c.passed * 3 >= c.of * 2
+}
+
+/// Marks the ready model that fits with the best score, counting how many tasks back it:
+/// (passed + 1) / (of + 2), so 28 of 30 beats 3 of 3.
+fn recommend(list: &mut [ModelInfo]) {
+    let score = |m: &ModelInfo| match &m.checked {
+        Some(c) if m.fits && ready(c) => (c.passed + 1) as f64 / (c.of + 2) as f64,
+        _ => -1.0,
+    };
+    let best =
+        (0..list.len()).filter(|&i| score(&list[i]) > 0.0).max_by(|&a, &b| score(&list[a]).total_cmp(&score(&list[b])));
+    if let Some(i) = best {
+        list[i].recommended = true;
+    }
+}
+
+/// A GGUF file's name without ".gguf" and a split file's "-00001-of-00002".
+fn file_stem(file: &Path) -> String {
+    let stem = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    match stem.rsplit_once("-of-").and_then(|(head, _)| head.rsplit_once('-')) {
+        Some((head, n)) if n.chars().all(|c| c.is_ascii_digit()) => head.to_string(),
+        _ => stem,
+    }
+}
+
+/// Who made a file in the Hugging Face cache: the account in ".../models--unsloth--Name-GGUF/...".
+fn maker(file: &Path) -> String {
+    let dir = file.iter().map(|p| p.to_string_lossy()).find(|p| p.starts_with("models--"));
+    dir.and_then(|d| d.split("--").nth(1).map(str::to_string)).unwrap_or_default()
 }
 
 /// Where Hugging Face keeps downloads, as its own tools decide.
@@ -2831,6 +2894,62 @@ mod tests {
         assert!(!read_fully(&saved));
         assert!(read_fully(&Facts { full_every: Some(0), ..saved.clone() }));
         assert!(!read_fully(&Facts { full_every: Some(4), levels: None, ..saved }));
+    }
+
+    #[test]
+    fn the_best_proven_model_that_fits_is_recommended() {
+        let m = |model: &str, checked: Option<(u32, u32)>, fits: bool| ModelInfo {
+            model: model.into(),
+            name: model.into(),
+            build: String::new(),
+            engine: EngineKind::Llama,
+            size: 1,
+            context: 8192,
+            efforts: vec![],
+            loaded: false,
+            checked: checked.map(|(passed, of)| Checked { passed, of }),
+            fits,
+            recommended: false,
+        };
+        let mut list = vec![
+            m("three", Some((3, 3)), true),
+            m("thirty", Some((28, 30)), true),
+            m("big", Some((10, 10)), false),
+            m("none", None, true),
+        ];
+        recommend(&mut list);
+        let marked: Vec<_> = list.iter().filter(|m| m.recommended).map(|m| m.model.as_str()).collect();
+        assert_eq!(marked, ["thirty"], "28 of 30 beats 3 of 3; one too big for the graphics chip isn't offered");
+        let mut weak = vec![m("weak", Some((1, 3)), true)];
+        recommend(&mut weak);
+        assert!(!weak[0].recommended, "under 2 in 3 is never recommended");
+        assert!(ready(&Checked { passed: 20, of: 30 }) && !ready(&Checked { passed: 19, of: 30 }));
+    }
+
+    #[test]
+    fn a_files_name_and_maker_come_from_its_place_in_the_cache() {
+        let f = Path::new(
+            "/h/hub/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/3260/UD-Q2_K_XL/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf",
+        );
+        assert_eq!((file_stem(f), maker(f)), ("Qwen4-35B-A3B-UD-Q2_K_XL".to_string(), "unsloth".to_string()));
+        let one = Path::new("/elsewhere/Inkling-2-Mini-UD-IQ3_XXS.gguf");
+        assert_eq!((file_stem(one), maker(one)), ("Inkling-2-Mini-UD-IQ3_XXS".to_string(), String::new()));
+    }
+
+    #[test]
+    fn a_model_that_has_loaded_is_sized_by_what_it_used() {
+        let f = Facts { layers: 40, kv_heads: vec![2], kv_len: 512, full_every: Some(4), ..Facts::default() };
+        let size = 16_000_000_000;
+        let at = |measured_at: u64, context: u64| json!({"context": context, "measured_at": measured_at});
+        let guess = need_of("llama", size, &f, &json!({"context": 32768}), None);
+        assert_eq!(guess, models::need(size, &f, 0, 1.0625), "never loaded: the estimate");
+        assert_eq!(need_of("llama", size, &f, &at(32768, 32768), Some(16_500_000_000)), 16_500_000_000);
+        let grown = need_of("llama", size, &f, &at(8192, 32768), Some(16_500_000_000));
+        let ctx = |t| models::context_bytes(&f, t, 1.0625).0;
+        assert_eq!(grown, 16_500_000_000 + ctx(32768) - ctx(8192), "measured at 8k, now 32k");
+        assert_eq!(need_of("llama", size, &f, &json!({"context": 32768}), Some(1)), guess, "no context saved");
+        assert_eq!(need_of("llama", size, &f, &at(32768, 32768), Some(1)), size, "never under the file");
+        assert!(far_off(25_000_000_000, 16_000_000_000) && !far_off(18_300_000_000, 16_000_000_000));
     }
 
     #[test]
