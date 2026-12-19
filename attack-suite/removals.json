@@ -4937,5 +4937,26 @@
   "old": "                        id: m.message, text: m.text, problem: [.failed, .blocked, .denied].contains(state),",
   "new": "                        id: m.message, text: m.text, problem: false,",
   "what": "a saved failed step isn't red"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "    name_chat(&cx, &mut **e, w);\n",
+  "new": "",
+  "what": "a new chat keeps its long first-message name"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/db.rs",
+  "old": "        Ok(row.filter(|(t, text)| *t == first_title(text) && long(t, text)).map(|(_, text)| text))",
+  "new": "        Ok(row.filter(|(t, text)| long(t, text)).map(|(_, text)| text))",
+  "what": "a name you gave is replaced by the model's"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/prompt.rs",
+  "old": "    let words: Vec<&str> = line.split_whitespace().take(6).collect();",
+  "new": "    let words: Vec<&str> = line.split_whitespace().collect();",
+  "what": "a model's long name is kept whole"
  }
 ]

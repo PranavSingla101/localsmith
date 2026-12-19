@@ -391,10 +391,43 @@ pub fn fits(used: u32, context: u32) -> bool {
     used.saturating_add(REPLY) <= context
 }
 
+/// Asks the model for a chat's short name (UI.md section 2).
+pub const NAME_ASK: &str = "Give this chat a short title of 2 to 5 words that says what it is about, \
+from the first message below. Reply with the title only: no quotes, no full stop.";
+
+/// The prompt that asks for a chat's name from your first message, labelled as data, without tools.
+pub fn name_ask(first: &str, w: &Words) -> Vec<Said> {
+    let first = w.hide(first);
+    let text = format!("{NAME_ASK}\n\n{}", label(&first, "the first message").unwrap_or(first));
+    vec![Said { role: "user", text, ..Default::default() }]
+}
+
+/// The model's name made plain: its first line without quotes, marks, a "Title:" or a full stop,
+/// at most 6 words and 50 characters. `None` if nothing is left.
+pub fn clean_name(text: &str) -> Option<String> {
+    let mark = |c: char| c.is_whitespace() || "\"'`*#_.:“”‘’".contains(c);
+    let line = text.lines().map(|l| l.trim_matches(mark)).find(|l| !l.is_empty())?;
+    let line = if line.to_lowercase().starts_with("title:") { &line[6..] } else { line };
+    let words: Vec<&str> = line.split_whitespace().take(6).collect();
+    let name: String = words.join(" ").chars().take(50).collect();
+    let name = name.trim_matches(mark);
+    (!name.is_empty()).then(|| name.to_string())
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;
     use crate::db::tests::Tmp;
+
+    #[test]
+    fn a_chats_name_is_made_plain_and_short() {
+        assert_eq!(clean_name("\n**Title:** \"Fix the cart total.\"\nWhy: ...").as_deref(), Some("Fix the cart total"));
+        assert_eq!(clean_name("# Budget tracker ideas").as_deref(), Some("Budget tracker ideas"));
+        let long = clean_name("one two three four five six seven eight").unwrap();
+        assert_eq!(long, "one two three four five six");
+        assert_eq!(clean_name(&"x".repeat(80)).unwrap().chars().count(), 50);
+        assert_eq!(clean_name("  \n \"\" "), None);
+    }
     use crate::engine::tests::says;
     use crate::models::tests::{gguf, kv, s};
     use crate::proto::tests::Rng;

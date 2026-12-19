@@ -389,8 +389,7 @@ impl Db {
             Some(e) => Some(e),
             None => word(&self.setting("default_effort")?),
         };
-        let title: String =
-            text.lines().find(|l| !l.trim().is_empty()).unwrap_or("New chat").trim().chars().take(60).collect();
+        let title = first_title(text);
         self.conn
             .execute(
                 "INSERT INTO chats (title, model, effort, updated, project, mode) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -484,6 +483,17 @@ impl Db {
         let more = out.len() > PAGE;
         out.truncate(PAGE);
         Ok((out, more))
+    }
+
+    /// Your first message, while the chat still has the long name taken from it (over 5 words,
+    /// or cut): the model may then name it (UI.md section 2). A name you gave is kept.
+    pub fn to_name(&self, chat: Id) -> Result<Option<String>> {
+        let sql = "SELECT c.title, m.text FROM chats c JOIN messages m ON m.chat = c.id AND m.role = 'you'
+                   WHERE c.id = ?1 ORDER BY m.id LIMIT 1";
+        let row: Option<(String, String)> =
+            self.conn.query_row(sql, [chat], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(err)?;
+        let long = |t: &str, text: &str| t.split_whitespace().count() > 5 || first_line(text).chars().count() > 60;
+        Ok(row.filter(|(t, text)| *t == first_title(text) && long(t, text)).map(|(_, text)| text))
     }
 
     pub fn set_chat(&self, chat: Id, title: Option<&str>, model: Option<&str>, effort: Option<Effort>) -> Result<()> {
@@ -1548,6 +1558,15 @@ fn word<T: serde::de::DeserializeOwned>(w: &str) -> Option<T> {
 
 fn name<T: serde::Serialize>(e: T) -> String {
     serde_json::to_value(e).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
+}
+
+/// A new chat's name until the model gives a shorter one: your first line, at most 60 characters.
+fn first_title(text: &str) -> String {
+    first_line(text).chars().take(60).collect()
+}
+
+fn first_line(text: &str) -> &str {
+    text.lines().find(|l| !l.trim().is_empty()).unwrap_or("New chat").trim()
 }
 
 #[cfg(test)]

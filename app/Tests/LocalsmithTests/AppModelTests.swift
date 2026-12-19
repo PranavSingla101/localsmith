@@ -325,3 +325,11 @@ private func model(_ core: FakeCore) -> AppModel {
     #expect(m.openProjects == [3], "closing one leaves the other open")
     #expect(AppModel.savedOpen(defaults) == [3], "kept for the next launch")
 }
+
+@Test func theOneTitleBarShowsTheChatsTitleNotTheAppsName() {
+    let chats = [chat(7, updated: 1)]
+    #expect(MainView.title(of: .chat(7), chats: chats) == "c7")
+    #expect(MainView.title(of: .new, chats: chats) == "New chat")
+    #expect(MainView.title(of: .mission, chats: chats) == "Mission Control")
+    #expect(MainView.title(of: .chat(8), chats: chats) == "")
+}

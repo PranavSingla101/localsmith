@@ -55,7 +55,8 @@ Sketches show layout, and their contents are examples. A clickable mock-up comes
 | Part | Size |
 |---|---|
 | Sidebar | 240 points; drag 200–320; hide with `⌘\` |
-| Right panel | Tasks 300 points, drag 240–460. Files 500, drag from 320 until the chat has 380 left. Double-click the edge to reset. Opened by two symbols beside the title; hidden by default |
+| Right panel | Tasks 300 points, drag 240–460. Files 500, drag from 320 until the chat has 380 left. Double-click the edge to reset. Opened by two symbols at the right of the title bar; hidden by default |
+| Title bar | One bar, like Claude's: the chat's title (or New chat, Mission Control), with Tasks and Files at its right. No app name. A new chat is named by its model in 2 to 5 words when your first message is long; until then, and for short ones, the first line is the name. Renaming keeps yours |
 | Smallest window | 900 × 600; the panel floats over the chat when it's narrow, and hides itself while something needs your approval |
 
 ## 3. Sidebar

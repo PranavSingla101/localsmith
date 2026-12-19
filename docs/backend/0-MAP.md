@@ -66,10 +66,10 @@ localsmith-core (Rust)
 | `main.rs` | 190 | Start, check, quit |
 | `pipe.rs` | 440 | Messages with the app |
 | `proto.rs` | 830 | The message types |
-| `db.rs` | 1570 | All database reads and writes |
+| `db.rs` | 1580 | All database reads and writes |
 | `queue.rs` | 200 | Whose turn; one writer per project, Run tests included; the 60-second rule |
-| `task.rs` | 2010 | The loop and `act()` |
-| `prompt.rs` | 400 | Build, count, summarise, fake markers |
+| `task.rs` | 2035 | The loop and `act()` |
+| `prompt.rs` | 420 | Build, count, summarise, fake markers |
 | `engine.rs` | 150 | The `Engine` interface and reply events |
 | `llama.rs` | 390 | llama.cpp |
 | `ollama.rs` | 330 | Ollama |

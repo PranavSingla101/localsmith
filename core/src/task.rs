@@ -468,9 +468,9 @@ fn reply(db: &Db, sh: &Shared, words: &mut HashMap<String, Words>, task: &Task, 
     let w = &words[model];
     let effort = task.3.filter(|e| offered(db, model).is_ok_and(|o| o.contains(e))); // others: the model's own
     let e = slot.engine().ok_or("the model isn't loaded")?;
-    let mut total = Ended::default();
+    name_chat(&cx, &mut **e, w);
     let mut pending = cx.pending()?.map_or_else(|| cx.attached(), |p| Ok(Some(p)))?;
-    let (mut n, mut summarised) = (pending.as_ref().map_or(1, |p| p.0), false);
+    let (mut n, mut summarised, mut total) = (pending.as_ref().map_or(1, |p| p.0), false, Ended::default());
     loop {
         let changed = cx.changed.get();
         cx.read_mode()?;
@@ -509,6 +509,26 @@ fn reply(db: &Db, sh: &Shared, words: &mut HashMap<String, Words>, task: &Task, 
             (Flow::Halt(why), _) | (_, Some(why)) => return Ok(Some((total, Some((State::Stopped, why))))),
             (Flow::Go | Flow::Denied, None) => n += 1,
         }
+    }
+}
+
+/// Most tokens a chat's name may take, thinking included.
+const NAME: u32 = 300;
+
+/// Names a new chat from your first message, with its model at the least effort it offers,
+/// while the name taken from that message is long (UI.md section 2). Failing changes nothing.
+fn name_chat(cx: &Cx, e: &mut dyn Engine, w: &Words) {
+    let Ok(Some(first)) = cx.db.to_name(cx.chat) else { return };
+    let effort = offered(cx.db, &cx.model).ok().and_then(|o| o.first().copied());
+    let ask = ChatAsk { messages: prompt::name_ask(&first, w), tools: vec![], effort, limit: NAME };
+    let mut text = String::new();
+    let end = e.chat(&ask, &cx.sh.stop, &mut |p| {
+        if let Piece::Text(t) = p {
+            text.push_str(&t)
+        }
+    });
+    if let (Ok(_), Some(name), false) = (end, prompt::clean_name(&w.show(&text)), cx.sh.stop.stopped()) {
+        let _ = cx.db.set_chat(cx.chat, Some(&name), None, None);
     }
 }
 
@@ -2027,6 +2047,8 @@ mod tests {
         names: Arc<Mutex<Vec<Vec<String>>>>,
         replies: Arc<Mutex<std::collections::VecDeque<Vec<Piece>>>>,
         words: HashMap<String, Words>,
+        /// The fake's reply to an ask for a chat's name, and the asks it got.
+        name: (Arc<Mutex<Vec<Piece>>>, crate::engine::tests::Named),
     }
 
     /// A database with one model, "fake", loaded from `script`, with Stage 0's sort of markers.
@@ -2047,13 +2069,14 @@ mod tests {
         let fake = Fake { script, gap: Duration::from_millis(gap_ms), ..Fake::default() };
         let (seen, efforts, tools) = (fake.seen.clone(), fake.efforts.clone(), fake.tools.clone());
         let (names, replies) = (fake.names.clone(), fake.replies.clone());
+        let name = (fake.name.clone(), fake.named.clone());
         hold(&sh.slot).load("fake", Box::new(fake), 0, "", true, &mut |_| {}).unwrap();
         seen.lock().unwrap().clear(); // the load's own test reply
         efforts.lock().unwrap().clear();
         tools.lock().unwrap().clear();
         names.lock().unwrap().clear();
         let out = Arc::new(Mutex::new(vec![]));
-        Setup { _t: t, db, sh, out, seen, efforts, tools, names, replies, words: HashMap::new() }
+        Setup { _t: t, db, sh, out, seen, efforts, tools, names, replies, words: HashMap::new(), name }
     }
 
     impl Setup {
@@ -3681,6 +3704,41 @@ mod tests {
         s.send("hi");
         s.run_next();
         assert!(!s.seen.lock().unwrap()[0][0].text.contains(TASKS), "no tools, no list");
+    }
+
+    #[test]
+    fn a_long_first_message_gets_a_short_name_from_the_model_at_its_least_effort() {
+        let mut s = setup(vec![text("Sure.")], 0, 8192);
+        *s.name.0.lock().unwrap() = vec![text("\"Fix the cart total.\"\nmore")];
+        let chat = s.db.create_chat("ok so we need to fix the cart, its total is wrong", Some("fake"), None).unwrap().0;
+        s.run_next();
+        assert_eq!(s.db.chats().unwrap()[0].title, "Fix the cart total");
+        let named = s.name.1.lock().unwrap().clone();
+        assert_eq!((named.len(), named[0].1), (1, Some(Effort::Low)), "asked once, at the least effort");
+        assert!(named[0].0.contains("its total is wrong"));
+        assert_eq!(s.seen.lock().unwrap().len(), 1, "the task's own steps are unchanged");
+        s.db.send(chat, "and the tax too").unwrap();
+        s.run_next();
+        assert_eq!(s.name.1.lock().unwrap().len(), 1, "named once");
+    }
+
+    #[test]
+    fn a_short_first_message_or_a_name_you_gave_is_kept() {
+        let mut s = setup(vec![text("Hi.")], 0, 8192);
+        *s.name.0.lock().unwrap() = vec![text("Greeting")];
+        s.send("hey there");
+        s.run_next();
+        let mut s2 = setup(vec![text("Sure.")], 0, 8192);
+        *s2.name.0.lock().unwrap() = vec![text("Model name")];
+        let chat =
+            s2.db.create_chat("ok so we need to fix the cart, its total is wrong", Some("fake"), None).unwrap().0;
+        s2.db.set_chat(chat, Some("The cart total bug from the Friday report"), None, None).unwrap();
+        s2.run_next();
+        assert_eq!(
+            (s.db.chats().unwrap()[0].title.as_str(), s2.db.chats().unwrap()[0].title.as_str()),
+            ("hey there", "The cart total bug from the Friday report")
+        );
+        assert!(s.name.1.lock().unwrap().is_empty() && s2.name.1.lock().unwrap().is_empty());
     }
 
     #[test]

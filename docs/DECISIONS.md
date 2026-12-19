@@ -589,3 +589,15 @@ Started on `stage-7`, from `main`, after Stages 3 to 6 were merged.
 - 2 new tests; 3 removals added to `removals.json`, 3 of 3 caught. Hover isn't tested: tests here have no pointer.
 - `db.rs` limit raised from 1540 to 1570 (map section 4) for the step state.
 
+## 19 Dec 2026: One title bar (Stage 7, your request)
+
+- **Why:** the window showed "Localsmith" in its title bar and the chat's title in a second bar under it, as you pointed out. Claude shows one.
+- **What changed:** the chat's title is now the window's title, in the one bar, with Tasks and Files at its right. New chat and Mission Control name themselves. The second bar is gone, so the chat starts 38 points higher. The macOS bar keeps hiding the sidebar, dragging and double-click to zoom working.
+- The title bar's text is the system's, so it doesn't grow with zoom. The Tasks and Files panels' own headings now sit at the top of their columns, level with the chat's first row.
+
+## 19 Dec 2026: Chats get short names (Stage 7, your request)
+
+- **Why:** a chat was named by the first 60 characters of your first message, such as "ok so we need to build a project, give project ideas", and that now fills the one title bar.
+- **What changed:** when a task starts in a chat whose name is still taken from a long first message (over 5 words, or cut), the chat's own model is asked for a 2-to-5-word title first, at the least effort it offers (thinking off), with at most 300 tokens. Your message goes in labelled as data. The answer is made plain: first line, no quotes, marks, "Title:" or full stop, at most 6 words and 50 characters. It is asked once; a short first message or a name you gave is kept. If it fails or gives nothing, the old name stays and the task goes on.
+- **Cost:** one short extra call before the first reply, while the model is loaded anyway. Not yet timed with a real model.
+- 3 removals added. Limits raised: `db.rs` 1570 → 1580, `task.rs` 2010 → 2035, `prompt.rs` 400 → 420.

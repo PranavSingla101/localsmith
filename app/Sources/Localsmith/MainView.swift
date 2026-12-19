@@ -18,6 +18,7 @@ struct MainView: View {
                 }
             }
             .background(Color(Look.background))
+            .navigationTitle(MainView.title(of: model.screen, chats: model.chats))
         }
         .alert("Use the updated engine?", isPresented: $model.confirmingEngine) {
             Button("Update") { model.updateEngine() }
@@ -28,6 +29,15 @@ struct MainView: View {
         .zfont(.body)  // text with no style of its own
         .environment(\.zoom, model.zoom)
         .frame(minWidth: 900, minHeight: 600)
+    }
+
+    /// The one title bar's text (UI.md section 2): the chat's title, not the app's name.
+    nonisolated static func title(of screen: AppModel.Screen, chats: [ChatSummary]) -> String {
+        switch screen {
+        case .new: "New chat"
+        case .mission: "Mission Control"
+        case .chat(let id): chats.first { $0.chat == id }?.title ?? ""
+        }
     }
 
     private var columns: Binding<NavigationSplitViewVisibility> {
@@ -281,34 +291,32 @@ private struct ChatScreen: View {
                 TasksPanel(tasks: model.tasks[chat] ?? [])
             }
         }
+        .toolbar { ToolbarItemGroup(placement: .primaryAction) { panelButtons } }
+    }
+
+    /// Tasks and Files, in the title bar beside the chat's title.
+    @ViewBuilder private var panelButtons: some View {
+        Button {
+            model.toggleTasks(in: chat)
+        } label: {
+            Image(systemName: "checklist")
+        }
+        .foregroundStyle(Color(model.tasksOpen.contains(chat) ? Look.text : Look.quiet))
+        .help("Tasks").accessibilityLabel("Tasks panel")
+        if model.filesProject(chat) != nil {  // not shown for Recents
+            Button {
+                model.toggleFiles(in: chat)
+            } label: {
+                Image(systemName: "folder")
+            }
+            .foregroundStyle(Color(model.filesOpen.contains(chat) ? Look.text : Look.quiet))
+            .help("Files").accessibilityLabel("Files panel")
+        }
     }
 
     private var conversation: some View {
         let summary = model.chats.first { $0.chat == chat }
         return VStack(spacing: 0) {
-            HStack {
-                Text(summary?.title ?? "").zfont(.headline).lineLimit(1)
-                Spacer()
-                Button {
-                    model.toggleTasks(in: chat)
-                } label: {
-                    Image(systemName: "checklist")
-                }
-                .buttonStyle(.plain).foregroundStyle(Color(model.tasksOpen.contains(chat) ? Look.text : Look.quiet))
-                .help("Tasks").accessibilityLabel("Tasks panel")
-                if model.filesProject(chat) != nil {  // not shown for Recents
-                    Button {
-                        model.toggleFiles(in: chat)
-                    } label: {
-                        Image(systemName: "folder")
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Color(model.filesOpen.contains(chat) ? Look.text : Look.quiet))
-                    .help("Files").accessibilityLabel("Files panel")
-                }
-            }
-            .padding(.horizontal, 16).padding(.vertical, 10)
-            Divider()
             ChatList(
                 rows: ChatRow.build(
                     model.messages[chat] ?? [], live: model.live, names: names, steers: model.steers[chat] ?? []),
