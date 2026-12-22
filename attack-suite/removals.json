@@ -939,13 +939,13 @@
  {
   "stage": "2.5b",
   "file": "core/src/task.rs",
-  "old": ".filter(|_| !matches!(call, Call::List { .. } | Call::Read { .. }))",
+  "old": ".filter(|_| !reads)",
   "new": ".filter(|_| false)"
  },
  {
   "stage": "2.5b",
   "file": "core/src/task.rs",
-  "old": ".filter(|_| !matches!(call, Call::List { .. } | Call::Read { .. }))",
+  "old": ".filter(|_| !reads)",
   "new": ".filter(|_| true)"
  },
  {
@@ -2686,7 +2686,7 @@
  {
   "stage": "4.1",
   "file": "core/src/paths.rs",
-  "old": "            .filter_entry(|e| e.file_name() != \".git\")\n",
+  "old": ".filter_entry(|e| e.file_name() != \".git\")",
   "new": "",
   "what": "the @ picker offers .git"
  },
@@ -5126,5 +5126,89 @@
   "old": "let more = changed.len().saturating_sub(NAMED);",
   "new": "let more = 0 * NAMED;",
   "what": "the model is named every changed file, however many"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/files.rs",
+  "old": "        if !matches!(p.class(path), Class::Normal | Class::Control) {\n            continue;\n        }\n        let shown",
+  "new": "        let shown",
+  "what": "a search names secret files"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/files.rs",
+  "old": "if text.outside || !matches!(text.class, Class::Normal | Class::Control) || text.form",
+  "new": "if !matches!(text.class, Class::Normal | Class::Control) || text.form",
+  "what": "a search shows a file with a second name outside the project"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/files.rs",
+  "old": "holds(line).map(|_| crate::secrets::hide_keys(line))",
+  "new": "holds(line).map(|_| line.to_string())",
+  "what": "a search shows part of a key"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/files.rs",
+  "old": "            if key_block {\n                key_block",
+  "new": "            if false {\n                key_block",
+  "what": "a search shows lines inside a private key"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/files.rs",
+  "old": "if stop() || began.elapsed()",
+  "new": "if began.elapsed()",
+  "what": "Stop doesn't end a search"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "{\n        app += &format!(\" {SANDBOX}\");\n    }",
+  "new": "{}",
+  "what": "the model isn't told what the sandbox stops"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "model += &format!(\"\\n{hint}\");",
+  "new": "let _ = hint;",
+  "what": "a command that failed for want of Node doesn't say so"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/tools.rs",
+  "old": "    (\"open\", \"open can't work here: commands can't open apps, files or web pages. Tell the person what to open\"),\n",
+  "new": "",
+  "what": "open is tried in the sandbox instead of refused with a reason"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "db.set_why(message, why.as_deref())",
+  "new": "db.set_why(message, None)",
+  "what": "why a task failed is lost at a restart"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/db.rs",
+  "old": ".map(crate::secrets::hide_keys);\n        let sql = \"UPDATE messages SET why",
+  "new": ".map(str::to_string);\n        let sql = \"UPDATE messages SET why",
+  "what": "a key in an engine's words is saved"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/NodeSetup.swift",
+  "old": "        if reached.contains(where: { runs($0 + \"/node\") }) { return nil }\n",
+  "new": "        _ = reached\n",
+  "what": "Node is offered though commands have it"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/ChatRows.swift",
+  "old": "(\"Failed\" + because, true)",
+  "new": "(\"Failed\", true)",
+  "what": "a failed task doesn't say why under its message"
  }
 ]

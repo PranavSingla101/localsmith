@@ -80,6 +80,12 @@ private func msg(_ id: UInt64, _ role: Role, _ text: String, _ state: TaskState 
     #expect(m.live[1]?.steps == [done])
 }
 
+@Test func whyATaskEndedStaysUnderYourMessage() {
+    var m = Message(message: 1, role: .user, text: "q", thinking: nil, state: .failed, model: "m", time: 1)
+    m.why = "no model"
+    #expect(ChatRow.build([m], live: [:], names: [:]).contains(.state(id: 1, text: "Failed: no model", problem: true)))
+}
+
 @Test func continueShowsOnlyUnderTheLastTaskWhenItStoppedOrWasInterrupted() {
     func resumes(_ list: [Message]) -> [ChatRow] {
         ChatRow.build(list, live: [:], names: [:]).filter { if case .resume = $0 { true } else { false } }

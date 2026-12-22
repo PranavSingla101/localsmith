@@ -217,6 +217,25 @@ pub fn install_profile(extra: &[String]) -> Result<String> {
     Ok(profile(extra, false, false)? + INSTALL)
 }
 
+/// The app's words to the model after a failed command, when its output shows a known cause. The
+/// output only picks which fixed sentence is said; none of it is repeated.
+pub fn hint(output: &str) -> Option<&'static str> {
+    let has = |words: &[&str]| words.iter().any(|w| output.contains(w));
+    let missing = |tool: &&str| has(&[&format!("{tool}: command not found")]);
+    if ["node", "npm", "npx"].iter().any(missing) || has(&["env: node: No such file"]) {
+        return Some(
+            "Node isn't set up for commands, so this can't run and other ways won't work. Tell the person to add it \
+             in Localsmith's Settings, Safety, Tool folders. Don't say the tests passed.",
+        );
+    }
+    let stopped = ["Operation not permitted", "EPERM", "No application knows how", "Unable to find application"];
+    let network = ["Could not resolve host", "getaddrinfo", "ENOTFOUND", "nodename nor servname"];
+    (has(&stopped) || has(&network)).then_some(
+        "The sandbox may have stopped this: no network or localhost, no opening apps, no writing outside the project. \
+         Don't try other ways; tell the person what to open or run themselves.",
+    )
+}
+
 /// A fingerprint of the project's control files (their names, sizes, dates and numbers), so an
 /// approved command doesn't run a Makefile changed while its card waited (review finding 13).
 pub fn control_state(p: &Project) -> Result<String> {
@@ -1402,7 +1421,8 @@ mod tests {
     #[test]
     fn attack_c_no_opening_apps() {
         let b = sandbox();
-        let r = b.run("/usr/bin/open -g -j -b com.apple.Calculator");
+        assert!(b.try_run(Kind::Run, "/usr/bin/open -b com.apple.Calculator").is_err(), "refused with a reason");
+        let r = b.run("x=open; /usr/bin/$x -g -j -b com.apple.Calculator"); // hidden from that check: the sandbox stops it
         assert_ne!(r.end, End::Exit(0), "{}", String::from_utf8_lossy(&r.output));
     }
 
@@ -1702,5 +1722,18 @@ mod tests {
         let r = b.run("grep TOKEN .env > copy.txt ; echo plain > other.txt");
         assert_eq!(r.changed, vec!["copy.txt", "other.txt"]);
         assert_eq!(r.warnings, vec!["copy.txt"]);
+    }
+
+    #[test]
+    fn a_failed_command_with_a_known_cause_says_it_in_the_apps_words() {
+        for out in ["/bin/bash: line 1: npm: command not found", "env: node: No such file or directory"] {
+            assert!(hint(out).unwrap().contains("Tool folders"), "{out}");
+        }
+        for out in
+            ["PermissionError: [Errno 1] Operation not permitted", "Error: listen EPERM", "getaddrinfo ENOTFOUND x"]
+        {
+            assert!(hint(out).unwrap().contains("sandbox"), "{out}");
+        }
+        assert_eq!(hint("2 tests failed"), None);
     }
 }

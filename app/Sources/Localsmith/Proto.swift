@@ -484,6 +484,8 @@ struct Message: Codable, Equatable, Sendable {
     var evidence: Evidence? = nil
     /// On a step: its tool and how it ended.
     var step: StepInfo? = nil
+    /// On your message: why its task failed, was stopped by a limit or was cut off.
+    var why: String? = nil
 }
 
 /// A saved step's tool and how it ended, for its icon and mark.

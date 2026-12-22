@@ -113,6 +113,10 @@ ALTER TABLE projects ADD COLUMN tests TEXT;
     r#"
 ALTER TABLE chats ADD COLUMN sites TEXT NOT NULL DEFAULT '{}';
 "#,
+    // Why a task failed or stopped, on your message, so it's still said after a restart.
+    r#"
+ALTER TABLE messages ADD COLUMN why TEXT;
+"#,
 ];
 
 /// Why a chat can't browse (GUARDRAILS section 8).
@@ -284,14 +288,13 @@ impl Db {
     /// After a crash: nothing starts again by itself, and waiting approvals are cancelled.
     /// Changes saved as "starting" are left for `task::after_crash`, which can look at the files.
     fn recover(&self) -> Result<usize> {
-        let n = self
-            .conn
-            .execute(
-                "UPDATE messages SET state = 'interrupted'
-                 WHERE role = 'you' AND state IN ('queued', 'loading', 'working', 'waiting')",
-                [],
-            )
-            .map_err(err)?;
+        let live = "role = 'you' AND state IN ('queued', 'loading', 'working', 'waiting')";
+        let count = format!("SELECT COUNT(*) FROM messages WHERE {live}");
+        let n = self.conn.query_row(&count, [], |r| r.get::<_, i64>(0)).map_err(err)? as usize;
+        if n > 0 {
+            let sql = "UPDATE messages SET state = 'interrupted', why = 'Localsmith closed before it ended' WHERE";
+            self.conn.execute(&format!("{sql} {live}"), []).map_err(err)?;
+        }
         self.conn.execute("UPDATE actions SET state = 'denied' WHERE state = 'waiting'", []).map_err(err)?;
         if n > 0 {
             self.log("crash", &format!("{n} unfinished tasks marked interrupted"))?;
@@ -450,7 +453,7 @@ impl Db {
                    (SELECT t.text FROM messages t WHERE t.chat = m.chat AND t.role = 'thinking' AND t.id < m.id
                       AND t.id > (SELECT IFNULL(MAX(p.id), 0) FROM messages p
                                   WHERE p.chat = m.chat AND p.role <> 'thinking' AND p.id < m.id)
-                    ORDER BY t.id DESC LIMIT 1), evidence, json_extract(output, '$.name'), json_extract(output, '$.result')
+                    ORDER BY t.id DESC LIMIT 1), evidence, json_extract(output, '$.name'), json_extract(output, '$.result'), why
                  FROM messages m WHERE chat = ?1 AND id < ?2 AND (role IN ('you', 'agent', 'tool', 'check', 'summary') OR (role = 'divider' AND model IS NULL))
                  ORDER BY id DESC LIMIT ?3",
             )
@@ -477,6 +480,7 @@ impl Db {
                 evidence: r.get::<_, Option<String>>(7)?.and_then(|e| serde_json::from_str(&e).ok()),
                 step: (role == "tool")
                     .then(|| step_info(r.get(8).ok().flatten(), state.as_deref(), r.get(9).ok().flatten())),
+                why: r.get(10)?,
             })
         });
         let mut out: Vec<Message> = rows.map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)?;
@@ -588,6 +592,13 @@ impl Db {
                    tokens = IFNULL(?3, tokens) WHERE id = ?1 AND role = 'you' RETURNING state";
         let now: String = self.conn.query_row(sql, params![message, name(state), tokens], |r| r.get(0)).map_err(err)?;
         word(&now).ok_or_else(|| format!("a task in state {now:?}"))
+    }
+
+    /// Keeps why a task ended, or that nothing went wrong.
+    pub fn set_why(&self, message: Id, why: Option<&str>) -> Result<()> {
+        let why = why.filter(|w| !w.is_empty()).map(crate::secrets::hide_keys);
+        let sql = "UPDATE messages SET why = ?2 WHERE id = ?1 AND role = 'you'";
+        self.conn.execute(sql, params![message, why]).map(|_| ()).map_err(err)
     }
 
     /// A chat's messages in order, up to and including `upto`, for the prompt.
@@ -1920,6 +1931,7 @@ pub mod tests {
         assert_eq!(states, ["denied", "starting", "done"], "starting is left for task::after_crash");
         let (msgs, _) = db.messages(1, None).unwrap();
         assert_eq!(msgs.iter().map(|m| m.state).collect::<Vec<_>>(), [State::Done, State::Interrupted]);
+        assert_eq!(msgs[1].why.as_deref(), Some("Localsmith closed before it ended"));
         assert_eq!(db.log_page(None).unwrap().0[0].text, "1 unfinished tasks marked interrupted");
     }
 

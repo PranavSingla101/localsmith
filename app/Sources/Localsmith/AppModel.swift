@@ -100,6 +100,8 @@ final class AppModel {
     var secretsProblem: String?
     /// The core's refusal of a tool folder, in its own words.
     var toolsProblem: String?
+    /// Not now was pressed on the offer to add Node; it's made again when the app next opens.
+    var nodeDeclined = false
     var status = "Starting…"
     /// neo's changed tools waiting for you, and each chat's network warning (Browsing.swift).
     var neoChanged: NeoChanged?
@@ -345,9 +347,11 @@ final class AppModel {
             if t.part == .text { l.text += t.text } else { l.thinking += t.text }
             live[t.message] = l
         case .task(let t):
-            setState(t.message, in: t.chat, t.state)
+            setState(t.message, in: t.chat, t.state, why: t.why)
             if [.done, .stopped, .failed, .interrupted].contains(t.state) {
-                if let why = t.why, [.failed, .stopped].contains(t.state) {
+                // An open chat says why under your message; the bar is for others, or to offer a fix.
+                let fixes = t.why.map { $0.hasPrefix("it doesn't fit") || $0.contains("llama-server") } ?? false
+                if let why = t.why, [.failed, .stopped].contains(t.state), fixes || screen != .chat(t.chat) {
                     problem = why  // a limit says why
                     tooBig = why.hasPrefix("it doesn't fit") ? t.chat : nil
                 }
@@ -439,12 +443,12 @@ final class AppModel {
 
     // MARK: Helpers
 
-    private func setState(_ message: UInt64, in chat: UInt64, _ state: TaskState) {
+    private func setState(_ message: UInt64, in chat: UInt64, _ state: TaskState, why: String?) {
         guard var list = messages[chat], let i = list.firstIndex(where: { $0.message == message }) else { return }
         let m = list[i]
         list[i] = Message(
             message: m.message, role: m.role, text: m.text, thinking: m.thinking, state: state, model: m.model,
-            time: m.time)
+            time: m.time, why: why)
         messages[chat] = list
     }
 

@@ -29,6 +29,7 @@ The soak passed on 7 Dec.
 | Step | State | Notes |
 |---|---|---|
 | Export and delete-everything (F23) | Built, 17 Dec | Export now has commands whole with how they ended, edits as diffs and check lines; what a step read isn't in it. Settings, Data shows storage by part, says when FileVault is off or unknown, and exports or clears the activity log. Found and fixed: delete-everything refused a data folder holding `work`, which every command makes, and "Show older" skipped log lines that shared a second with a page's last one. |
+| Code search, sandbox limits, Node, kept reasons | Built, 22 Dec | `search_files`; the model told what commands can't do; an offer to add Node; why a task failed kept under your message. No real model has used the search yet |
 | Two weeks of daily use | Not started | Yours |
 
 ## Stage 6

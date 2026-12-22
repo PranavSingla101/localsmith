@@ -173,6 +173,7 @@ If loading fails, the app shows the reason in plain words and offers the previou
 | Tool | Input | Output limit |
 |---|---|---|
 | `list_files` | Folder, depth up to 3 | 300 names |
+| `search_files` | Words, and a folder or file if wanted | 100 lines, 20 file names |
 | `read_file` | Path, start line, count | 400 lines, 6,000 characters |
 | `create_file` | Path, text | — |
 | `edit_file` | Path, exact old text, new text | — |
@@ -182,7 +183,7 @@ If loading fails, the app shows the reason in plain words and offers the previou
 | `propose_install` | Tool, packages, exact versions, reason | — |
 
 - Descriptions say when to use each one, since Inkling tried `bash` first in all 6 of my test runs. For example: "Use `read_file`, not `cat`."
-- **No code search:** the agent finds files with `list_files`, `read_file` and your `@file`. Stage 0 measures how well that works.
+- **Code search:** exact words, not patterns, read from the files each time. No index is kept. You left it out at first and asked for it on 22 Dec.
 
 ## 9. Auto-check
 

@@ -60,7 +60,7 @@ enum ChatRow: Hashable, Identifiable {
                         .steer(id: $0.id, text: $0.text, waiting: false)
                     }
                 }
-                if let s = state(m.state, live: live[m.message]) {
+                if let s = state(m.state, why: m.why, live: live[m.message]) {
                     rows.append(.state(id: m.message, text: s.0, problem: s.1))
                 }
                 if i == lastTask, [.stopped, .interrupted].contains(m.state) {
@@ -143,17 +143,18 @@ enum ChatRow: Hashable, Identifiable {
     }
 
     /// The state line under your message, or nil once it's done.
-    private static func state(_ s: TaskState, live: AppModel.Live?) -> (String, Bool)? {
-        switch s {
+    private static func state(_ s: TaskState, why: String?, live: AppModel.Live?) -> (String, Bool)? {
+        let because = why.map { ": \($0)" } ?? ""
+        return switch s {
         case .queued: ("Waiting for the model", false)
         case .loading: ("Loading the model…", false)
         case .working:
             live?.text.isEmpty == false ? nil : (live?.thinking.isEmpty == false ? "Thinking…" : "Reading…", false)
         case .waiting: ("Needs you", false)
         case .done: nil
-        case .stopped: ("Stopped", false)
-        case .failed: ("Failed", true)
-        case .interrupted: ("Interrupted", true)
+        case .stopped: ("Stopped" + because, false)
+        case .failed: ("Failed" + because, true)
+        case .interrupted: ("Interrupted" + because, true)
         }
     }
 }

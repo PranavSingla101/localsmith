@@ -121,6 +121,16 @@ private func model(_ core: FakeCore) -> AppModel {
     #expect(m.problem == "it reached 30 steps")
 }
 
+@MainActor @Test func anOpenChatSaysWhyItselfAndTheBarOnlyOffersAFix() {
+    let core = FakeCore()
+    let m = model(core)
+    m.screen = .chat(1)
+    m.apply(.task(TaskEvent(chat: 1, message: 1, state: .failed, why: "no model", tokens: nil)))
+    #expect(m.problem == nil, "it's under the message")
+    m.apply(.task(TaskEvent(chat: 1, message: 1, state: .failed, why: "it doesn't fit: too big", tokens: nil)))
+    #expect(m.problemAction() == "Load Anyway")
+}
+
 @MainActor @Test func continueSendsAnOrdinaryMessage() {
     let core = FakeCore()
     let m = model(core)

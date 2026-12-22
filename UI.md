@@ -78,7 +78,7 @@ Sketches show layout, and their contents are examples. A clickable mock-up comes
 | ▲ amber | Needs you: approval or question |
 | ○ grey | Queued: waiting for the model |
 | ✓ green | Done, not read yet |
-| ✕ red | Failed: stopped with a problem |
+| ✕ red | Failed: stopped with a problem. The reason is under your message, also after a restart |
 
 **`⋯` beside a project** (shown on hover, or by keyboard; right-click opens the same menu)
 

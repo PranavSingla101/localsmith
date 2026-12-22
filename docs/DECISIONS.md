@@ -645,3 +645,17 @@ Found by using it on this repository (478,000 files, most in `core/target`).
 **Large files.** A reply over 4,096 tokens while writing a tool call failed the whole task. Section 15 said it stops the step, and now it does: nothing is done, and the model is told to write the file in parts. Five in a row stop the task. An answer in words that long still ends the task. Ollama sends no half-written call, so there it's told by most of the reply's tokens missing. The limit itself is the same.
 
 **Limits raised:** `mac.rs` 260 to 345, `run.rs` 720 to 780, `prompt.rs` 420 to 470, `task.rs` 2035 to 2060, `tools.rs` 440 to 450.
+
+## 22 Dec 2026: Code search, sandbox limits said, Node, and kept reasons (Stage 7, your request)
+
+You asked for these four after an audit of what works badly for local coding ("now fix code search, sandbox limits, Node setup and failure reasons").
+
+**Code search (a guardrail change: one more tool).** `search_files` finds exact words in file names and lines. You had left code search out in REQUIREMENTS; your request puts it in. It falls under "List and read project files", so it needs no approval and is there in every mode, Plan included. It never opens secret files (not even with the `.env` switch on), `.git`, ignored files, links, or a file with a second name outside the project. Keys are hidden before a line is cut, so half of one can't show. At most 100 lines, 20 file names, 12,000 letters and 10 seconds; Stop ends it.
+
+**Sandbox limits.** The model is told what commands can't do before it starts, and gets one fixed sentence after a command fails for a known cause. A command's output only picks which sentence; none of it is repeated as the app's words. `open` is refused with a reason, as `sudo` is. The sandbox's own rules are unchanged.
+
+**Node.** If commands can't find Node and you have one from nvm, fnm, mise or asdf, the app offers to add its folder: in a chat whose project has a `package.json`, and in Settings, Safety. Nothing is added until you click, and the core checks the folder as before.
+
+**Reasons.** Why a task failed, stopped or was cut off is saved with your message (`messages.why`), keys hidden, and shown under it. In an open chat the bar at the top now shows only when it has a fix to offer. Tasks from before this have no saved reason.
+
+**Limits raised:** `files.rs` 940 to 1040, `run.rs` 780 to 795, `task.rs` 2060 to 2085, `tools.rs` 450 to 470, `db.rs` 1580 to 1590.

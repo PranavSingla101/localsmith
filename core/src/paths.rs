@@ -185,19 +185,20 @@ impl Project {
         secrets::class(rel, &self.extra)
     }
 
+    /// A walk of a folder in the project, without `.gitignore`d names and `.git`, following no links.
+    pub fn walk(&self, rel: &str) -> ignore::WalkBuilder {
+        let mut walk = ignore::WalkBuilder::new(self.root.join(rel));
+        walk.hidden(false).require_git(false).follow_links(false).filter_entry(|e| e.file_name() != ".git");
+        walk
+    }
+
     /// The `@` picker (F15): paths holding `text`'s letters in order, case ignored. A match in
     /// the name comes first, then in the path, then letters in order; newest first within each.
     /// `.gitignore`d names and `.git` are left out; hidden ones such as `.env` stay, so they ask.
     pub fn find(&self, text: &str, most: usize) -> Vec<crate::proto::Found> {
         let want = text.to_lowercase();
-        let walk = ignore::WalkBuilder::new(&self.root)
-            .hidden(false)
-            .require_git(false)
-            .follow_links(false)
-            .filter_entry(|e| e.file_name() != ".git")
-            .build();
         let mut hits = vec![];
-        for e in walk.flatten().filter(|e| e.depth() > 0).take(100_000) {
+        for e in self.walk("").build().flatten().filter(|e| e.depth() > 0).take(100_000) {
             let Ok(rel) = e.path().strip_prefix(&self.root) else { continue };
             let rel = rel.to_string_lossy().to_string();
             let low = rel.to_lowercase();

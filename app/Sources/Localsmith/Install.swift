@@ -209,6 +209,14 @@ struct ToolFolders: View {
                     Button("Remove") { model.removeToolFolder(f) }.accessibilityLabel("Remove \(f)")
                 }
             }
+            if let node = NodeSetup().toAdd(model.toolFolders) {
+                HStack {
+                    Text("Found Node \(node.version) at \(node.path)").textSelection(.enabled)
+                    Spacer()
+                    Button("Add") { model.addToolFolder(node.path) }.disabled(model.toolFolders.count >= 4)
+                        .accessibilityLabel("Add Node \(node.version)")
+                }
+            }
             Button("Add Folder…", action: choose).disabled(model.toolFolders.count >= 4)
             if let why = model.toolsProblem {
                 Text(why).foregroundStyle(Color(Look.red)).textSelection(.enabled)

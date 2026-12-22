@@ -66,21 +66,21 @@ localsmith-core (Rust)
 | `main.rs` | 190 | Start, check, quit |
 | `pipe.rs` | 450 | Messages with the app |
 | `proto.rs` | 840 | The message types |
-| `db.rs` | 1580 | All database reads and writes |
+| `db.rs` | 1590 | All database reads and writes |
 | `queue.rs` | 200 | Whose turn; one writer per project, Run tests included; the 60-second rule |
-| `task.rs` | 2060 | The loop and `act()` |
+| `task.rs` | 2085 | The loop and `act()` |
 | `prompt.rs` | 470 | Build, count, summarise, fake markers |
 | `engine.rs` | 150 | The `Engine` interface and reply events |
 | `llama.rs` | 390 | llama.cpp |
 | `ollama.rs` | 330 | Ollama |
 | `models.rs` | 450 | Find, read headers, will it fit |
 | `http.rs` | 440 | Small local HTTP reader, also used for neo; which addresses are public |
-| `tools.rs` | 450 | The model's tools: check input, call `act()` |
+| `tools.rs` | 470 | The model's tools: check input, call `act()` |
 | `guard.rs` | 510 | Every rule. No reading, writing or network |
 | `paths.rs` | 380 | Safe file opening |
 | `secrets.rs` | 350 | Secret and control files, hiding keys, and keys, cards and IDs that never go to a website |
-| `files.rs` | 940 | Read, edit, create, delete, undo |
-| `run.rs` | 780 | Sandbox, run, limits, stop, tool folders |
+| `files.rs` | 1040 | Read, search, edit, create, delete, undo |
+| `run.rs` | 795 | Sandbox, run, limits, stop, tool folders |
 | `keeper.rs` | 120 | Ends things if the core dies |
 | `project.rs` | 490 | Add, remove, git facts, notes |
 | `mission.rs` | 500 | Mission Control |

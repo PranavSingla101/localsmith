@@ -60,7 +60,7 @@ Status: 24 Nov 2026. Features and the plan are **approved**, with defaults D1–
 
 | Out | Decided by |
 |---|---|
-| Cloud models, Recipes, code search in any form, git commit button, Routines | You |
+| Cloud models, Recipes, git commit button, Routines | You |
 | Terminal, Diff and Browser side panels | You |
 | Subagents, git worktrees, `/` commands | Suggested; you haven't objected |
 | Other MCP servers, hooks, plugins | Suggested; you haven't objected |

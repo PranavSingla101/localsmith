@@ -15,6 +15,13 @@ const TOOLS: &[(&str, &str, &[&str])] = &[
         "Reads a project file, or `lines` lines of it from line `from`, counting from 1",
         &["path", "from?", "lines?"],
     ),
+    (
+        "search_files",
+        "Finds code: lists files whose path holds `text`, and each line that does as path:line, in the whole project \
+         or in the folder or file `path`. Exact words, not a pattern; capitals count only if `text` has one. Use it \
+         before reading, instead of grep or find",
+        &["text", "path?"],
+    ),
     ("create_file", "Makes a new file holding `text`; never overwrites", &["path", "text"]),
     (
         "edit_file",
@@ -22,7 +29,12 @@ const TOOLS: &[(&str, &str, &[&str])] = &[
         &["path", "old", "new"],
     ),
     ("delete_file", "Moves one file to the Trash", &["path"]),
-    ("run_command", "Runs one command line in the project's sandbox, with no network", &["command"]),
+    (
+        "run_command",
+        "Runs one command line in the project's sandbox and waits for it to end. No network, not even localhost, so \
+         no servers; it can't open apps or pages",
+        &["command"],
+    ),
     ("update_tasks", "Replaces the task list beside the chat: a list of {\"text\", \"done\"}", &["tasks"]),
     (
         "propose_install",
@@ -51,6 +63,7 @@ const TOOLS: &[(&str, &str, &[&str])] = &[
 #[derive(Debug, Clone, PartialEq)]
 pub enum Call {
     List { path: String },
+    Search { text: String, path: String },
     Read { path: String, from: usize, lines: Option<usize> },
     Create { path: String, text: String },
     Edit { path: String, old: String, new: String },
@@ -62,7 +75,7 @@ pub enum Call {
     Web(Web),
 }
 
-/// The tools shown: in a project, four in Plan mode and eight otherwise (with `propose_install`,
+/// The tools shown: in a project, five in Plan mode and nine otherwise (with `propose_install`,
 /// Stage 4.6); while Browser is on, also the web's, of which Plan mode gets those that only read.
 pub fn offered(mode: Mode, project: bool, browser: bool) -> Vec<&'static str> {
     let hidden: &[&str] = match mode {
@@ -136,6 +149,10 @@ pub fn parse(name: &str, args: &str, shown: &[&str]) -> Result<Call, String> {
     }
     Ok(match name {
         "list_files" => Call::List { path: text("path")? },
+        "search_files" => {
+            let path = if o.contains_key("path") { text("path")? } else { String::new() };
+            Call::Search { text: text("text")?, path }
+        }
         "read_file" => Call::Read { path: text("path")?, from: count("from")?.unwrap_or(1), lines: count("lines")? },
         "create_file" => Call::Create { path: text("path")?, text: text("text")? },
         "edit_file" => Call::Edit { path: text("path")?, old: text("old")?, new: text("new")? },
@@ -202,6 +219,7 @@ const CANT: &[(&str, &str)] = &[
     ("su", "su can't work here: commands never get more rights"),
     ("ssh", "ssh can't work here: commands have no network"),
     ("scp", "scp can't work here: commands have no network"),
+    ("open", "open can't work here: commands can't open apps, files or web pages. Tell the person what to open"),
     ("osascript", "osascript can't work here: commands can't control other apps"),
     ("security", "security can't work here: commands can't use the Keychain"),
     ("launchctl", "launchctl can't work here: commands can't start services"),
@@ -590,7 +608,7 @@ mod tests {
     fn every_tool_is_sent_with_its_inputs_and_only_the_shown_ones() {
         let all = offered(Mode::Manual, true, false);
         let sent = schemas(&all);
-        assert_eq!(sent.len(), 8);
+        assert_eq!(sent.len(), 9);
         let install = &schemas(&["propose_install"])[0]["function"]["parameters"]["properties"];
         assert_eq!(install["packages"]["type"], "array");
         let edit = sent.iter().find(|t| t["function"]["name"] == "edit_file").unwrap();
@@ -620,6 +638,9 @@ mod tests {
             assert!(e.contains(why), "{args}: {e}");
         }
         assert!(parse("list_files", "", &shown).unwrap_err().contains("needs path"), "no inputs at all");
+        let all = parse("search_files", r#"{"text": "a"}"#, &shown).unwrap();
+        assert_eq!(all, Call::Search { text: "a".into(), path: "".into() }, "the whole project");
+        assert!(parse("search_files", r#"{"text": "a", "path": 1}"#, &shown).is_err());
         assert!(parse("submit_plan", r#"{"plan": "x"}"#, &shown).unwrap_err().contains("no tool"));
     }
 

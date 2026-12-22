@@ -531,6 +531,7 @@ record!(Message {
     time: u64,
     evidence: Option<Evidence>,
     step: Option<StepInfo>,
+    why: Option<String>,
 });
 record!(
     /// A saved step's tool and how it ended, so the app can mark it.

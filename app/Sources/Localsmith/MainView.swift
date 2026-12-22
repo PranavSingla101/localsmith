@@ -275,6 +275,8 @@ private struct NewChat: View {
 private struct ChatScreen: View {
     @Bindable var model: AppModel
     let chat: UInt64
+    /// A Node to add for this chat's project, looked for when the chat opens or settings change.
+    @State private var node: NodeSetup.Found?
 
     private var names: [String: String] {
         Dictionary(model.models.map { ($0.model, $0.name) }, uniquingKeysWith: { a, _ in a })
@@ -327,6 +329,7 @@ private struct ChatScreen: View {
                 if let card = model.approvals[chat] {
                     ApprovalPanel(model: model, chat: chat, card: card)
                 }
+                if let node, !model.nodeDeclined { NodeOffer(model: model, found: node) }
                 SummaryOffer(model: model, chat: chat)
                 BrowserNotes(model: model, chat: chat)
                 MessageBox(model: model, prompt: "Reply", stop: model.activeTask(in: chat))
@@ -338,6 +341,11 @@ private struct ChatScreen: View {
                 FitNote(model: model)
             }
             .frame(maxWidth: Look.column).padding(16).frame(maxWidth: .infinity)
+        }
+        .onChange(
+            of: [String(chat), model.settings["tool_folders"] ?? "-", String(model.projects.count)], initial: true
+        ) {
+            node = model.nodeOffer(in: chat)
         }
     }
 }

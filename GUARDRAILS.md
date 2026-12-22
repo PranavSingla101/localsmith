@@ -91,6 +91,7 @@ Model asks for an action
 |---|---|---|
 | `list_files` | Lists names in a folder | Project |
 | `read_file` | Reads part or all of a file | Project |
+| `search_files` | Finds words in file names and lines; never opens secret files, ignored files or links | Project |
 | `create_file` | Makes a new file; never overwrites | Project |
 | `edit_file` | Replaces one exact piece of text | Project |
 | `delete_file` | Moves one file to the Trash | Project |
@@ -101,8 +102,8 @@ Model asks for an action
 | `web_tabs`, `web_read`, `web_find`, `web_act`, `web_wait` | Browsing through neo | When you turn it on |
 
 - **Recents chats get no file or command tools.** They can browse if you turn that on.
-- Plan mode gets `list_files`, `read_file`, `update_tasks`, `submit_plan` and reading web pages.
-- `web_find` searches the open web page. It isn't code search, which you left out.
+- Plan mode gets `list_files`, `read_file`, `search_files`, `update_tasks`, `submit_plan` and reading web pages.
+- `web_find` searches the open web page; `search_files` searches the project.
 - Tools that aren't allowed aren't shown to the model, and are refused if it calls them anyway.
 - Neo has about 25 tools. The rest are never connected.
 
@@ -237,6 +238,13 @@ Model asks for an action
 - Open other apps, or signal programs outside its sandbox
 - Use `sudo` or change system settings
 - Escape through child programs
+
+**What the agent is told**
+- These limits, before it starts, so it doesn't try one way after another. `open` is refused with a reason, as `sudo` is.
+- After a command fails for a known cause, such as no Node or no network, one fixed sentence in the app's words.
+
+**Node**
+- If commands can't find Node and you have one from nvm, fnm, mise or asdf, the app offers to add its folder. Nothing is added until you click.
 
 **The environment**
 - A clean set of variables. Your tokens and keys aren't passed on.

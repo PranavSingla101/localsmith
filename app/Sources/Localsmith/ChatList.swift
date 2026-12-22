@@ -389,6 +389,7 @@ struct StepLine: View {
         switch tool {
         case "read_file": "doc.text"
         case "list_files": "folder"
+        case "search_files": "magnifyingglass"
         case "create_file": "doc.badge.plus"
         case "edit_file": "pencil"
         case "delete_file": "trash"
