@@ -2828,7 +2828,7 @@
   "stage": "4.5",
   "file": "app/Sources/Localsmith/ChatRows.swift",
   "old": "rows.append(.divider(id: m.message, text: \"Older messages summarised for the model\"))",
-  "new": "rows.append(.agent(id: m.message, text: m.text, thinking: nil))",
+  "new": "rows.append(.agent(id: m.message, text: m.text))",
   "what": "the summary shows as a reply"
  },
  {
@@ -4958,5 +4958,26 @@
   "old": "    let words: Vec<&str> = line.split_whitespace().take(6).collect();",
   "new": "    let words: Vec<&str> = line.split_whitespace().collect();",
   "what": "a model's long name is kept whole"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/ChatList.swift",
+  "old": ".frame(minHeight: 0, maxHeight: .infinity, alignment: .top))",
+  "new": ".frame(maxHeight: .infinity, alignment: .top))",
+  "what": "an opening row drifts up and jumps"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/ChatList.swift",
+  "old": "                    Text(\"Thinking\")\n",
+  "new": "                    Text(\"Thinking\").padding(.leading, 5)\n",
+  "what": "Thinking sits off the reply's edge"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/ChatRows.swift",
+  "old": "(text.isEmpty ? [] : [.agent(id: id, text: text)])",
+  "new": "[.agent(id: id, text: text)]",
+  "what": "thinking with no words yet leaves an empty reply under it"
  }
 ]

@@ -6,7 +6,10 @@ enum ChatRow: Hashable, Identifiable {
     case you(id: UInt64, text: String)
     /// A steering message (F12): waiting to be read, with edit and delete, or read.
     case steer(id: UInt64, text: String, waiting: Bool)
-    case agent(id: UInt64, text: String, thinking: String?)
+    /// The model's thinking, folded, above what it says. Its own row, so opening it slides the reply
+    /// down whole.
+    case thinking(id: UInt64, text: String)
+    case agent(id: UInt64, text: String)
     /// Switching models and undoing leave a divider. An undo's can be undone (`undo`).
     case divider(id: UInt64, text: String, undo: Bool = false)
     /// A tool call: "Read src/a.rs · 48 lines", with its tool (for the icon) and how it ended.
@@ -23,7 +26,8 @@ enum ChatRow: Hashable, Identifiable {
         switch self {
         case .you(let id, _): "y\(id)"
         case .steer(let id, _, let waiting): waiting ? "w\(id)" : "y\(id)"
-        case .agent(let id, _, _): "a\(id)"
+        case .thinking(let id, _): "h\(id)"
+        case .agent(let id, _): "a\(id)"
         case .divider(let id, _, _): "d\(id)"
         case .state(let id, _, _): "s\(id)"
         case .step(let id, _, _, _, _): "t\(id)"
@@ -47,7 +51,7 @@ enum ChatRow: Hashable, Identifiable {
                 rows.append(.you(id: m.message, text: m.text))
                 let answered = messages.indices.contains(i + 1) && messages[i + 1].role != .user
                 if let l = live[m.message], !answered {
-                    rows.append(.agent(id: m.message, text: l.text, thinking: l.thinking.isEmpty ? nil : l.thinking))
+                    rows += reply(m.message, text: l.text, thinking: l.thinking)
                     for (n, s) in l.steps.enumerated() {
                         rows += l.read.filter { $0.after == n }.map { .steer(id: $0.id, text: $0.text, waiting: false) }
                         rows.append(step(s))
@@ -69,7 +73,7 @@ enum ChatRow: Hashable, Identifiable {
                     }
                     lastModel = model
                 }
-                rows.append(.agent(id: m.message, text: m.text, thinking: m.thinking))
+                rows += reply(m.message, text: m.text, thinking: m.thinking ?? "")
             case .steer:
                 rows.append(.steer(id: m.message, text: m.text, waiting: false))
             case .tool:
@@ -93,6 +97,12 @@ enum ChatRow: Hashable, Identifiable {
         }
         if let e = ending { rows.append(e) }
         return rows + steers.map { .steer(id: $0.id, text: $0.text, waiting: true) }
+    }
+
+    /// What the model said, under its thinking if it did any. Thinking with no words yet is one row.
+    private static func reply(_ id: UInt64, text: String, thinking: String) -> [ChatRow] {
+        guard !thinking.isEmpty else { return [.agent(id: id, text: text)] }
+        return [.thinking(id: id, text: thinking)] + (text.isEmpty ? [] : [.agent(id: id, text: text)])
     }
 
     static func evidence(_ id: UInt64, _ e: Evidence) -> ChatRow {

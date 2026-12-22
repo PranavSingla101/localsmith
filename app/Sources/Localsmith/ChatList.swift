@@ -172,9 +172,12 @@ final class ListTable: NSTableView {
     static let slide: TimeInterval = 0.2
 
     /// The row as the table shows it: at its full height, held to the top. While a row opens or
-    /// closes it is shorter than its text, and a hosting view would centre and squeeze it.
-    private func pinned(_ row: Int) -> AnyView {
-        AnyView(zoomed(row).fixedSize(horizontal: false, vertical: true).frame(maxHeight: .infinity, alignment: .top))
+    /// closes it is shorter than its text, and a hosting view would centre and squeeze it. The zero
+    /// minimum lets the frame be that short; without it the text sat centred and jumped (22 Dec).
+    func pinned(_ row: Int) -> AnyView {
+        AnyView(
+            zoomed(row).fixedSize(horizontal: false, vertical: true)
+                .frame(minHeight: 0, maxHeight: .infinity, alignment: .top))
     }
 
     /// The row with the window's base font and zoom, which a hosting view doesn't inherit.
@@ -187,6 +190,7 @@ final class ListTable: NSTableView {
     func gap(_ row: Int) -> CGFloat {
         guard row > 0 else { return 0 }
         if case .step = rows[row], case .step = rows[row - 1] { return 4 }
+        if case .thinking = rows[row - 1], case .agent = rows[row] { return 12 }
         return 16
     }
 
@@ -257,23 +261,10 @@ struct RowView: View {
                     }
                 }
             }
-        case .agent(_, let text, let thinking):
-            VStack(alignment: .leading, spacing: 12) {
-                if let thinking {
-                    Button(action: toggle) {
-                        HStack(spacing: 5) {
-                            Image(systemName: "chevron.right").zfont(.caption2, weight: .semibold)
-                                .frame(width: 12, height: 12)  // square, so it turns in place
-                                .rotationEffect(.degrees(thinkingOpen ? 90 : 0))
-                            Text("Thinking")
-                        }
-                        .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain).foregroundStyle(Color(Look.quiet))
-                    if thinkingOpen { MarkdownText(text: thinking).foregroundStyle(Color(Look.quiet)) }
-                }
-                MarkdownText(text: text)
-            }
+        case .thinking(_, let text):
+            ThinkingView(text: text, open: thinkingOpen, toggle: toggle)
+        case .agent(_, let text):
+            MarkdownText(text: text)
         case .divider(let id, let text, let canUndo):
             HStack {
                 line
@@ -299,6 +290,33 @@ struct RowView: View {
     }
 
     private var line: some View { Rectangle().fill(Color(Look.lines)).frame(height: 1) }
+}
+
+/// The model's thinking, folded to one word. The word starts where the reply's text does and the
+/// arrow follows it, as in Claude Code: an arrow in front sat off the text's edge (22 Dec).
+struct ThinkingView: View {
+    let text: String
+    /// Held by the list, so it stays open while a reply streams and the row grows to fit.
+    var open = false
+    var toggle: () -> Void = {}
+    @State private var hovering = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button(action: toggle) {
+                HStack(spacing: 5) {
+                    Text("Thinking")
+                    Image(systemName: open ? "chevron.down" : "chevron.right")
+                        .zfont(.caption2, weight: .semibold).frame(width: 12, height: 12)
+                }
+                .foregroundStyle(Color(hovering ? Look.text : Look.quiet))
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain).onHover { hovering = $0 }
+            .accessibilityLabel("Thinking").accessibilityValue(open ? "open" : "closed")
+            if open { MarkdownText(text: text).foregroundStyle(Color(Look.quiet)) }
+        }
+    }
 }
 
 /// The app's evidence line: one line, opened to list each file and command. Marked as the

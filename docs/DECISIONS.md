@@ -601,3 +601,10 @@ Started on `stage-7`, from `main`, after Stages 3 to 6 were merged.
 - **What changed:** when a task starts in a chat whose name is still taken from a long first message (over 5 words, or cut), the chat's own model is asked for a 2-to-5-word title first, at the least effort it offers (thinking off), with at most 300 tokens. Your message goes in labelled as data. The answer is made plain: first line, no quotes, marks, "Title:" or full stop, at most 6 words and 50 characters. It is asked once; a short first message or a name you gave is kept. If it fails or gives nothing, the old name stays and the task goes on.
 - **Cost:** one short extra call before the first reply, while the model is loaded anyway. Not yet timed with a real model.
 - 3 removals added. Limits raised: `db.rs` 1570 → 1580, `task.rs` 2010 → 2035, `prompt.rs` 400 → 420.
+
+## 22 Dec 2026: Thinking lines up and opens without a jump (Stage 7, your request)
+
+- **Why:** the arrow came before "Thinking" in a padded box, so neither lined up with the reply. On opening, the word jumped up 6 points, and the reply moved at once with its last line cut by the row's edge.
+- **What changed:** the word comes first, at the reply's left edge, with the arrow after it, as in Claude Code. The row brightens under the pointer. Thinking is now its own row, so it unfolds in place and the reply slides down whole.
+- **The jump:** a row being opened is shorter than its text, and its frame couldn't be, so the text was centred. The frame's minimum height is now zero, which holds it to the top. The evidence line gets this too.
+- 3 removals added, 3 of 3 caught. Hover isn't tested: tests here have no pointer.

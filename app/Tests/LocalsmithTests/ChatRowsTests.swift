@@ -23,7 +23,7 @@ private func msg(_ id: UInt64, _ role: Role, _ text: String, _ state: TaskState 
 @Test func aStreamingReplyShowsUnderYourMessage() {
     let live = [UInt64(1): AppModel.Live(text: "Hel", thinking: "")]
     let rows = ChatRow.build([msg(1, .user, "hi", .working)], live: live, names: [:])
-    #expect(rows == [.you(id: 1, text: "hi"), .agent(id: 1, text: "Hel", thinking: nil)])
+    #expect(rows == [.you(id: 1, text: "hi"), .agent(id: 1, text: "Hel")])
 }
 
 @Test func eachStateSaysWhatIsHappening() {
@@ -117,7 +117,7 @@ private func ended(_ id: UInt64, _ line: String, files: [Evidence.FileChange] = 
     let claim = msg(2, .assistant, "3 files changed · 1 command · ✓ Check passed")
     let rows = ChatRow.build([msg(1, .user, "fix"), claim], live: [:], names: [:])
     #expect(!rows.contains { if case .evidence = $0 { true } else { false } }, "the model's text stays its text")
-    #expect(rows.last == .agent(id: 2, text: "3 files changed · 1 command · ✓ Check passed", thinking: nil))
+    #expect(rows.last == .agent(id: 2, text: "3 files changed · 1 command · ✓ Check passed"))
 }
 
 @Test func attackKAFailedCommandMarksTheEvidenceLineAsAProblem() {
@@ -248,4 +248,13 @@ private func checkedTask(_ end: Evidence.Check.End, tests: [String] = [], stale:
         return
     }
     #expect(problem && details.first == "✕ Not on any page it read: “free for all”")
+}
+
+@Test func thinkingIsItsOwnRowAboveTheReply() {
+    func rows(_ text: String) -> [ChatRow] {
+        let m = Message(message: 2, role: .assistant, text: text, thinking: "Hm", state: .done, model: "m", time: 2)
+        return ChatRow.build([m], live: [:], names: [:])
+    }
+    #expect(rows("Sure") == [.thinking(id: 2, text: "Hm"), .agent(id: 2, text: "Sure")])
+    #expect(rows("") == [.thinking(id: 2, text: "Hm")], "no empty reply under it")
 }
