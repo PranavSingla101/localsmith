@@ -414,7 +414,7 @@ Model asks for an action
 |---|---|---|
 | Steps per task | 30 | Asks to continue |
 | Time per task | 60 minutes | Asks to continue |
-| Output per step | 4,096 tokens | Stops the step |
+| Output per step | 4,096 tokens | Stops the step. If it was writing a tool call, nothing is done and the model is told; that counts as a broken call |
 | Thinking per step | 2,048 tokens, or 2 minutes | Shows a notice, then ends thinking |
 | Same call repeated | 3 times | Stops |
 | Broken tool calls in a row | 5 | Stops |

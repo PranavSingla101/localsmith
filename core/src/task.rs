@@ -19,7 +19,7 @@ use crate::ollama::{self, Ollama};
 use crate::paths::Project;
 use crate::pipe::{Out, say};
 use crate::project;
-use crate::prompt::{self, Row, WRITTEN, Words};
+use crate::prompt::{self, CUT, Row, WRITTEN, Words};
 use crate::proto::{
     AnswerAsk, CheckEnd, CheckResult, Checked, ContextParts, Effort, EngineKind, Event, Evidence, FileChange, Id,
     ModelInfo, NotesFile, Part, State, StepState, Tokens,
@@ -535,16 +535,8 @@ fn name_chat(cx: &Cx, e: &mut dyn Engine, w: &Words) {
 /// What a step's reply came to: how it ended, why if cut short, the tools it called, and its text.
 type Step = Option<(Ended, Option<String>, Vec<(String, String)>, String)>;
 
-/// One step: the prompt is built, counted and sent with the tools, and the reply streams in.
-fn one_step(
-    cx: &Cx,
-    e: &mut dyn Engine,
-    w: &Words,
-    rows: &[Row],
-    effort: Option<Effort>,
-    (n, summarised): (u32, bool),
-) -> Result<Step, String> {
-    let (db, chat, model) = (cx.db, cx.chat, cx.model.as_str());
+/// The app's own instructions for this step, by its mode and tools.
+fn app_words(cx: &Cx) -> String {
     let mut app = match (cx.project.is_some(), cx.mode.get()) {
         (false, _) => prompt::APP.to_string(),
         (true, Mode::Plan) => format!("{} {WORK} {PLAN}", prompt::APP),
@@ -556,6 +548,20 @@ fn one_step(
     if cx.shown.borrow().contains(&"web_open") {
         app += &format!(" {WEB}");
     }
+    app
+}
+
+/// One step: the prompt is built, counted and sent with the tools, and the reply streams in.
+fn one_step(
+    cx: &Cx,
+    e: &mut dyn Engine,
+    w: &Words,
+    rows: &[Row],
+    effort: Option<Effort>,
+    (n, summarised): (u32, bool),
+) -> Result<Step, String> {
+    let (db, chat, model) = (cx.db, cx.chat, cx.model.as_str());
+    let app = app_words(cx);
     let notes = cx.notes.as_ref().map_or(String::new(), |n| project::prompt_notes(n, &w.hide(&n.text)));
     let said = prompt::build(&(app + &notes), rows, w);
     let (used, context) = (prompt::count(e, &said)?, context(db, model)?);
@@ -584,6 +590,9 @@ fn one_step(
     s.flush(true)?;
     match ended {
         Ok(_) | Err(_) if cx.sh.stop.stopped() && s.why.is_none() => Ok(None),
+        Ok(end) if end.why == "length" && s.why.is_none() && cut_call(cx, e, &s)? => {
+            Ok(Some((end, None, vec![(CUT.into(), "{}".into())], s.parts[0].0.clone())))
+        }
         Ok(end) => {
             let cut = (end.why == "length").then(|| format!("the reply reached {REPLY} tokens, so it was cut"));
             Ok(Some((end, cut.or(s.why.clone()), std::mem::take(&mut s.calls), s.parts[0].0.clone())))
@@ -593,6 +602,14 @@ fn one_step(
         }
         Err(e) => Err(e),
     }
+}
+
+/// Whether the token limit cut a reply inside a tool call, so the model is told and goes on
+/// (GUARDRAILS section 15: it stops the step). Ollama sends a call only once it's whole, so there
+/// a cut one shows as a reply with most of its tokens missing.
+fn cut_call(cx: &Cx, e: &mut dyn Engine, s: &Stream) -> Result<bool, String> {
+    let came = e.count(&s.parts[0].0)? + s.thinking.0;
+    Ok(!cx.shown.borrow().is_empty() && (!s.calls.is_empty() || came < REPLY / 2))
 }
 
 /// One step, or first a summary when `one_step` asks for one (F18): then `None`, and the
@@ -627,10 +644,14 @@ const SUMMARY: u32 = 1000;
 /// which then starts the prompt. Nothing to summarise: nothing happens. If it fails or you
 /// stop it, nothing is removed and the task stops (ARCHITECTURE section 6).
 fn summarise(cx: &Cx, e: &mut dyn Engine, w: &Words, rows: &[Row]) -> Result<(), String> {
-    let Some(cut) = prompt::cut(rows) else { return Ok(()) };
-    let said = prompt::summary_ask(&rows[..cut], w);
+    let context = context(cx.db, &cx.model)?;
+    // What's kept is at most about a quarter of the context, at 3 letters a token.
+    let Some(cut) = prompt::cut(rows, context as usize * 3 / 4) else { return Ok(()) };
+    // As saved, without this task's approved secrets: a summary is kept (GUARDRAILS section 8).
+    let saved = cx.db.rows(cx.chat, cx.last.get())?;
+    let said = prompt::summary_ask(&saved[..cut.min(saved.len())], w);
     let used = prompt::count(e, &said)?;
-    if used.saturating_add(SUMMARY) > context(cx.db, &cx.model)? {
+    if used.saturating_add(SUMMARY) > context {
         return Err(format!("the older messages are about {used} tokens, too many to summarise with this model"));
     }
     let ask = ChatAsk { messages: said, tools: vec![], effort: None, limit: SUMMARY };
@@ -1222,7 +1243,11 @@ impl<'a> Cx<'a> {
         let mut saved = vec![];
         for (i, (name, args)) in calls.into_iter().enumerate() {
             let parsed = tools::parse(&name, &args, &self.shown.borrow());
-            let what = parsed.as_ref().map_or_else(|_| format!("Call {}", tools::visible(&name, true)), what);
+            let what = match &parsed {
+                Ok(call) => what(call),
+                Err(_) if name == CUT => format!("Reply cut at {REPLY} tokens"),
+                Err(_) => format!("Call {}", tools::visible(&name, true)),
+            };
             let id = format!("call_{}_{n}_{i}", self.message); // unique in the chat
             let record = json!({"step": n, "id": id, "name": name, "args": args, "result": ""}).to_string();
             saved.push(Pending { row: self.db.save_tool(self.chat, None, &what, &record)?, id, name, args, what });
@@ -1768,7 +1793,7 @@ impl<'a> Cx<'a> {
         let mut model =
             format!("The command ended with {end}.\n{}", prompt::label(&ran.shown, "the command's output")?);
         if !ran.changed.is_empty() {
-            model += &format!("\nFiles it changed: {}", ran.changed.join(", "));
+            model += &format!("\nFiles it changed: {}", run::named(&ran.changed));
         }
         let state = if ran.end == End::Exit(0) { StepState::Done } else { StepState::Failed };
         Ok(Acted { you: Some(end), touched: ran.changed, ..acted(state, model) })
@@ -2495,6 +2520,44 @@ mod tests {
         s.run_next();
         assert_eq!(s.seen.lock().unwrap().len(), 4, "too short: only the step");
         assert_eq!(s.last_task()["state"], "done");
+    }
+
+    /// A task that reads six files of about 5,000 tokens each, which fill 32k, then a summary.
+    fn six_reads(more: &[(&str, &str)], mut first: Vec<Vec<Piece>>) -> Setup {
+        let big = "a line of the file\n".repeat(1060);
+        let named: Vec<(String, String)> = (0..6).map(|i| (format!("f{i}.txt"), format!("{i} {big}"))).collect();
+        let mut files: Vec<(&str, &str)> = named.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+        files.extend(more);
+        first.extend((0..6).map(|i| vec![call(0, "read_file", json!({"path": format!("f{i}.txt")}))]));
+        first.push(vec![text("Goal: read them all. Next step: compare.")]);
+        project(&files, Mode::Manual, first).0
+    }
+
+    #[test]
+    fn f18_one_long_task_is_summarised_part_way_and_goes_on() {
+        let mut s = six_reads(&[], vec![]);
+        s.run_next();
+        assert_eq!(s.last_task()["state"], "done", "{}", s.last_task());
+        let seen = s.seen.lock().unwrap().clone();
+        assert_eq!(seen.len(), 8, "six reads, a summary, the answer");
+        assert_eq!(seen[6].last().unwrap().text, prompt::SUMMARY_ASK);
+        let last = &seen[7];
+        assert!(last[1].text.starts_with(&format!("{}\nFix it\n", prompt::ASKED_LABEL)), "your message stays whole");
+        assert!(last[1].text.contains("Goal: read them all."));
+        assert_eq!(last.iter().filter(|m| m.role == "tool").count(), 1, "the last step stays whole");
+    }
+
+    #[test]
+    fn attack_b_an_approved_secret_never_reaches_a_summary() {
+        let read = vec![call(0, "read_file", json!({"path": ".env"}))];
+        let mut s = six_reads(&[(".env", "TOKEN=abc123")], vec![read]);
+        let answers = answering(&s, vec![Choice::Allow], |_| {});
+        s.run_next();
+        assert_eq!(answers.join().unwrap(), 1);
+        let seen = s.seen.lock().unwrap().clone();
+        let has = |said: &[crate::engine::Said]| said.iter().any(|m| m.text.contains("abc123"));
+        let ask = seen.iter().find(|m| m.last().unwrap().text == prompt::SUMMARY_ASK).expect("a summary");
+        assert!(has(&seen[1]) && !has(ask), "the task is given it, the saved summary isn't");
     }
 
     #[test]
@@ -4809,6 +4872,47 @@ mod tests {
         assert_eq!(seen.len(), 2);
         let said = |i: usize| seen[i].iter().map(|m| (m.role, m.text.clone(), m.calls.len())).collect::<Vec<_>>();
         assert_eq!(said(1), said(0), "neither the broken reply nor its refusal is sent back");
+    }
+
+    /// A reply over the token limit that was writing a file, as llama.cpp streams it.
+    fn long_create() -> Vec<Piece> {
+        let more = |i| Piece::Call { index: 0, name: String::new(), args: format!("{i} ") };
+        let first =
+            Piece::Call { index: 0, name: "create_file".into(), args: "{\"path\":\"a.txt\",\"text\":\"".into() };
+        std::iter::once(first).chain((0..REPLY as usize + 5).map(more)).collect()
+    }
+
+    #[test]
+    fn a_reply_cut_inside_a_call_makes_nothing_and_the_model_is_told_to_use_smaller_parts() {
+        let small = vec![call(0, "create_file", json!({"path": "a.txt", "text": "one\n"}))];
+        let (mut s, root, _) = project(&[], Mode::AcceptEdits, vec![long_create(), small]);
+        s.run_next();
+        assert_eq!(s.last_task()["state"], "done", "{}", s.last_task());
+        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "one\n");
+        assert_eq!(s.steps()[0].0, "Reply cut at 4096 tokens");
+        let seen = s.seen.lock().unwrap();
+        let told = seen[1].last().unwrap();
+        assert!(told.role == "user" && told.text.contains("smaller parts"), "{}", told.text);
+        assert!(seen[1].iter().all(|m| m.calls.is_empty()), "the half-written call isn't sent back");
+    }
+
+    #[test]
+    fn five_replies_cut_inside_a_call_stop_the_task() {
+        let (mut s, root, _) = project(&[], Mode::AcceptEdits, (0..7).map(|_| long_create()).collect());
+        s.run_next();
+        assert_eq!(s.last_task()["why"], "5 tool calls in a row were broken");
+        assert!(!root.join("a.txt").exists());
+    }
+
+    #[test]
+    fn a_cut_reply_whose_call_ollama_never_sent_goes_on_but_a_long_answer_ends() {
+        let nothing = vec![text(""); REPLY as usize + 1];
+        let (mut s, _, _) = project(&[], Mode::Manual, vec![nothing]);
+        s.run_next();
+        assert_eq!((s.last_task()["state"].clone(), s.seen.lock().unwrap().len()), (json!("done"), 2));
+        let (mut s, _, _) = project(&[], Mode::Manual, vec![vec![text("word "); REPLY as usize + 1]]);
+        s.run_next();
+        assert_eq!(s.last_task()["state"], "failed", "a long answer in words is cut, as before");
     }
 
     #[test]

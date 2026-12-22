@@ -189,7 +189,7 @@ llama-server
 | No first word | 3 minutes, or 3× the expected reading time | Offers Stop |
 | Silence mid-reply | 60 seconds | Stops the step |
 | Thinking | 2,048 tokens or 2 minutes | Ends thinking |
-| Reply | 4,096 tokens | Cut; the model is told |
+| Reply | 4,096 tokens | Cut. In a tool call, none is made and the model is told to use smaller parts; an answer in words ends the task |
 | The same line over and over | 12 times | Stops the step |
 | Prompt read is smaller than sent | Any | Stops: something was cut |
 

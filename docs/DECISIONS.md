@@ -629,3 +629,19 @@ Found by using it on this repository (478,000 files, most in `core/target`).
 - **The column is 1080 points,** up from 900, as you asked: the space beside the sidebar was too wide (about 185 points in your window, now about 95; 75 was a little too tight). Words went from 720 to 800 with it. Code, tables, steps and the message box use all of it, and Mission Control follows.
 - **Tables** are drawn; they showed as `|` text. `\|` is a bar within a cell. The marks that align a column (`:---:`) are read but not used, and columns share the width evenly, so a wordy one may wrap with room to spare.
 - **The evidence line** ("No files changed · No commands run · No check was run") stays as it was, as you asked.
+
+## 22 Dec 2026: Every file is tracked, and long tasks don't fail (Stage 7, your request)
+
+**File tracking (a guardrail change, with your OK).** Only the first 20,000 files were recorded. This project has about 480,000, nearly all in build folders, so `core/src/run.rs` and `app/Package.swift` were never seen: a command's change to them wasn't listed, a passed check stayed current after them, and a Makefile among them could change while a command waited for your OK.
+- **No limit now.** Every file is recorded. The secret-file check and the "ask again" check for control files cover all of them, build folders included.
+- **Build folders are counted, not named:** `target` (only with Cargo's mark in it), `node_modules`, `.build`, `.venv`, `venv`, `__pycache__`, `.next`, `.gradle`, `DerivedData`. "Files changed" says "target/ (3204 files)". Changes only inside them no longer make a check out of date, which is slightly looser than before; you chose this.
+- **The model is named at most 50 changed files** and told how many more; it was sent all of them.
+- **Faster:** folders are read with macOS's `getattrlistbulk` (`mac.rs`, more unsafe code), and the name rules skip work plain names don't need, with the same answers. One scan here went from about 4.2 s to 1.1 s, or 1.5 s with the control files. A command you approve needs four, so about 17 s became about 5 s.
+- Checks saved before today may show as out of date once, as the fingerprint is made of different files.
+
+**Long tasks.** A summary cut at the 4th-last message, so a task that was one message and many steps had nothing to summarise and failed when the context filled. Now, if what would stay whole is over about a quarter of the context, it cuts between steps, and your latest message stays word for word. One step too big for the context still fails.
+- **A leak closed:** the summary was written from the chat with this task's approved secrets in it, and a summary is saved. It's now written from the chat as saved.
+
+**Large files.** A reply over 4,096 tokens while writing a tool call failed the whole task. Section 15 said it stops the step, and now it does: nothing is done, and the model is told to write the file in parts. Five in a row stop the task. An answer in words that long still ends the task. Ollama sends no half-written call, so there it's told by most of the reply's tokens missing. The limit itself is the same.
+
+**Limits raised:** `mac.rs` 260 to 345, `run.rs` 720 to 780, `prompt.rs` 420 to 470, `task.rs` 2035 to 2060, `tools.rs` 440 to 450.

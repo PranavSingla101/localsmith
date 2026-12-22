@@ -156,14 +156,14 @@
  {
   "stage": "2.3",
   "file": "core/src/run.rs",
-  "old": "if second && secrets::class(&text, extra) == crate::guard::Class::Secret {",
-  "new": "if false {"
+  "old": "if entry.file && names > 1 && secrets::class(&text, extra) == crate::guard::Class::Secret {",
+  "new": "if false && names > 1 {"
  },
  {
   "stage": "2.3",
   "file": "core/src/run.rs",
-  "old": "        let entries = std::fs::read_dir(root.join(&rel))\n            .map_err(|e| format!(\"Commands are refused: {} can't be looked into ({e})\", rel.display()))?;",
-  "new": "        let Ok(entries) = std::fs::read_dir(root.join(&rel)) else { continue };"
+  "old": "        let entries = std::fs::OpenOptions::new()\n            .read(true)\n            .custom_flags(libc::O_DIRECTORY)\n            .open(root.join(&rel))\n            .and_then(|dir| mac::entries(dir.as_fd()))\n            .map_err(|e| format!(\"Commands are refused: {} can't be looked into ({e})\", rel.display()))?;",
+  "new": "        let Ok(entries) = std::fs::OpenOptions::new()\n            .read(true)\n            .custom_flags(libc::O_DIRECTORY)\n            .open(root.join(&rel))\n            .and_then(|dir| mac::entries(dir.as_fd()))\n        else {\n            continue;\n        };"
  },
  {
   "stage": "2.3",
@@ -228,8 +228,8 @@
  {
   "stage": "2.3",
   "file": "core/src/run.rs",
-  "old": "let warnings = changed.iter().filter(holds).cloned().collect();",
-  "new": "let warnings = changed.iter().filter(holds).cloned().take(0).collect();"
+  "old": "changed.iter().filter(holds).cloned().collect() };",
+  "new": "changed.iter().filter(holds).cloned().take(0).collect() };"
  },
  {
   "stage": "2.3",
@@ -1741,8 +1741,8 @@
  {
   "stage": "2.7",
   "file": "core/src/secrets.rs",
-  "old": "    name.chars().any(|c| c.to_lowercase().count() > 1 || c.to_lowercase().any(|l| l.to_uppercase().count() > 1))",
-  "new": "    name.chars().any(|c| c.to_lowercase().count() > 1)",
+  "old": "name.chars().any(|c| c.to_lowercase().count() > 1 || c.to_lowercase().any(|l| l.to_uppercase().count() > 1))",
+  "new": "name.chars().any(|c| c.to_lowercase().count() > 1)",
   "what": "only letters that lowercase to two are caught"
  },
  {
@@ -2518,8 +2518,8 @@
  {
   "stage": "3.6",
   "file": "core/src/run.rs",
-  "old": ".filter(|(n, _)| n.as_str() != \".git\" && !n.starts_with(\".git/\"))",
-  "new": ".filter(|_| true)",
+  "old": "n != \".git\" && !n.starts_with(\".git/\") && ",
+  "new": "",
   "what": "git's files don't make stale"
  },
  {
@@ -5070,5 +5070,61 @@
   "old": "a[range].swiftUI.backgroundColor = Color(Look.card)",
   "new": "",
   "what": "code in a line has no tint"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/prompt.rs",
+  "old": "asked_before(&rows[..from], keep, w)",
+  "new": "String::new()",
+  "what": "a long task summarised part-way loses your message"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/prompt.rs",
+  "old": "steps.iter().find(|&&i| small(i)).or(steps.last()).copied()",
+  "new": "None::<usize>.or(steps.last().copied().filter(|_| false))",
+  "what": "one long task has nothing to summarise and fails"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "prompt::summary_ask(&saved[..cut.min(saved.len())], w)",
+  "new": "prompt::summary_ask(&rows[..cut.min(saved.len())], w)",
+  "what": "an approved secret goes into a saved summary"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "s.why.is_none() && cut_call(cx, e, &s)?",
+  "new": "false && cut_call(cx, e, &s)?",
+  "what": "a reply cut inside a tool call ends the task"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/run.rs",
+  "old": "            files.insert(text, (size, date, ino));",
+  "new": "            if files.len() < 20_000 {\n                files.insert(text, (size, date, ino));\n            }",
+  "what": "files past the first 20,000 are not tracked"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/run.rs",
+  "old": " && built(n, &cargo).is_none()",
+  "new": "",
+  "what": "a build marks a passed check out of date"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/run.rs",
+  "old": "folder == \"target\" && cargo.contains(&&name[..=end])",
+  "new": "folder == \"target\"",
+  "what": "a source folder called target is counted, not named"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/run.rs",
+  "old": "let more = changed.len().saturating_sub(NAMED);",
+  "new": "let more = 0 * NAMED;",
+  "what": "the model is named every changed file, however many"
  }
 ]

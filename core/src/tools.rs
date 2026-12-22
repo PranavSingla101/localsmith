@@ -96,8 +96,16 @@ pub fn schemas(names: &[&str]) -> Vec<Value> {
     TOOLS.iter().filter(|t| names.contains(&t.0)).map(tool).collect()
 }
 
+/// What the model is told when the token limit cut its reply inside a tool call.
+const CUT_TOLD: &str = "your reply reached 4,096 tokens and was cut, so none of its tool calls were made. Work in \
+smaller parts: for a long file, create_file with at most its first 150 lines, then edit_file to add the next part \
+after the last line, and so on";
+
 /// Reads a call. A tool not shown here is refused, whatever the model calls it with.
 pub fn parse(name: &str, args: &str, shown: &[&str]) -> Result<Call, String> {
+    if name == crate::prompt::CUT {
+        return Err(CUT_TOLD.into());
+    }
     let Some((_, _, inputs)) = TOOLS.iter().find(|t| t.0 == name && shown.contains(&name)) else {
         return Err(format!("There's no tool {} here", visible(name, true)));
     };

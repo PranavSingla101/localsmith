@@ -111,7 +111,7 @@ The steps are in [Backend 1](docs/backend/1-RUNTIME.md), sections 4–6.
 **Summarising**
 1. Starts when you ask, when you accept the offer at 80%, or automatically at 90%.
 2. The model writes: goal, decisions, files changed, open problems, next step.
-3. The last 4 messages, the task list and the project notes stay whole.
+3. The last 4 messages, the task list and the project notes stay whole. If those are over about a quarter of the context, as in one long task, only the last steps that fit stay whole, and your latest message with them.
 4. Your full chat stays visible; only what the model sees is shortened.
 5. If summarising fails, nothing is removed and the task stops.
 

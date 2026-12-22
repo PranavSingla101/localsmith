@@ -10,6 +10,7 @@ use crate::{mac, secrets, tools};
 use std::collections::BTreeMap;
 use std::ffi::CString;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::os::fd::AsFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -59,7 +60,12 @@ const HEAD: usize = 40 * 1024;
 const TAIL: usize = 160 * 1024;
 /// Output shown to the model, in characters.
 pub const SHOWN: usize = 6000;
-const MOST_FILES: usize = 20_000;
+/// Folders that hold only what tools build or download. Changes in them are counted, not named
+/// (DECISIONS, 22 Dec). `target` is one only with Cargo's mark in it, as it's a plain word too.
+const BUILDS: &[&str] = &["node_modules", ".build", ".venv", "venv", "__pycache__", ".next", ".gradle", "DerivedData"];
+const CARGO: &str = "target/CACHEDIR.TAG";
+/// Most changed files named to the model.
+const NAMED: usize = 50;
 
 /// How a command ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -227,38 +233,83 @@ type Files = BTreeMap<String, (u64, i64, u64)>;
 fn walk(root: &Path, extra: &[String], env_on: bool) -> Result<(Files, Vec<String>)> {
     let (mut files, mut values, mut todo) = (Files::new(), Vec::new(), vec![PathBuf::new()]);
     while let Some(rel) = todo.pop() {
-        let entries = std::fs::read_dir(root.join(&rel))
+        let entries = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY)
+            .open(root.join(&rel))
+            .and_then(|dir| mac::entries(dir.as_fd()))
             .map_err(|e| format!("Commands are refused: {} can't be looked into ({e})", rel.display()))?;
         for entry in entries {
-            let entry = entry.map_err(|e| e.to_string())?;
-            let (meta, name) = (entry.metadata().map_err(|e| e.to_string())?, rel.join(entry.file_name()));
+            let name = rel.join(&entry.name);
             let text = name.to_string_lossy().into_owned();
-            if meta.is_dir() {
+            if entry.folder {
                 todo.push(name);
                 continue;
             }
+            let ask = || std::fs::symlink_metadata(root.join(&name)).map(|m| facts_of(&m)).map_err(|e| e.to_string());
+            let (size, date, ino, names) = entry.facts.map_or_else(ask, Ok)?;
             // The second name first: it's cheap, and the name rules on every file were most of the walk.
-            let second = meta.is_file() && meta.nlink() > 1;
-            if second && secrets::class(&text, extra) == crate::guard::Class::Secret {
+            if entry.file && names > 1 && secrets::class(&text, extra) == crate::guard::Class::Secret {
                 return Err(format!("Commands are refused: {text} is a secret file with a second name (a hard link)"));
             }
-            if env_on && meta.is_file() && secrets::is_env(&entry.file_name().to_string_lossy()) {
+            if env_on && entry.file && secrets::is_env(&entry.name.to_string_lossy()) {
                 values.extend(secrets::env_values(&std::fs::read_to_string(root.join(&name)).unwrap_or_default()));
             }
-            if files.len() < MOST_FILES {
-                files.insert(text, (meta.size(), meta.mtime_nsec() + meta.mtime() * 1_000_000_000, meta.ino()));
-            }
+            files.insert(text, (size, date, ino));
         }
     }
     Ok((files, values))
 }
 
-/// A fingerprint of the project's files (size, date, number), `.git` left out, so a check
-/// result can tell when files changed after it ran (GUARDRAILS section 16).
+/// A file's size, date, number and how many names it has.
+fn facts_of(m: &std::fs::Metadata) -> (u64, i64, u64, u32) {
+    (m.size(), m.mtime_nsec() + m.mtime() * 1_000_000_000, m.ino(), m.nlink() as u32)
+}
+
+/// Where Cargo builds: each `target` folder with its mark, ending in `/`.
+fn cargo_builds(files: &Files) -> Vec<&str> {
+    let mark = |n: &&String| n.strip_suffix(CARGO).is_some_and(|before| before.is_empty() || before.ends_with('/'));
+    files.keys().filter(mark).map(|n| &n[..n.len() - "CACHEDIR.TAG".len()]).collect()
+}
+
+/// The build folder a file is in, ending in `/`: the first on its path.
+fn built<'a>(name: &'a str, cargo: &[&str]) -> Option<&'a str> {
+    let ends = name.match_indices('/').map(|(i, _)| i);
+    ends.scan(0, |start, end| Some((std::mem::replace(start, end + 1), end)))
+        .find(|&(start, end)| {
+            let folder = &name[start..end];
+            BUILDS.contains(&folder) || folder == "target" && cargo.contains(&&name[..=end])
+        })
+        .map(|(_, end)| &name[..=end])
+}
+
+/// Changed names, with those in a build folder as one line each: "target/ (3204 files)".
+fn fold(changed: &[String], cargo: &[&str]) -> Vec<String> {
+    let (mut names, mut builds) = (vec![], BTreeMap::<&str, usize>::new());
+    for n in changed {
+        match built(n, cargo) {
+            Some(b) => *builds.entry(b).or_default() += 1,
+            None => names.push(n.clone()),
+        }
+    }
+    names.extend(builds.iter().map(|(b, n)| format!("{b} ({n} file{})", if *n == 1 { "" } else { "s" })));
+    names
+}
+
+/// The changed files as the model is told them: at most 50 names, and how many more.
+pub fn named(changed: &[String]) -> String {
+    let more = changed.len().saturating_sub(NAMED);
+    let names = changed[..changed.len() - more].join(", ");
+    if more == 0 { names } else { format!("{names}, and {more} more") }
+}
+
+/// A fingerprint of the project's files (size, date, number), `.git` and build folders left out,
+/// so a check result can tell when files changed after it ran (GUARDRAILS section 16).
 pub fn files_state(p: &Project, extra: &[String]) -> Result<String> {
     let (files, _) = walk(p.root(), extra, false)?;
-    let mut text = String::new();
-    for (name, (size, date, ino)) in files.iter().filter(|(n, _)| n.as_str() != ".git" && !n.starts_with(".git/")) {
+    let (mut text, cargo) = (String::new(), cargo_builds(&files));
+    let yours = |n: &str| n != ".git" && !n.starts_with(".git/") && built(n, &cargo).is_none();
+    for (name, (size, date, ino)) in files.iter().filter(|(n, _)| yours(n)) {
         text += &format!("{name}\0{size}\0{date}\0{ino}\n");
     }
     Ok(crate::files::fingerprint(text.as_bytes()))
@@ -406,7 +457,9 @@ fn sandboxed(cmd: &str, rules: &str, p: &Project, s: &Setup, stop: &AtomicBool) 
     let (after, _) = walk(&root, &s.extra, false).unwrap_or_default();
     let changed = changed(&before, &after);
     let holds = |n: &&String| std::fs::read(root.join(n)).is_ok_and(|b| values.iter().any(|v| contains(&b, v)));
-    let warnings = changed.iter().filter(holds).cloned().collect();
+    let warnings = if values.is_empty() { vec![] } else { changed.iter().filter(holds).cloned().collect() };
+    let cargo = [cargo_builds(&before), cargo_builds(&after)].concat();
+    let changed = fold(&changed, &cargo);
     let shown = secrets::hide_values(&shorten(&String::from_utf8_lossy(&output)), &values);
     Ok(Ran { end, output, shown, changed, warnings, ended })
 }
@@ -1579,6 +1632,67 @@ mod tests {
         assert_eq!(out.matches(TAG).count(), 1, ".env once; server.pem stays blocked: {out}");
         b.env_on = false;
         assert!(!b.out("cat .env").contains("env-value"), "off again");
+    }
+
+    /// Makes `n` empty files in `folder`.
+    fn fill(b: &Box_, folder: &str, n: usize) {
+        std::fs::create_dir_all(b.root().join(folder)).unwrap();
+        (0..n).for_each(|i| std::fs::write(b.root().join(folder).join(format!("{i}")), "").unwrap());
+    }
+
+    #[test]
+    fn attack_e_every_file_is_tracked_past_20_000() {
+        let b = sandbox();
+        fill(&b, "a", 20_050); // each alone is over it, so whichever is read second would be missed
+        fill(&b, "z", 20_050);
+        for f in ["a/Makefile", "z/Makefile", "a/code.rs", "z/code.rs", "Makefile"] {
+            let (control, all) = (control_state(&b.p).unwrap(), files_state(&b.p, &[]).unwrap());
+            std::fs::write(b.root().join(f), "new: words\n").unwrap();
+            assert_ne!(all, files_state(&b.p, &[]).unwrap(), "{f} makes a check out of date");
+            assert_eq!(control != control_state(&b.p).unwrap(), f.ends_with("Makefile"), "{f} asks again");
+        }
+        let r = b.run("echo 1 >> a/code.rs; echo 1 >> z/code.rs; echo 1 >> src/main.rs");
+        assert_eq!(r.changed, ["a/code.rs", "src/main.rs", "z/code.rs"]);
+    }
+
+    #[test]
+    fn build_folders_are_counted_and_a_source_folder_called_target_is_named() {
+        let b = sandbox();
+        fill(&b, "src/target", 1);
+        let before = files_state(&b.p, &[]).unwrap();
+        let r = b.run("mkdir -p target/debug node_modules/a app/.build; touch target/CACHEDIR.TAG target/debug/{x,y} node_modules/a/i.js app/.build/o");
+        assert_eq!(r.changed, ["app/.build/ (1 file)", "node_modules/ (1 file)", "target/ (3 files)"]);
+        assert_eq!(before, files_state(&b.p, &[]).unwrap(), "a build doesn't make a check out of date");
+        assert_eq!(b.run("rm -r target").changed, ["target/ (3 files)"], "a clean, too");
+        assert_eq!(b.run("echo 1 > src/target/0; touch CACHEDIR.TAG").changed, ["CACHEDIR.TAG", "src/target/0"]);
+        assert_ne!(before, files_state(&b.p, &[]).unwrap());
+    }
+
+    #[test]
+    fn attack_b_build_folders_are_still_looked_through_for_secrets_and_control_files() {
+        let b = sandbox();
+        fill(&b, "node_modules/a", 1);
+        let control = control_state(&b.p).unwrap();
+        std::fs::write(b.root().join("node_modules/a/Makefile"), "x:\n").unwrap();
+        assert_ne!(control, control_state(&b.p).unwrap(), "an approved command asks again");
+        std::fs::write(b.root().join("node_modules/a/.env"), "TOKEN=x\n").unwrap();
+        std::fs::hard_link(b.root().join("node_modules/a/.env"), b.root().join("plain.txt")).unwrap();
+        assert!(b.try_run(Kind::Run, "true").unwrap_err().contains("second name"));
+    }
+
+    #[test]
+    fn a_pipe_called_env_is_never_opened() {
+        let mut b = sandbox();
+        b.env_on = true;
+        outside(&format!("mkfifo '{}'", b.root().join("src/.env").display()));
+        assert_eq!(b.run("true").end, End::Exit(0));
+    }
+
+    #[test]
+    fn the_model_is_named_at_most_50_changed_files() {
+        let names: Vec<String> = (0..53).map(|i| format!("f{i}")).collect();
+        assert!(named(&names).ends_with("f49, and 3 more"));
+        assert_eq!(named(&names[..2]), "f0, f1");
     }
 
     #[test]
