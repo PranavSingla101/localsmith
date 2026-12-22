@@ -301,11 +301,20 @@ pub fn build(app: &str, rows: &[Row], w: &Words) -> Vec<Said> {
                 let told = told.as_ref().and_then(|t| t["told"].as_str()).unwrap_or("").to_string();
                 out.push(Said { role: "user", text: w.hide(&told), ..Default::default() })
             }
+            "divider" if r.text.starts_with(UNDID) => {
+                out.push(Said { role: "user", text: UNDONE.into(), ..Default::default() })
+            }
             _ => {}
         }
     }
     out
 }
+
+/// How an undo's divider begins, and what the model is told there: without it, it believes its
+/// changes are still in the files.
+pub const UNDID: &str = "Undid to here";
+const UNDONE: &str = "[Note from the app] The person used Undo here, so files changed earlier in this chat may be as \
+they were before. Read a file again before you rely on what it holds.";
 
 /// How a summary is labelled for the model: its own earlier words, not yours (GUARDRAILS section 16).
 pub const SUMMARY_LABEL: &str = "Summary of the chat so far, written earlier by the assistant (not by the user):";
@@ -658,6 +667,19 @@ pub mod tests {
         assert_eq!(texts, [APP, &first, "a", "b", "c", "d"]);
         let thoughts: Vec<Option<&str>> = p.iter().map(|s| s.thinking.as_deref()).collect();
         assert_eq!(thoughts, [None, None, None, None, None, Some("after")]);
+    }
+
+    #[test]
+    fn f13_the_model_is_told_where_you_used_undo_but_not_of_a_switch() {
+        let rows = [
+            row("you", "a"),
+            row("agent", "b"),
+            row("divider", "Switched to Gemma"),
+            row("divider", "Undid to here · the core stopped: x"),
+            row("you", "c"),
+        ];
+        let texts: Vec<String> = build(APP, &rows, &words()).into_iter().map(|s| s.text).collect();
+        assert_eq!(texts, [APP, "a", "b", UNDONE, "c"]);
     }
 
     #[test]

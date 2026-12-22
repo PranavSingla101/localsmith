@@ -443,6 +443,11 @@ const SANDBOX: &str = "Commands run in a sandbox. They can't use the network, no
 open an app, a file or a page, or write outside the project; for temporary files use $TMPDIR, not /tmp. If the job \
 needs one of these, don't try other ways: finish what you can, then tell the person exactly what to open, or which \
 command to run in Terminal.";
+/// Told to the model in every project chat: it once retyped a deleted file from the chat and
+/// called it restored (19 Dec).
+const UNDO: &str = "You can't undo: the app can, for files changed through your file tools in the last 24 hours. If the \
+person asks to undo or bring back a file, tell them to type only \"undo\", or to point at their message and click \"Undo \
+to here\". Never rewrite a lost file from memory and call it restored.";
 /// Told to the model when it has update_tasks, outside Plan mode, whose plan becomes the list.
 /// Without it the model never kept a list: its tool's one line didn't say when (19 Dec).
 const TASKS: &str = "If the job needs changes in more than one place (fixing a bug, adding a feature, renaming, \
@@ -553,8 +558,8 @@ type Step = Option<(Ended, Option<String>, Vec<(String, String)>, String)>;
 fn app_words(cx: &Cx) -> String {
     let mut app = match (cx.project.is_some(), cx.mode.get()) {
         (false, _) => prompt::APP.to_string(),
-        (true, Mode::Plan) => format!("{} {WORK} {PLAN}", prompt::APP),
-        (true, _) => format!("{} {WORK} {}", prompt::APP, prompt::NEXT),
+        (true, Mode::Plan) => format!("{} {WORK} {UNDO} {PLAN}", prompt::APP),
+        (true, _) => format!("{} {WORK} {UNDO} {}", prompt::APP, prompt::NEXT),
     };
     if cx.mode.get() != Mode::Plan && cx.shown.borrow().contains(&"update_tasks") {
         app += &format!(" {TASKS}");
@@ -4966,6 +4971,15 @@ mod tests {
         let (mut s, _, _) = project(&[], Mode::Plan, vec![]);
         s.run_next();
         assert!(!s.seen.lock().unwrap()[0][0].text.contains(SANDBOX), "Plan mode runs nothing");
+    }
+
+    #[test]
+    fn f13_the_model_is_told_it_cant_undo_in_every_mode() {
+        for mode in [Mode::Manual, Mode::AcceptEdits, Mode::Plan] {
+            let (mut s, _, _) = project(&[], mode, vec![]);
+            s.run_next();
+            assert!(s.seen.lock().unwrap()[0][0].text.contains(UNDO), "{mode:?}");
+        }
     }
 
     #[test]

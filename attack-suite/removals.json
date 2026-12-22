@@ -759,8 +759,8 @@
  {
   "stage": "2.5a",
   "file": "core/src/task.rs",
-  "old": "(true, Mode::Plan) => format!(\"{} {WORK} {PLAN}\", prompt::APP),",
-  "new": "(true, Mode::Plan) => format!(\"{} {WORK}\", prompt::APP),"
+  "old": "(true, Mode::Plan) => format!(\"{} {WORK} {UNDO} {PLAN}\", prompt::APP),",
+  "new": "(true, Mode::Plan) => format!(\"{} {WORK} {UNDO}\", prompt::APP),"
  },
  {
   "stage": "2.5a",
@@ -3474,8 +3474,8 @@
  {
   "stage": "5.5",
   "file": "core/src/task.rs",
-  "old": "format!(\"{} {WORK} {}\", prompt::APP, prompt::NEXT)",
-  "new": "format!(\"{} {WORK}\", prompt::APP)"
+  "old": "format!(\"{} {WORK} {UNDO} {}\", prompt::APP, prompt::NEXT)",
+  "new": "format!(\"{} {WORK} {UNDO}\", prompt::APP)"
  },
  {
   "stage": "5.5",
@@ -5231,5 +5231,75 @@
   "old": "(\"Failed\" + because, true)",
   "new": "(\"Failed\", true)",
   "what": "a failed task doesn't say why under its message"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "        if case .chat(let chat) = place, undoTyped(text, in: chat) { return }  // Undo.swift\n",
+  "new": "",
+  "what": "typing undo goes to the model"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Undo.swift",
+  "old": "chats.first(where: { $0.chat == chat })?.project != nil\n",
+  "new": "true\n",
+  "what": "undo is caught in Recents, which has none"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Undo.swift",
+  "old": "attached[.chat(chat)]?.isEmpty ?? true,",
+  "new": "true,",
+  "what": "undo with a file attached is caught"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Undo.swift",
+  "old": "        if activeTask(in: chat) != nil {\n            problem",
+  "new": "        if false {\n            problem",
+  "what": "undo is offered while a task runs"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Undo.swift",
+  "old": "} else if UndoWords.byCommand(m) {",
+  "new": "} else if false {",
+  "what": "undo goes past files a command changed"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Undo.swift",
+  "old": "findUndo(places.dropFirst(), in: chat)",
+  "new": "problem = UndoWords.nothing",
+  "what": "undo typed again goes no further back"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "{WORK} {UNDO} {PLAN}",
+  "new": "{WORK} {PLAN}",
+  "what": "in Plan the model isn't told it can't undo"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "{WORK} {UNDO} {}",
+  "new": "{WORK} {}",
+  "what": "the model isn't told it can't undo"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/prompt.rs",
+  "old": "\"divider\" if r.text.starts_with(UNDID) =>",
+  "new": "\"divider\" if false =>",
+  "what": "the model isn't told you used Undo"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/prompt.rs",
+  "old": "\"divider\" if r.text.starts_with(UNDID) =>",
+  "new": "\"divider\" =>",
+  "what": "a switch of model is told as an undo"
  }
 ]

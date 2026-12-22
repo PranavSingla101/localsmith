@@ -6,6 +6,8 @@ struct Undoing: Equatable, Identifiable {
     let chat: UInt64
     let message: UInt64
     let items: [UndoItem]
+    /// Your message it goes back to, when you typed "undo" rather than picking one.
+    var before: String?
     /// Files you edited since that you chose to restore anyway. None is chosen at first.
     var take: Set<String> = []
 
@@ -22,7 +24,69 @@ struct Undoing: Equatable, Identifiable {
     }
 }
 
+/// What typing "undo" can go back to, from the app's own records of each task (F13).
+enum UndoWords {
+    /// Whether the whole message only asks to undo. Anything longer goes to the model.
+    static func only(_ text: String) -> Bool {
+        let words = text.lowercased().split { !$0.isLetter }.filter { $0 != "please" }.joined(separator: " ")
+        return [
+            "undo", "undo it", "undo that", "undo this", "undo the last change", "undo last change",
+            "undo your changes", "undo your last change",
+        ].contains(words)
+    }
+
+    /// Your messages whose tasks changed files, newest first.
+    static func places(_ messages: [Message]) -> [Message] {
+        messages.reversed().filter { $0.role == .user && !($0.evidence?.files.isEmpty ?? true) }
+    }
+
+    /// A command changed files in this task: Undo has no copies of those.
+    static func byCommand(_ m: Message) -> Bool {
+        m.evidence?.files.contains { $0.how.contains("by a command") } ?? false
+    }
+
+    static let running = "Undo works once the task has ended. Stop it first, then undo."
+    static let command = "The last change was made by a command, and Undo can't reverse those. Nothing was changed."
+    static let nothing =
+        "There's nothing left to undo in the messages shown. To go further back, point at an older message of yours "
+        + "and click “Undo to here”."
+}
+
 extension AppModel {
+    /// "undo" typed in a project chat opens the app's own Undo and never reaches the model, which
+    /// could only rebuild a file from memory. False: it's an ordinary message, so send it.
+    func undoTyped(_ text: String, in chat: UInt64) -> Bool {
+        guard UndoWords.only(text), attached[.chat(chat)]?.isEmpty ?? true,
+            chats.first(where: { $0.chat == chat })?.project != nil
+        else { return false }
+        if activeTask(in: chat) != nil {
+            problem = UndoWords.running
+        } else {
+            findUndo(UndoWords.places(messages[chat] ?? [])[...], in: chat)
+        }
+        return true
+    }
+
+    /// Shows the newest task that still has something to undo. One already undone has nothing, so
+    /// typing "undo" again goes one further back, but never past files a command changed.
+    private func findUndo(_ places: ArraySlice<Message>, in chat: UInt64) {
+        guard let m = places.first else {
+            problem = UndoWords.nothing
+            return
+        }
+        ask(.undoPreview(message: m.message)) { [weak self] r in
+            guard let self, case .undo(let items) = r, screen == .chat(chat) else { return }
+            if !items.isEmpty {
+                drafts[.chat(chat)] = nil
+                undoing = Undoing(chat: chat, message: m.message, items: items, before: m.text)
+            } else if UndoWords.byCommand(m) {
+                problem = UndoWords.command
+            } else {
+                findUndo(places.dropFirst(), in: chat)
+            }
+        }
+    }
+
     /// Asks the core what undoing to `message` would change. Nothing changes yet.
     func previewUndo(chat: UInt64, message: UInt64) {
         ask(.undoPreview(message: message)) { [weak self] r in
@@ -58,6 +122,9 @@ struct UndoSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Undo to here").zfont(.headline)
+            if let before = undoing.before {
+                Text("Puts files back as they were before you wrote “\(before)”.").lineLimit(3)
+            }
             if undoing.items.isEmpty {
                 Text("No files changed after this message.")
             }

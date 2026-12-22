@@ -669,3 +669,16 @@ Asking Qwen 4 real questions ([result](../evals/search/RESULT.md)) showed two we
 **Capitals.** "Nothing found" now says whether small and capital letters counted as the same.
 
 **Limit raised:** `files.rs` 1040 to 1060.
+
+## 23 Dec 2026: "undo" uses the app's Undo (Stage 7, your request)
+
+On 19 Dec you typed "undo" after a page was deleted. The model looked in the Trash, then retyped the file from the chat and called it restored. It was the same that time, only because the chat still held every line.
+
+- **Typing it:** a message that is only "undo", "undo that" and the like, in a project chat, opens the "Undo to here" preview for the newest task that changed files. Nothing goes to the model and nothing changes until you click. Typed again, it goes one task further back. "undo the header colour" is an ordinary message.
+- **It stops at commands:** if the last change was a command's, which Undo can't reverse, it says so rather than offering an older task. While a task runs, it asks you to stop it first.
+- **The model** is told it can't undo, how you can, and never to rewrite a lost file from memory and call it restored. This is an instruction, so a model can still ignore it.
+- **After an Undo** the model is told files may be as they were before. It wasn't, so it believed its changes were still there.
+
+What Undo keeps, checks and restores is unchanged.
+
+**Limits raised:** `task.rs` 2085 to 2095, `prompt.rs` 470 to 480.

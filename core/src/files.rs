@@ -540,7 +540,7 @@ pub fn undo_apply(
     if db.project_busy(plan.project)? {
         return Err(busy.into());
     }
-    let divider = db.add_divider(plan.chat, "Undid to here")?;
+    let divider = db.add_divider(plan.chat, crate::prompt::UNDID)?;
     let lock = |t: &std::sync::Mutex<Turns>| t.lock().unwrap_or_else(|e| e.into_inner()).lease(plan.project, divider);
     let r = if lock(turns) { put_back(db, &plan, divider, take) } else { Err(busy.into()) };
     turns.lock().unwrap_or_else(|e| e.into_inner()).ended(divider);

@@ -110,6 +110,7 @@ For each feature: **what it is**, **what it does**, **how it works** and **done 
   2. Shows what would change.
   3. Stops if you edited a file since.
   4. Saves the current state, then restores.
+- **By typing:** a message that is only "undo" (or "undo that") opens the same preview, for the newest task with something left to undo. It isn't sent to the model. The model is told it can't undo, and is told when you did.
 - **Limits:** can't undo commands or websites.
 - **Done when:** 1,000 random edit and undo sequences restore exact bytes, and your own edits are never overwritten.
 

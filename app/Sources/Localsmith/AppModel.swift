@@ -219,6 +219,7 @@ final class AppModel {
         let place = screen
         let text = (drafts[place] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        if case .chat(let chat) = place, undoTyped(text, in: chat) { return }  // Undo.swift
         drafts[place] = nil
         let files = attached.removeValue(forKey: place).flatMap { $0.isEmpty ? nil : $0 }
         (found, choosing) = ([], nil)
