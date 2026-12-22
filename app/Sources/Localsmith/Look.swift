@@ -18,7 +18,11 @@ enum Look {
     static let green = pair(0x4CC38A, 0x19714A)
 
     /// The chat column's width.
-    static let column: CGFloat = 900
+    static let column: CGFloat = 1080
+    /// The size of a reply's text and yours, and the widest a line of a reply gets: about 105
+    /// letters. At 13 points and the whole column a line was 120 or more, hard to follow (22 Dec).
+    static let reading: CGFloat = 15
+    static let line: CGFloat = 800
 
     static func pair(_ dark: UInt32, _ light: UInt32) -> NSColor {
         NSColor(name: nil) { a in

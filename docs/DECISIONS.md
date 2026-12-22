@@ -621,3 +621,11 @@ Found by using it on this repository (478,000 files, most in `core/target`).
 - **A project with no next step** shows what's off in its notes, else its last commit. **"All clear"** no longer shows above a project's warning: it says "Nothing needs you". This changes 15 Dec's rule that fresh uncommitted work leaves it all clear.
 - **Continue's brief** adds the last commit, a failed check from a chat, and a warning that notes may be out of date.
 - File limits raised: `pipe.rs` 440 to 450, `proto.rs` 830 to 840.
+
+## 22 Dec 2026: Replies are easier to read (Stage 7, your request)
+
+- **Why:** a reply read as one block. Lines ran to 120 letters or more, the text was 13 points with the Mac's tight line spacing, every gap was 8 points, and a third-level heading was the size of the text.
+- **What changed:** 15-point text with room between lines; words stop at 800 points (about 105 letters); headings of 20, 18 and 16 points with 26 points above and 8 below; list items 10 points apart (6 looked like one more line of the item above); code in a line a little smaller, on a tint. Your own messages are 15 points too, steps go from 12 to 13, and thinking stays at 13. Zoom scales all of it.
+- **The column is 1080 points,** up from 900, as you asked: the space beside the sidebar was too wide (about 185 points in your window, now about 95; 75 was a little too tight). Words went from 720 to 800 with it. Code, tables, steps and the message box use all of it, and Mission Control follows.
+- **Tables** are drawn; they showed as `|` text. `\|` is a bar within a cell. The marks that align a column (`:---:`) are read but not used, and columns share the width evenly, so a wordy one may wrap with room to spare.
+- **The evidence line** ("No files changed · No commands run · No check was run") stays as it was, as you asked.

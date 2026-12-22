@@ -231,7 +231,7 @@ struct RowView: View {
             HStack(alignment: .top) {
                 Spacer(minLength: 80)
                 VStack(alignment: .trailing, spacing: 4) {
-                    wrapping(text).padding(.horizontal, 14).padding(.vertical, 9)
+                    wrapping(text).reading().padding(.horizontal, 14).padding(.vertical, 9)
                         .background(Color(Look.card), in: .rect(cornerRadius: 14))
                         .accessibilityLabel("You: \(text)")
                     if let undo {
@@ -247,7 +247,7 @@ struct RowView: View {
             HStack(alignment: .top) {
                 Spacer(minLength: 80)
                 VStack(alignment: .trailing, spacing: 4) {
-                    wrapping(text).padding(.horizontal, 14).padding(.vertical, 9)
+                    wrapping(text).reading().padding(.horizontal, 14).padding(.vertical, 9)
                         .background(Color(Look.card), in: .rect(cornerRadius: 14))
                         .opacity(waiting ? 0.7 : 1)
                         .accessibilityLabel(waiting ? "Waiting to be read: \(text)" : "You: \(text)")
@@ -314,7 +314,7 @@ struct ThinkingView: View {
             }
             .buttonStyle(.plain).onHover { hovering = $0 }
             .accessibilityLabel("Thinking").accessibilityValue(open ? "open" : "closed")
-            if open { MarkdownText(text: text).foregroundStyle(Color(Look.quiet)) }
+            if open { MarkdownText(text: text, size: 13).foregroundStyle(Color(Look.quiet)) }
         }
     }
 }
@@ -362,7 +362,7 @@ struct StepLine: View {
             words.textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             mark
         }
-        .zfont(.callout)
+        .zfont(.body)
         .foregroundStyle(Color(problem ? Look.red : Look.quiet))
     }
 

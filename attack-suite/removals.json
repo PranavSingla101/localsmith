@@ -5035,5 +5035,40 @@
   "old": "!(checking && n.from == \"notes\")",
   "new": "true",
   "what": "Continue gives an old next step from the notes"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Markdown.swift",
+  "old": ".frame(maxWidth: Look.line * zoom, alignment: .leading)",
+  "new": "",
+  "what": "a reply's lines run the whole column"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Markdown.swift",
+  "old": "case (_, .heading): return 26",
+  "new": "case (_, .heading): return 8",
+  "what": "a heading sits as close to the text above as below"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Markdown.swift",
+  "old": "if let header = paragraph.last, let table = table(header, trimmed) {",
+  "new": "if let header = paragraph.last, let table = table(header, trimmed), false {",
+  "what": "a table shows as bars"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Markdown.swift",
+  "old": ".lineSpacing(size * zoom / 3)",
+  "new": "",
+  "what": "a reply's lines are packed"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Markdown.swift",
+  "old": "a[range].swiftUI.backgroundColor = Color(Look.card)",
+  "new": "",
+  "what": "code in a line has no tint"
  }
 ]
