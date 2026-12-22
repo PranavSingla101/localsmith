@@ -5301,5 +5301,12 @@
   "old": "\"divider\" if r.text.starts_with(UNDID) =>",
   "new": "\"divider\" =>",
   "what": "a switch of model is told as an undo"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/MainView.swift",
+  "old": ".selectionHighlightStyle = .none",
+  "new": ".selectionHighlightStyle = .regular",
+  "what": "the picked chat turns blue"
  }
 ]
