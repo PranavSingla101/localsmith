@@ -93,7 +93,7 @@ struct MissionView: View {
 
     private func doneRow(_ t: MissionTask, new: Set<UInt64>) -> some View {
         let unseen = new.contains(t.message)
-        let under = [projectName(t.project), AppModel.ago(t.at, now: model.now()), unseen ? "not seen" : nil]
+        let under = [projectName(t.project), t.did, AppModel.ago(t.at, now: model.now()), unseen ? "not seen" : nil]
         return MissionRow(
             symbol: "checkmark", colour: Look.green, word: "Done", title: t.title,
             under: under.compactMap { $0 }.joined(separator: " · "), bold: unseen,
@@ -102,12 +102,13 @@ struct MissionView: View {
     }
 
     private func projectRow(_ p: MissionProject) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let checking = model.missionChecking.contains(p.id)
+        return VStack(alignment: .leading, spacing: 0) {
             MissionRow(
                 symbol: opened.contains(p.id) ? "chevron.down" : "chevron.right", colour: Look.quiet,
                 word: opened.contains(p.id) ? "Close details" : "Details", title: p.name,
-                under: p.next.map { "Next: \($0.label)" } ?? (p.quiet == true ? "Quiet for 14 days" : ""),
-                warning: p.warning, button: "Continue", action: { model.continueProject(p) },
+                under: AppModel.under(p), warning: AppModel.warning(p, checking: checking), checking: checking,
+                button: "Continue", action: { model.continueProject(p) },
                 tap: { if opened.remove(p.id) == nil { opened.insert(p.id) } })
             if opened.contains(p.id) {
                 ProjectDetails(model: model, project: p).padding(.leading, 40).padding([.trailing, .bottom], 12)
@@ -121,7 +122,9 @@ struct MissionView: View {
     }
 }
 
-/// One two-line row: a symbol, the title and what's under it, one button, and `×` on hover.
+/// One two-line row: a symbol, the title and what's under it, one button, and `×` on hover. The
+/// words are a button of their own: joined with the one beside them, VoiceOver's press on a
+/// project ran Continue and its details couldn't be opened (22 Dec).
 struct MissionRow: View {
     let symbol: String
     let colour: NSColor
@@ -130,6 +133,8 @@ struct MissionRow: View {
     let under: String
     var help: String? = nil
     var warning: String? = nil
+    /// The warning is from before, and being read again.
+    var checking = false
     var bold = false
     let button: String?
     let action: () -> Void
@@ -141,37 +146,42 @@ struct MissionRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
+            Button(action: tap ?? action) { words }.buttonStyle(.plain).help(help ?? "")
+                .accessibilityActions { if let hide { Button(hideHelp, action: hide) } }
+            if let hide, hovering {
+                Button(action: hide) { Image(systemName: "xmark") }.buttonStyle(.plain)
+                    .foregroundStyle(Color(Look.quiet)).help(hideHelp).accessibilityLabel(hideHelp)
+                    .padding(.top, 7)
+            }
+            if let stop {
+                Button(action: stop) { Image(systemName: "stop.fill") }.buttonStyle(.plain)
+                    .help("Stop this task").accessibilityLabel("Stop").padding(.top, 7)
+            }
+            if let button { Button(button, action: action).accessibilityLabel("\(button): \(title)").padding(.top, 7) }
+        }
+        .padding(.trailing, 12)
+        .onHover { hovering = $0 }
+    }
+
+    private var words: some View {
+        HStack(alignment: .top, spacing: 10) {
             Image(systemName: symbol).zfont(size: 11, weight: .bold).foregroundStyle(Color(colour))
                 .frame(width: 16).padding(.top, 3).accessibilityLabel(word)
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
                     Text(title).fontWeight(bold ? .semibold : .regular).lineLimit(1)
                     if let warning {
-                        Text(warning).zfont(.caption).foregroundStyle(Color(Look.amber))
+                        Text(warning).zfont(.caption).foregroundStyle(Color(checking ? Look.quiet : Look.amber))
                     }
                 }
                 if !under.isEmpty {
                     Text(under).zfont(.caption).foregroundStyle(Color(Look.quiet)).lineLimit(1)
                 }
             }
-            .help(help ?? "")
-            Spacer()
-            if let hide, hovering {
-                Button(action: hide) { Image(systemName: "xmark") }.buttonStyle(.plain)
-                    .foregroundStyle(Color(Look.quiet)).help(hideHelp).accessibilityLabel(hideHelp)
-            }
-            if let stop {
-                Button(action: stop) { Image(systemName: "stop.fill") }.buttonStyle(.plain)
-                    .help("Stop this task").accessibilityLabel("Stop")
-            }
-            if let button { Button(button, action: action) }
+            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 12).padding(.vertical, 7)
-        .contentShape(Rectangle())
-        .onTapGesture { (tap ?? action)() }
-        .onHover { hovering = $0 }
-        .accessibilityElement(children: .combine)
-        .accessibilityAction(named: "Hide") { hide?() }
+        .padding(.leading, 12).padding(.vertical, 7)
+        .contentShape(.rect)  // the whole row but its buttons
     }
 }
 

@@ -59,7 +59,7 @@ private func ask(_ f: [String: Any]) -> Ask? {
     case "task.unsteer": return .taskUnsteer(steer: n("steer")!)
     case "model.list": return .modelList
     case "model.fit": return s("model").map { .modelFit(model: $0) }
-    case "mission.get": return .missionGet
+    case "mission.get": return .missionGet(saved: f["saved"] as? Bool ?? false)
     case "mission.hide": return .missionHide(key: s("key")!, until: n("until"))
     case "project.check": return .projectCheck(project: n("project")!)
     case "model.unload": return .modelUnload
@@ -105,7 +105,7 @@ private func anyAsk(_ name: String) -> Ask {
         .projectRemove(project: 0), .undoPreview(message: 0), .undoApply(message: 0, take: []),
         .taskSteer(chat: 0, text: ""), .taskUnsteer(steer: 0), .filesFind(project: 0, text: ""),
         .filesList(project: 0, path: ""), .filesRead(project: 0, path: ""), .installCheck(tool: "", packages: []),
-        .missionGet, .missionHide(key: ""), .projectCheck(project: 0), .chatBrowse(chat: 0, on: false),
+        .missionGet(), .missionHide(key: ""), .projectCheck(project: 0), .chatBrowse(chat: 0, on: false),
     ]
     return all.first { $0.name == name }!
 }

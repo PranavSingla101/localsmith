@@ -608,3 +608,16 @@ Started on `stage-7`, from `main`, after Stages 3 to 6 were merged.
 - **What changed:** the word comes first, at the reply's left edge, with the arrow after it, as in Claude Code. The row brightens under the pointer. Thinking is now its own row, so it unfolds in place and the reply slides down whole.
 - **The jump:** a row being opened is shorter than its text, and its frame couldn't be, so the text was centred. The frame's minimum height is now zero, which holds it to the top. The evidence line gets this too.
 - 3 removals added, 3 of 3 caught. Hover isn't tested: tests here have no pointer.
+
+## 22 Dec 2026: Mission Control tells the truth sooner, and says more (Stage 7, your request)
+
+Found by using it on this repository (478,000 files, most in `core/target`).
+
+- **Old facts looked current:** it opened on "10 uncommitted" from an earlier refresh when git had none, and Continue put that in the message box. Now a project says "checking…", with its old warning grey, until it's read again. Meanwhile Continue leaves out git's facts and your notes.
+- **Slow refresh:** one project took 9 to 13 s; git itself takes 0.02 s. The project was walked before and after git, though nothing can change under the read-only sandbox, so the second walk is gone for `run::read_only`. The walk also put every file through the secret-name rules; it now looks first at whether the file has a second name. **The guardrail is unchanged:** the same files are refused (GUARDRAILS section 10, hard links), only in a cheaper order. Commands still walk before and after. Measured in the app on this repository: about 5 to 6 s, from 9 to 13 s. The 3 s limit in 1-RUNTIME covers git, not the walk before it. About half of what's left is macOS looking up each file. Leaving build folders out of that walk would fix it, but a secret hard-linked inside one would go unnoticed. **You chose to keep the check as it is** (22 Dec).
+- **Git is read only for the page:** a task ending while you're elsewhere asks for the saved facts (`mission.get` with `saved`), as ARCHITECTURE section 11 says. An ask during a refresh now makes it go once more, so a task that finished meanwhile isn't missed.
+- **Pressing a project with VoiceOver ran Continue,** as the row and its button were one element. The row's words are now a button of their own.
+- **Done** shows what each task did ("2 files · check passed"), as UI.md drew it. A chat that changed and ran nothing, such as "hey", leaves once you've seen it.
+- **A project with no next step** shows what's off in its notes, else its last commit. **"All clear"** no longer shows above a project's warning: it says "Nothing needs you". This changes 15 Dec's rule that fresh uncommitted work leaves it all clear.
+- **Continue's brief** adds the last commit, a failed check from a chat, and a warning that notes may be out of date.
+- File limits raised: `pipe.rs` 440 to 450, `proto.rs` 830 to 840.

@@ -74,8 +74,8 @@ enum Ask: Equatable, Sendable {
     case chatBrowse(chat: UInt64, on: Bool, accept: String? = nil)
     /// Check on an install card (F25).
     case installCheck(tool: String, packages: [InstallPackage])
-    /// Mission Control's facts (F19); `mission` events follow as git is read again.
-    case missionGet
+    /// Mission Control's facts (F19); `mission` events follow as git is read again, unless `saved`.
+    case missionGet(saved: Bool = false)
     /// Hides one thing by its key: a notes item until `until`, or a finished task. Never an approval.
     case missionHide(key: String, until: UInt64? = nil)
     /// Run tests (F19): answered when the check ends; `testing` events say what it waits for.
@@ -156,8 +156,10 @@ struct Request: Encodable, Equatable, Sendable {
         try c.encode(id, forKey: "id")
         try c.encode(ask.name, forKey: "ask")
         switch ask {
-        case .chatList, .modelList, .modelUnload, .settingsGet, .dataDelete, .dataGet, .logClear, .missionGet:
+        case .chatList, .modelList, .modelUnload, .settingsGet, .dataDelete, .dataGet, .logClear:
             break
+        case .missionGet(let saved):
+            if saved { try c.encode(true, forKey: "saved") }
         case .chatCreate(let text, let model, let effort, let project, let mode, let files, let anyway):
             try c.encode(text, forKey: "text")
             try c.encodeIfPresent(model, forKey: "model")
@@ -328,6 +330,8 @@ struct MissionTask: Codable, Equatable, Sendable {
     let state: String
     let at: UInt64
     var approval: UInt64? = nil
+    /// "2 files · check passed", from the app's record, never the model's words.
+    var did: String? = nil
 }
 
 /// A project's git facts. `git`: "yes", "none", "failed" or "unread"; `read`: when.

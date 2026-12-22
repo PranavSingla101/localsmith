@@ -4,7 +4,8 @@ import Foundation
 /// already in order; the app only lays it out. It can't approve anything: Review opens the chat.
 extension AppModel {
     /// Asks for the page. While one ask is out, another waits for its answer, so a burst of
-    /// task events asks twice at most.
+    /// task events asks twice at most. Git is read again only while the page shows; elsewhere the
+    /// saved facts are enough for the Dock's number.
     func loadMission() {
         guard !missionAsking else {
             missionAgain = true
@@ -15,8 +16,11 @@ extension AppModel {
             self?.problem = p.text
             self?.missionAnswered(nil)
         }
-        ask(.missionGet, failed: failed) { [weak self] r in
-            if case .mission(let f) = r { self?.missionAnswered(f) } else { self?.missionAnswered(nil) }
+        let saved = screen != .mission
+        ask(.missionGet(saved: saved), failed: failed) { [weak self] r in
+            guard case .mission(let f) = r else { return self?.missionAnswered(nil) ?? () }
+            if !saved { self?.missionChecking = Set(f.projects.map(\.id)) }
+            self?.missionAnswered(f)
         }
     }
 
@@ -36,6 +40,7 @@ extension AppModel {
 
     /// Git read again for one project: its facts, and the order as it now stands.
     func applyMission(_ e: MissionEvent) {
+        missionChecking.remove(e.project.id)
         guard var f = mission else { return }
         if let i = f.projects.firstIndex(where: { $0.id == e.project.id }) {
             f.projects[i] = e.project
@@ -86,7 +91,7 @@ extension AppModel {
     /// Continue: the project's last chat, or New in it, with a short brief in the message box.
     /// Nothing runs until you send; text you were writing there stays.
     func continueProject(_ p: MissionProject) {
-        let brief = Self.brief(p)
+        let brief = Self.brief(p, checking: missionChecking.contains(p.id))
         if let c = chats.first(where: { $0.project == p.id }) {
             if (drafts[.chat(c.chat)] ?? "").isEmpty { drafts[.chat(c.chat)] = brief }
             open(.chat(c.chat))
@@ -97,10 +102,12 @@ extension AppModel {
         }
     }
 
-    /// The brief: only facts the page shows, each from git, your notes or Run tests.
-    static func brief(_ p: MissionProject) -> String {
+    /// The brief: only facts the page shows, each from git, your notes or a check. While git and
+    /// the notes are being read again, what they last said is left out: it may no longer be true
+    /// (it told the model "10 uncommitted" when there were none, 22 Dec).
+    static func brief(_ p: MissionProject, checking: Bool = false) -> String {
         var lines = ["Let's continue in \(p.name)."]
-        if let b = p.branch {
+        if !checking, let b = p.branch {
             let work = [
                 p.uncommitted.flatMap { $0 > 0 ? "\($0) uncommitted" : nil },
                 p.unpushed.flatMap { $0 > 0 ? "\($0) unpushed" : nil },
@@ -108,10 +115,14 @@ extension AppModel {
             lines.append(
                 "On \(b)" + (work.isEmpty ? ", nothing uncommitted." : ": " + work.joined(separator: ", ") + "."))
         }
-        if let n = p.next { lines.append("Next (\(n.source)): \(n.text)") }
+        if !checking, let c = p.commit { lines.append("Last commit: \(c)") }
+        if let n = p.next, !(checking && n.from == "notes") { lines.append("Next (\(n.source)): \(n.text)") }
         if let t = p.tests, !t.result.stale, t.result.end == .failed {
             lines.append("Tests failed last time (\(t.result.command)).")
+        } else if p.warning == "Tests failed" {
+            lines.append("Tests failed last time.")
         }
+        if !checking, let c = p.notes?.conflicts.first { lines.append("Notes may be out of date: \(c)") }
         return lines.joined(separator: "\n")
     }
 
@@ -138,6 +149,19 @@ extension AppModel {
     }
 
     // MARK: Layout
+
+    /// A project's second line: its next step, else what's off in its notes, else its last commit.
+    static func under(_ p: MissionProject) -> String {
+        if let n = p.next { return "Next: \(n.label)" }
+        if p.quiet == true { return "Quiet for 14 days" }
+        if let c = p.notes?.conflicts.first { return "Notes: \(c)" }
+        return p.commit.map { "Last: \($0)" } ?? ""
+    }
+
+    /// The words beside a project's name. While it's read again they say so, and aren't amber.
+    static func warning(_ p: MissionProject, checking: Bool) -> String? {
+        checking ? [p.warning, "checking…"].compactMap { $0 }.joined(separator: " · ") : p.warning
+    }
 
     /// The page's sections, each in the core's order. Projects: work left for 3 days first,
     /// then the rest; quiet ones go under "Show N more".

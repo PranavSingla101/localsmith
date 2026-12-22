@@ -1347,15 +1347,15 @@ impl Db {
         let from = "FROM messages m JOIN chats c ON c.id = m.chat WHERE m.role = 'you' AND ";
         let week = now().saturating_sub(7 * DAY);
         let sqls = [
-            "SELECT m.chat, m.id, c.title, c.project, a.state, IFNULL(a.started, m.created), a.id FROM actions a
+            "SELECT m.chat, m.id, c.title, c.project, a.state, IFNULL(a.started, m.created), a.id, NULL FROM actions a
              JOIN messages m ON m.id = a.message JOIN chats c ON c.id = m.chat WHERE a.state = 'waiting' ORDER BY a.id"
                 .to_string(),
-            format!("{tasks}m.created, NULL {from}m.state IN {LIVE} ORDER BY m.id"),
+            format!("{tasks}m.created, NULL, NULL {from}m.state IN {LIVE} ORDER BY m.id"),
             format!(
-                "{tasks}c.updated, NULL {from}m.state IN ('failed', 'interrupted') AND {LAST_TASK} ORDER BY c.updated DESC"
+                "{tasks}c.updated, NULL, NULL {from}m.state IN ('failed', 'interrupted') AND {LAST_TASK} ORDER BY c.updated DESC"
             ),
             format!(
-                "{tasks}c.updated, NULL {from}m.state = 'done' AND {LAST_TASK} AND c.updated >= {week} ORDER BY c.updated DESC"
+                "{tasks}c.updated, NULL, m.evidence {from}m.state = 'done' AND {LAST_TASK} AND c.updated >= {week} ORDER BY c.updated DESC"
             ),
         ];
         let read = |sql: &String| -> Result<Vec<MissionTask>> {
@@ -1369,6 +1369,7 @@ impl Db {
                     state: r.get(4)?,
                     at: r.get(5)?,
                     approval: r.get(6)?,
+                    did: r.get::<_, Option<String>>(7)?.and_then(|e| crate::mission::did(&e)),
                 })
             };
             q.query_map([], row).map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)

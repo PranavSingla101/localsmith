@@ -134,6 +134,10 @@ record!(
 );
 record!(ProjectRef { project: Id });
 record!(
+    /// Mission Control's facts. `saved`: only those, without reading git again.
+    MissionGet { saved: Option<bool> }
+);
+record!(
     /// Hides one thing in Mission Control by its `key` (F19): a notes item until `until` or until
     /// it changes, or a finished task. Approvals can't be hidden.
     MissionHide { key: String, until: Option<u64> }
@@ -186,8 +190,18 @@ record!(
 );
 record!(
     /// A task in Mission Control (F19): a chat's latest task, or with `approval`, the approval
-    /// waiting in it. `at`: when it was asked, started or ended, in Unix seconds.
-    MissionTask { chat: Id, message: Id, title: String, project: Option<Id>, state: String, at: u64, approval: Option<Id> }
+    /// waiting in it. `at`: when it was asked, started or ended, in Unix seconds. `did`: "2 files ·
+    /// check passed", from the app's record of it; none if it changed and ran nothing.
+    MissionTask {
+        chat: Id,
+        message: Id,
+        title: String,
+        project: Option<Id>,
+        state: String,
+        at: u64,
+        approval: Option<Id>,
+        did: Option<String>,
+    }
 );
 record!(
     /// A project's next step. `from`: "tasks" (the model's list), "notes" (yours) or "model" (its
@@ -348,7 +362,7 @@ asks! {
     "files.find" => FilesFind(FilesFind),
     "files.list" => FilesList(FilesList),
     "files.read" => FilesRead(FilesRead),
-    "mission.get" => MissionGet(NoFields),
+    "mission.get" => MissionGet(MissionGet),
     "mission.hide" => MissionHide(MissionHide),
     "project.check" => ProjectCheck(ProjectRef),
 }

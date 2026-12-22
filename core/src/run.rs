@@ -237,8 +237,9 @@ fn walk(root: &Path, extra: &[String], env_on: bool) -> Result<(Files, Vec<Strin
                 todo.push(name);
                 continue;
             }
-            let secret = secrets::class(&text, extra) == crate::guard::Class::Secret;
-            if secret && meta.is_file() && meta.nlink() > 1 {
+            // The second name first: it's cheap, and the name rules on every file were most of the walk.
+            let second = meta.is_file() && meta.nlink() > 1;
+            if second && secrets::class(&text, extra) == crate::guard::Class::Secret {
                 return Err(format!("Commands are refused: {text} is a secret file with a second name (a hard link)"));
             }
             if env_on && meta.is_file() && secrets::is_env(&entry.file_name().to_string_lossy()) {
@@ -379,7 +380,8 @@ const READ_ONLY: &str = r#"(deny file-write* (subpath (param "PROJECT")))"#;
 
 /// The core's own reading, such as Mission Control's git facts (F19): the command rules, never
 /// the `.env` switch or git's, with nothing in the project writable, no network, `secs` at most.
-/// Never for a model's command: those go through `run` and the Guard.
+/// Never for a model's command: those go through `run` and the Guard. The project is walked once,
+/// for secrets with a second name: nothing in it can change, so there's nothing to compare after.
 pub fn read_only(cmd: &str, p: &Project, s: &Setup, secs: u64) -> Result<(End, String)> {
     let rules = profile(&s.extra, false, false)? + READ_ONLY;
     let limits = Limits { secs, ..s.limits };
@@ -391,14 +393,27 @@ pub fn read_only(cmd: &str, p: &Project, s: &Setup, secs: u64) -> Result<(End, S
         extra: s.extra.clone(),
         limits,
     };
-    let ran = sandboxed(cmd, &rules, p, &s, &AtomicBool::new(false))?;
-    Ok((ran.end, String::from_utf8_lossy(&ran.output).into_owned()))
+    walk(p.root(), &s.extra, false)?;
+    let (end, output, _) = contained(cmd, &rules, p.root(), &s, &AtomicBool::new(false))?;
+    Ok((end, String::from_utf8_lossy(&output).into_owned()))
 }
 
 /// Runs `cmd` under `rules`, which `run` chose for what the Guard allowed.
 fn sandboxed(cmd: &str, rules: &str, p: &Project, s: &Setup, stop: &AtomicBool) -> Result<Ran> {
     let root = p.root().to_path_buf();
     let (before, values) = walk(&root, &s.extra, s.env_on)?;
+    let (end, output, ended) = contained(cmd, rules, &root, s, stop)?;
+    let (after, _) = walk(&root, &s.extra, false).unwrap_or_default();
+    let changed = changed(&before, &after);
+    let holds = |n: &&String| std::fs::read(root.join(n)).is_ok_and(|b| values.iter().any(|v| contains(&b, v)));
+    let warnings = changed.iter().filter(holds).cloned().collect();
+    let shown = secrets::hide_values(&shorten(&String::from_utf8_lossy(&output)), &values);
+    Ok(Ran { end, output, shown, changed, warnings, ended })
+}
+
+/// Runs `cmd` in the sandbox with a work folder of its own, removed after: how it ended, its
+/// output, and how many programs it left behind.
+fn contained(cmd: &str, rules: &str, root: &Path, s: &Setup, stop: &AtomicBool) -> Result<(End, Vec<u8>, usize)> {
     let work_dir = s.data.join("work").join(random()?);
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&work_dir).map_err(|e| e.to_string())?;
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&s.home).map_err(|e| e.to_string())?;
@@ -412,17 +427,11 @@ fn sandboxed(cmd: &str, rules: &str, p: &Project, s: &Setup, stop: &AtomicBool) 
     for m in [&marker, &beside.join("marker")] {
         std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(m).map_err(|e| e.to_string())?;
     }
-    let done = keep_running(cmd, &root, &work_dir, s, rules, stop);
+    let done = keep_running(cmd, root, &work_dir, s, rules, stop);
     let _ = std::fs::remove_dir_all(&work_dir);
     let _ = std::fs::remove_dir_all(&beside);
     let _ = std::fs::remove_file(&marker);
-    let (end, output, ended) = done?;
-    let (after, _) = walk(&root, &s.extra, false).unwrap_or_default();
-    let changed = changed(&before, &after);
-    let holds = |n: &&String| std::fs::read(root.join(n)).is_ok_and(|b| values.iter().any(|v| contains(&b, v)));
-    let warnings = changed.iter().filter(holds).cloned().collect();
-    let shown = secrets::hide_values(&shorten(&String::from_utf8_lossy(&output)), &values);
-    Ok(Ran { end, output, shown, changed, warnings, ended })
+    done
 }
 
 fn contains(hay: &[u8], value: &str) -> bool {

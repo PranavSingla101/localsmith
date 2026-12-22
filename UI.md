@@ -138,7 +138,10 @@ Projects
 Show 6 more
 ```
 - Simplified and approved 24 Nov: short words, two-line rows, one button each. Each section is one rounded group, and empty ones are hidden.
-- The heading is the summary: "2 things need you", "Nothing needs you", or "All clear".
+- The heading is the summary: "2 things need you", "Nothing needs you", or "All clear" (only when no project has a warning).
+- While git and the notes are read again, a project says "checking…" and its old warning is grey, not amber.
+- **Done** says what the task did, from the app's record. A chat that changed and ran nothing leaves once you've seen it.
+- A project with no next step shows what's off in its notes, else its last commit.
 - No text box; **New** has one.
 - **Review** opens the chat at its approval panel. There's no Allow or Deny here.
 - **Continue** opens the last chat with a short brief in the message box; nothing runs until you send.

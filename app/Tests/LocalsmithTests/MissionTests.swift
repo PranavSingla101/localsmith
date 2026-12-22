@@ -25,7 +25,7 @@ private final class Core: Asking {
         }
     }
 
-    var gets: Int { asks.filter { $0 == .missionGet }.count }
+    var gets: Int { asks.filter { if case .missionGet = $0 { true } else { false } }.count }
 }
 
 private func chat(_ id: UInt64, project: UInt64? = nil, updated: UInt64 = 1) -> ChatSummary {
@@ -108,6 +108,42 @@ private func sampleFacts() -> MissionFacts {
     m.apply(.mission(MissionEvent(project: p, order: [], heading: "All clear")))
     #expect(m.mission?.projects.first { $0.id == 2 }?.warning == "Tests failed")
     #expect(m.mission?.heading == "All clear" && m.needsYou == 0)
+}
+
+@MainActor @Test func savedFactsSayCheckingUntilReadAgainAndGitIsReadOnlyForThePage() {
+    let core = Core()
+    let m = AppModel(link: core)
+    m.open(.mission)
+    #expect(core.asks.last == .missionGet() && m.missionChecking == [1, 2, 9])
+    var p = project(2)
+    p.warning = "10 uncommitted"
+    #expect(AppModel.warning(p, checking: true) == "10 uncommitted · checking…")
+    #expect(AppModel.warning(p, checking: false) == "10 uncommitted")
+    m.apply(.mission(MissionEvent(project: p, order: [], heading: "")))
+    #expect(m.missionChecking == [1, 9], "read again")
+    m.continueProject(project(9))
+    #expect(m.drafts[.new] == "Let's continue in p9.", "neither git's old counts nor old notes reach the model")
+    core.asks = []
+    m.apply(.task(TaskEvent(chat: 1, message: 1, state: .done, why: nil, tokens: nil)))
+    #expect(core.asks.contains(.missionGet(saved: true)), "on another screen git isn't read")
+    #expect(m.missionChecking == [1, 9])
+}
+
+@MainActor @Test func aProjectsSecondLineIsNeverBlankWhenSomethingIsKnown() {
+    var p = project(2)
+    p.commit = "Add VAT"
+    #expect(AppModel.under(p) == "Next: Fix tax")
+    p.next = nil
+    #expect(AppModel.under(p) == "Last: Add VAT")
+    p.notes = MissionNotes(files: [], open: 0, waiting: [], conflicts: ["TODO.md is old"])
+    #expect(AppModel.under(p) == "Notes: TODO.md is old")
+    p.warning = "Tests failed"
+    #expect(
+        AppModel.brief(p)
+            == "Let's continue in p2.\nOn main: 2 uncommitted.\nLast commit: Add VAT\nTests failed last time.\nNotes may be out of date: TODO.md is old"
+    )
+    p.quiet = true
+    #expect(AppModel.under(p) == "Quiet for 14 days")
 }
 
 @MainActor @Test func reviewOnlyOpensTheChatAndApprovalsAndFailuresCantBeHidden() {

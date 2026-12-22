@@ -91,6 +91,8 @@ final class AppModel {
     var testing: [UInt64: String] = [:]
     var missionAsking = false
     var missionAgain = false
+    /// Projects shown as last saved, until git and the notes are read again.
+    var missionChecking: Set<UInt64> = []
     /// The Settings tab shown, and how to open the Settings window (set by the app).
     var settingsTab: SettingsTab = .general
     var showSettings: (() -> Void)?
@@ -427,7 +429,7 @@ final class AppModel {
         (chats, messages, more, live, context, drafts, log) = ([], [:], [:], [:], [:], [:], [])
         (attached, found, choosing) = ([:], [], nil)
         (projects, newProject, adding) = ([], nil, nil)
-        mission = nil
+        (mission, missionChecking) = (nil, [])
         screen = .new
     }
 

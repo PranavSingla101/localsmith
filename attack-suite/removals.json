@@ -156,7 +156,7 @@
  {
   "stage": "2.3",
   "file": "core/src/run.rs",
-  "old": "if secret && meta.is_file() && meta.nlink() > 1 {",
+  "old": "if second && secrets::class(&text, extra) == crate::guard::Class::Secret {",
   "new": "if false {"
  },
  {
@@ -3216,8 +3216,8 @@
  {
   "stage": "5.3",
   "file": "core/src/mission.rs",
-  "old": "0 if out.is_empty() && t.running.is_empty() => \"All clear\".to_string(),",
-  "new": "0 if out.is_empty() => \"All clear\".to_string(),"
+  "old": "0 if out.is_empty() && t.running.is_empty() && !warned => \"All clear\".to_string(),",
+  "new": "0 if out.is_empty() && !warned => \"All clear\".to_string(),"
  },
  {
   "stage": "5.3",
@@ -3276,8 +3276,8 @@
  {
   "stage": "5.4",
   "file": "core/src/mission.rs",
-  "old": "done.into_iter().filter(|d| !hidden.contains_key(&format!(\"done:{}\", d.message))).collect();",
-  "new": "done.into_iter().collect();"
+  "old": "let done = done.into_iter().filter(|d| !hidden.contains_key(&format!(\"done:{}\", d.message)));",
+  "new": "let done = done.into_iter();"
  },
  {
   "stage": "5.4",
@@ -3570,7 +3570,7 @@
  {
   "stage": "5.6",
   "file": "app/Sources/Localsmith/AppModel.swift",
-  "old": "        mission = nil\n        screen = .new",
+  "old": "        (mission, missionChecking) = (nil, [])\n        screen = .new",
   "new": "        screen = .new"
  },
  {
@@ -4979,5 +4979,61 @@
   "old": "(text.isEmpty ? [] : [.agent(id: id, text: text)])",
   "new": "[.agent(id: id, text: text)]",
   "what": "thinking with no words yet leaves an empty reply under it"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/mission.rs",
+  "old": " && !warned =>",
+  "new": " =>",
+  "what": "all clear above a warning"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/mission.rs",
+  "old": "d.did.is_some() || unseen.contains(&d.chat)",
+  "new": "true",
+  "what": "a seen chat that did nothing stays in Done"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/mission.rs",
+  "old": "        _ if c.stale => \"check out of date\".to_string(),\n",
+  "new": "        _ if false => String::new(),\n",
+  "what": "an out-of-date check shows as passed"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/pipe.rs",
+  "old": "            again.store(true, Ordering::SeqCst);\n            return Ok(());",
+  "new": "            return Ok(());",
+  "what": "a refresh asked for while one runs is lost"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "let saved = screen != .mission",
+  "new": "let saved = false",
+  "what": "git is read again for every task on any screen"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "if !saved { self?.missionChecking = Set(f.projects.map(\\.id)) }",
+  "new": "",
+  "what": "old facts look current"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "checking: missionChecking.contains(p.id))",
+  "new": "checking: false)",
+  "what": "Continue tells the model old facts"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "!(checking && n.from == \"notes\")",
+  "new": "true",
+  "what": "Continue gives an old next step from the notes"
  }
 ]
