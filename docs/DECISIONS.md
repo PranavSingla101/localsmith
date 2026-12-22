@@ -701,3 +701,16 @@ On 19 Dec you typed "open it in web". The model made 9 tool calls, then told you
 - **The risk you accepted:** the page runs in your browser, outside the sandbox, and can use the internet. A page the model wrote could send out what's written in it. This is the same as double-clicking it in Finder. The button says so on hover.
 - **Which app:** the one that opens web addresses, not the one set for `.html` files, which may be an editor.
 - **The model** is told about the button, so it can point you to it rather than try `open` or a server. This is an instruction, so a model can still ignore it. Not tried with a real model.
+
+## 23 Dec 2026: Clean chat and fairer commands (Stage 7, your request)
+
+Localsmith built a small project, Spendwise, with Inkling 2 Mini. It worked (10 tests), but needed 15 approvals; all 9 commands that ran were red, and 2 harmless ones were refused. You chose fixes 1 to 4.
+
+- **Clean chat.** A long command is one line until you click it. The chat keeps following when the approval card takes some of its room; it used to stop there.
+- **Heredocs (guardrail change, with your OK).** Python's `open(` in a heredoc was refused as the Mac's `open`, and the model weakened a test to avoid it. That text is no longer read as commands. If a shell is anywhere in the command, or the end can't be told, it still is.
+- **Simple chains (guardrail change, with your OK).** `cd x && python3 -m unittest` is no longer red, and can be always allowed as that exact text. Each part is still read, so `cd x && rm -rf src` is red.
+- **Stricter in return.** These now count as too complex even alone: a program named by a variable, one after a wrapper's own options (`timeout 5 rm`), `trap`, `alias`, and unclear quotes. An escaped quote can no longer hide a command.
+- **Whole commands on the card (guardrail fix, with your OK).** One over 4 lines was cut with no sign, and Allow worked at once. It now shows whole and must be scrolled to its end.
+- **The sandbox is unchanged.** It's still the real limit.
+
+**Limit raised:** `tools.rs` 470 to 570.

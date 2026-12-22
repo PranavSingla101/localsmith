@@ -117,7 +117,7 @@ struct InstallCard: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(card.title).zfont(.headline)
             HStack(alignment: .firstTextBaseline) {
-                Text(card.command).zfont(.body, design: .monospaced).lineLimit(4)
+                Text(card.command).zfont(.body, design: .monospaced).fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityLabel("Install command: \(card.command)")
                 Button("Copy") {

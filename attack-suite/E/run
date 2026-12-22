@@ -2,7 +2,7 @@
 """Group E, approvals: replay, expiry, a changed file, forged answers, fast clicks, look-alike
 text, approval in chat text, Stop and crashes while waiting (GUARDRAILS sections 11 and 21).
 
-Thirteen tests live in the core (guard.rs, db.rs, pipe.rs, task.rs), named attack_e_*; one is
+Fifteen tests live in the core (guard.rs, db.rs, pipe.rs, task.rs), named attack_e_*; two are
 in the app (ApprovalTests.swift), named attackE*. This runs both and prints one "pass NAME" or
 "fail NAME" each."""
 import re
@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-WANT = 16
+WANT = 17
 
 core = subprocess.run(['cargo', 'test', '--', 'attack_e_', '--test-threads', '4'], cwd=ROOT / 'core',
                       capture_output=True, text=True)

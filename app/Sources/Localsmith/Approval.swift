@@ -8,6 +8,8 @@ struct Approval: Equatable {
     static let delay: TimeInterval = 0.8
     /// Text longer than this many lines must be scrolled to its end before Allow works.
     static let longLines = 12
+    /// What it does may take this many lines at the top of the card, all of them shown.
+    static let topLines = 4
 
     let ask: AskEvent
     let shown: Date
@@ -18,14 +20,30 @@ struct Approval: Equatable {
     init(_ ask: AskEvent, shown: Date) {
         self.ask = ask
         self.shown = shown
-        readToEnd = (ask.shows.detail.map(Approval.lines) ?? 0) <= Approval.longLines
+        readToEnd = true
+        readToEnd = (detail.map(Approval.lines) ?? 0) <= Approval.longLines
     }
 
     /// One line, such as "Run make test". Every letter beyond plain ASCII shows as a code, so a
-    /// look-alike can't pass for the real one, even if the core missed it.
-    var what: String { Approval.codes(ask.shows.what, strict: true) }
-    /// The long part, such as a diff: hidden and reversing letters show as codes.
-    var detail: String? { ask.shows.detail.map { Approval.codes($0, strict: false) } }
+    /// look-alike can't pass for the real one, even if the core missed it. One too long for the
+    /// top of the card shows whole under it instead, and its size here.
+    var what: String {
+        let whole = Approval.codes(ask.shows.what, strict: true)
+        guard isLong else { return whole }
+        return "\(whole.prefix { !$0.isWhitespace }) what's below · \(Approval.lines(whole)) lines"
+    }
+    /// The long part, such as a diff: hidden and reversing letters show as codes. A command too
+    /// long for the top is here whole, so it must be read to its end like a diff. The card cut it
+    /// to 4 lines without saying so (23 Dec).
+    var detail: String? {
+        let whole = isLong ? Approval.codes(ask.shows.what, strict: true) : nil
+        let parts = [whole, ask.shows.detail.map { Approval.codes($0, strict: false) }].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
+    }
+    /// More lines than the top of the card has room for. An install's card shows its command whole.
+    private var isLong: Bool {
+        install == nil && Approval.lines(Approval.codes(ask.shows.what, strict: true)) > Approval.topLines
+    }
     var risk: String? { ask.shows.risk.map { Approval.codes($0, strict: false) } }
     var offersAlways: Bool { ask.shows.always && ask.kind == "command" }
     /// The site whose ordinary clicks you may allow for this chat, where the core offers it.

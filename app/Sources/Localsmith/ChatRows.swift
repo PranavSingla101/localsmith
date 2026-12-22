@@ -109,7 +109,9 @@ enum ChatRow: Hashable, Identifiable {
 
     static func evidence(_ id: UInt64, _ e: Evidence) -> ChatRow {
         let files = e.files.map { "\($0.how.prefix(1).uppercased())\($0.how.dropFirst()): \($0.path)" }
-        let commands = e.commands.map { "Ran \($0.command) · \($0.ok ? "" : "failed, ")\($0.end)" }
+        let commands = e.commands.map {
+            "Ran \(StepLine.folded($0.command).map { "\($0)…" } ?? $0.command) · \($0.ok ? "" : "failed, ")\($0.end)"
+        }
         var check: [String] = []
         if let c = e.check {
             let tries = c.tries == 1 ? "1 try" : "\(c.tries) tries"

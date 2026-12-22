@@ -75,7 +75,7 @@ localsmith-core (Rust)
 | `ollama.rs` | 330 | Ollama |
 | `models.rs` | 450 | Find, read headers, will it fit |
 | `http.rs` | 440 | Small local HTTP reader, also used for neo; which addresses are public |
-| `tools.rs` | 470 | The model's tools: check input, call `act()` |
+| `tools.rs` | 570 | The model's tools: check input, call `act()` |
 | `guard.rs` | 510 | Every rule. No reading, writing or network |
 | `paths.rs` | 380 | Safe file opening |
 | `secrets.rs` | 350 | Secret and control files, hiding keys, and keys, cards and IDs that never go to a website |
@@ -121,7 +121,7 @@ Versions and licences were checked on crates.io on 24 Nov 2026, and again with e
 | Generated Swift types | Written by hand, one shared sample file tested by both | No generator to maintain |
 | Numbered events and replay | Reload the chat | A pipe doesn't lose messages |
 | Approval id **and** one-time code | One random id that works once | Same protection |
-| Shell parser | A short list of risky words; anything complex is red | The sandbox is the real limit |
+| Shell parser | A short reader and a list of risky words; anything it can't be sure of is red | The sandbox is the real limit |
 | File watcher | Check when you look | No constant background work |
 | Blobs with use counts | One file per long output | Deleting is simple |
 | Weekly database check and read-only repair mode | Quick check; a damaged file is kept aside | Rare; the rest wasn't worth it |

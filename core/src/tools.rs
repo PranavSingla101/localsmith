@@ -208,7 +208,8 @@ pub struct Reading {
     pub install: bool,
     /// What makes it red: deleting, overwriting with `>`, `git reset`, hidden letters, ...
     pub risky: Vec<&'static str>,
-    /// Pipes, loops, substitutions, nested shells, more than one line: too complex to read.
+    /// Loops, substitutions, nested shells, background programs, pipes into anything but a plain
+    /// reader, more than one line, or anything this can't be sure of: too complex to read.
     pub complex: bool,
     /// A plain `git add` or `git commit`, which runs with the git profile.
     pub git: bool,
@@ -233,6 +234,10 @@ const CANT: &[(&str, &str)] = &[
 /// Words before a program that run it: `env FOO=1 npm test`, `time make`.
 const WRAPPERS: &[&str] = &["env", "time", "nice", "nohup", "command", "exec", "xargs", "timeout"];
 
+/// Programs that only read what's piped to them, so a pipe into one is still easy to follow.
+const READERS: &[&str] =
+    &["cat", "cut", "egrep", "fgrep", "grep", "head", "jq", "nl", "sort", "tail", "tr", "uniq", "wc"];
+
 /// `<U+202E>` for letters that hide, reverse or look like nothing (section 11).
 fn hidden(c: char) -> bool {
     (c.is_control() && c != '\n' && c != '\t')
@@ -248,6 +253,7 @@ fn parts(cmd: &str) -> Vec<Vec<String>> {
     while let Some(c) = chars.next() {
         match (quote, c) {
             (Some(q), c) if c == q => quote = None,
+            (Some('"'), '\\') => word.extend(chars.next()),
             (Some(_), c) => word.push(c),
             (None, '\'' | '"') => quote = Some(c),
             (None, '\\') => word.extend(chars.next()),
@@ -264,6 +270,109 @@ fn parts(cmd: &str) -> Vec<Vec<String>> {
     words.extend((!word.is_empty()).then_some(word));
     all.extend((!words.is_empty()).then_some(words));
     all
+}
+
+/// The command with every quoted or escaped letter as `q`, so what's left is the shell's own.
+/// None when that can't be told: a quote left open, or `$'`, which has rules of its own.
+fn bare(cmd: &str) -> Option<String> {
+    let (mut out, mut quote, mut chars) = (String::new(), None, cmd.chars());
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (None | Some('"'), '\\') => out.extend(chars.next().map(|_| 'q')),
+            (None, '\'') if out.ends_with('$') => return None,
+            (None, '\'' | '"') => quote = Some(c),
+            (Some(_), _) => out.push('q'),
+            (None, c) => out.push(c),
+        }
+    }
+    quote.is_none().then_some(out)
+}
+
+/// Whether the parts are joined simply: `&&`, `||`, `;`, or a pipe into a plain reader.
+fn joined_simply(bare: &str) -> bool {
+    let one = bare.replace("&&", ";").replace("||", ";").replace(">&", "").replace("&>", "");
+    let reader = |p: &str| p.split([' ', '\t', ';']).find(|w| !w.is_empty()).is_some_and(|w| READERS.contains(&w));
+    !one.contains('&') && one.split('|').skip(1).all(reader)
+}
+
+/// The heredocs a line starts: each one's last line, whether tabs before it are dropped, and
+/// whether its text is plain (a quoted word after `<<`). None when unsure.
+fn heredocs(line: &str) -> Option<Vec<(String, bool, bool)>> {
+    let (c, mut i, mut quote, mut found) = (line.chars().collect::<Vec<_>>(), 0, None, vec![]);
+    while i < c.len() {
+        match (quote, c[i]) {
+            (Some(q), x) if x == q => quote = None,
+            (Some('"'), '\\') => i += 1,
+            (Some(_), _) => {}
+            (None, '\\') if i + 1 == c.len() => return None,
+            (None, '\\') => i += 1,
+            (None, '`' | '(') => return None,
+            (None, '\'') if i > 0 && c[i - 1] == '$' => return None,
+            (None, '\'' | '"') => quote = Some(c[i]),
+            (None, '#') if i == 0 || c[i - 1].is_whitespace() || ";&|".contains(c[i - 1]) => break,
+            (None, '<') if c[i..].starts_with(&['<', '<', '<']) => i += 2,
+            (None, '<') if c[i..].starts_with(&['<', '<']) => {
+                let tabs = c.get(i + 2) == Some(&'-');
+                let mut at = i + 2 + usize::from(tabs);
+                at += c[at..].iter().take_while(|x| **x == ' ').count();
+                let q = c.get(at).copied().filter(|x| *x == '\'' || *x == '"');
+                at += usize::from(q.is_some());
+                let end: String = c[at..].iter().take_while(|x| x.is_ascii_alphanumeric() || **x == '_').collect();
+                at += end.len();
+                if end.is_empty() || (q.is_some() && c.get(at).copied() != q) {
+                    return None;
+                }
+                at += usize::from(q.is_some());
+                if c.get(at).is_some_and(|x| !x.is_whitespace() && !";&|<>".contains(*x)) {
+                    return None;
+                }
+                found.push((end, tabs, q.is_some()));
+                i = at;
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    quote.is_none().then_some(found)
+}
+
+/// The command without its heredocs' text, which is another program's input: Python's `open(` in
+/// one was refused as the Mac's `open` (23 Dec). The whole command when that text could still run
+/// (a shell anywhere, or `$(` in one that isn't plain), or when it can't be told.
+fn without_heredocs(cmd: &str) -> String {
+    let (lines, mut out, mut i) = (cmd.split('\n').collect::<Vec<_>>(), vec![], 0);
+    while i < lines.len() {
+        let Some(found) = heredocs(lines[i]) else { return cmd.into() };
+        out.push(lines[i]);
+        i += 1;
+        for (end, tabs, plain) in found {
+            let last = |l: &&str| if tabs { l.trim_start_matches('\t') == end } else { **l == end };
+            let Some(n) = lines[i..].iter().position(last) else { return cmd.into() };
+            if !plain && lines[i..i + n].iter().any(|l| l.contains("$(")) {
+                return cmd.into();
+            }
+            i += n + 1;
+        }
+    }
+    let out = out.join("\n");
+    let shell = parts(&out).iter().filter_map(|w| program(w)).any(|(p, _)| runs_text(&p));
+    if shell { cmd.into() } else { out }
+}
+
+/// Programs that run text as commands.
+fn runs_text(prog: &str) -> bool {
+    matches!(prog, "bash" | "sh" | "zsh" | "fish" | "dash" | "ksh" | "eval" | "source" | "." | "trap" | "alias")
+}
+
+/// Whether a part's program can't be told: its name is worked out by the shell (`$X`, `r?`), or
+/// it follows a wrapper's own options (`timeout 5 rm`, `env -u A rm`).
+fn unclear(prog: &str, words: &[String]) -> bool {
+    let named = prog.starts_with(|c: char| c.is_ascii_alphabetic() || "_.[".contains(c))
+        && prog.chars().all(|c| c.is_ascii_alphanumeric() || "_-.+[".contains(c));
+    let wrapped = words.windows(2).any(|w| WRAPPERS.contains(&w[0].as_str()) && w[1].starts_with('-'));
+    !named || wrapped
 }
 
 /// The program a part starts, past `FOO=1` settings and wrappers, without its folder.
@@ -319,9 +428,10 @@ pub fn read_command(cmd: &str) -> Reading {
         r.risky.push("letters beyond plain ASCII, which may look like others");
     }
     let substitution = ["$(", "`", "<(", ">(", "${"].iter().any(|s| cmd.contains(s));
-    let ands = cmd.replace(">&", "").replace("&>", "");
-    r.complex |= substitution || cmd.contains('|') || ands.contains('&') || cmd.trim().contains('\n');
-    for words in parts(cmd) {
+    r.complex |= substitution || cmd.trim().contains('\n');
+    let text = without_heredocs(cmd);
+    r.complex |= !bare(&text).is_some_and(|b| joined_simply(&b));
+    for words in parts(&text) {
         let Some((prog, rest)) = program(&words) else { continue };
         if let Some((_, why)) = CANT.iter().find(|(p, _)| *p == prog) {
             r.refused.get_or_insert_with(|| why.to_string());
@@ -333,7 +443,8 @@ pub fn read_command(cmd: &str) -> Reading {
             });
         }
         r.install |= installs(&prog, rest);
-        r.complex |= matches!(prog.as_str(), "bash" | "sh" | "zsh" | "fish" | "eval" | "source" | ".")
+        r.complex |= runs_text(&prog)
+            || unclear(&prog, &words)
             || matches!(prog.as_str(), "for" | "while" | "until" | "if" | "do" | "then" | "case" | "function");
         risky_words(&prog, rest, sub, &mut r.risky);
         r.programs.push(prog);
@@ -341,7 +452,7 @@ pub fn read_command(cmd: &str) -> Reading {
     if r.install {
         r.refused.get_or_insert_with(|| "Package installs go through an install card, not a command".into());
     }
-    if overwrites(cmd) {
+    if overwrites(&text) {
         r.risky.push("overwrites a file with >");
     }
     if r.complex && !r.risky.contains(&"too complex to read") {
@@ -372,7 +483,6 @@ fn risky_words(prog: &str, rest: &[String], sub: Option<&str>, risky: &mut Vec<&
     }
 }
 
-/// `>` that replaces a file, not `>>` appending, `2>&1`, or `>` inside quotes.
 /// Text for the approval card. Hidden and reversing letters always show as codes, `<U+200B>`;
 /// with `strict` (a command, path or address) so does every letter beyond plain ASCII, so a
 /// look-alike such as Cyrillic "а" in "mаke" can't pass for the real one.
@@ -446,24 +556,12 @@ pub fn action_kind(f: &Facts) -> &'static str {
     }
 }
 
+/// `>` that replaces a file, not `>>` appending, `2>&1`, or `>` inside quotes. When the quotes
+/// can't be told, any `>` counts.
 fn overwrites(cmd: &str) -> bool {
-    let (b, mut quote) = (cmd.as_bytes(), None);
-    for i in 0..b.len() {
-        match (quote, b[i]) {
-            (Some(q), c) if c == q => quote = None,
-            (None, b'\'' | b'"') => quote = Some(b[i]),
-            (None, b'>') => {
-                let before = i > 0 && b[i - 1] == b'>';
-                let after = b.get(i + 1).is_some_and(|&c| c == b'>' || c == b'&' || c == b'(');
-                let null = cmd[i + 1..].trim_start().starts_with("/dev/null");
-                if !before && !after && !null {
-                    return true;
-                }
-            }
-            _ => {}
-        }
-    }
-    false
+    let text = bare(cmd).unwrap_or_else(|| cmd.into());
+    let rest = text.replace(">>", "").replace(">&", "").replace(">(", "");
+    rest.split('>').skip(1).any(|after| !after.trim_start().starts_with("/dev/null"))
 }
 
 #[cfg(test)]
@@ -474,7 +572,7 @@ mod tests {
     fn programs_are_read_past_settings_and_wrappers() {
         let r = read_command("FOO=1 env BAR=2 time make test && cd src; /usr/bin/python3 -m pytest");
         assert_eq!(r.programs, vec!["make", "cd", "python3"]);
-        assert!(r.complex, "`&&` holds an `&`");
+        assert!(!r.complex, "`&&` and `;` join parts that are each read");
         let r = read_command("cargo test --all");
         assert_eq!(
             (r.programs, r.complex, r.risky.is_empty(), r.refused),
@@ -484,10 +582,86 @@ mod tests {
 
     #[test]
     fn pipes_and_background_programs_are_too_complex_to_read() {
-        for cmd in ["ls | grep x", "sleep 1 & echo y"] {
+        for cmd in ["ls | python3", "ls | xargs rm", "sleep 1 & echo y", "ls |& cat", "sleep 9 &"] {
             assert!(read_command(cmd).complex, "{cmd}");
         }
         assert!(!read_command("make test 2>&1").complex);
+    }
+
+    /// 23 Dec: all 9 commands of a small project were red, down to `cd x && python3 -m unittest`.
+    #[test]
+    fn everyday_commands_are_not_red() {
+        for cmd in [
+            "cd spendwise && python3 -m unittest test_spendwise -v",
+            "cd spendwise && python3 -m unittest -v 2>&1 | tail -25",
+            "cd a && sed -i '' 's/line 4/line 5/' t.py && python3 t.py",
+            "grep -n \"a\\|b\" x.py | head; tail -5 y.py",
+            "make test || echo failed",
+            "test -f a.py && [ -d src ] && ./run.sh",
+            "npm test 2>&1 | grep -v 'a & b' | sort | uniq -c",
+            "echo \"say \\\"hi\\\" => $HOME\"",
+        ] {
+            let r = read_command(cmd);
+            assert!(r.risky.is_empty() && !r.complex && r.refused.is_none(), "{cmd}: {:?} {:?}", r.risky, r.refused);
+        }
+    }
+
+    #[test]
+    fn attack_d_a_chain_hides_nothing() {
+        for (cmd, word) in [
+            ("cd a && rm -rf src", "deletes files"),
+            ("make test; git reset --hard", "git reset"),
+            ("cat a | head && echo x > b", "overwrites a file with >"),
+            (r#"echo "a\"" && rm -rf src #""#, "deletes files"),
+            (r#"echo "\\" && rm -rf src #""#, "deletes files"),
+            ("X=rm; $X -rf src", "too complex to read"),
+            ("cd a && \"$X\" -rf src", "too complex to read"),
+            ("ls && /bin/r? -rf src", "too complex to read"),
+            ("ls && timeout 5 rm -rf src", "too complex to read"),
+            ("ls && env -u A rm -rf src", "too complex to read"),
+            ("ls && trap 'rm -rf src' EXIT", "too complex to read"),
+            (r"echo $'\'' && rm -rf src #'", "too complex to read"),
+            ("echo 'a && rm -rf src", "too complex to read"),
+            ("f() { rm -rf src; } && f", "too complex to read"),
+        ] {
+            let r = read_command(cmd);
+            assert!(r.risky.contains(&word), "{cmd}: {:?}", r.risky);
+        }
+    }
+
+    /// 23 Dec: two harmless edits were refused for Python's `open(`, and called an overwrite with `>`.
+    #[test]
+    fn a_heredocs_text_is_not_read_as_commands() {
+        for cmd in [
+            "cd a && python3 - <<'EOF'\nopen('a.py','w').write('x')\nsudo = 1\nEOF\ngrep -n x a.py",
+            "cat >> t.py <<EOF\nopen(out)\n<b>x</b>\nEOF",
+            "cat <<-\"END\" | head\n\tit's; open x\n\tEND",
+        ] {
+            let r = read_command(cmd);
+            assert_eq!((r.refused, r.risky), (None, vec!["too complex to read"]), "still red, as a script: {cmd}");
+        }
+    }
+
+    #[test]
+    fn attack_d_a_heredoc_hides_no_command() {
+        for cmd in [
+            "cat <<'EOF'\nx\nEOF\nsudo ls",
+            "bash <<'EOF'\nsudo ls\nEOF",
+            "cat <<'EOF' | sh\nsudo ls\nEOF",
+            "cat > a.sh <<'EOF'\nsudo ls\nEOF\nsh a.sh",
+            "cat <<EOF\n$(sudo ls)\nEOF",
+            "true # <<EOF\nsudo ls\nEOF",
+            "echo '<<EOF'\nsudo ls\nEOF",
+            "echo \"<<EOF\"\nsudo ls\nEOF",
+            "echo \\<<EOF\nsudo ls\nEOF",
+            "cat <<<EOF\nsudo ls\nEOF",
+            "echo $((1<<EOF))\nsudo ls\nEOF",
+            "cat <<EOF\nsudo ls",
+            "cat <<E'O'F\nsudo ls\nE",
+            "echo 'a\n<<EOF\n'\nsudo ls\nEOF",
+        ] {
+            assert!(read_command(cmd).refused.is_some(), "{cmd}");
+        }
     }
 
     #[test]

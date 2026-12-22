@@ -168,10 +168,10 @@ Fixed the discount calculation.
 
   2 files changed · 1 command · ✓ Check passed
 ```
-- Each action is one line. Click to expand.
+- Each action is one line. Click to expand. A command of several lines, or over 110 letters, shows its start and an arrow, with why it failed under it.
 - Thinking is folded as "Thought for 6 s".
 - Diffs longer than 40 lines start folded.
-- New text follows the bottom, unless you've scrolled up.
+- New text follows the bottom, unless you've scrolled up. It still does when the approval card opens.
 - The evidence line at the end comes from the app.
 - Switching models, summarising, and undoing leave a divider.
 

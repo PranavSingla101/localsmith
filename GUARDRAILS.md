@@ -256,6 +256,9 @@ Model asks for an action
 2. Reading a shell command is never fully reliable, so **this only improves the warning. The sandbox is the limit.**
 3. Commands that can't work are refused with a clear message: `sudo`, `ssh`, `git push`, `osascript`, `security`, `launchctl`, `diskutil`. A package install typed as a command becomes an install card instead.
 4. Risky ones show in red with no "always allow": `rm`, `git reset`, `git clean`, `find -delete`, overwriting with `>`, and any command too complex to read.
+   - **Simple chains are read part by part** *(23 Dec)*: commands joined by `&&`, `||` or `;`, or piped into a plain reader such as `head` or `grep`. If no part is risky, the card isn't red, and you may always allow that exact text (never with git in it).
+   - **Still too complex:** `$( )` and backticks, loops, nested shells, background `&`, pipes into anything else, more than one line, a program named by a variable or after a wrapper's own options (`env -u A rm`), and quotes that can't be told.
+   - **A heredoc's text is another program's input**, so it isn't read as commands, but the card stays red. It's still read when a shell is anywhere in the command, when it holds `$( )`, or when its end can't be told.
 5. **Hard links:** the sandbox goes by name, and a hard link is a second name. So the app first looks for secret files with more than one name, among those the sandbox hides from commands. If it finds one, or can't look somewhere, it refuses commands in that project and says which file. Sample files such as `.env.example` don't count. *(Added 25 Nov; [the check passed its test](stage0/results/attacks1/README.md).)* It can't find a link with an ordinary name to a secret outside the project.
 
 **Limits**
@@ -329,7 +332,7 @@ Model asks for an action
 - Closing the app, or a crash, denies everything that was waiting.
 - **Deny is the default button.** Return never allows a risky action.
 - Allow is inactive for 0.8 seconds, so a click meant for something else can't land on it.
-- Long text must be scrolled to the end before Allow works.
+- Long text must be scrolled to the end before Allow works. **A command over 4 lines counts:** it shows whole in the scrolling part, and the card says "Scroll to the end to allow". *(23 Dec; it was cut to 4 lines with Allow working.)*
 - Hidden, reversed or look-alike characters are shown as visible codes.
 - Notifications and Mission Control only open the chat. You can't approve from either.
 - Nothing may cover it: a full-width file viewer returns to the side while an approval waits.

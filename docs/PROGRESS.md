@@ -34,6 +34,7 @@ The soak passed on 7 Dec.
 | Faster clicks | Built, 23 Dec | A sidebar row opens as the button goes down, not up; row heights are kept, so chats draw in about 65 to 135 ms from the press, from 175 to 285 (benchmark, a copy of the real chats, button held 100 ms); a chat opens at its newest message; rows show the pointer |
 | Simpler Mission Control | Built, 23 Dec | Seen tasks and empty facts are gone; new look; read again when you come back to the app |
 | Open in Browser | Built, 23 Dec | Web pages open from their step and the Files panel, by your click only |
+| Clean chat, fairer commands | Built, 23 Dec | From building a small project, Spendwise, with Inkling: long commands fold, everyday chains aren't red, heredocs aren't misread, and a long command shows whole before Allow |
 | Two weeks of daily use | Not started | Yours |
 
 ## Stage 6

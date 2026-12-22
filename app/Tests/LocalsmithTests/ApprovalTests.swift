@@ -184,3 +184,25 @@ private func planCard(_ plan: String = "1. Fix the rounding\n2. Run the tests") 
     #expect(Approval.lines(String(repeating: "x", count: 90)) == 1)
     #expect(Approval.lines(String(repeating: "x", count: 2000)) > Approval.longLines, "so it must be read to its end")
 }
+
+/// 23 Dec: the card showed 4 lines of a script of about 90, with Allow already working.
+@MainActor @Test func attackEALongCommandIsShownWholeAndReadToItsEndBeforeAllow() {
+    let script =
+        "Run python3 - <<'EOF'\n" + (1...40).map { "x = \($0)" }.joined(separator: "\n") + "\nrm\u{200B}()\nEOF"
+    let (model, core, wait) = waiting(event(script, risk: "too complex to read"))
+    wait(5)
+    let card = model.approvals[12]
+    #expect(card?.what == "Run what's below · 43 lines")
+    #expect(card?.detail == script.replacingOccurrences(of: "\u{200B}", with: "<U+200B>"), "every line, codes too")
+    model.answer(.allow, in: 12)
+    #expect(answers(core).isEmpty)
+    model.readToEnd(in: 12)
+    model.answer(.allow, in: 12)
+    #expect(answers(core) == [.allow])
+    let one = Approval(event("Run " + String(repeating: "x", count: 2000)), shown: start)
+    #expect(!one.readToEnd && one.detail?.count == 2004, "one very long line too")
+    let short = Approval(event("Run a\nb\nc\nd"), shown: start)
+    #expect(short.what == "Run a\nb\nc\nd" && short.detail == nil && short.readToEnd, "four lines fit at the top")
+    let both = Approval(event("Edit " + String(repeating: "a/", count: 300), detail: "+ x"), shown: start)
+    #expect(both.detail?.hasSuffix("a/\n\n+ x") == true, "its diff follows")
+}

@@ -43,7 +43,7 @@ struct ApprovalPanel: View {
     private func approval(_ ready: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(card.what).zfont(.body, design: .monospaced).lineLimit(4)
+                Text(card.what).zfont(.body, design: .monospaced).fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityLabel("Approval: \(card.what)")
                 if card.isPlan {
@@ -64,6 +64,9 @@ struct ApprovalPanel: View {
             }
             if let detail = card.detail {
                 Detail(text: detail) { model.readToEnd(in: chat) }
+                if !card.readToEnd {
+                    Text("Scroll to the end to allow").zfont(.caption).foregroundStyle(Color(Look.quiet))
+                }
             }
         }
     }

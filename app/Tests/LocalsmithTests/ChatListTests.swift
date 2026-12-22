@@ -185,3 +185,53 @@ private let long =
     let (l, _) = lister([.agent(id: 78, text: long)])
     #expect(l.tableView(NSTableView(frame: .zero), heightOfRow: 0) == 20 && Lister.measured.count == count)
 }
+
+/// 23 Dec: a script the model ran filled the whole chat.
+@MainActor @Test func aLongCommandIsOneLineUntilYouClickIt() {
+    let script = "Run cd a && python3 - <<'EOF'\n" + (1...60).map { "x = \($0)" }.joined(separator: "\n") + "\nEOF"
+    func step(_ text: String, _ state: StepState = .done) -> ChatRow {
+        .step(id: 1, text: text, problem: state == .failed, tool: "run_command", state: state)
+    }
+    let (l, _) = lister([step(script), step("Run make test"), step(script + " · needs you", .waiting)])
+    #expect(l.height(of: 0, width: 1000) - l.gap(0) <= l.height(of: 1, width: 1000) - l.gap(1) + 3)
+    #expect(l.height(of: 2, width: 1000) > l.height(of: 1, width: 1000) + 10, "needs you still shows")
+    l.toggle("t1")
+    #expect(l.height(of: 0, width: 1000) > 600, "every line of it")
+}
+
+@Test func aStepsCommandIsToldFromHowItEnded() throws {
+    let failed = try #require(StepLine.command("Run a\nb · failed: open can't work here", tool: "run_command"))
+    #expect(failed.command == "a\nb" && failed.after == "failed: open can't work here")
+    let inside = try #require(StepLine.command("Run echo 'x · y\nz'", tool: "run_command"))
+    #expect(inside.command == "echo 'x · y\nz'" && inside.after.isEmpty, "a dot in the command isn't its end")
+    #expect(StepLine.command("Read a.py · 3 lines", tool: "read_file") == nil)
+    #expect(StepLine.folded("make test") == nil && StepLine.folded("a\nb") == "a")
+    #expect(StepLine.folded(String(repeating: "x", count: 200)) != nil, "one long line folds too")
+}
+
+/// 23 Dec: the approval card takes some of the chat's room, and the chat stopped following there.
+@MainActor @Test func theChatStillFollowsAfterACardTakesItsRoom() throws {
+    let tall = Array(repeating: long, count: 20).joined(separator: "\n\n")
+    let first: [ChatRow] = [.you(id: 1, text: "hi"), .agent(id: 1, text: tall)]
+    let host = NSHostingView(rootView: ChatList(chat: 1, rows: first))
+    host.frame = NSRect(x: 0, y: 0, width: 600, height: 600)
+    host.layoutSubtreeIfNeeded()
+    func find(_ v: NSView) -> ListTable? { v as? ListTable ?? v.subviews.lazy.compactMap(find).first }
+    let table = try #require(find(host))
+    let scroll = try #require(table.enclosingScrollView)
+    func fromEnd() -> CGFloat { abs(table.frame.height - scroll.contentView.bounds.maxY) }
+    func say(_ n: Int) {
+        host.rootView = ChatList(chat: 1, rows: first + (2...n).map { .agent(id: UInt64($0), text: long) })
+        host.layoutSubtreeIfNeeded()
+    }
+    NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
+    host.frame.size.height = 350
+    host.layoutSubtreeIfNeeded()
+    #expect(fromEnd() < 2, "\(fromEnd()) from the end with the card up")
+    say(3)
+    #expect(fromEnd() < 2, "\(fromEnd()) from the end after more")
+    scroll.contentView.scroll(to: .zero)
+    NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
+    say(4)
+    #expect(fromEnd() > 500, "you scrolled up, so it stays")
+}

@@ -58,18 +58,21 @@ struct ChatList: NSViewRepresentable {
         guard other || context.coordinator.rows != rows else { return }
         context.coordinator.chat = chat
         let list = table as? ListTable
-        let atBottom = scroll.contentView.bounds.maxY >= table.frame.height - 40
-        if other { list?.settling = true }
+        if other || list?.atEnd == true { list?.settling = true }
         context.coordinator.show(rows)
-        if atBottom || list?.settling == true { list?.toEnd() }
+        if list?.settling == true { list?.toEnd() }
     }
 }
 
 /// Measures its rows again when its width changes, so text wraps to the new width.
 final class ListTable: NSTableView {
-    /// A chat just opened: it stays at its newest message while its rows arrive and are measured,
-    /// until you scroll. It could open anywhere before (23 Dec).
+    /// The list stays at its newest message, as a chat opens and as rows arrive or the approval
+    /// card takes some of its room, until you scroll up. It could open anywhere, and the card left
+    /// it stuck above the reply (23 Dec).
     var settling = false
+
+    /// At its newest message, or nearly.
+    var atEnd: Bool { (enclosingScrollView?.contentView.bounds.maxY ?? 0) >= frame.height - 40 }
 
     func toEnd() {
         guard numberOfRows > 0, let clip = enclosingScrollView?.contentView else { return }
@@ -84,13 +87,18 @@ final class ListTable: NSTableView {
         guard let scroll = enclosingScrollView else { return }
         NotificationCenter.default.addObserver(
             self, selector: #selector(scrolled), name: NSScrollView.didLiveScrollNotification, object: scroll)
+        scroll.contentView.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(resized), name: NSView.frameDidChangeNotification, object: scroll.contentView)
     }
 
-    @objc private func scrolled() { settling = false }
+    @objc private func scrolled() { settling = atEnd }
+
+    @objc private func resized() { if settling { toEnd() } }
 
     override func keyDown(with event: NSEvent) {
-        settling = false
         super.keyDown(with: event)
+        settling = atEnd
     }
 
     override func setFrameSize(_ newSize: NSSize) {
@@ -320,8 +328,8 @@ struct RowView: View {
         case .state(_, let text, let problem):
             wrapping(text).zfont(.callout).foregroundStyle(Color(problem ? Look.red : Look.quiet))
         case .step(_, let text, let problem, let tool, let state, let page):
-            HStack(spacing: 10) {
-                StepLine(text: text, problem: problem, tool: tool, state: state)
+            HStack(alignment: .top, spacing: 10) {
+                StepLine(text: text, problem: problem, tool: tool, state: state, open: thinkingOpen, toggle: toggle)
                 if let page { OpenPageButton { openPage(page) } }
             }
         case .resume:
@@ -391,61 +399,5 @@ struct EvidenceView: View {
         }
         .zfont(.callout)
         .padding(.top, 4)
-    }
-}
-
-/// One of the agent's steps: an icon for its tool, a command in code type, and a mark for how it
-/// ended. They looked like the reply's own text, and a failed one like one that worked (19 Dec).
-struct StepLine: View {
-    let text: String
-    let problem: Bool
-    let tool: String
-    let state: StepState
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 7) {
-            Image(systemName: StepLine.icon(tool)).frame(width: 16)
-            words.textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-            mark
-        }
-        .zfont(.body)
-        .foregroundStyle(Color(problem ? Look.red : Look.quiet))
-    }
-
-    /// "Run make test" shows "make test" in code type after "Run".
-    private var words: Text {
-        guard tool == "run_command", text.hasPrefix("Run ") else { return Text(text) }
-        let rest = text.dropFirst(4)
-        let (command, after) =
-            rest.range(of: " · ").map { (rest[..<$0.lowerBound], String(rest[$0.lowerBound...])) } ?? (rest, "")
-        return Text("Run ") + Text(command).monospaced() + Text(after)
-    }
-
-    @ViewBuilder private var mark: some View {
-        switch state {
-        case .running: ProgressView().controlSize(.mini)
-        case .done: Image(systemName: "checkmark").foregroundStyle(Color(Look.green)).accessibilityLabel("done")
-        case .waiting: EmptyView()  // its text says "needs you"
-        case .cancelled: Image(systemName: "minus").accessibilityLabel("cancelled")
-        case .failed, .blocked, .denied: Image(systemName: "xmark").accessibilityLabel(state.rawValue)
-        }
-    }
-
-    static func icon(_ tool: String) -> String {
-        switch tool {
-        case "read_file": "doc.text"
-        case "list_files": "folder"
-        case "search_files": "magnifyingglass"
-        case "create_file": "doc.badge.plus"
-        case "edit_file": "pencil"
-        case "delete_file": "trash"
-        case "run_command": "terminal"
-        case "update_tasks": "checklist"
-        case "submit_plan": "list.bullet.clipboard"
-        case "check": "checkmark.seal"
-        case "propose_install": "shippingbox"
-        case let t where t.hasPrefix("web_"): "globe"
-        default: "wrench.and.screwdriver"
-        }
     }
 }

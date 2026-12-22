@@ -315,13 +315,13 @@
  {
   "stage": "2.3",
   "file": "core/src/tools.rs",
-  "old": "|| cmd.contains('|') ||",
-  "new": "||"
+  "old": "!one.contains('&') && one.split('|').skip(1).all(reader)",
+  "new": "!one.contains('&')"
  },
  {
   "stage": "2.3",
   "file": "core/src/tools.rs",
-  "old": "\"bash\" | \"sh\" | \"zsh\" | \"fish\" | \"eval\" | \"source\" | \".\"",
+  "old": "\"bash\" | \"sh\" | \"zsh\" | \"fish\" | \"dash\" | \"ksh\" | \"eval\" | \"source\" | \".\" | \"trap\" | \"alias\"",
   "new": "\"fish\""
  },
  {
@@ -345,14 +345,14 @@
  {
   "stage": "2.3",
   "file": "core/src/tools.rs",
-  "old": "    if overwrites(cmd) {",
+  "old": "    if overwrites(&text) {",
   "new": "    if false {"
  },
  {
   "stage": "2.3",
   "file": "core/src/tools.rs",
-  "old": "    let ands = cmd.replace(\">&\", \"\").replace(\"&>\", \"\");",
-  "new": "    let ands = cmd.replace(\">&\", \"\").replace(\"&>\", \"\").replace('&', \"\");"
+  "old": "!one.contains('&') && one",
+  "new": "one"
  },
  {
   "stage": "2.4",
@@ -5312,8 +5312,8 @@
  {
   "stage": "7",
   "file": "app/Sources/Localsmith/ChatList.swift",
-  "old": "        if other { list?.settling = true }\n",
-  "new": "",
+  "old": "if other || list?.atEnd == true {",
+  "new": "if list?.atEnd == true {",
   "what": "a chat opens where the last was scrolled"
  },
  {
@@ -5326,7 +5326,7 @@
  {
   "stage": "7",
   "file": "app/Sources/Localsmith/ChatList.swift",
-  "old": "@objc private func scrolled() { settling = false }",
+  "old": "@objc private func scrolled() { settling = atEnd }",
   "new": "@objc private func scrolled() {}",
   "what": "the list jumps back down after you scroll up"
  },
@@ -5420,5 +5420,117 @@
   "old": "return PageOpener.mark(rows)",
   "new": "return rows",
   "what": "no step offers to open its page"
+ },
+ {
+  "stage": "7.8",
+  "file": "core/src/tools.rs",
+  "old": "            (Some('\"'), '\\\\') => word.extend(chars.next()),\n",
+  "new": "",
+  "what": "an escaped quote hides the next command's rm"
+ },
+ {
+  "stage": "7.8",
+  "file": "core/src/tools.rs",
+  "old": "            (None, '\\'') if out.ends_with('$') => return None,\n",
+  "new": "",
+  "what": "$' quoting hides a command"
+ },
+ {
+  "stage": "7.8",
+  "file": "core/src/tools.rs",
+  "old": "quote.is_none().then_some(out)",
+  "new": "Some(out)",
+  "what": "an open quote hides the rest of the command"
+ },
+ {
+  "stage": "7.8",
+  "file": "core/src/tools.rs",
+  "old": "            || unclear(&prog, &words)\n",
+  "new": "",
+  "what": "a program named by a variable is trusted"
+ },
+ {
+  "stage": "7.8",
+  "file": "core/src/tools.rs",
+  "old": "    !named || wrapped\n",
+  "new": "    !named\n",
+  "what": "env's own options hide the program"
+ },
+ {
+  "stage": "7.8",
+  "file": "core/src/tools.rs",
+  "old": "    let text = without_heredocs(cmd);",
+  "new": "    let text = cmd.to_string();",
+  "what": "Python's open( in a heredoc is refused"
+ },
+ {
+  "stage": "7.8",
+  "file": "core/src/tools.rs",
+  "old": "    if shell { cmd.into() } else { out }",
+  "new": "    out",
+  "what": "a shell's heredoc isn't read"
+ },
+ {
+  "stage": "7.8",
+  "file": "core/src/tools.rs",
+  "old": "if !plain && lines[i..i + n]",
+  "new": "if false && lines[i..i + n]",
+  "what": "$( ) in a heredoc isn't read"
+ },
+ {
+  "stage": "7.8",
+  "file": "core/src/tools.rs",
+  "old": "            (None, '#') if i == 0",
+  "new": "            (None, '#') if false && i == 0",
+  "what": "a comment starts a heredoc that hides a command"
+ },
+ {
+  "stage": "7.8",
+  "file": "core/src/tools.rs",
+  "old": "            (None, '<') if c[i..].starts_with(&['<', '<', '<']) => i += 2,\n",
+  "new": "",
+  "what": "<<< hides the next lines"
+ },
+ {
+  "stage": "7.8",
+  "file": "core/src/tools.rs",
+  "old": "            (None, '`' | '(') => return None,\n",
+  "new": "",
+  "what": "arithmetic hides the next lines"
+ },
+ {
+  "stage": "7.8",
+  "file": "app/Sources/Localsmith/Approval.swift",
+  "old": "let whole = isLong ? Approval.codes(ask.shows.what, strict: true) : nil",
+  "new": "let whole: String? = nil",
+  "what": "a long command isn't shown whole, and Allow works unread"
+ },
+ {
+  "stage": "7.8",
+  "file": "app/Sources/Localsmith/Approval.swift",
+  "old": "readToEnd = (detail.map(Approval.lines) ?? 0)",
+  "new": "readToEnd = (ask.shows.detail.map(Approval.lines) ?? 0)",
+  "what": "a long command needn't be read to its end"
+ },
+ {
+  "stage": "7.8",
+  "file": "app/Sources/Localsmith/StepLine.swift",
+  "old": "return first.count < command.count || command.count > 110 ? String(first) : nil",
+  "new": "return nil",
+  "what": "a script fills the chat"
+ },
+ {
+  "stage": "7.8",
+  "file": "app/Sources/Localsmith/StepLine.swift",
+  "old": " || state == .waiting {",
+  "new": " {",
+  "what": "a folded step doesn't say it needs you"
+ },
+ {
+  "stage": "7.8",
+  "file": "app/Sources/Localsmith/ChatList.swift",
+  "old": "    @objc private func resized() { if settling { toEnd() } }",
+  "new": "    @objc private func resized() {}",
+  "what": "the chat stops following under an approval card"
  }
 ]
