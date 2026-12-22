@@ -75,7 +75,7 @@ struct Sidebar: View {
     var body: some View {
         List(selection: selected) {
             // The sidebar list sets its own row font, so each row is zoomed here.
-            Label("New", systemImage: "plus").zfont(.body, zoom: model.zoom).picks(.new, now: model.screen)
+            Label("New", systemImage: "plus").zfont(.body, zoom: model.zoom).picks(.new, model)
             HStack {
                 Label("Mission Control", systemImage: "square.grid.2x2")
                 Spacer()
@@ -86,14 +86,14 @@ struct Sidebar: View {
                 }
             }
             .zfont(.body, zoom: model.zoom)
-            .picks(.mission, now: model.screen)
+            .picks(.mission, model)
             // Headers are rows: macOS draws a Section header in its own fixed font, so it can't zoom.
             Section {
                 heading("Projects") {
                     Button {
                         if let path = chooseFolder() { model.lookAt(path) }
                     } label: {
-                        Image(systemName: "plus")
+                        Image(systemName: "plus").frame(width: 24, height: 20).contentShape(.rect)
                     }
                     .buttonStyle(.plain).help("Add a project folder").accessibilityLabel("Add a project")
                 }
@@ -174,7 +174,7 @@ struct Sidebar: View {
             Mark(state: c.state)
         }
         .zfont(.body, zoom: model.zoom)
-        .picks(.chat(c.chat), now: model.screen)
+        .picks(.chat(c.chat), model)
         .draggable(AppModel.dragged(c))  // a Recents chat drags into a project (UI.md section 3)
         .contextMenu {
             if c.project == nil, !model.projects.isEmpty {
@@ -237,6 +237,7 @@ struct Sidebar: View {
         }
         .buttonStyle(.plain)
         .zfont(.body, zoom: model.zoom)
+        .listRowBackground(RowBack())
         .selectionDisabled()
         .accessibilityLabel("\(p.name), \(open ? "open" : "closed")")
         .accessibilityHint(open ? "Hides its chats" : "Shows its chats")
@@ -245,34 +246,8 @@ struct Sidebar: View {
     }
 
     private var selected: Binding<AppModel.Screen?> {
-        Binding(get: { model.screen }, set: { if let s = $0 { model.open(s, fromSidebar: true) } })
+        Binding(get: { model.screen }, set: { if let s = $0, s != model.screen { model.open(s, fromSidebar: true) } })
     }
-}
-
-extension View {
-    /// A sidebar row that opens `screen`, grey while it's the one shown (UI.md section 1).
-    fileprivate func picks(_ screen: AppModel.Screen, now: AppModel.Screen) -> some View {
-        // The picked row's text would turn white with the keyboard here, unreadable in light mode.
-        foregroundStyle(screen == now ? AnyShapeStyle(Color(Look.text)) : AnyShapeStyle(.primary))
-            .tag(screen).listRowBackground(
-                RoundedRectangle(cornerRadius: 8).fill(screen == now ? Color(Look.hover) : .clear)
-                    .padding(.horizontal, 10).background(NoBlue()))
-    }
-}
-
-/// Stops macOS painting the picked row itself: blue while the sidebar has the keyboard (23 Dec).
-private struct NoBlue: NSViewRepresentable {
-    final class Finder: NSView {
-        override func viewDidMoveToWindow() { clear() }
-        func clear() {
-            var v = superview
-            while let up = v, !(up is NSTableView) { v = up.superview }
-            (v as? NSTableView)?.selectionHighlightStyle = .none
-        }
-    }
-
-    func makeNSView(context: Context) -> Finder { Finder() }
-    func updateNSView(_ view: Finder, context: Context) { view.clear() }
 }
 
 private struct NewChat: View {
@@ -346,6 +321,7 @@ private struct ChatScreen: View {
         let summary = model.chats.first { $0.chat == chat }
         return VStack(spacing: 0) {
             ChatList(
+                chat: chat,
                 rows: ChatRow.build(
                     model.messages[chat] ?? [], live: model.live, names: names, steers: model.steers[chat] ?? []),
                 resume: { model.resume(chat) },

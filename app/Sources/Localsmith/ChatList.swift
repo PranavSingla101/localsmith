@@ -4,6 +4,8 @@ import SwiftUI
 /// The chat's messages as an AppKit list, so long chats and streaming stay smooth (ARCHITECTURE
 /// section 14). New text follows the bottom unless you've scrolled up (UI.md section 6).
 struct ChatList: NSViewRepresentable {
+    /// The chat shown. Another one opens at its newest message, wherever the last was scrolled.
+    var chat: UInt64 = 0
     let rows: [ChatRow]
     /// Continue was clicked.
     var resume: () -> Void = {}
@@ -49,27 +51,58 @@ struct ChatList: NSViewRepresentable {
             table.reloadData()
             table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<table.numberOfRows))
         }
-        guard context.coordinator.rows != rows else { return }
-        let clip = scroll.contentView
-        let atBottom = clip.bounds.maxY >= table.frame.height - 40
+        let other = context.coordinator.chat != chat
+        guard other || context.coordinator.rows != rows else { return }
+        context.coordinator.chat = chat
+        let list = table as? ListTable
+        let atBottom = scroll.contentView.bounds.maxY >= table.frame.height - 40
+        if other { list?.settling = true }
         context.coordinator.show(rows)
-        if atBottom, !rows.isEmpty { table.scrollRowToVisible(rows.count - 1) }
+        if atBottom || list?.settling == true { list?.toEnd() }
     }
 }
 
 /// Measures its rows again when its width changes, so text wraps to the new width.
 final class ListTable: NSTableView {
+    /// A chat just opened: it stays at its newest message while its rows arrive and are measured,
+    /// until you scroll. It could open anywhere before (23 Dec).
+    var settling = false
+
+    func toEnd() {
+        guard numberOfRows > 0, let clip = enclosingScrollView?.contentView else { return }
+        // Not scrollRowToVisible: a last reply taller than the window stayed at its first line.
+        let end = frame.height - clip.bounds.height
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: max(end, 0)))
+        enclosingScrollView?.reflectScrolledClipView(clip)
+    }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        guard let scroll = enclosingScrollView else { return }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(scrolled), name: NSScrollView.didLiveScrollNotification, object: scroll)
+    }
+
+    @objc private func scrolled() { settling = false }
+
+    override func keyDown(with event: NSEvent) {
+        settling = false
+        super.keyDown(with: event)
+    }
+
     override func setFrameSize(_ newSize: NSSize) {
         let widthChanged = newSize.width != frame.width
         super.setFrameSize(newSize)
         if widthChanged, numberOfRows > 0 {
             noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<numberOfRows))
         }
+        if settling { toEnd() }
     }
 }
 
 @MainActor final class Lister: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     var rows: [ChatRow] = []
+    var chat: UInt64?
     var resume: () -> Void = {}
     var undo: ((UInt64) -> Void)?
     var editSteer: (UInt64) -> Void = { _ in }
@@ -79,10 +112,13 @@ final class ListTable: NSTableView {
     /// Rows whose thinking is open, kept here so a row keeps it while the reply streams.
     private(set) var open: Set<String> = []
     /// Measured heights by row, width and thinking open, so a long chat isn't measured again on
-    /// every streamed word; only the rows that changed are.
-    private var measured: [Key: CGFloat] = [:]
+    /// every streamed word; only the rows that changed are. Kept for every chat while the app runs:
+    /// measuring a chat again each time it was opened held up the click (23 Dec).
+    private(set) static var measured: [Key: CGFloat] = [:]
+    /// Measures them all; a new one for each row took longer.
+    private static let ruler = NSHostingController(rootView: AnyView(EmptyView()))
 
-    private struct Key: Hashable {
+    struct Key: Hashable {
         let id: String
         let row: Int
         let gap: CGFloat
@@ -131,7 +167,8 @@ final class ListTable: NSTableView {
     /// The row's height at the table's width: a reply that wraps gets a row tall enough for all of
     /// its lines (the automatic height measured one line, so long replies were cut off, 7 Dec).
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        height(of: row, width: tableView.bounds.width)
+        // Not laid out yet: every row would be measured at a width it never has.
+        tableView.bounds.width < 100 ? 20 : height(of: row, width: tableView.bounds.width)
     }
 
     func height(of row: Int, width: CGFloat) -> CGFloat {
@@ -139,12 +176,12 @@ final class ListTable: NSTableView {
         let key = Key(
             id: r.id, row: r.hashValue, gap: gap(row), width: Int(width.rounded()), open: open.contains(r.id),
             zoom: zoom)
-        if let h = measured[key] { return h }
-        let fits = NSHostingController(rootView: zoomed(row))
-            .sizeThatFits(in: CGSize(width: max(width, 1), height: .greatestFiniteMagnitude))
+        if let h = Lister.measured[key] { return h }
+        Lister.ruler.rootView = zoomed(row)
+        let fits = Lister.ruler.sizeThatFits(in: CGSize(width: max(width, 1), height: .greatestFiniteMagnitude))
         let h = max(ceil(fits.height), 1)
-        if measured.count > 4000 { measured.removeAll() }
-        measured[key] = h
+        if Lister.measured.count > 4000 { Lister.measured.removeAll() }
+        Lister.measured[key] = h
         return h
     }
 
@@ -153,6 +190,7 @@ final class ListTable: NSTableView {
     /// Opening grows the row smoothly with its text already there; closing shrinks the row first
     /// and drops the text after, so nothing jumps (it opened and closed in one step, 19 Dec).
     func toggle(_ id: String) {
+        (table as? ListTable)?.settling = false  // what you opened stays where it is
         let opening = open.remove(id) == nil
         if opening { open.insert(id) }
         guard let i = rows.firstIndex(where: { $0.id == id }) else { return }

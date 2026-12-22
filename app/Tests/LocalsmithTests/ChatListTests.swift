@@ -152,3 +152,36 @@ private let long =
     let sliding = try ink(l.pinned(0), height: 30)
     #expect(sliding.y == full.y, "part open it starts at \(sliding.y), fully open at \(full.y)")
 }
+
+/// 23 Dec: a chat opened wherever the last one was scrolled, or at the top of a long last reply.
+@MainActor @Test func anotherChatOpensAtItsEndAndStaysThereUntilYouScroll() throws {
+    let tall = Array(repeating: long, count: 40).joined(separator: "\n\n")
+    func list(_ chat: UInt64) -> ChatList {
+        ChatList(chat: chat, rows: [.you(id: chat * 10, text: "hi \(chat)"), .agent(id: chat * 10, text: tall)])
+    }
+    let host = NSHostingView(rootView: list(1))
+    host.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
+    host.layoutSubtreeIfNeeded()
+    func find(_ v: NSView) -> ListTable? { v as? ListTable ?? v.subviews.lazy.compactMap(find).first }
+    let table = try #require(find(host))
+    let scroll = try #require(table.enclosingScrollView)
+    func fromEnd() -> CGFloat { abs(table.frame.height - scroll.contentView.bounds.maxY) }
+    #expect(table.frame.height > 1000 && fromEnd() < 2, "\(fromEnd()) from the end")
+    scroll.contentView.scroll(to: .zero)
+    NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
+    host.frame.size.width = 500
+    host.layoutSubtreeIfNeeded()
+    #expect(fromEnd() > 500, "you scrolled up, so it stays there")
+    host.rootView = list(2)
+    host.layoutSubtreeIfNeeded()
+    #expect(fromEnd() < 2, "\(fromEnd()) from the end of the other chat")
+}
+
+@MainActor @Test func aRowMeasuredOnceIsntMeasuredAgainWhenItsChatIsOpenedAgain() {
+    let row = ChatRow.agent(id: 77, text: long + " once")
+    let first = lister([row]).0.height(of: 0, width: 640)
+    let count = Lister.measured.count
+    #expect(lister([row]).0.height(of: 0, width: 640) == first && Lister.measured.count == count)
+    let (l, _) = lister([.agent(id: 78, text: long)])
+    #expect(l.tableView(NSTableView(frame: .zero), heightOfRow: 0) == 20 && Lister.measured.count == count)
+}

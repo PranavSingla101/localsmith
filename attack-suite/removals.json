@@ -5304,9 +5304,44 @@
  },
  {
   "stage": "7",
-  "file": "app/Sources/Localsmith/MainView.swift",
+  "file": "app/Sources/Localsmith/SidebarRow.swift",
   "old": ".selectionHighlightStyle = .none",
   "new": ".selectionHighlightStyle = .regular",
   "what": "the picked chat turns blue"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/ChatList.swift",
+  "old": "        if other { list?.settling = true }\n",
+  "new": "",
+  "what": "a chat opens where the last was scrolled"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/ChatList.swift",
+  "old": "let end = frame.height - clip.bounds.height",
+  "new": "let end = rect(ofRow: numberOfRows - 1).minY",
+  "what": "a tall last reply opens at its top"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/ChatList.swift",
+  "old": "@objc private func scrolled() { settling = false }",
+  "new": "@objc private func scrolled() {}",
+  "what": "the list jumps back down after you scroll up"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/SidebarRow.swift",
+  "old": "!event.modifierFlags.contains(.control), ",
+  "new": "",
+  "what": "a right-click opens a chat"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/SidebarRow.swift",
+  "old": "return hit === table || hit.isDescendant(of: table)",
+  "new": "_ = hit\n            return true",
+  "what": "a click on the RAM card opens the chat under it"
  }
 ]

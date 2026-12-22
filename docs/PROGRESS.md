@@ -31,6 +31,7 @@ The soak passed on 7 Dec.
 | Export and delete-everything (F23) | Built, 17 Dec | Export now has commands whole with how they ended, edits as diffs and check lines; what a step read isn't in it. Settings, Data shows storage by part, says when FileVault is off or unknown, and exports or clears the activity log. Found and fixed: delete-everything refused a data folder holding `work`, which every command makes, and "Show older" skipped log lines that shared a second with a page's last one. |
 | Code search, sandbox limits, Node, kept reasons | Built, 22 Dec | `search_files`; the model told what commands can't do; an offer to add Node; why a task failed kept under your message. Search with Qwen 4, 22 Dec: 22 of 24 answers right, then 24 of 24 after it was made to name the files it skips and say when capitals were ignored ([result](../evals/search/RESULT.md)) |
 | Typing "undo" | Built, 23 Dec | Opens the app's own Undo instead of going to the model; the model is told it can't undo, and when you did |
+| Faster clicks | Built, 23 Dec | A sidebar row opens as the button goes down, not up; row heights are kept, so chats draw in about 65 to 135 ms from the press, from 175 to 285 (benchmark, a copy of the real chats, button held 100 ms); a chat opens at its newest message; rows show the pointer |
 | Two weeks of daily use | Not started | Yours |
 
 ## Stage 6
