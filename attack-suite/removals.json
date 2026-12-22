@@ -1587,8 +1587,8 @@
  {
   "stage": "2.6c",
   "file": "core/src/task.rs",
-  "old": "line, check, quotes };\n    db.save_evidence(message, &e).ok()?;\n",
-  "new": "line, check, quotes };\n"
+  "old": "line, check, quotes, tests };\n    db.save_evidence(message, &e).ok()?;\n",
+  "new": "line, check, quotes, tests };\n"
  },
  {
   "stage": "2.6c",
@@ -1623,8 +1623,8 @@
  {
   "stage": "2.6c",
   "file": "core/src/db.rs",
-  "old": "AND t.role = 'tool' AND t.id > ?2",
-  "new": "AND t.role = 'tool' AND t.id > 0 AND ?2 = ?2"
+  "old": "AND t.role = 'tool' AND t.id > ?2\n                   AND a.kind = 'command'",
+  "new": "AND t.role = 'tool' AND t.id > 0 AND ?2 = ?2\n                   AND a.kind = 'command'"
  },
  {
   "stage": "2.6c",
@@ -1659,8 +1659,8 @@
  {
   "stage": "2.6c",
   "file": "app/Sources/Localsmith/ChatRows.swift",
-  "old": "let problem = e.commands.contains { !$0.ok } || checkProblem",
-  "new": "let problem = checkProblem"
+  "old": "            ran.flatMap { $0.components(separatedBy: \", \").last },\n",
+  "new": ""
  },
  {
   "stage": "2.6c",
@@ -4434,8 +4434,8 @@
  {
   "stage": "6.5",
   "file": "core/src/task.rs",
-  "old": "line: quoted?, check: None, quotes }",
-  "new": "line: quoted?, check: None, quotes: None }"
+  "old": "line: quoted?, check: None, quotes, tests: None }",
+  "new": "line: quoted?, check: None, quotes: None, tests: None }"
  },
  {
   "stage": "6.5",
@@ -4446,8 +4446,8 @@
  {
   "stage": "6.5",
   "file": "app/Sources/Localsmith/ChatRows.swift",
-  "old": "checkProblem || unfound",
-  "new": "checkProblem"
+  "old": "            unfound ? parts.last : nil,\n",
+  "new": ""
  },
  {
   "stage": "6.5",
@@ -4871,8 +4871,8 @@
  {
   "stage": "7",
   "file": "app/Sources/Localsmith/ChatList.swift",
-  "old": "problem: problem, open: thinkingOpen, toggle: toggle)",
-  "new": "problem: problem, open: false, toggle: toggle)",
+  "old": "red: red, open: thinkingOpen, toggle: toggle)",
+  "new": "red: red, open: false, toggle: toggle)",
   "what": "open evidence closes on the next change and its row doesn't grow"
  },
  {
@@ -4920,7 +4920,7 @@
  {
   "stage": "7",
   "file": "core/src/task.rs",
-  "old": "            self.db.step_ended(row, a.state)?;\n",
+  "old": "            self.db.step_ended(row, a.state, you.as_deref().filter(|_| wrong))?;\n",
   "new": "",
   "what": "a failed step is saved as done, so the chat shows it as worked"
  },
@@ -4934,8 +4934,8 @@
  {
   "stage": "7",
   "file": "app/Sources/Localsmith/ChatRows.swift",
-  "old": "                        id: m.message, text: m.text, problem: [.failed, .blocked, .denied].contains(state),",
-  "new": "                        id: m.message, text: m.text, problem: false,",
+  "old": "                        id: m.message, text: m.text + why, problem: [.failed, .blocked, .denied].contains(state),",
+  "new": "                        id: m.message, text: m.text + why, problem: false,",
   "what": "a saved failed step isn't red"
  },
  {
@@ -5193,8 +5193,8 @@
  {
   "stage": "7",
   "file": "core/src/task.rs",
-  "old": "model += &format!(\"\\n{hint}\");",
-  "new": "let _ = hint;",
+  "old": "model += &format!(\"\\n{told}\");",
+  "new": "",
   "what": "a command that failed for want of Node doesn't say so"
  },
  {
@@ -5532,5 +5532,124 @@
   "old": "    @objc private func resized() { if settling { toEnd() } }",
   "new": "    @objc private func resized() {}",
   "what": "the chat stops following under an approval card"
+ },
+ {
+  "stage": "7.9",
+  "file": "core/src/run.rs",
+  "old": "tests(cmd).is_some_and(|t| t.piped)",
+  "new": "tests(cmd).is_some_and(|_| false)",
+  "what": "failing tests piped to tail end with exit code 0"
+ },
+ {
+  "stage": "7.9",
+  "file": "core/src/run.rs",
+  "old": "        return Some((\n            \"commands can't reach your home folder or Desktop\"",
+  "new": "        return None;\n        #[allow(unreachable_code)]\n        return Some((\n            \"commands can't reach your home folder or Desktop\"",
+  "what": "a missing home folder isn't explained"
+ },
+ {
+  "stage": "7.9",
+  "file": "core/src/run.rs",
+  "old": "if [\"Desktop\", \"Documents\", \"Downloads\"].iter().any(yours) {",
+  "new": "if [\"Desktop\"].iter().any(|d| false && yours(d)) {",
+  "what": "a copy to the private Desktop passes for yours"
+ },
+ {
+  "stage": "7.9",
+  "file": "core/src/tools.rs",
+  "old": "t.known &= t.last || parts[end].1 == '\\u{1}';",
+  "new": "",
+  "what": "`pytest; echo done` counts as a pass"
+ },
+ {
+  "stage": "7.9",
+  "file": "core/src/tools.rs",
+  "old": "            t.known &= ENDS_WELL.contains(&name(end).as_str());\n",
+  "new": "",
+  "what": "`pytest | head` counts as a pass"
+ },
+ {
+  "stage": "7.9",
+  "file": "core/src/tools.rs",
+  "old": "        || (0..parts.len()).any(|i| TURNS.contains(&name(i).as_str()));",
+  "new": ";",
+  "what": "`exit 0; pytest` counts as a pass"
+ },
+ {
+  "stage": "7.9",
+  "file": "core/src/tools.rs",
+  "old": "'\\u{2}', '&'])\n",
+  "new": "'&'])\n",
+  "what": "`pytest || true` counts as a pass"
+ },
+ {
+  "stage": "7.9",
+  "file": "core/src/tools.rs",
+  "old": "    if text.contains('#') {",
+  "new": "    if false {",
+  "what": "tests named in a comment count as run"
+ },
+ {
+  "stage": "7.9",
+  "file": "core/src/tools.rs",
+  "old": "    if dry || rest.iter().any(|w| shows.contains(w)) {",
+  "new": "    if false {",
+  "what": "`pytest --version` counts as tests"
+ },
+ {
+  "stage": "7.9",
+  "file": "core/src/project.rs",
+  "old": "if failed.is_empty() { TestsEnd::Passed } else { TestsEnd::Partly }",
+  "new": "TestsEnd::Passed",
+  "what": "a narrower pass hides a failure"
+ },
+ {
+  "stage": "7.9",
+  "file": "core/src/project.rs",
+  "old": "                failed.retain(|f| !covers(f));\n",
+  "new": "",
+  "what": "tests fixed and run again still count as failed"
+ },
+ {
+  "stage": "7.9",
+  "file": "core/src/project.rs",
+  "old": "            l.after.extend(new.into_iter().filter(|f| !l.after.contains(f)).collect::<Vec<_>>());\n",
+  "new": "            let _ = (l, new);\n",
+  "what": "a change after the tests isn't shown"
+ },
+ {
+  "stage": "7.9",
+  "file": "core/src/project.rs",
+  "old": "            t.stale = true;\n",
+  "new": "",
+  "what": "tests never go out of date"
+ },
+ {
+  "stage": "7.9",
+  "file": "core/src/project.rs",
+  "old": "        TestsEnd::Passed if t.tests.iter().any(|f| !f.how.starts_with(\"created\")) => {",
+  "new": "        TestsEnd::Passed if false => {",
+  "what": "changed tests aren't mentioned"
+ },
+ {
+  "stage": "7.9",
+  "file": "core/src/task.rs",
+  "old": "wrong.then(|| tools::first_words(&a.model))",
+  "new": "None",
+  "what": "a refused step doesn't say why"
+ },
+ {
+  "stage": "7.9",
+  "file": "app/Sources/Localsmith/ChatRows.swift",
+  "old": "text: m.text + why,",
+  "new": "text: m.text,",
+  "what": "why a step failed is gone when the chat is opened again"
+ },
+ {
+  "stage": "7.9",
+  "file": "app/Sources/Localsmith/ChatRows.swift",
+  "old": "checkProblem || [.partly, .failed].contains(e.tests?.end)",
+  "new": "checkProblem",
+  "what": "failed tests aren't red"
  }
 ]

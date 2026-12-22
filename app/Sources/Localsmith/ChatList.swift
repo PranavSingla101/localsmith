@@ -334,8 +334,8 @@ struct RowView: View {
             }
         case .resume:
             Button("Continue", action: resume).accessibilityHint("Sends “Continue” as your message")
-        case .evidence(_, let line, let details, let problem):
-            EvidenceView(line: line, details: details, problem: problem, open: thinkingOpen, toggle: toggle)
+        case .evidence(_, let line, let details, let red):
+            EvidenceView(line: line, details: details, red: red, open: thinkingOpen, toggle: toggle)
         }
     }
 
@@ -378,7 +378,9 @@ struct ThinkingView: View {
 struct EvidenceView: View {
     let line: String
     let details: [String]
-    let problem: Bool
+    /// The parts that went wrong. The whole line was red, "No check was run" too, for one command
+    /// the model had already fixed (23 Dec).
+    let red: [String]
     /// Held by the list, so it stays open while a reply streams and the row grows to fit.
     var open = false
     var toggle: () -> Void = {}
@@ -386,8 +388,7 @@ struct EvidenceView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Button(action: toggle) {
-                Text("\(details.isEmpty ? "" : open ? "▾ " : "▸ ")\(line)")
-                    .foregroundStyle(Color(problem ? Look.red : Look.quiet))
+                Text(EvidenceView.coloured("\(details.isEmpty ? "" : open ? "▾ " : "▸ ")\(line)", red: red))
             }
             .buttonStyle(.plain).disabled(details.isEmpty)
             .help("From Localsmith, not the model")
@@ -399,5 +400,15 @@ struct EvidenceView: View {
         }
         .zfont(.callout)
         .padding(.top, 4)
+    }
+
+    /// The line in grey, with only what went wrong in red.
+    static func coloured(_ line: String, red: [String]) -> AttributedString {
+        var text = AttributedString(line)
+        text.foregroundColor = Color(Look.quiet)
+        for part in red {
+            if let range = text.range(of: part) { text[range].foregroundColor = Color(Look.red) }
+        }
+        return text
     }
 }

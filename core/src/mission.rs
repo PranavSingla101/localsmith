@@ -9,7 +9,7 @@ use crate::project::{self, Git};
 use crate::prompt;
 use crate::proto::{
     Attention, CheckEnd, Evidence, Id, MissionNotes, MissionProject, MissionTask, NextStep, NoteItem, NoteSource,
-    ProjectTests, Reply, TaskItem,
+    ProjectTests, Reply, TaskItem, TestsEnd,
 };
 use crate::run;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -53,11 +53,17 @@ pub fn get(db: &Db) -> Result<Reply, String> {
 pub fn did(evidence: &str) -> Option<String> {
     let e: Evidence = serde_json::from_str(evidence).ok()?;
     let count = |n: usize, what: &str| (n > 0).then(|| format!("{n} {what}{}", if n == 1 { "" } else { "s" }));
+    let tests = e.tests.filter(|t| !t.stale).and_then(|t| match t.end {
+        TestsEnd::Passed if t.after.is_empty() => Some("tests passed".to_string()),
+        TestsEnd::Failed => Some("tests didn't pass".into()),
+        _ => None,
+    });
     let check = e.check.map(|c| match c.end {
         _ if c.stale => "check out of date".to_string(),
         CheckEnd::NotRun => "check couldn't run".into(),
         end => format!("check {}", format!("{end:?}").to_lowercase()),
     });
+    let check = check.or(tests);
     let work = count(e.files.len(), "file").or_else(|| count(e.commands.len(), "command"));
     let parts: Vec<String> = [work, check].into_iter().flatten().collect();
     (!parts.is_empty()).then(|| parts.join(" · "))

@@ -449,7 +449,13 @@ Model asks for an action
 - The result belongs to the files as they were. After another edit it changes to "Out of date".
 - If test files changed during the task, it says **"Passed, but tests were changed"** and lists them, with **Allow** (keep the change) and **Deny** (undo it and check again).
 - If tests were removed or skipped, it says so when it can detect it.
-- Every finished task ends with an evidence line from the app: files changed, commands run, checks, and "No check was run" when true.
+- Every finished task ends with an evidence line from the app: files changed, commands run, checks, and "No check was run" when true. Only the part that went wrong is red.
+- **Tests the model ran itself** *(23 Dec)*: with no result from your check command, the line says **"Tests passed"** or **"✕ Tests didn't pass"**, from the exit code. Never "Check passed", as the model chose what to run; it's listed when you open the line.
+  - If the exit code can't be the tests' own (`|| true`, `; echo done`, `| head`), it says **"Test result not known"**.
+  - Tests piped into a reader such as `tail` run with the shell's `pipefail`, so failing tests give a failing exit code. Your check command too.
+  - It also says if tests were changed, if files changed after them, and if earlier tests never passed.
+- **Why a step didn't work** shows under it, in the app's words, and stays when you open the chat again.
+- **`~` in commands is a private folder.** A command that used it for Desktop, Documents or Downloads says so, even if it worked.
 - Ticks in Tasks, "Next" lines and summaries are labelled as the model's words.
 
 ## 17. Undo

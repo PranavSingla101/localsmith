@@ -102,11 +102,11 @@ private let long =
 
 @MainActor @Test func openEvidenceStaysOpenAndItsRowGrows() {
     let details = (1...6).map { "src/file\($0).py edited" }
-    let (l, table, _) = shown([.evidence(id: 4, line: "6 files changed", details: details, problem: false)])
+    let (l, table, _) = shown([.evidence(id: 4, line: "6 files changed", details: details, red: [])])
     let shut = table.rect(ofRow: 0).height
     l.toggle("e4")
     #expect(table.rect(ofRow: 0).height > shut * 3, "the table is told the row grew")
-    l.show([.evidence(id: 4, line: "6 files changed · 1 command", details: details, problem: false)])
+    l.show([.evidence(id: 4, line: "6 files changed · 1 command", details: details, red: [])])
     #expect(l.open.contains("e4") && table.rect(ofRow: 0).height > shut * 3, "still open after the row changes")
 }
 

@@ -527,10 +527,24 @@ struct Evidence: Codable, Equatable, Sendable {
         var page: String? = nil
         let given: Bool
     }
+    /// The last tests the model ran itself, from their exit code. `tests`: test and control files
+    /// the task changed. `after`: files changed after the tests. `stale`: changed since the task.
+    struct Tests: Codable, Equatable, Sendable {
+        enum End: String, Codable, Sendable { case passed, partly, failed, unknown }
+        let command: String
+        let end: End
+        let why: String
+        let tests: [FileChange]
+        let after: [String]
+        let stale: Bool
+        let files: String
+    }
     let files: [FileChange]
     let commands: [RanCommand]
     let line: String
     var check: Check? = nil
+    /// Only if it ran tests and the project has no check result.
+    var tests: Tests? = nil
     /// Only if it browsed.
     var quotes: [Quote]? = nil
 }

@@ -22,7 +22,7 @@ enum ChatRow: Hashable, Identifiable {
     case resume(id: UInt64)
     /// The evidence line at the end of a task, from the app (GUARDRAILS section 16), with each
     /// file and command it counted. A failed command marks it as a problem.
-    case evidence(id: UInt64, line: String, details: [String], problem: Bool)
+    case evidence(id: UInt64, line: String, details: [String], red: [String])
 
     var id: String {
         switch self {
@@ -80,9 +80,10 @@ enum ChatRow: Hashable, Identifiable {
                 rows.append(.steer(id: m.message, text: m.text, waiting: false))
             case .tool:
                 let state = m.step?.state ?? .done
+                let why = m.why.map { " · \(state.rawValue): \($0)" } ?? ""
                 rows.append(
                     .step(
-                        id: m.message, text: m.text, problem: [.failed, .blocked, .denied].contains(state),
+                        id: m.message, text: m.text + why, problem: [.failed, .blocked, .denied].contains(state),
                         tool: m.step?.tool ?? "", state: state))
             case .check:  // the app's own run of your check command; its text says so
                 rows.append(
@@ -127,8 +128,30 @@ enum ChatRow: Hashable, Identifiable {
             return "\(text) · \(page)\(q.given ? "" : ", an address the answer doesn't give")"
         }
         let unfound = e.quotes?.contains { $0.page == nil } ?? false
-        let problem = e.commands.contains { !$0.ok } || checkProblem || unfound
-        return .evidence(id: id, line: e.line, details: files + commands + check + quotes, problem: problem)
+        let parts = e.line.components(separatedBy: " · ")
+        let ran = parts.first { $0.contains("command") && $0.hasSuffix(" failed") }
+        let red = [
+            ran.flatMap { $0.components(separatedBy: ", ").last },
+            checkProblem || [.partly, .failed].contains(e.tests?.end) ? (parts.count > 2 ? parts[2] : e.line) : nil,
+            unfound ? parts.last : nil,
+        ].compactMap { $0 }
+        return .evidence(id: id, line: e.line, details: files + commands + check + tests(e.tests) + quotes, red: red)
+    }
+
+    /// The tests the model ran, said to be its own choice: only your check command makes a "Check".
+    private static func tests(_ t: Evidence.Tests?) -> [String] {
+        guard let t else { return [] }
+        let command = StepLine.folded(t.command).map { "\($0)…" } ?? t.command
+        let end =
+            switch t.end {
+            case .passed: "passed"
+            case .partly: "passed, but earlier tests never did"
+            case .failed: "didn't pass"
+            case .unknown: "result not known, as the command hides it"
+            }
+        return ["Tests the model chose to run: \(command) · \(end)"]
+            + t.tests.map { "Test or control file \($0.how): \($0.path)" }
+            + t.after.map { "Changed after the tests: \($0)" }
     }
 
     /// A step as it streams: what, then its state or result.

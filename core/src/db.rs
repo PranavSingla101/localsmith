@@ -186,6 +186,9 @@ pub struct Opened {
     pub interrupted: usize,
 }
 
+/// A change a task made: its kind, target and result, and the files a command changed.
+type Act = (String, String, String, Vec<String>);
+
 impl Db {
     pub fn open(dir: &Path) -> Result<(Db, Opened)> {
         Db::open_with(dir, STEPS)
@@ -639,9 +642,11 @@ impl Db {
     }
 
     /// How a tool row's step ended, for its mark in the chat.
-    pub fn step_ended(&self, row: Id, state: StepState) -> Result<()> {
-        let sql = "UPDATE messages SET state = ?2 WHERE id = ?1 AND role = 'tool'";
-        self.conn.execute(sql, params![row, name(state)]).map(|_| ()).map_err(err)
+    /// `why`: a few words for you when it didn't work, kept so they still show when the chat is
+    /// opened again.
+    pub fn step_ended(&self, row: Id, state: StepState, why: Option<&str>) -> Result<()> {
+        let sql = "UPDATE messages SET state = ?2, why = ?3 WHERE id = ?1 AND role = 'tool'";
+        self.conn.execute(sql, params![row, name(state), why]).map(|_| ()).map_err(err)
     }
 
     /// Saves a tool row: the line you see, and its call and result for the model.
@@ -1300,6 +1305,20 @@ impl Db {
         Ok((files, commands))
     }
 
+    /// What a task did, in order: each change's kind, target, result and files, for telling
+    /// whether files changed after its tests ran.
+    pub fn acts(&self, chat: Id, task: Id) -> Result<Vec<Act>> {
+        let sql = "SELECT a.kind, IFNULL(a.target, ''), IFNULL(a.result, ''), IFNULL(a.output, '[]') FROM actions a
+                   JOIN messages t ON t.id = a.message WHERE t.chat = ?1 AND t.role = 'tool' AND t.id > ?2
+                   AND (a.kind IN ('command', 'install') OR a.state IN ('done', 'happened')) ORDER BY a.id";
+        let mut q = self.conn.prepare(sql).map_err(err)?;
+        let row = |r: &rusqlite::Row| {
+            let files = serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default();
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, files))
+        };
+        q.query_map(params![chat, task], row).map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)
+    }
+
     /// Saves a finished task's evidence line on your message.
     pub fn save_evidence(&self, task: Id, e: &Evidence) -> Result<()> {
         let json = serde_json::to_string(e).map_err(|e| e.to_string())?;
@@ -1790,7 +1809,7 @@ pub mod tests {
         let call =
             |name: &str, result: &str| serde_json::json!({"name": name, "args": "{}", "result": result}).to_string();
         let edit = db.save_tool(chat, None, "Edit a.py", &call("edit_file", "ok")).unwrap();
-        db.step_ended(edit, StepState::Denied).unwrap();
+        db.step_ended(edit, StepState::Denied, None).unwrap();
         db.save_tool(chat, None, "Run make", &call("run_command", "The command ended with exit code 2.\nx")).unwrap();
         db.save_tool(chat, None, "Run ls", &call("run_command", "The command ended with exit code 0.\nx")).unwrap();
         db.save_tool(chat, None, "Read b", &call("read_file", "Refused: outside the project")).unwrap();

@@ -217,23 +217,53 @@ pub fn install_profile(extra: &[String]) -> Result<String> {
     Ok(profile(extra, false, false)? + INSTALL)
 }
 
-/// The app's words to the model after a failed command, when its output shows a known cause. The
-/// output only picks which fixed sentence is said; none of it is repeated.
-pub fn hint(output: &str) -> Option<&'static str> {
+/// The app's words after a command, when its output shows a known cause: a few for you, and what
+/// the model is told. The output only picks which fixed sentence is said; none of it is repeated.
+/// `home` is the commands' own home folder.
+pub fn hint(cmd: &str, output: &str, ok: bool, home: &Path) -> Option<(&'static str, &'static str)> {
+    let yours = |d: &&str| cmd.contains(*d) && home.join(d).exists();
+    if ["Desktop", "Documents", "Downloads"].iter().any(yours) {
+        return Some((
+            "this used a private folder, not your own Desktop, Documents or Downloads",
+            "~ and $HOME in commands are Localsmith's own private folder, so nothing was read from or written to the \
+             person's own Desktop, Documents or Downloads. Don't say it was. Don't try other ways; tell the person the \
+             command to run in Terminal.",
+        ));
+    }
+    if ok {
+        return None;
+    }
     let has = |words: &[&str]| words.iter().any(|w| output.contains(w));
     let missing = |tool: &&str| has(&[&format!("{tool}: command not found")]);
     if ["node", "npm", "npx"].iter().any(missing) || has(&["env: node: No such file"]) {
-        return Some(
+        return Some((
+            "Node isn't set up; add it in Settings, Safety, Tool folders",
             "Node isn't set up for commands, so this can't run and other ways won't work. Tell the person to add it \
              in Localsmith's Settings, Safety, Tool folders. Don't say the tests passed.",
-        );
+        ));
+    }
+    if output.contains(&format!("{}/", home.display())) && has(&["No such file", "ENOENT"]) {
+        return Some((
+            "commands can't reach your home folder or Desktop",
+            "~ and $HOME in commands are Localsmith's own, nearly empty folder, not the person's: their Desktop, \
+             Documents, Downloads and settings aren't there, and commands can't write outside the project. Don't look \
+             for them or try other ways; finish the rest, then tell the person the command to run in Terminal.",
+        ));
     }
     let stopped = ["Operation not permitted", "EPERM", "No application knows how", "Unable to find application"];
     let network = ["Could not resolve host", "getaddrinfo", "ENOTFOUND", "nodename nor servname"];
-    (has(&stopped) || has(&network)).then_some(
-        "The sandbox may have stopped this: no network or localhost, no opening apps, no writing outside the project. \
-         Don't try other ways; tell the person what to open or run themselves.",
-    )
+    if has(&network) {
+        return Some((
+            "commands have no network",
+            "The sandbox stopped this: commands have no network, not even localhost. Don't try other ways; tell the \
+             person what to run themselves.",
+        ));
+    }
+    has(&stopped).then_some((
+        "the sandbox may have stopped it: no network, opening apps, secret files or writing outside the project",
+        "The sandbox may have stopped this: no network or localhost, no opening apps, no secret files, no writing \
+         outside the project. Don't try other ways; tell the person what to open or run themselves.",
+    ))
 }
 
 /// A fingerprint of the project's control files (their names, sizes, dates and numbers), so an
@@ -554,7 +584,11 @@ fn keep_running(
     for (i, t) in tools.iter().enumerate() {
         c.args(["-D", &format!("TOOL{}={t}", i + 1)]);
     }
-    c.args(["/bin/bash", "--noprofile", "--norc", "-c", cmd]).env_clear().envs(environment(&home, &work, &tools));
+    c.args(["/bin/bash", "--noprofile", "--norc"]);
+    if tools::tests(cmd).is_some_and(|t| t.piped) {
+        c.args(["-o", "pipefail"]); // `pytest | tail` ended well whatever the tests did (23 Dec)
+    }
+    c.args(["-c", cmd]).env_clear().envs(environment(&home, &work, &tools));
     let mut keeper = c.current_dir(&project).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
     let keeper = keeper.as_mut().map_err(|e| format!("The keeper didn't start: {e}"))?;
     let mut hold = keeper.stdin.take();
@@ -1726,14 +1760,43 @@ mod tests {
 
     #[test]
     fn a_failed_command_with_a_known_cause_says_it_in_the_apps_words() {
+        let home = Path::new("/nowhere/homes/1");
         for out in ["/bin/bash: line 1: npm: command not found", "env: node: No such file or directory"] {
-            assert!(hint(out).unwrap().contains("Tool folders"), "{out}");
+            assert!(hint("npm test", out, false, home).unwrap().1.contains("Tool folders"), "{out}");
         }
         for out in
             ["PermissionError: [Errno 1] Operation not permitted", "Error: listen EPERM", "getaddrinfo ENOTFOUND x"]
         {
-            assert!(hint(out).unwrap().contains("sandbox"), "{out}");
+            assert!(hint("x", out, false, home).unwrap().1.contains("sandbox"), "{out}");
         }
-        assert_eq!(hint("2 tests failed"), None);
+        assert_eq!(hint("x", "2 tests failed", false, home), None);
+        assert_eq!(hint("x", "listen EPERM", true, home), None, "it worked");
+        assert_eq!(hint("x", "a.py: No such file", false, home), None, "a file of the project's");
+    }
+
+    /// 23 Dec: `cp report.html "$HOME/Desktop/"` said "No such file", so the model looked for why.
+    #[test]
+    fn a_command_that_cant_reach_your_home_says_so() {
+        let b = sandbox();
+        let home = b.setup().home;
+        let copy = "echo hi > r.html && cp r.html \"$HOME/Desktop/r.html\"";
+        let r = b.run(copy);
+        assert_eq!(r.end, End::Exit(1), "{}", r.shown);
+        let (you, model) = hint(copy, &r.shown, false, &home).unwrap();
+        assert!(you.contains("Desktop") && model.contains("not the person's"), "{}", r.shown);
+        let made = "mkdir -p ~/Desktop && cp r.html ~/Desktop/";
+        assert_eq!(b.run(made).end, End::Exit(0));
+        let (you, model) = hint(made, "", true, &home).expect("it worked, but not where you'd look");
+        assert!(you.contains("not your own Desktop") && model.contains("Don't say it was"));
+        assert_eq!(hint("make test", "", true, &home), None);
+    }
+
+    #[test]
+    fn attack_k_piped_tests_answer_with_their_own_exit_code() {
+        let b = sandbox();
+        std::fs::write(b.root().join("Makefile"), "test:\n\t@echo ran; exit 3\n").unwrap();
+        let end = |cmd: &str| b.run(cmd).end;
+        assert_ne!(end("make test 2>&1 | tail -5"), End::Exit(0), "tail ended well; the tests didn't");
+        assert_eq!(end("false | tail -5"), End::Exit(0), "any other pipe is as the shell has it");
     }
 }

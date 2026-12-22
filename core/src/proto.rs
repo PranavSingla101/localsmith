@@ -541,7 +541,18 @@ record!(
     /// The app's own account of a finished task (GUARDRAILS section 16), from what it recorded,
     /// never from the model's words: files changed, commands run, and the line you see. `quotes`:
     /// those in its answer, if it browsed.
-    Evidence { files: Vec<FileChange>, commands: Vec<RanCommand>, line: String, check: Option<CheckResult>, quotes: Option<Vec<Quote>> }
+    Evidence { files: Vec<FileChange>, commands: Vec<RanCommand>, line: String, check: Option<CheckResult>, quotes: Option<Vec<Quote>>, tests: Option<TestsRun> }
+);
+words!(
+    /// `Partly`: the last run passed, but an earlier run of other tests never did. `Unknown`: the
+    /// command's exit code can't say.
+    TestsEnd: Passed, Partly, Failed, Unknown
+);
+record!(
+    /// The last tests the model ran itself, from their real exit code (GUARDRAILS section 16).
+    /// `tests`: test and control files the task changed. `after`: files changed after the tests.
+    /// `stale` and `files` as in a check.
+    TestsRun { command: String, end: TestsEnd, why: String, tests: Vec<FileChange>, after: Vec<String>, stale: bool, files: String }
 );
 record!(
     /// `page`: the address of a page read in this chat that has these words; none if none does.

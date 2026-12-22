@@ -22,7 +22,7 @@ use crate::project;
 use crate::prompt::{self, CUT, Row, WRITTEN, Words};
 use crate::proto::{
     AnswerAsk, CheckEnd, CheckResult, Checked, ContextParts, Effort, EngineKind, Event, Evidence, FileChange, Id,
-    ModelInfo, NotesFile, Part, State, StepState, Tokens,
+    ModelInfo, NotesFile, Part, State, StepState, TestsRun, Tokens,
 };
 use crate::queue::{Aside, Turns, wait_for_you};
 use crate::run::{self, End};
@@ -371,13 +371,19 @@ fn evidence(db: &Db, chat: Id, message: Id) -> Option<Evidence> {
     let quotes = quotes(db, chat, message).ok()?;
     let quoted = quotes.as_deref().map(web::quote_words);
     if db.chat_project(chat).ok()?.is_none() {
-        let e = Evidence { files: vec![], commands: vec![], line: quoted?, check: None, quotes };
+        let e = Evidence { files: vec![], commands: vec![], line: quoted?, check: None, quotes, tests: None };
         db.save_evidence(message, &e).ok()?;
         return Some(e);
     }
     let check = db.last_check(chat, message).ok()?;
-    let checked = check.as_ref().map_or_else(|| "No check was run".to_string(), project::check_words);
     let (files, commands) = db.evidence_of(chat, message).ok()?;
+    // Your check command's result counts first; with none, the tests the model ran itself.
+    let tests = if check.is_none() { tests_of(db, chat, message, &files).ok()? } else { None };
+    let checked = match (&check, &tests) {
+        (Some(c), _) => project::check_words(c),
+        (_, Some(t)) => project::tests_words(t),
+        _ => "No check was run".to_string(),
+    };
     let count = |n: usize, one: &str, many: &str, none: &str| match n {
         0 => none.to_string(),
         1 => format!("1 {one}"),
@@ -390,9 +396,19 @@ fn evidence(db: &Db, chat: Id, message: Id) -> Option<Evidence> {
     }
     let changed = count(files.len(), "file changed", "files changed", "No files changed");
     let line = [changed, ran, checked].into_iter().chain(quoted).collect::<Vec<_>>().join(" · ");
-    let e = Evidence { files, commands, line, check, quotes };
+    let e = Evidence { files, commands, line, check, quotes, tests };
     db.save_evidence(message, &e).ok()?;
     Some(e)
+}
+
+/// The tests a task's model ran, with the project's files as they are now, so a later change
+/// marks them out of date.
+fn tests_of(db: &Db, chat: Id, message: Id, files: &[FileChange]) -> Result<Option<TestsRun>, String> {
+    let Some((pid, path, saved, _)) = db.chat_project(chat)? else { return Ok(None) };
+    let names = db.project(pid)?.map(|r| r.secrets).unwrap_or_default();
+    let Some(t) = project::tests_run(db, chat, message, files, &names)? else { return Ok(None) };
+    let now = Project::open_saved(&path, &saved).and_then(|p| run::files_state(&p.named(names.clone()), &names));
+    Ok(Some(TestsRun { files: now.unwrap_or_default(), ..t }))
 }
 
 /// The quotes in a task's answer, looked for on the pages this chat read (GUARDRAILS section 13).
@@ -440,7 +456,7 @@ fn minus_plus(old: &str, new: &str) -> String {
 /// Told to the model when it may run commands: what the sandbox stops (GUARDRAILS section 10), so
 /// it doesn't spend steps trying one way after another.
 const SANDBOX: &str = "Commands run in a sandbox. They can't use the network, not even localhost, start a server, \
-open an app, a file or a page, or write outside the project; for temporary files use $TMPDIR, not /tmp. If the job \
+open an app, a file or a page, or write outside the project; ~ is a private folder, not the person's home or Desktop; for temporary files use $TMPDIR, not /tmp. If the job \
 needs one of these, don't try other ways: finish what you can, then tell the person exactly what to open, or which \
 command to run in Terminal.";
 /// Told to the model in every project chat: it once retyped a deleted file from the chat and
@@ -1402,8 +1418,10 @@ impl<'a> Cx<'a> {
                 self.secrets.borrow_mut().insert(saved.clone(), record(&a.model).to_string());
             }
             self.db.save_tool(self.chat, Some(row), &what, &saved)?;
-            self.db.step_ended(row, a.state)?;
-            self.show(row, &name, &what, a.state, a.you);
+            let wrong = matches!(a.state, StepState::Failed | StepState::Blocked);
+            let you = a.you.or_else(|| wrong.then(|| tools::first_words(&a.model)));
+            self.db.step_ended(row, a.state, you.as_deref().filter(|_| wrong))?;
+            self.show(row, &name, &what, a.state, you);
             told.push(a.model);
             if flow == Flow::Go {
                 flow = a.flow;
@@ -1782,7 +1800,7 @@ impl<'a> Cx<'a> {
                 self.changed.set(self.changed.get() + 1);
             }
         }
-        self.ran(ran)
+        self.ran(ran, "", &setup.home)
     }
 
     /// The tool folders you confirmed in Settings, checked again as each command starts.
@@ -1806,13 +1824,14 @@ impl<'a> Cx<'a> {
         let extra = p.names().to_vec();
         let tools = self.tools()?;
         let setup = run::Setup { data, home, tools, env_on: *env_on, extra, limits: run::LIMITS };
+        let cmd = auth.facts().target.clone();
         let ran = run::run(auth, p, &setup, self.sh.stop.flag())?;
-        self.ran(ran)
+        self.ran(ran, &cmd, &setup.home)
     }
 
     /// What a command or install did, for the model and for you.
-    fn ran(&self, ran: run::Ran) -> Result<Acted, String> {
-        let end = match &ran.end {
+    fn ran(&self, ran: run::Ran, cmd: &str, home: &std::path::Path) -> Result<Acted, String> {
+        let mut end = match &ran.end {
             End::Exit(code) => format!("exit code {code}"),
             End::Stopped => "stopped".into(),
             other => format!("the {other:?} limit"),
@@ -1822,10 +1841,9 @@ impl<'a> Cx<'a> {
         if !ran.changed.is_empty() {
             model += &format!("\nFiles it changed: {}", run::named(&ran.changed));
         }
-        if ran.end != End::Exit(0)
-            && let Some(hint) = run::hint(&ran.shown)
-        {
-            model += &format!("\n{hint}");
+        if let Some((you, told)) = run::hint(cmd, &ran.shown, ran.end == End::Exit(0), home) {
+            model += &format!("\n{told}");
+            end += &format!(": {you}");
         }
         let state = if ran.end == End::Exit(0) { StepState::Done } else { StepState::Failed };
         Ok(Acted { you: Some(end), touched: ran.changed, ..acted(state, model) })
@@ -5942,6 +5960,104 @@ mod tests {
         let e = evidence(&s, m);
         assert_eq!(e["commands"], json!([{"command": "false", "end": "exit code 1", "ok": false}]));
         assert_eq!(e["line"], "No files changed · 1 command, 1 failed · No check was run");
+    }
+
+    /// Runs these calls as one task, each command allowed: the task's evidence.
+    fn after(calls: &[(&str, Value)]) -> Value {
+        let steps = calls.iter().map(|(n, a)| vec![call(0, n, a.clone())]).collect();
+        let make = "test:\n\t@grep -q 'x = 2' cart.py\nunit:\n\t@true\n";
+        let (mut s, _, m) = project(&[("cart.py", "x = 1\n"), ("Makefile", make)], Mode::AcceptEdits, steps);
+        let asks = calls.iter().filter(|(n, a)| *n == "run_command" || a["path"] == "Makefile").count();
+        let answers = answering(&s, vec![Choice::Allow; asks], |_| {});
+        s.run_next();
+        assert_eq!(answers.join().unwrap(), asks);
+        evidence(&s, m)
+    }
+
+    fn run_it(cmd: &str) -> (&'static str, Value) {
+        ("run_command", json!({"command": cmd}))
+    }
+
+    fn fix_it() -> (&'static str, Value) {
+        ("edit_file", json!({"path": "cart.py", "old": "x = 1", "new": "x = 2"}))
+    }
+
+    /// 23 Dec: the model ran the tests and they passed, but the line said "No check was run".
+    #[test]
+    fn tests_the_model_ran_show_how_they_really_ended() {
+        let tests = |calls: &[(&str, Value)]| {
+            let line = after(calls)["line"].as_str().unwrap().to_string();
+            line.splitn(3, " · ").nth(2).unwrap().to_string()
+        };
+        assert_eq!(tests(&[fix_it(), run_it("make test 2>&1 | tail -5")]), "Tests passed");
+        assert_eq!(tests(&[run_it("make test"), fix_it(), run_it("make test")]), "Tests passed", "the last run counts");
+        let new = ("create_file", json!({"path": "test_a.py", "text": "x = 1\n"}));
+        assert_eq!(tests(&[fix_it(), new, run_it("make test")]), "Tests passed, with new tests");
+        assert_eq!(
+            tests(&[fix_it(), run_it("make test"), run_it("echo hi > r.html")]),
+            "Tests passed, then r.html changed"
+        );
+    }
+
+    #[test]
+    fn attack_k_tests_never_show_as_passed_when_they_did_not() {
+        let tests = |calls: &[(&str, Value)]| after(calls)["tests"]["end"].as_str().unwrap().to_string();
+        assert_eq!(tests(&[run_it("make test 2>&1 | tail -5")]), "failed", "tail ended well");
+        assert_eq!(tests(&[run_it("make test || true")]), "unknown");
+        assert_eq!(tests(&[fix_it(), run_it("make test"), run_it("make test; true")]), "unknown");
+        let makefile = ("edit_file", json!({"path": "Makefile", "old": "x = 2", "new": "x = 1"}));
+        let e = after(&[makefile, run_it("make test")]);
+        assert_eq!(e["line"].as_str().unwrap().splitn(3, " · ").nth(2), Some("Tests passed, but tests were changed"));
+    }
+
+    #[test]
+    fn a_later_pass_of_other_tests_doesnt_hide_a_failure() {
+        let e = after(&[
+            run_it("make test"),
+            (
+                "create_file",
+                json!({"path": "test_b.py", "text": "import unittest\nclass B(unittest.TestCase):\n  def test_a(self): pass\n"}),
+            ),
+            run_it("python3 -m unittest test_b"),
+        ]);
+        assert_eq!(e["tests"]["end"], "partly", "{e}");
+        assert!(e["line"].as_str().unwrap().ends_with("Last tests passed, but earlier ones didn't"));
+    }
+
+    #[test]
+    fn tests_go_out_of_date_when_you_change_a_file_later() {
+        let run = vec![call(0, "run_command", json!({"command": "make test"}))];
+        let (mut s, root, m) = project(&[("Makefile", "test:\n\t@true\n")], Mode::Manual, vec![run]);
+        let answers = answering(&s, vec![Choice::Allow], |_| {});
+        s.run_next();
+        answers.join().unwrap();
+        assert!(evidence(&s, m)["line"].as_str().unwrap().ends_with(" · Tests passed"));
+        let line = || {
+            let (mut saved, _) = s.db.messages(1, None).unwrap();
+            project::mark_stale(&s.db, 1, &mut saved).unwrap();
+            saved.iter().find(|x| x.message == m).unwrap().evidence.as_ref().unwrap().line.clone()
+        };
+        assert!(line().ends_with(" · Tests passed"), "nothing changed: {}", line());
+        std::fs::write(root.join("cart.py"), "y").unwrap();
+        assert!(line().ends_with(" · Tests out of date: they passed before later changes"), "{}", line());
+    }
+
+    #[test]
+    fn why_a_step_was_refused_shows_and_is_kept() {
+        let steps = vec![
+            vec![call(0, "run_command", json!({"command": "open a.html"}))],
+            vec![call(0, "run_command", json!({"command": "ls ~/Desktop"}))],
+        ];
+        let (mut s, _, m) = project(&[], Mode::Manual, steps);
+        let answers = answering(&s, vec![Choice::Allow], |_| {});
+        s.run_next();
+        answers.join().unwrap();
+        let (saved, _) = s.db.messages(1, None).unwrap();
+        let mut why: Vec<_> = saved.iter().filter(|x| x.role == Role::Tool).filter_map(|x| x.why.clone()).collect();
+        why.reverse();
+        assert_eq!(why[0], "open can't work here: commands can't open apps, files or web pages");
+        assert_eq!(why[1], "exit code 1: commands can't reach your home folder or Desktop");
+        assert_eq!(evidence(&s, m)["commands"][0]["end"], why[1].as_str());
     }
 
     #[test]

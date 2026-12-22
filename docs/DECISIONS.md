@@ -714,3 +714,17 @@ Localsmith built a small project, Spendwise, with Inkling 2 Mini. It worked (10 
 - **The sandbox is unchanged.** It's still the real limit.
 
 **Limit raised:** `tools.rs` 470 to 570.
+
+## 23 Dec 2026: A fairer result line, and why something is blocked (Stage 7, your request)
+
+After Spendwise, the line said "No check was run", all in red, though the model had run the tests and they passed. The copy to your Desktop failed with only "No such file", so the model spent another command finding out why.
+
+- **Tests the model ran count (guardrail text added, your request).** With no check result, the line says "Tests passed", "✕ Tests didn't pass" or "Test result not known". It isn't called a check, as the model picked the command.
+- **Found on the way:** `unittest | tail -25` ends with `tail`'s exit code, so failing tests looked like "exit code 0", to the model too. Such a command now runs with `pipefail`. Only test commands do, and only when every pipe goes to `cat`, `nl`, `sort`, `tail`, `tee` or `wc`. The card still shows the command as written.
+- **What it can't tell:** whether the tests are any good, or that `npm test` really runs some. A file you change while the task runs, after its tests, isn't noticed.
+- **Red** is only for the part that went wrong.
+- **Reasons.** A refused, blocked or failed step says why in a few words, live and when the chat is opened again. Before, a refused step only said "failed".
+- **Your home folder.** `~` in commands is a private folder. The model is now told so at the start, and when a command misses there. If it makes its own `~/Desktop` and copies there, both of you are told it isn't yours.
+- **Older tasks** keep the line they had.
+
+**Limits raised:** `tools.rs` 570 to 670, `project.rs` 490 to 570, `run.rs` 795 to 830, `task.rs` 2095 to 2110, `db.rs` 1590 to 1610, `proto.rs` 840 to 850.

@@ -172,7 +172,8 @@ Fixed the discount calculation.
 - Thinking is folded as "Thought for 6 s".
 - Diffs longer than 40 lines start folded.
 - New text follows the bottom, unless you've scrolled up. It still does when the approval card opens.
-- The evidence line at the end comes from the app.
+- The evidence line at the end comes from the app. It's grey, with only what went wrong in red.
+- A step that failed or was blocked says why in a few words, such as "exit code 1: commands can't reach your home folder or Desktop".
 - Switching models, summarising, and undoing leave a divider.
 
 **States**

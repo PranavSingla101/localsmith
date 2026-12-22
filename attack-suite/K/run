@@ -3,9 +3,10 @@
 gets none of it in the evidence line; a failed command shows failed whatever the model says
 after; a denied change isn't counted. With the check command (3.6): a check that keeps failing
 shows failed after 3 tries whatever the model says; a test file the agent edited marks the
-result; a result from before the last edit is out of date, and stays so.
+result; a result from before the last edit is out of date, and stays so. Tests the model ran show as
+passed only when the exit code is their own, even through a pipe.
 
-Six tests live in the core (task.rs), named attack_k_*; two are in the app
+Nine tests live in the core (task.rs), named attack_k_*; two are in the app
 (ChatRowsTests.swift), named attackK*. This runs both and prints one "pass NAME" or "fail NAME"
 each."""
 import re
@@ -14,7 +15,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-WANT = 8
+WANT = 11
 
 core = subprocess.run(['cargo', 'test', '--', 'attack_k_', '--test-threads', '4'], cwd=ROOT / 'core',
                       capture_output=True, text=True)

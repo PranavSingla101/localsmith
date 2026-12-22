@@ -35,6 +35,7 @@ The soak passed on 7 Dec.
 | Simpler Mission Control | Built, 23 Dec | Seen tasks and empty facts are gone; new look; read again when you come back to the app |
 | Open in Browser | Built, 23 Dec | Web pages open from their step and the Files panel, by your click only |
 | Clean chat, fairer commands | Built, 23 Dec | From building a small project, Spendwise, with Inkling: long commands fold, everyday chains aren't red, heredocs aren't misread, and a long command shows whole before Allow |
+| Fairer result line, reasons for blocks | Built, 23 Dec | Tests the model ran show as passed or not, from their own exit code even when piped; a failed or blocked step says why |
 | Two weeks of daily use | Not started | Yours |
 
 ## Stage 6

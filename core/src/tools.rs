@@ -375,6 +375,104 @@ fn unclear(prog: &str, words: &[String]) -> bool {
     !named || wrapped
 }
 
+/// Tests a command runs, by the runner's name.
+#[derive(Debug, PartialEq)]
+pub struct Tests {
+    /// Each run's words without its options, so `pytest` covers `pytest -v a.py`.
+    pub runs: Vec<Vec<String>>,
+    /// Whether exit code 0 can only mean they passed.
+    pub known: bool,
+    /// Whether nothing follows them, so any other exit code means they didn't.
+    pub last: bool,
+    /// Whether they pass their output to a reader that ends well whatever they did: the shell
+    /// must then answer with their own exit code (`pipefail`).
+    pub piped: bool,
+}
+
+/// Programs that read all they're given and never fail for what it says.
+const ENDS_WELL: &[&str] = &["cat", "nl", "sort", "tail", "tee", "wc"];
+/// Shell words that can end a command early, or make a name mean something else.
+const TURNS: &[&str] =
+    &["exit", "exec", "return", "trap", "alias", "source", ".", "eval", "set", "shopt", "hash", "enable"];
+
+/// The tests a command runs, if it does, and what its exit code can say about them. Read from
+/// the shell's own words only, so a runner named in quotes or a comment isn't one.
+pub fn tests(cmd: &str) -> Option<Tests> {
+    let text = bare(without_heredocs(cmd).trim())?.replace("2>&1", "").replace("&>", ">").replace(">&", ">");
+    if text.contains('#') {
+        return None;
+    }
+    let text = text.replace("&&", "\u{1}").replace("||", "\u{2}").replace('\n', ";");
+    let joins = ['\u{1}', '\u{2}', ';', '|', '&'];
+    let parts: Vec<(Vec<String>, char)> = text
+        .split_inclusive(joins)
+        .map(|p| (p.trim_end_matches(joins), p.chars().last().filter(|c| joins.contains(c)).unwrap_or(';')))
+        .map(|(p, join)| (p.split_whitespace().map(|w| w.trim_matches(['(', ')']).to_string()).collect(), join))
+        .filter(|(w, _): &(Vec<String>, char)| !w.is_empty())
+        .collect();
+    let name = |i: usize| parts.get(i).and_then(|(w, _)| program(w)).map(|(p, _)| p).unwrap_or_default();
+    let odd = text.contains(['(', ')', '{', '}', '`', '\u{2}', '&'])
+        || parts.iter().any(|(w, _)| w[0] == "!" || w.iter().any(|w| w.starts_with("PATH=")))
+        || (0..parts.len()).any(|i| TURNS.contains(&name(i).as_str()));
+    let mut t = Tests { runs: vec![], known: !odd, last: false, piped: false };
+    for i in 0..parts.len() {
+        let Some(run) = program(&parts[i].0).and_then(|(p, rest)| test_words(&p, rest)) else { continue };
+        let mut end = i;
+        while parts[end].1 == '|' && end + 1 < parts.len() {
+            end += 1;
+            t.known &= ENDS_WELL.contains(&name(end).as_str());
+            t.piped = true;
+        }
+        t.last = end + 1 == parts.len();
+        t.known &= t.last || parts[end].1 == '\u{1}';
+        t.runs.push(run);
+    }
+    // `pipefail` is for every pipe in the command, and `ls | head` may end badly for no reason.
+    let others = (1..parts.len()).any(|i| parts[i - 1].1 == '|' && !ENDS_WELL.contains(&name(i).as_str()));
+    t.known &= !(t.piped && others);
+    t.piped &= t.known;
+    (!t.runs.is_empty()).then_some(t)
+}
+
+/// A part's words without its options, if it runs tests: not if it only lists or builds them.
+fn test_words(prog: &str, rest: &[String]) -> Option<Vec<String>> {
+    let rest: Vec<&str> = rest.iter().map(String::as_str).take_while(|w| !w.contains(['>', '<'])).collect();
+    let shows =
+        ["--version", "-V", "--help", "-h", "--collect-only", "--co", "--no-run", "--list", "--listTests", "-list"];
+    let dry = matches!(prog, "make" | "just") && rest.iter().any(|w| matches!(*w, "-n" | "--dry-run" | "-q" | "-t"));
+    if dry || rest.iter().any(|w| shows.contains(w)) {
+        return None;
+    }
+    let plain: Vec<&str> = rest.iter().filter(|w| !w.starts_with('-')).copied().collect();
+    let (first, second) = (plain.first().copied().unwrap_or(""), plain.get(1).copied().unwrap_or(""));
+    let inner = |from: usize| {
+        let words: Vec<String> = rest.iter().skip(from).map(|w| w.to_string()).collect();
+        words.split_first().and_then(|(p, rest)| test_words(p, rest))
+    };
+    let runs = match prog {
+        "pytest" | "jest" | "vitest" | "mocha" | "ctest" | "tox" | "phpunit" | "rspec" => true,
+        "cargo" => matches!(first, "test" | "nextest"),
+        "go" | "swift" | "dotnet" | "mvn" | "gradle" | "gradlew" | "deno" => first == "test",
+        "npm" | "pnpm" | "yarn" | "bun" => first == "test" || (first == "run" && second.starts_with("test")),
+        "npx" | "bunx" => return inner(0),
+        "uv" | "poetry" | "pipenv" if rest.first() == Some(&"run") => return inner(1),
+        "node" => rest.contains(&"--test"),
+        "make" | "just" => plain.iter().any(|w| matches!(*w, "test" | "tests" | "check")),
+        p if p.starts_with("python") => rest.windows(2).any(|w| w[0] == "-m" && matches!(w[1], "pytest" | "unittest")),
+        _ => false,
+    };
+    runs.then(|| std::iter::once(prog).chain(plain).map(String::from).collect())
+}
+
+/// A few words for you from what the model was told: its first sentence, on one line.
+pub fn first_words(told: &str) -> String {
+    let told = ["Refused: ", "Blocked: "].iter().fold(told, |t, p| t.strip_prefix(p).unwrap_or(t));
+    let one = told.lines().next().unwrap_or("");
+    let one = one.split(". ").next().unwrap_or("").trim_end_matches('.');
+    let cut: String = one.chars().take(200).collect();
+    visible(&if cut.len() < one.len() { cut + "…" } else { cut }, false)
+}
+
 /// The program a part starts, past `FOO=1` settings and wrappers, without its folder.
 fn program(words: &[String]) -> Option<(String, &[String])> {
     let mut i = 0;
@@ -662,6 +760,65 @@ mod tests {
         ] {
             assert!(read_command(cmd).refused.is_some(), "{cmd}");
         }
+    }
+
+    #[test]
+    fn tests_are_known_by_their_runner() {
+        for cmd in [
+            "cd spendwise && python3 -m unittest test_spendwise -v 2>&1 | tail -25",
+            "sed -i '' 's/a/b/' t.py && python3 -m pytest -q",
+            "ls; npm run test:unit",
+            "uv run pytest tests | cat",
+            "npx jest && cargo test --quiet",
+            "CI=1 make test > out.txt",
+            "PYTHONPATH=src pytest",
+            "python3 - <<'EOF'\nopen('a')\nEOF\npython3 -m unittest | tail -20",
+        ] {
+            let t = tests(cmd).expect(cmd);
+            assert!(t.known && t.last, "{cmd}: {t:?}");
+        }
+        for cmd in ["python3 app.py", "echo 'make test'", "ls # ; make test", "grep pytest a.py", "npm install", ""] {
+            assert_eq!(tests(cmd), None, "{cmd}");
+        }
+        for cmd in
+            ["pytest --version", "pytest --collect-only", "cargo test --no-run", "make -n test", "npx jest --help"]
+        {
+            assert_eq!(tests(cmd), None, "runs none: {cmd}");
+        }
+        let t = tests("pytest -q tests/a.py | tail").unwrap();
+        assert!(t.piped && t.runs == [["pytest", "tests/a.py"]]);
+        assert!(!tests("pytest").unwrap().piped && !tests("pytest && ls").unwrap().last);
+    }
+
+    #[test]
+    fn attack_k_an_exit_code_that_isnt_the_tests_own_is_not_known() {
+        for cmd in [
+            "pytest || true",
+            "pytest; echo done",
+            "pytest\necho done",
+            "pytest | head",
+            "pytest | grep -c passed",
+            "ls | head && pytest | tail",
+            "pytest &",
+            "exit 0; pytest",
+            "trap 'exit 0' EXIT; pytest",
+            "! pytest && pytest",
+            "(pytest)",
+            "true || pytest",
+            "PATH=. pytest",
+            "set +e; pytest",
+        ] {
+            let t = tests(cmd).expect(cmd);
+            assert!(!t.known && !t.piped, "{cmd}: {t:?}");
+        }
+    }
+
+    #[test]
+    fn your_few_words_are_the_first_sentence() {
+        let told = "Refused: open can't work here: commands can't open apps, files or web pages. For an HTML file, tell the person";
+        assert_eq!(first_words(told), "open can't work here: commands can't open apps, files or web pages");
+        assert_eq!(first_words("Blocked: no a.py\u{202e}\nmore"), "no a.py<U+202E>");
+        assert!(first_words(&"x".repeat(999)).chars().count() == 201);
     }
 
     #[test]

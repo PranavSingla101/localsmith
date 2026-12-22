@@ -1,3 +1,4 @@
+import SwiftUI
 import Testing
 
 @testable import Localsmith
@@ -114,7 +115,7 @@ private func ended(_ id: UInt64, _ line: String, files: [Evidence.FileChange] = 
             ended(1, line, files: [.init(path: "a.txt", how: "edited")]), msg(2, .tool, "Edit a.txt"),
             msg(3, .assistant, "Done."), msg(4, .user, "thanks"), msg(5, .assistant, "Sure."),
         ], live: [:], names: [:])
-    #expect(rows[3] == .evidence(id: 1, line: line, details: ["Edited: a.txt"], problem: false))
+    #expect(rows[3] == .evidence(id: 1, line: line, details: ["Edited: a.txt"], red: []))
     #expect(rows[4] == .you(id: 4, text: "thanks"))
     #expect(rows.count == 6, "the second task has none, so it shows none")
 }
@@ -130,7 +131,8 @@ private func ended(_ id: UInt64, _ line: String, files: [Evidence.FileChange] = 
     let failed = Evidence.RanCommand(command: "make test", end: "exit code 2", ok: false)
     let line = "No files changed · 1 command, 1 failed · No check was run"
     let rows = ChatRow.build([ended(1, line, ran: [failed]), msg(2, .assistant, "All passed")], live: [:], names: [:])
-    #expect(rows.last == .evidence(id: 1, line: line, details: ["Ran make test · failed, exit code 2"], problem: true))
+    #expect(
+        rows.last == .evidence(id: 1, line: line, details: ["Ran make test · failed, exit code 2"], red: ["1 failed"]))
 }
 
 @Test func anUndoLeavesADividerThatCanBeUndoneAfterTheEvidenceLine() {
@@ -200,28 +202,28 @@ private func checkedTask(_ end: Evidence.Check.End, tests: [String] = [], stale:
     let line = "1 file changed · No commands run · ✓ Check passed"
     let rows = ChatRow.build([checkedTask(.passed, line: line)], live: [:], names: [:])
     let details = ["Edited: a.py", "Check make test · passed, exit code 0 · 2 tries"]
-    #expect(rows.last == .evidence(id: 1, line: line, details: details, problem: false))
+    #expect(rows.last == .evidence(id: 1, line: line, details: details, red: []))
 }
 
 @Test func editedTestsMarkAPassedCheckAndListTheFiles() {
     let line = "1 file changed · No commands run · Check passed, but tests were changed"
     let rows = ChatRow.build([checkedTask(.passed, tests: ["tests/t.py (edited)"], line: line)], live: [:], names: [:])
-    guard case .evidence(_, let shown, let details, let problem) = rows.last else {
+    guard case .evidence(_, let shown, let details, let red) = rows.last else {
         Issue.record()
         return
     }
-    #expect(shown == line && problem)
+    #expect(shown == line && red == ["Check passed, but tests were changed"])
     #expect(details.last == "Test or control file changed: tests/t.py (edited)")
 }
 
 @Test func aStaleOrFailedCheckIsNeverShownAsAPass() {
     for end in [Evidence.Check.End.failed, .timeout, .notRun, .stopped] {
         let rows = ChatRow.build([checkedTask(end, line: "x")], live: [:], names: [:])
-        guard case .evidence(_, _, _, let problem) = rows.last else {
+        guard case .evidence(_, _, _, let red) = rows.last else {
             Issue.record()
             return
         }
-        #expect(problem, "\(end)")
+        #expect(red == ["x"], "\(end)")
     }
     let stale = "1 file changed · No commands run · Check out of date: it passed before later changes"
     let rows = ChatRow.build([checkedTask(.passed, stale: true, line: stale)], live: [:], names: [:])
@@ -230,6 +232,54 @@ private func checkedTask(_ end: Evidence.Check.End, tests: [String] = [], stale:
         return
     }
     #expect(shown == stale && !shown.contains("✓"))
+}
+
+/// 23 Dec: "No check was run" was red after a task whose tests had passed.
+@Test func onlyWhatWentWrongIsRedAndTestsTheModelRanAreNamedAsItsChoice() throws {
+    func row(_ end: Evidence.Tests.End, _ words: String) throws -> (details: [String], red: [String]) {
+        var m = ended(
+            1, "3 files changed · 6 commands, 1 failed · \(words)",
+            ran: [
+                .init(
+                    command: "cp a b", end: "exit code 1: commands can't reach your home folder or Desktop", ok: false)
+            ])
+        m.evidence?.tests = .init(
+            command: "make test | tail", end: end, why: "exit code 0", tests: [.init(path: "test_a.py", how: "edited")],
+            after: ["report.html"], stale: false, files: "f")
+        guard case .evidence(_, _, let details, let red) = ChatRow.build([m], live: [:], names: [:]).last else {
+            throw CancellationError()
+        }
+        return (details, red)
+    }
+    let passed = try row(.passed, "Tests passed")
+    #expect(passed.red == ["1 failed"])
+    #expect(
+        passed.details == [
+            "Ran cp a b · failed, exit code 1: commands can't reach your home folder or Desktop",
+            "Tests the model chose to run: make test | tail · passed",
+            "Test or control file edited: test_a.py", "Changed after the tests: report.html",
+        ])
+    #expect(try row(.unknown, "Test result not known").red == ["1 failed"])
+    #expect(try row(.failed, "✕ Tests didn't pass").red == ["1 failed", "✕ Tests didn't pass"])
+    #expect(try row(.partly, "x").red == ["1 failed", "x"])
+}
+
+@MainActor @Test func theResultLineColoursOnlyItsRedParts() {
+    let text = EvidenceView.coloured("6 commands, 1 failed · No check was run", red: ["1 failed"])
+    let red = text.runs.filter { $0.foregroundColor == Color(Look.red) }.map { String(text[$0.range].characters) }
+    #expect(red == ["1 failed"])
+}
+
+@Test func whyAStepDidntWorkStillShowsWhenTheChatIsOpenedAgain() {
+    var m = msg(2, .tool, "Run cp a ~/Desktop")
+    m.step = StepInfo(tool: "run_command", state: .blocked)
+    m.why = "commands have no network"
+    let rows = ChatRow.build([msg(1, .user, "fix"), m], live: [:], names: [:])
+    guard case .step(_, let text, let problem, _, _, _) = rows.last else {
+        Issue.record("no step")
+        return
+    }
+    #expect(text == "Run cp a ~/Desktop · blocked: commands have no network" && problem)
 }
 
 @Test func attackHAQuoteNotOnThePageIsAProblemAndListedFirst() {
@@ -248,12 +298,12 @@ private func checkedTask(_ end: Evidence.Check.End, tests: [String] = [], stale:
                 details: [
                     "“free for schools” · https://a.com/p",
                     "“billed yearly” · https://a.com/p, an address the answer doesn't give",
-                ], problem: false))
-    guard case .evidence(_, _, let details, let problem) = row([found, lost]) else {
+                ], red: []))
+    guard case .evidence(_, _, let details, let red) = row([found, lost]) else {
         Issue.record("no evidence line")
         return
     }
-    #expect(problem && details.first == "✕ Not on any page it read: “free for all”")
+    #expect(red == ["from the core"] && details.first == "✕ Not on any page it read: “free for all”")
 }
 
 @Test func thinkingIsItsOwnRowAboveTheReply() {
