@@ -13,7 +13,9 @@ enum ChatRow: Hashable, Identifiable {
     /// Switching models and undoing leave a divider. An undo's can be undone (`undo`).
     case divider(id: UInt64, text: String, undo: Bool = false)
     /// A tool call: "Read src/a.rs · 48 lines", with its tool (for the icon) and how it ended.
-    case step(id: UInt64, text: String, problem: Bool, tool: String = "", state: StepState = .done)
+    /// `page`: a web page it made or edited, to open in your browser.
+    case step(
+        id: UInt64, text: String, problem: Bool, tool: String = "", state: StepState = .done, page: String? = nil)
     /// What a task is doing now: "Waiting for the model", "Loading", "Writing", or why it ended.
     case state(id: UInt64, text: String, problem: Bool)
     /// "Continue" under the chat's last task when it stopped or was interrupted (UI.md section 6).
@@ -30,7 +32,7 @@ enum ChatRow: Hashable, Identifiable {
         case .agent(let id, _): "a\(id)"
         case .divider(let id, _, _): "d\(id)"
         case .state(let id, _, _): "s\(id)"
-        case .step(let id, _, _, _, _): "t\(id)"
+        case .step(let id, _, _, _, _, _): "t\(id)"
         case .resume(let id): "r\(id)"
         case .evidence(let id, _, _, _): "e\(id)"
         }
@@ -96,7 +98,7 @@ enum ChatRow: Hashable, Identifiable {
             }
         }
         if let e = ending { rows.append(e) }
-        return rows + steers.map { .steer(id: $0.id, text: $0.text, waiting: true) }
+        return PageOpener.mark(rows) + steers.map { .steer(id: $0.id, text: $0.text, waiting: true) }
     }
 
     /// What the model said, under its thinking if it did any. Thinking with no words yet is one row.

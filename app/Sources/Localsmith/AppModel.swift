@@ -98,6 +98,7 @@ final class AppModel {
     /// The Settings tab shown, and how to open the Settings window (set by the app).
     var settingsTab: SettingsTab = .general
     var showSettings: (() -> Void)?
+    var showPage: @MainActor (URL) -> Bool = PageOpener.show
     /// Why the last secret-name change was refused, shown in Settings' Safety tab.
     var secretsProblem: String?
     /// The core's refusal of a tool folder, in its own words.

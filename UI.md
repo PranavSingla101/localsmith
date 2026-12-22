@@ -348,7 +348,8 @@ With a warning, a second line. With something to see, it's below:
 - **No file open:** one row with the project's name, collapse, full width and close. The tree fills the panel.
 - Its header lines up with the chat's.
 - **Tabs:** one click opens a temporary tab (slanted name) that the next file replaces. Double-click keeps it.
-- **Buttons:** full width, close, source or formatted (Markdown), collapse all folders, hide the tree, and `⋯`: Add to chat `A`, Copy path `C`, Open in editor `O`, Show in Finder `F`, Wrap lines, Close other tabs `T`.
+- **Buttons:** full width, close, source or formatted (Markdown), collapse all folders, hide the tree, and `⋯`: Add to chat `A`, Copy path `C`, Open in Browser (web pages), Open in editor `O`, Show in Finder `F`, Wrap lines, Close other tabs `T`.
+- **Open in Browser** shows for `.html` and `.htm` files, here and on the last step in the chat that made or edited the page. Only your click opens it, in the app your Mac uses for web addresses.
 - **Resize:** drag the panel's edge or the tree's edge, use arrow keys on either, or double-click to reset.
 - **Tree:** coloured file symbols, `M` edited, `A` new, ignored folders in grey, full name and folder on hover, arrow keys to move. Right-click a file for its menu, including Undo changes.
 - **Filter** matches names only. It doesn't search inside files.

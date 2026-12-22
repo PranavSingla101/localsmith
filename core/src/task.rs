@@ -4999,7 +4999,7 @@ mod tests {
         let (mut s, _, _) =
             project(&[], Mode::Manual, vec![vec![call(0, "run_command", json!({"command": "open a.html"}))]]);
         s.run_next();
-        assert!(s.results(2)[0].contains("Tell the person what to open"));
+        assert!(s.results(2)[0].contains("tell the person to click Open in Browser"));
     }
 
     #[test]

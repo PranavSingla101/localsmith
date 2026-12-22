@@ -1647,7 +1647,7 @@
  {
   "stage": "2.6c",
   "file": "app/Sources/Localsmith/ChatRows.swift",
-  "old": "        if let e = ending { rows.append(e) }\n        return rows",
+  "old": "        if let e = ending { rows.append(e) }\n        return PageOpener.mark(rows)",
   "new": "        return rows"
  },
  {
@@ -2413,7 +2413,7 @@
  {
   "stage": "3.5",
   "file": "app/Sources/Localsmith/ChatRows.swift",
-  "old": "        return rows + steers.map { .steer(id: $0.id, text: $0.text, waiting: true) }",
+  "old": "        return PageOpener.mark(rows) + steers.map { .steer(id: $0.id, text: $0.text, waiting: true) }",
   "new": "        return rows",
   "what": "app: waiting steers are shown"
  },
@@ -5200,7 +5200,7 @@
  {
   "stage": "7",
   "file": "core/src/tools.rs",
-  "old": "    (\"open\", \"open can't work here: commands can't open apps, files or web pages. Tell the person what to open\"),\n",
+  "old": "    (\n        \"open\",\n        \"open can't work here: commands can't open apps, files or web pages. For an HTML file in the project, tell the person to click Open in Browser beside its step or in the Files panel; no server is needed\",\n    ),\n",
   "new": "",
   "what": "open is tried in the sandbox instead of refused with a reason"
  },
@@ -5371,5 +5371,54 @@
   "old": "let read = p.why == nil ? nil : p.read",
   "new": "let read = p.why != nil ? nil : p.read",
   "what": "facts that could not be refreshed look current"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/PageOpener.swift",
+  "old": "tool != \"delete_file\" else",
+  "new": "true else",
+  "what": "a deleted page still offers to open"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/PageOpener.swift",
+  "old": "seen.insert(path).inserted, ",
+  "new": "",
+  "what": "a page edited five times has five buttons"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/PageOpener.swift",
+  "old": "guard isPage(path), !parts.contains(\"..\")",
+  "new": "guard !parts.contains(\"..\")",
+  "what": "anything opens in the browser, not only pages"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/PageOpener.swift",
+  "old": "!parts.contains(\"..\"), ",
+  "new": "",
+  "what": "a page outside the project opens"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/PageOpener.swift",
+  "old": "parts.first != \"\"",
+  "new": "true",
+  "what": "a full path opens as if in the project"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/PageOpener.swift",
+  "old": "        ask(.filesRead(project: p.project, path: path)) { [weak self] r in\n            guard let self, case .opened = r else { return }\n            if !showPage(url)",
+  "new": "        do {\n            if !showPage(url)",
+  "what": "a page opens without the core checking its file"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/ChatRows.swift",
+  "old": "return PageOpener.mark(rows)",
+  "new": "return rows",
+  "what": "no step offers to open its page"
  }
 ]

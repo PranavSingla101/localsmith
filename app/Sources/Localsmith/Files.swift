@@ -272,6 +272,7 @@ struct FilesPanel: View {
                 Text(Browser.crumbs(path)).zfont(size: 12).foregroundStyle(Color(Look.quiet)).lineLimit(1)
                     .truncationMode(.head)
                 Spacer()
+                if PageOpener.isPage(path) { OpenPageButton { model.openPage(path, in: project) } }
                 if Browser.isMarkdown(path) {
                     icon(
                         b.formatted ? "chevron.left.forwardslash.chevron.right" : "doc.richtext", "Source or formatted"
@@ -329,6 +330,7 @@ struct FilesPanel: View {
             NSPasteboard.general.setString(path, forType: .string)
         }
         .keyboardShortcut("c", modifiers: [])
+        if PageOpener.isPage(path) { Button(PageOpener.title) { model.openPage(path, in: project) } }
         Button("Open in Editor") { NSWorkspace.shared.open(url) }.keyboardShortcut("o", modifiers: [])
         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
             .keyboardShortcut("f", modifiers: [])

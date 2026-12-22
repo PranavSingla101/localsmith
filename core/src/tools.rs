@@ -32,7 +32,8 @@ const TOOLS: &[(&str, &str, &[&str])] = &[
     (
         "run_command",
         "Runs one command line in the project's sandbox and waits for it to end. No network, not even localhost, so \
-         no servers; it can't open apps or pages",
+         no servers; it can't open apps or pages: the \
+         person opens an HTML file with Open in Browser beside its step",
         &["command"],
     ),
     ("update_tasks", "Replaces the task list beside the chat: a list of {\"text\", \"done\"}", &["tasks"]),
@@ -219,7 +220,10 @@ const CANT: &[(&str, &str)] = &[
     ("su", "su can't work here: commands never get more rights"),
     ("ssh", "ssh can't work here: commands have no network"),
     ("scp", "scp can't work here: commands have no network"),
-    ("open", "open can't work here: commands can't open apps, files or web pages. Tell the person what to open"),
+    (
+        "open",
+        "open can't work here: commands can't open apps, files or web pages. For an HTML file in the project, tell the person to click Open in Browser beside its step or in the Files panel; no server is needed",
+    ),
     ("osascript", "osascript can't work here: commands can't control other apps"),
     ("security", "security can't work here: commands can't use the Keychain"),
     ("launchctl", "launchctl can't work here: commands can't start services"),

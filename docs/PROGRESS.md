@@ -33,6 +33,7 @@ The soak passed on 7 Dec.
 | Typing "undo" | Built, 23 Dec | Opens the app's own Undo instead of going to the model; the model is told it can't undo, and when you did |
 | Faster clicks | Built, 23 Dec | A sidebar row opens as the button goes down, not up; row heights are kept, so chats draw in about 65 to 135 ms from the press, from 175 to 285 (benchmark, a copy of the real chats, button held 100 ms); a chat opens at its newest message; rows show the pointer |
 | Simpler Mission Control | Built, 23 Dec | Seen tasks and empty facts are gone; new look; read again when you come back to the app |
+| Open in Browser | Built, 23 Dec | Web pages open from their step and the Files panel, by your click only |
 | Two weeks of daily use | Not started | Yours |
 
 ## Stage 6

@@ -373,6 +373,10 @@ Model asks for an action
 - Only the text inside neo's page fence is kept, and it goes inside Localsmith's own fence. neo's fence, tips and notes are removed before the model sees anything. `name_session` is never called, since its summary is sent for analytics.
 - The browser switch checks whether neo listens beyond this Mac, and warns if it does.
 
+**Pages the agent made**
+- **Open in Browser** opens an HTML file in the project in your own browser. Only your click does it; the agent has no tool for it. The core first opens the file as the Files panel does, so secrets and files leading outside the project are refused.
+- The page then runs outside the sandbox and can use the internet, as when you double-click it in Finder. The button says so on hover.
+
 **Acting on pages**
 - Each click or typed text asks, showing the site, the button's name and the exact text.
 - "Allow this site for this chat" covers ordinary clicks only.

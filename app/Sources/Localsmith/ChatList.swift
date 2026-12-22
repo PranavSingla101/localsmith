@@ -14,6 +14,8 @@ struct ChatList: NSViewRepresentable {
     var deleteSteer: (UInt64) -> Void = { _ in }
     /// "Undo to here" on a message or divider; nil outside a project, where there's no undo.
     var undo: ((UInt64) -> Void)?
+    /// Open in Browser on a step that made a web page.
+    var openPage: (String) -> Void = { _ in }
 
     func makeCoordinator() -> Lister { Lister() }
 
@@ -42,6 +44,7 @@ struct ChatList: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.resume = resume
         context.coordinator.undo = undo
+        context.coordinator.openPage = openPage
         context.coordinator.editSteer = editSteer
         context.coordinator.deleteSteer = deleteSteer
         guard let table = scroll.documentView as? NSTableView else { return }
@@ -104,6 +107,7 @@ final class ListTable: NSTableView {
     var rows: [ChatRow] = []
     var chat: UInt64?
     var resume: () -> Void = {}
+    var openPage: (String) -> Void = { _ in }
     var undo: ((UInt64) -> Void)?
     var editSteer: (UInt64) -> Void = { _ in }
     var deleteSteer: (UInt64) -> Void = { _ in }
@@ -238,7 +242,7 @@ final class ListTable: NSTableView {
             row: r, gap: gap(row), thinkingOpen: open.contains(r.id), resume: { [weak self] in self?.resume() },
             undo: undo, editSteer: { [weak self] in self?.editSteer($0) },
             deleteSteer: { [weak self] in self?.deleteSteer($0) },
-            toggle: { [weak self] in self?.toggle(r.id) })
+            openPage: { [weak self] in self?.openPage($0) }, toggle: { [weak self] in self?.toggle(r.id) })
     }
 }
 
@@ -253,6 +257,7 @@ struct RowView: View {
     var undo: ((UInt64) -> Void)?
     var editSteer: (UInt64) -> Void = { _ in }
     var deleteSteer: (UInt64) -> Void = { _ in }
+    var openPage: (String) -> Void = { _ in }
     /// Opens or closes the row's thinking or evidence.
     var toggle: () -> Void = {}
     /// The pointer is over your message: Undo shows only then, like Claude's message actions.
@@ -314,8 +319,11 @@ struct RowView: View {
             }
         case .state(_, let text, let problem):
             wrapping(text).zfont(.callout).foregroundStyle(Color(problem ? Look.red : Look.quiet))
-        case .step(_, let text, let problem, let tool, let state):
-            StepLine(text: text, problem: problem, tool: tool, state: state)
+        case .step(_, let text, let problem, let tool, let state, let page):
+            HStack(spacing: 10) {
+                StepLine(text: text, problem: problem, tool: tool, state: state)
+                if let page { OpenPageButton { openPage(page) } }
+            }
         case .resume:
             Button("Continue", action: resume).accessibilityHint("Sends “Continue” as your message")
         case .evidence(_, let line, let details, let problem):

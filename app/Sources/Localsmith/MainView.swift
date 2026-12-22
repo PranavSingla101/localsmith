@@ -326,7 +326,8 @@ private struct ChatScreen: View {
                     model.messages[chat] ?? [], live: model.live, names: names, steers: model.steers[chat] ?? []),
                 resume: { model.resume(chat) },
                 editSteer: { model.editSteer($0, in: chat) }, deleteSteer: { model.deleteSteer($0, in: chat) },
-                undo: summary?.project == nil ? nil : { model.previewUndo(chat: chat, message: $0) })
+                undo: summary?.project == nil ? nil : { model.previewUndo(chat: chat, message: $0) },
+                openPage: { model.openPage($0, in: model.filesProject(chat)) })
             VStack(spacing: 6) {
                 if let card = model.approvals[chat] {
                     ApprovalPanel(model: model, chat: chat, card: card)

@@ -691,3 +691,13 @@ What Undo keeps, checks and restores is unchanged.
 - **Coming back to the app** with the page open reads it again, once a minute at most. Before, a page left open overnight kept last night's facts. Times on it move each minute.
 
 What it can do is unchanged: it approves nothing, and approvals and failed tasks can't be hidden.
+
+## 23 Dec 2026: Open in Browser (Stage 7, your request)
+
+On 19 Dec you typed "open it in web". The model made 9 tool calls, then told you to use Finder.
+
+- **The button** is on the last step that made or edited an `.html` or `.htm` file, and in the Files panel and its menu. A page a later step deleted has none.
+- **Only your click opens it (guardrail text added, with your OK).** The model has no tool for it. The core first opens the file as the Files panel does, so a secret, a link out of the project, a file over 2 MB or one that's gone is refused.
+- **The risk you accepted:** the page runs in your browser, outside the sandbox, and can use the internet. A page the model wrote could send out what's written in it. This is the same as double-clicking it in Finder. The button says so on hover.
+- **Which app:** the one that opens web addresses, not the one set for `.html` files, which may be an editor.
+- **The model** is told about the button, so it can point you to it rather than try `open` or a server. This is an instruction, so a model can still ignore it. Not tried with a real model.
