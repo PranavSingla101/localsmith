@@ -38,3 +38,6 @@ After a run, save the score so the model menu shows it and trust follows it (2 i
 
 ## Stage 6.7
 Browsing with real models: [browser/RESULT.md](browser/RESULT.md).
+
+## Code search
+Questions about real code, answered with `search_files`: [search/RESULT.md](search/RESULT.md).

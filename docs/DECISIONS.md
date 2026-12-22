@@ -659,3 +659,13 @@ You asked for these four after an audit of what works badly for local coding ("n
 **Reasons.** Why a task failed, stopped or was cut off is saved with your message (`messages.why`), keys hidden, and shown under it. In an open chat the bar at the top now shows only when it has a fix to offer. Tasks from before this have no saved reason.
 
 **Limits raised:** `files.rs` 940 to 1040, `run.rs` 780 to 795, `task.rs` 2060 to 2085, `tools.rs` 450 to 470, `db.rs` 1580 to 1590.
+
+## 22 Dec 2026: A search says what it skipped (Stage 7, your request)
+
+Asking Qwen 4 real questions ([result](../evals/search/RESULT.md)) showed two weak spots, and you asked for both to be fixed.
+
+**Skipped files are named (a guardrail change, with your OK).** A search left out files with secret-looking names and said nothing, so ordinary code such as `secrets.rs` went missing. It now ends with "not searched, as their names look secret:" and up to 5 names, then how many more. They still aren't opened, and a search for a secret file's own name still doesn't find it. This shows the model nothing new: `list_files` already names them. Reading one still asks you.
+
+**Capitals.** "Nothing found" now says whether small and capital letters counted as the same.
+
+**Limit raised:** `files.rs` 1040 to 1060.

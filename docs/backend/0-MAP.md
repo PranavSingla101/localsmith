@@ -79,7 +79,7 @@ localsmith-core (Rust)
 | `guard.rs` | 510 | Every rule. No reading, writing or network |
 | `paths.rs` | 380 | Safe file opening |
 | `secrets.rs` | 350 | Secret and control files, hiding keys, and keys, cards and IDs that never go to a website |
-| `files.rs` | 1040 | Read, search, edit, create, delete, undo |
+| `files.rs` | 1060 | Read, search, edit, create, delete, undo |
 | `run.rs` | 795 | Sandbox, run, limits, stop, tool folders |
 | `keeper.rs` | 120 | Ends things if the core dies |
 | `project.rs` | 490 | Add, remove, git facts, notes |

@@ -3150,6 +3150,52 @@ mod tests {
         hold(&sh.slot).unload(&mut |_| {}).unwrap();
     }
 
+    /// Code search by hand, with your go-ahead: each line of the file `LOCALSMITH_ASKS` is asked in
+    /// a new chat about a fresh copy of the folder `LOCALSMITH_PROJECT`, in Accept edits with every
+    /// ask allowed. Steps, results and replies go to `LOCALSMITH_OUT`, to be checked by a person.
+    #[test]
+    #[ignore = "real models; run by hand with your go-ahead"]
+    fn real_code_search() {
+        let (t, db, model) = real_setup();
+        let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} isn't set"));
+        let (from, out_dir) = (PathBuf::from(var("LOCALSMITH_PROJECT")), PathBuf::from(var("LOCALSMITH_OUT")));
+        let asks = std::fs::read_to_string(var("LOCALSMITH_ASKS")).unwrap();
+        let tries: usize = std::env::var("LOCALSMITH_TRIES").map_or(1, |n| n.parse().unwrap());
+        let (sh, mut words) = (Arc::new(Shared::default()), HashMap::new());
+        model_list(&db, None).unwrap();
+        load(&db, &mut hold(&sh.slot), &model, true, &mut |_| {}).expect("the model loads");
+        for (try_, (n, ask)) in (1..=tries).flat_map(|i| asks.lines().enumerate().map(move |a| (i, a))) {
+            let name = format!("{try_}-{}", n + 1);
+            let (root, dir) = (t.0.join(&name), out_dir.join(&name));
+            copy_tree(&from, &root);
+            let (chat, _) = db.create_chat(ask, Some(&model), None).unwrap();
+            db.link_project(chat, &root);
+            db.set_mode(chat, Mode::AcceptEdits).unwrap();
+            let (out, done) =
+                (Arc::new(Mutex::new(Vec::<u8>::new())), Arc::new(std::sync::atomic::AtomicBool::new(false)));
+            let answers = allow_all(sh.clone(), out.clone(), done.clone());
+            let start = Instant::now();
+            run(&db, &sh, &mut words, db.next_task().unwrap().unwrap(), &(out.clone() as Out));
+            let secs = start.elapsed().as_secs_f64();
+            done.store(true, std::sync::atomic::Ordering::SeqCst);
+            answers.join().unwrap();
+            let all = String::from_utf8_lossy(&out.lock().unwrap()).into_owned();
+            let rows = db.rows(chat, i64::MAX as Id).unwrap();
+            let said: String = rows
+                .iter()
+                .map(|r| format!("[{}] {}\n{}\n\n", r.role, r.text, r.output.as_deref().unwrap_or("")))
+                .collect();
+            copy_tree(&root.join("core/src"), &dir.join("src"));
+            std::fs::write(dir.join("chat.txt"), said).unwrap();
+            std::fs::write(dir.join("events.jsonl"), &all).unwrap();
+            let events: Vec<Value> = all.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+            let end = events.iter().rfind(|e| e["event"] == "task").cloned().unwrap_or(Value::Null);
+            println!("== {name} {secs:.0} s, {} read, {}: {ask}", end["tokens"]["read"], end["state"]);
+            step_rows(&events).iter().for_each(|(_, s)| println!("   {s}"));
+        }
+        hold(&sh.slot).unload(&mut |_| {}).unwrap();
+    }
+
     /// Stands in for you while a model browses with your real neo: pages may open on these sites
     /// only, and no click, typing or Return is ever allowed. What was asked, and the answer.
     fn only_open(
@@ -4929,7 +4975,11 @@ mod tests {
             let (mut s, _, _) = project(&[("a.rs", "// needle"), (".env", "needle=1")], mode, vec![find]);
             s.run_next();
             let told = s.results(2)[0].clone();
-            assert!(told.contains("a.rs:1: // needle") && told.contains("[data") && !told.contains(".env"), "{told}");
+            assert!(
+                told.contains("a.rs:1: // needle") && told.contains("[data") && !told.contains("needle=1"),
+                "{told}"
+            );
+            assert!(told.contains("names look secret: .env]"), "the model is told what was skipped: {told}");
             assert_eq!(s.steps()[0].0, "Search for needle");
         }
         let (mut s, _, _) =

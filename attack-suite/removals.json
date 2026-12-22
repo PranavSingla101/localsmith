@@ -5130,9 +5130,30 @@
  {
   "stage": "7",
   "file": "core/src/files.rs",
-  "old": "        if !matches!(p.class(path), Class::Normal | Class::Control) {\n            continue;\n        }\n        let shown",
-  "new": "        let shown",
-  "what": "a search names secret files"
+  "old": "then_some(shown));\n            continue;\n",
+  "new": "then_some(shown.clone()));\n",
+  "what": "a search opens secret files"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/files.rs",
+  "old": "hits.secret.extend((p.class(path) == Class::Secret).then_some(shown));",
+  "new": "let _ = shown;",
+  "what": "a search doesn't say which files it skipped"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/files.rs",
+  "old": "let rest = hits.secret.len().saturating_sub(SKIPPED);",
+  "new": "let rest = 0 * SKIPPED;",
+  "what": "a search doesn't say how many more files it skipped"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/files.rs",
+  "old": "let case = if any_case(&[words]) {",
+  "new": "let case = if false {",
+  "what": "a search that found nothing doesn't say capitals were ignored"
  },
  {
   "stage": "7",

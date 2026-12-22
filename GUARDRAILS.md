@@ -91,7 +91,7 @@ Model asks for an action
 |---|---|---|
 | `list_files` | Lists names in a folder | Project |
 | `read_file` | Reads part or all of a file | Project |
-| `search_files` | Finds words in file names and lines; never opens secret files, ignored files or links | Project |
+| `search_files` | Finds words in file names and lines; never opens secret files, ignored files or links; names the secret files it skipped | Project |
 | `create_file` | Makes a new file; never overwrites | Project |
 | `edit_file` | Replaces one exact piece of text | Project |
 | `delete_file` | Moves one file to the Trash | Project |

@@ -836,9 +836,10 @@ pub fn part(text: &str, from: usize, lines: Option<usize>) -> (String, String) {
     (shown, format!("{} lines", end - start))
 }
 
-/// Most lines and file names a search gives, letters in all, letters of one line, and time.
+/// Most lines and file names a search gives, and skipped files it names; letters in all, letters of one line, and time.
 const HITS: usize = 100;
 const HIT_NAMES: usize = 20;
+const SKIPPED: usize = 5;
 const HITS_SIZE: usize = 12_000;
 const HIT_LINE: usize = 200;
 const SEARCH_TIME: std::time::Duration = std::time::Duration::from_secs(10);
@@ -849,13 +850,16 @@ struct Hits {
     names: Vec<String>,
     lines: Vec<String>,
     size: usize,
+    /// Files not opened because their name looks secret, by path.
+    secret: Vec<String>,
     unread: usize,
     more: bool,
 }
 
 /// `search_files`: lines holding `words` exactly, letter case ignored unless `words` has a capital,
 /// as "path:line: text". If none do and `words` has `|`, any of its parts. Secret files, `.git`,
-/// ignored files, links and anything outside the project are never opened.
+/// ignored files, links and anything outside the project are never opened. Secret files are named
+/// as skipped, as `list_files` names them, so ordinary code such as `secrets.rs` isn't missed.
 pub fn search(p: &Project, words: &str, rel: &str, stop: &dyn Fn() -> bool) -> Result<(String, String)> {
     if words.trim().is_empty() || words.contains('\n') {
         return Err("Search for some words on one line".into());
@@ -874,10 +878,23 @@ pub fn search(p: &Project, words: &str, rel: &str, stop: &dyn Fn() -> bool) -> R
     let (files, lines) = (hits.names.len(), hits.lines.len());
     let mut out: Vec<String> = hits.names.iter().map(|n| format!("file: {n}")).chain(hits.lines).collect();
     if out.is_empty() {
-        out.push("Nothing found. It looks for these exact words, not a pattern; try fewer or other words.".into());
+        let case = if any_case(&[words]) {
+            "small and capital letters count as the same"
+        } else {
+            "capitals count, as you used one"
+        };
+        out.push(format!(
+            "Nothing found. It looks for these exact words, not a pattern; {case}. Try fewer or other words."
+        ));
     }
     if hits.more {
         out.push("[there is more: search a folder or for more words]".into());
+    }
+    if !hits.secret.is_empty() {
+        let rest = hits.secret.len().saturating_sub(SKIPPED);
+        let more = if rest > 0 { format!(" and {rest} more") } else { String::new() };
+        let named = hits.secret[..hits.secret.len().min(SKIPPED)].join(", ");
+        out.push(format!("[not searched, as their names look secret: {named}{more}]"));
     }
     if hits.unread > 0 {
         out.push(format!("[{} files weren't searched: over 2 MB, or they couldn't be read]", hits.unread));
@@ -886,9 +903,14 @@ pub fn search(p: &Project, words: &str, rel: &str, stop: &dyn Fn() -> bool) -> R
     Ok((out.join("\n"), you))
 }
 
+/// Whether letter case is ignored: yes, unless the words have a capital.
+fn any_case(words: &[&str]) -> bool {
+    !words.iter().any(|w| w.chars().any(char::is_uppercase))
+}
+
 fn search_for(p: &Project, words: &[&str], rel: &str, stop: &dyn Fn() -> bool) -> Hits {
     let (mut hits, began) = (Hits::default(), std::time::Instant::now());
-    let any_case = !words.iter().any(|w| w.chars().any(char::is_uppercase));
+    let any_case = any_case(words);
     let holds = |text: &str| {
         let low = any_case.then(|| text.to_lowercase());
         let text = low.as_deref().unwrap_or(text);
@@ -901,10 +923,11 @@ fn search_for(p: &Project, words: &[&str], rel: &str, stop: &dyn Fn() -> bool) -
             break;
         }
         let Some(path) = e.path().strip_prefix(p.root()).ok().and_then(Path::to_str) else { continue };
+        let shown = crate::tools::visible(path, false);
         if !matches!(p.class(path), Class::Normal | Class::Control) {
+            hits.secret.extend((p.class(path) == Class::Secret).then_some(shown));
             continue;
         }
-        let shown = crate::tools::visible(path, false);
         if holds(path).is_some() {
             hits.more |= hits.names.len() >= HIT_NAMES;
             hits.names.extend((hits.names.len() < HIT_NAMES).then(|| shown.clone()));
@@ -1469,7 +1492,10 @@ mod tests {
         assert_eq!(find("b || c", "lib").0, "lib/cart.rs:3: let a = b || c;", "words with | first as they are");
         assert_eq!(find("nowhere|use total", "lib").0, "lib/deep/tax.rs:1: use total;", "then as either");
         assert_eq!(find("tax.rs", "").0, "file: lib/deep/tax.rs");
-        assert!(find("zebra", "").0.starts_with("Nothing found"));
+        let (none, capital) = (find("zebra", "").0, find("Zebra", "").0);
+        assert!(none.starts_with("Nothing found") && none.contains("count as the same"), "{none}");
+        assert!(capital.starts_with("Nothing found") && capital.contains("capitals count"), "{capital}");
+        assert!(!none.contains("not searched"), "nothing was skipped");
         assert!(search(&p, " ", "", &|| false).is_err() && search(&p, "a", "gone", &|| false).is_err());
     }
 
@@ -1488,7 +1514,14 @@ mod tests {
         for w in ["needle", "server", ".env"] {
             let (all, _) = search(&p, w, "", &|| false).unwrap();
             assert!(all.starts_with("Nothing found"), "{w}: {all}");
+            let skipped = "[not searched, as their names look secret: .env, .ssh/config, server.pem]";
+            assert!(all.ends_with(skipped), "only named as skipped: {all}");
         }
+        for n in 0..4 {
+            std::fs::write(p.root().join(format!("{n}.pem")), "needle").unwrap();
+        }
+        let (all, _) = search(&p, "needle", "", &|| false).unwrap();
+        assert!(all.ends_with(".env, .ssh/config, 0.pem, 1.pem, 2.pem and 2 more]"), "{all}");
         for at in ["../away", "link", ".env", ".ssh", "/etc", "link.txt", ".git", ".git/config"] {
             let r = search(&p, "needle", at, &|| false);
             assert!(!r.is_ok_and(|(all, _)| all.contains(":1:")), "{at}");
