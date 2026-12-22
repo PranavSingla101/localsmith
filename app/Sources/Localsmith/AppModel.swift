@@ -89,6 +89,8 @@ final class AppModel {
         didSet { badge(needsYou) }  // the Dock's number is the page's
     }
     var testing: [UInt64: String] = [:]
+    /// When the page last asked for git to be read.
+    var missionRead = Date.distantPast
     var missionAsking = false
     var missionAgain = false
     /// Projects shown as last saved, until git and the notes are read again.

@@ -5343,5 +5343,33 @@
   "old": "return hit === table || hit.isDescendant(of: table)",
   "new": "_ = hit\n            return true",
   "what": "a click on the RAM card opens the chat under it"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "f.done.filter { unseen.contains($0.message) }",
+  "new": "f.done",
+  "what": "a finished task stays after you have seen it"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "screen == .mission, now().timeIntervalSince(missionRead) >= 60 else",
+  "new": "screen == .mission else",
+  "what": "every switch to the app reads every project again"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "guard coreRunning, screen == .mission, now()",
+  "new": "guard coreRunning, now()",
+  "what": "coming back reads git with another screen showing"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "let read = p.why == nil ? nil : p.read",
+  "new": "let read = p.why != nil ? nil : p.read",
+  "what": "facts that could not be refreshed look current"
  }
 ]

@@ -17,11 +17,19 @@ extension AppModel {
             self?.missionAnswered(nil)
         }
         let saved = screen != .mission
+        if !saved { missionRead = now() }
         ask(.missionGet(saved: saved), failed: failed) { [weak self] r in
             guard case .mission(let f) = r else { return self?.missionAnswered(nil) ?? () }
             if !saved { self?.missionChecking = Set(f.projects.map(\.id)) }
             self?.missionAnswered(f)
         }
+    }
+
+    /// You came back to the app with the page open: it's read again, or the morning would show last
+    /// night's facts. Once a minute at most, as each read goes through every project's files.
+    func cameToFront() {
+        guard coreRunning, screen == .mission, now().timeIntervalSince(missionRead) >= 60 else { return }
+        loadMission()
     }
 
     private func missionAnswered(_ facts: MissionFacts?) {
@@ -152,15 +160,15 @@ extension AppModel {
 
     /// A project's second line: its next step, else what's off in its notes, else its last commit.
     static func under(_ p: MissionProject) -> String {
-        if let n = p.next { return "Next: \(n.label)" }
-        if p.quiet == true { return "Quiet for 14 days" }
+        if let n = p.next { return "Next: \(n.label.replacing("`", with: ""))" }
         if let c = p.notes?.conflicts.first { return "Notes: \(c)" }
         return p.commit.map { "Last: \($0)" } ?? ""
     }
 
-    /// The words beside a project's name. While it's read again they say so, and aren't amber.
+    /// The words beside a project's name, if any. While it's read again an old warning says so, and
+    /// isn't amber.
     static func warning(_ p: MissionProject, checking: Bool) -> String? {
-        checking ? [p.warning, "checking…"].compactMap { $0 }.joined(separator: " · ") : p.warning
+        checking ? p.warning.map { "\($0) · checking…" } : p.warning
     }
 
     /// The page's sections, each in the core's order. Projects: work left for 3 days first,
@@ -169,21 +177,45 @@ extension AppModel {
         var needs: [Attention] = []
         var running: [MissionTask] = []
         var done: [MissionTask] = []
-        var unseen: Set<UInt64> = []
         var projects: [MissionProject] = []
         var quiet: [MissionProject] = []
     }
 
     static func page(_ f: MissionFacts) -> MissionPage {
+        let unseen = Set(f.order.filter { $0.kind == "unseen" }.compactMap(\.message))
         var page = MissionPage(
-            needs: f.order.filter { $0.rank <= 3 }, running: f.running, done: f.done,
-            unseen: Set(f.order.filter { $0.kind == "unseen" }.compactMap(\.message)))
+            needs: f.order.filter { $0.rank <= 3 }, running: f.running,
+            done: f.done.filter { unseen.contains($0.message) })  // once seen, it's old news
         let left = f.order.filter { $0.kind == "left" }.compactMap(\.project)
         let first = left.compactMap { id in f.projects.first { $0.id == id } }
         let rest = f.projects.filter { !left.contains($0.id) }
         page.projects = first + rest.filter { $0.quiet != true }
         page.quiet = rest.filter { $0.quiet == true }
         return page
+    }
+
+    /// What the pointer over a project says: its facts, each with where it came from, and what's off.
+    static func tip(_ p: MissionProject, now: Date) -> String {
+        let facts = details(p, now: now).map { "\($0.name): \($0.text) (\($0.source))" }
+        let off = (p.notes?.conflicts ?? []).map { "Notes disagree: \($0)" }
+        return ([p.why].compactMap { $0 } + facts + off).joined(separator: "\n")
+    }
+
+    /// Only what's known. Uncommitted work is beside the name already.
+    static func details(_ p: MissionProject, now: Date) -> [MissionFact] {
+        var out: [MissionFact] = []
+        if let n = p.next {
+            out.append(MissionFact(name: "Next", text: n.text.replacing("`", with: ""), source: n.source))
+        }
+        if let c = p.commit {
+            let when = p.committed.map { " · \(ago($0, now: now))" } ?? ""
+            // Read again each time the page opens, so when matters only if that failed.
+            let read = p.why == nil ? nil : p.read.map { ", read \(ago($0, now: now)) earlier" }
+            out.append(
+                MissionFact(
+                    name: "Last", text: c + when, source: (p.branch.map { "git, on \($0)" } ?? "git") + (read ?? "")))
+        }
+        return out
     }
 
     /// "now", "12 min", "3 h", "2 days": how long ago, short.
@@ -196,4 +228,11 @@ extension AppModel {
         default: return s / 86400 == 1 ? "1 day" : "\(s / 86400) days"
         }
     }
+}
+
+/// One fact about a project, with where it came from.
+struct MissionFact: Equatable {
+    let name: String
+    let text: String
+    let source: String
 }

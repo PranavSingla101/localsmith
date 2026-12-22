@@ -682,3 +682,12 @@ On 19 Dec you typed "undo" after a page was deleted. The model looked in the Tra
 What Undo keeps, checks and restores is unchanged.
 
 **Limits raised:** `task.rs` 2085 to 2095, `prompt.rs` 470 to 480.
+
+## 23 Dec 2026: Mission Control shows less, and looks better (Stage 7, your request)
+
+- **Taken out:** finished tasks you've already opened, "not seen", "Quiet for 14 days", "Not known", "0 uncommitted, 0 unpushed", when git was read (unless reading failed), and Run tests in a project with no check command. This replaces 22 Dec's rule that a finished task which changed something stays in Done for 7 days after you've seen it. The core still sends it; the page leaves it out.
+- **The look:** a bigger heading with a mark, bigger rows with a thin line between them, times at the right, grey pills for buttons (white for Review), and a lighter row under the pointer. The column is 800 points, not the chat's 1080, as short rows looked lost in it.
+- **Projects no longer open.** You didn't like rows expanding and moving, so the arrow is gone and a row stays where it is. Clicking one does what Continue does. Its sources, a failed refresh and disagreeing notes show under the pointer; Run tests and its result are on the row.
+- **Coming back to the app** with the page open reads it again, once a minute at most. Before, a page left open overnight kept last night's facts. Times on it move each minute.
+
+What it can do is unchanged: it approves nothing, and approvals and failed tasks can't be hidden.

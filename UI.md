@@ -121,33 +121,33 @@ Remove from Localsmith
 ```
 2 things need you
 ╭─────────────────────────────────────────────────╮
-│ ▲  Run make bench                     [Review]  │
-│    notebook · 12 min                            │
-│ ▲  Ollama limits                       [Open]   │
+│ ▲  Run make bench             12 min  [Review]  │
+│    notebook                                     │
+│ ▲  Ollama limits                                │
 │    orderledger · your notes · 20 Nov            │
 ╰─────────────────────────────────────────────────╯
 Running
-│ ●  Fix cart                                  ■  │
-│    orderledger · 2 min                          │
+│ ●  Fix cart                           2 min  ■  │
+│    orderledger                                  │
 │ ○  Fix parser                                   │
-│    job-search · next                            │
+│    job-search · waiting its turn                │
 Done
-│ ✓  Review policy                         [See]  │
+│ ✓  Review policy                          3 h   │
 │    orderledger · 2 files · tests passed         │
 Projects
-│ ›  orderledger       2 uncommitted   [Continue] │
+│ 🗀  orderledger       2 uncommitted   [Continue] │
 │    Next: T-033                                  │
 Show 6 more
 ```
-- Simplified and approved 24 Nov: short words, two-line rows, one button each. Each section is one rounded group, and empty ones are hidden.
+- Simplified and approved 24 Nov: short words, two-line rows, one button at most. Each section is one rounded group with a thin line between rows, and empty ones are hidden. The column is 800 points. The time is at the right; on hover, `×` takes its place.
 - The heading is the summary: "2 things need you", "Nothing needs you", or "All clear" (only when no project has a warning).
-- While git and the notes are read again, a project says "checking…" and its old warning is grey, not amber.
-- **Done** says what the task did, from the app's record. A chat that changed and ran nothing leaves once you've seen it.
+- While git and the notes are read again, a project's old warning is grey, not amber, and says "checking…". Coming back to the app reads an open page again, once a minute at most.
+- **Done** says what the task did, from the app's record. A task leaves once you've opened its chat. Click the row to open it.
 - A project with no next step shows what's off in its notes, else its last commit.
 - No text box; **New** has one.
 - **Review** opens the chat at its approval panel. There's no Allow or Deny here.
 - **Continue** opens the last chat with a short brief in the message box; nothing runs until you send.
-- **Projects:** one warning at most, failed tests before uncommitted work. Click a project for Last, Next, Changes and Tests, each with its source, and **Run tests**.
+- **Projects:** one warning at most, failed tests before uncommitted work. Rows never open or move: a click anywhere on one continues it. Point at it for Next and Last, each with its source. **Run tests** and its last result sit beside Continue once it has a check command.
 - **Run tests** runs the project's check command in the sandbox, under the same rules as auto-check. No model is used. It's off until a check command is set.
 - `×` on hover hides a note until tomorrow or until it changes, clears a finished task, or removes a queued one. Approvals can't be hidden.
 - A next step written by a model says "model's note".
