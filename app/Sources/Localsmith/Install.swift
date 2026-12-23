@@ -117,7 +117,7 @@ struct InstallCard: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(card.title).zfont(.headline)
             HStack(alignment: .firstTextBaseline) {
-                Text(card.command).zfont(.body, design: .monospaced).lineLimit(4)
+                Text(card.command).zfont(.body, design: .monospaced).fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityLabel("Install command: \(card.command)")
                 Button("Copy") {
@@ -207,6 +207,14 @@ struct ToolFolders: View {
                     Text(f).zfont(.body, design: .monospaced).textSelection(.enabled)
                     Spacer()
                     Button("Remove") { model.removeToolFolder(f) }.accessibilityLabel("Remove \(f)")
+                }
+            }
+            if let node = NodeSetup().toAdd(model.toolFolders) {
+                HStack {
+                    Text("Found Node \(node.version) at \(node.path)").textSelection(.enabled)
+                    Spacer()
+                    Button("Add") { model.addToolFolder(node.path) }.disabled(model.toolFolders.count >= 4)
+                        .accessibilityLabel("Add Node \(node.version)")
                 }
             }
             Button("Add Folder…", action: choose).disabled(model.toolFolders.count >= 4)

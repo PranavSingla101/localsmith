@@ -8,6 +8,9 @@ use crate::guard::Class;
 /// A name folded for comparing: lower case, with the letters macOS folds that `to_lowercase`
 /// leaves alone (the long s).
 pub fn fold(name: &str) -> String {
+    if name.is_ascii() {
+        return name.to_ascii_lowercase(); // the same, and much faster: a scan asks this of every file
+    }
     name.chars().flat_map(char::to_lowercase).map(|c| if c == 'ſ' { 's' } else { c }).collect()
 }
 
@@ -15,7 +18,8 @@ pub fn fold(name: &str) -> String {
 /// (`ß` as `ss`, `ﬁ` as `fi`, `ﬆ` as `st`). `fold` can't follow those, so such a name could
 /// open a secret or control file that no list here would catch.
 pub fn folds_wide(name: &str) -> bool {
-    name.chars().any(|c| c.to_lowercase().count() > 1 || c.to_lowercase().any(|l| l.to_uppercase().count() > 1))
+    !name.is_ascii()
+        && name.chars().any(|c| c.to_lowercase().count() > 1 || c.to_lowercase().any(|l| l.to_uppercase().count() > 1))
 }
 
 /// `*` matches any run of letters; everything else must match exactly. Both sides folded first.
@@ -24,6 +28,9 @@ fn glob(pattern: &str, name: &str) -> bool {
         None => pattern == name,
         Some((head, rest)) => {
             let Some(tail) = name.strip_prefix(head) else { return false };
+            if !rest.contains('*') {
+                return tail.ends_with(rest);
+            }
             (0..=tail.len()).filter(|i| tail.is_char_boundary(*i)).any(|i| glob(rest, &tail[i..]))
         }
     }
@@ -550,5 +557,40 @@ mod tests {
         let values = env_values("API_TOKEN=tok-1234567890\nDB=postgres://u:pw12345678@h/db\n");
         let out = hide_values("connecting to postgres://u:pw12345678@h/db with tok-1234567890 ok", &values);
         assert_eq!(out, "connecting to [secret hidden] with [secret hidden] ok");
+    }
+
+    #[test]
+    fn the_quick_name_rules_answer_as_the_full_ones_do() {
+        let slow = |n: &str| n.chars().flat_map(char::to_lowercase).collect::<String>();
+        fn tries(pattern: &str, name: &str) -> bool {
+            let Some((head, rest)) = pattern.split_once('*') else { return pattern == name };
+            let Some(tail) = name.strip_prefix(head) else { return false };
+            (0..=tail.len()).filter(|i| tail.is_char_boundary(*i)).any(|i| tries(rest, &tail[i..]))
+        }
+        for c in (0..128u8).map(char::from) {
+            assert_eq!(fold(&c.to_string()), slow(&c.to_string()));
+            assert!(c.to_lowercase().count() == 1 && c.to_lowercase().all(|l| l.to_uppercase().count() == 1));
+        }
+        let names = [
+            "",
+            "a.pem",
+            ".pem",
+            "a.pemx",
+            "pem",
+            "id_rsa",
+            "id_rsa.pub",
+            "xid_rsa",
+            "é.key",
+            "service-account.json",
+            "service-account-1.json",
+            "service-accountjson",
+            "a*b",
+            "aa",
+            "a",
+        ];
+        let own = ["*", "a*a", "*a*", "a*", "*a", "a*b*c", "service-account*.json"];
+        for p in own.iter().chain(SECRET_NAMES).chain(CONTROL_NAMES).chain(CONTROL_FOLDERS) {
+            names.iter().for_each(|n| assert_eq!(glob(p, n), tries(p, n), "{p} {n}"));
+        }
     }
 }

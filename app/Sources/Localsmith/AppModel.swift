@@ -89,15 +89,22 @@ final class AppModel {
         didSet { badge(needsYou) }  // the Dock's number is the page's
     }
     var testing: [UInt64: String] = [:]
+    /// When the page last asked for git to be read.
+    var missionRead = Date.distantPast
     var missionAsking = false
     var missionAgain = false
+    /// Projects shown as last saved, until git and the notes are read again.
+    var missionChecking: Set<UInt64> = []
     /// The Settings tab shown, and how to open the Settings window (set by the app).
     var settingsTab: SettingsTab = .general
     var showSettings: (() -> Void)?
+    var showPage: @MainActor (URL) -> Bool = PageOpener.show
     /// Why the last secret-name change was refused, shown in Settings' Safety tab.
     var secretsProblem: String?
     /// The core's refusal of a tool folder, in its own words.
     var toolsProblem: String?
+    /// Not now was pressed on the offer to add Node; it's made again when the app next opens.
+    var nodeDeclined = false
     var status = "Starting…"
     /// neo's changed tools waiting for you, and each chat's network warning (Browsing.swift).
     var neoChanged: NeoChanged?
@@ -134,6 +141,27 @@ final class AppModel {
     /// `⌥⌘M` opens the model list; `⌘\` hides the sidebar.
     var pickingModel = false
     var sidebarShown = true
+    /// The message box should take the keyboard: at launch, and when a screen opens other than by
+    /// a sidebar click. The box clears it once it has.
+    var wantsBox = true
+    /// Letters typed in the sidebar, for the message box to put after its text.
+    var typedAhead = ""
+
+    /// A printable key pressed in the sidebar: it goes to the message box, if this screen has one.
+    func typeIntoBox(_ keys: String) -> Bool {
+        guard screen != .mission, !keys.isEmpty,
+            keys.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) })
+        else {
+            return false
+        }
+        typedAhead += keys
+        wantsBox = true
+        return true
+    }
+
+    /// Projects open in the sidebar (Projects.swift).
+    var openProjects = AppModel.savedOpen()
+
     /// The window's zoom (Zoom.swift), 1 at actual size.
     var zoom = Zoom.saved()
     /// Tells VoiceOver something once, such as a reply that ended (UI.md section 17).
@@ -171,12 +199,16 @@ final class AppModel {
         }
     }
 
-    func open(_ screen: Screen) {
-        self.screen = screen
+    /// Shows a screen. Picked in the sidebar, the keyboard stays there; otherwise the message box
+    /// takes it.
+    func open(_ screen: Screen, fromSidebar: Bool = false) {
+        (self.screen, notFitting) = (screen, nil)  // a memory warning belongs to the screen it was asked on
+        wantsBox = !fromSidebar
         if screen == .mission { loadMission() }  // read again each time it's opened
         guard case .chat(let chat) = screen else { return }
         withdraw(chat)  // you're looking at it now
         newProject = chats.first { $0.chat == chat }?.project  // New starts in the project you were in
+        if let p = newProject, !openProjects.contains(p) { setOpen(p, true) }  // so its row shows picked
         ask(.chatOpen(chat: chat)) { [weak self] r in
             guard case .messages(let list, let more, let tasks) = r else { return }
             self?.messages[chat] = list.reversed()
@@ -190,6 +222,7 @@ final class AppModel {
         let place = screen
         let text = (drafts[place] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        if case .chat(let chat) = place, undoTyped(text, in: chat) { return }  // Undo.swift
         drafts[place] = nil
         let files = attached.removeValue(forKey: place).flatMap { $0.isEmpty ? nil : $0 }
         (found, choosing) = ([], nil)
@@ -318,9 +351,11 @@ final class AppModel {
             if t.part == .text { l.text += t.text } else { l.thinking += t.text }
             live[t.message] = l
         case .task(let t):
-            setState(t.message, in: t.chat, t.state)
+            setState(t.message, in: t.chat, t.state, why: t.why)
             if [.done, .stopped, .failed, .interrupted].contains(t.state) {
-                if let why = t.why, [.failed, .stopped].contains(t.state) {
+                // An open chat says why under your message; the bar is for others, or to offer a fix.
+                let fixes = t.why.map { $0.hasPrefix("it doesn't fit") || $0.contains("llama-server") } ?? false
+                if let why = t.why, [.failed, .stopped].contains(t.state), fixes || screen != .chat(t.chat) {
                     problem = why  // a limit says why
                     tooBig = why.hasPrefix("it doesn't fit") ? t.chat : nil
                 }
@@ -402,7 +437,7 @@ final class AppModel {
         (chats, messages, more, live, context, drafts, log) = ([], [:], [:], [:], [:], [:], [])
         (attached, found, choosing) = ([:], [], nil)
         (projects, newProject, adding) = ([], nil, nil)
-        mission = nil
+        (mission, missionChecking) = (nil, [])
         screen = .new
     }
 
@@ -412,12 +447,12 @@ final class AppModel {
 
     // MARK: Helpers
 
-    private func setState(_ message: UInt64, in chat: UInt64, _ state: TaskState) {
+    private func setState(_ message: UInt64, in chat: UInt64, _ state: TaskState, why: String?) {
         guard var list = messages[chat], let i = list.firstIndex(where: { $0.message == message }) else { return }
         let m = list[i]
         list[i] = Message(
             message: m.message, role: m.role, text: m.text, thinking: m.thinking, state: state, model: m.model,
-            time: m.time)
+            time: m.time, why: why)
         messages[chat] = list
     }
 

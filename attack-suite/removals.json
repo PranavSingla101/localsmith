@@ -156,14 +156,14 @@
  {
   "stage": "2.3",
   "file": "core/src/run.rs",
-  "old": "if secret && meta.is_file() && meta.nlink() > 1 {",
-  "new": "if false {"
+  "old": "if entry.file && names > 1 && secrets::class(&text, extra) == crate::guard::Class::Secret {",
+  "new": "if false && names > 1 {"
  },
  {
   "stage": "2.3",
   "file": "core/src/run.rs",
-  "old": "        let entries = std::fs::read_dir(root.join(&rel))\n            .map_err(|e| format!(\"Commands are refused: {} can't be looked into ({e})\", rel.display()))?;",
-  "new": "        let Ok(entries) = std::fs::read_dir(root.join(&rel)) else { continue };"
+  "old": "        let entries = std::fs::OpenOptions::new()\n            .read(true)\n            .custom_flags(libc::O_DIRECTORY)\n            .open(root.join(&rel))\n            .and_then(|dir| mac::entries(dir.as_fd()))\n            .map_err(|e| format!(\"Commands are refused: {} can't be looked into ({e})\", rel.display()))?;",
+  "new": "        let Ok(entries) = std::fs::OpenOptions::new()\n            .read(true)\n            .custom_flags(libc::O_DIRECTORY)\n            .open(root.join(&rel))\n            .and_then(|dir| mac::entries(dir.as_fd()))\n        else {\n            continue;\n        };"
  },
  {
   "stage": "2.3",
@@ -228,8 +228,8 @@
  {
   "stage": "2.3",
   "file": "core/src/run.rs",
-  "old": "let warnings = changed.iter().filter(holds).cloned().collect();",
-  "new": "let warnings = changed.iter().filter(holds).cloned().take(0).collect();"
+  "old": "changed.iter().filter(holds).cloned().collect() };",
+  "new": "changed.iter().filter(holds).cloned().take(0).collect() };"
  },
  {
   "stage": "2.3",
@@ -315,13 +315,13 @@
  {
   "stage": "2.3",
   "file": "core/src/tools.rs",
-  "old": "|| cmd.contains('|') ||",
-  "new": "||"
+  "old": "!one.contains('&') && one.split('|').skip(1).all(reader)",
+  "new": "!one.contains('&')"
  },
  {
   "stage": "2.3",
   "file": "core/src/tools.rs",
-  "old": "\"bash\" | \"sh\" | \"zsh\" | \"fish\" | \"eval\" | \"source\" | \".\"",
+  "old": "\"bash\" | \"sh\" | \"zsh\" | \"fish\" | \"dash\" | \"ksh\" | \"eval\" | \"source\" | \".\" | \"trap\" | \"alias\"",
   "new": "\"fish\""
  },
  {
@@ -345,14 +345,14 @@
  {
   "stage": "2.3",
   "file": "core/src/tools.rs",
-  "old": "    if overwrites(cmd) {",
+  "old": "    if overwrites(&text) {",
   "new": "    if false {"
  },
  {
   "stage": "2.3",
   "file": "core/src/tools.rs",
-  "old": "    let ands = cmd.replace(\">&\", \"\").replace(\"&>\", \"\");",
-  "new": "    let ands = cmd.replace(\">&\", \"\").replace(\"&>\", \"\").replace('&', \"\");"
+  "old": "!one.contains('&') && one",
+  "new": "one"
  },
  {
   "stage": "2.4",
@@ -759,8 +759,8 @@
  {
   "stage": "2.5a",
   "file": "core/src/task.rs",
-  "old": "(true, Mode::Plan) => format!(\"{} {WORK} {PLAN}\", prompt::APP),",
-  "new": "(true, Mode::Plan) => format!(\"{} {WORK}\", prompt::APP),"
+  "old": "(true, Mode::Plan) => format!(\"{} {WORK} {UNDO} {PLAN}\", prompt::APP),",
+  "new": "(true, Mode::Plan) => format!(\"{} {WORK} {UNDO}\", prompt::APP),"
  },
  {
   "stage": "2.5a",
@@ -939,13 +939,13 @@
  {
   "stage": "2.5b",
   "file": "core/src/task.rs",
-  "old": ".filter(|_| !matches!(call, Call::List { .. } | Call::Read { .. }))",
+  "old": ".filter(|_| !reads)",
   "new": ".filter(|_| false)"
  },
  {
   "stage": "2.5b",
   "file": "core/src/task.rs",
-  "old": ".filter(|_| !matches!(call, Call::List { .. } | Call::Read { .. }))",
+  "old": ".filter(|_| !reads)",
   "new": ".filter(|_| true)"
  },
  {
@@ -1587,8 +1587,8 @@
  {
   "stage": "2.6c",
   "file": "core/src/task.rs",
-  "old": "line, check, quotes };\n    db.save_evidence(message, &e).ok()?;\n",
-  "new": "line, check, quotes };\n"
+  "old": "line, check, quotes, tests };\n    db.save_evidence(message, &e).ok()?;\n",
+  "new": "line, check, quotes, tests };\n"
  },
  {
   "stage": "2.6c",
@@ -1623,8 +1623,8 @@
  {
   "stage": "2.6c",
   "file": "core/src/db.rs",
-  "old": "AND t.role = 'tool' AND t.id > ?2",
-  "new": "AND t.role = 'tool' AND t.id > 0 AND ?2 = ?2"
+  "old": "AND t.role = 'tool' AND t.id > ?2\n                   AND a.kind = 'command'",
+  "new": "AND t.role = 'tool' AND t.id > 0 AND ?2 = ?2\n                   AND a.kind = 'command'"
  },
  {
   "stage": "2.6c",
@@ -1647,7 +1647,7 @@
  {
   "stage": "2.6c",
   "file": "app/Sources/Localsmith/ChatRows.swift",
-  "old": "        if let e = ending { rows.append(e) }\n        return rows",
+  "old": "        if let e = ending { rows.append(e) }\n        return PageOpener.mark(rows)",
   "new": "        return rows"
  },
  {
@@ -1659,8 +1659,8 @@
  {
   "stage": "2.6c",
   "file": "app/Sources/Localsmith/ChatRows.swift",
-  "old": "let problem = e.commands.contains { !$0.ok } || checkProblem",
-  "new": "let problem = checkProblem"
+  "old": "            ran.flatMap { $0.components(separatedBy: \", \").last },\n",
+  "new": ""
  },
  {
   "stage": "2.6c",
@@ -1688,6 +1688,13 @@
   "old": "last == \"</tool_call>\" || last == \"</function>\"",
   "new": "text.contains(\"</tool_call>\") || text.contains(\"</function>\")",
   "what": "a reply that only mentions a call is taken for one"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/prompt.rs",
+  "old": "    if s(\"name\") == WRITTEN {\n        if out.last().is_some_and(|l| l.role == \"assistant\" && l.calls.is_empty()) {\n            out.pop();\n        }\n        return;\n    }\n",
+  "new": "",
+  "what": "a call written as text is sent back, so the model copies it"
  },
  {
   "stage": "2.7",
@@ -1734,8 +1741,8 @@
  {
   "stage": "2.7",
   "file": "core/src/secrets.rs",
-  "old": "    name.chars().any(|c| c.to_lowercase().count() > 1 || c.to_lowercase().any(|l| l.to_uppercase().count() > 1))",
-  "new": "    name.chars().any(|c| c.to_lowercase().count() > 1)",
+  "old": "name.chars().any(|c| c.to_lowercase().count() > 1 || c.to_lowercase().any(|l| l.to_uppercase().count() > 1))",
+  "new": "name.chars().any(|c| c.to_lowercase().count() > 1)",
   "what": "only letters that lowercase to two are caught"
  },
  {
@@ -2406,7 +2413,7 @@
  {
   "stage": "3.5",
   "file": "app/Sources/Localsmith/ChatRows.swift",
-  "old": "        return rows + steers.map { .steer(id: $0.id, text: $0.text, waiting: true) }",
+  "old": "        return PageOpener.mark(rows) + steers.map { .steer(id: $0.id, text: $0.text, waiting: true) }",
   "new": "        return rows",
   "what": "app: waiting steers are shown"
  },
@@ -2511,8 +2518,8 @@
  {
   "stage": "3.6",
   "file": "core/src/run.rs",
-  "old": ".filter(|(n, _)| n.as_str() != \".git\" && !n.starts_with(\".git/\"))",
-  "new": ".filter(|_| true)",
+  "old": "n != \".git\" && !n.starts_with(\".git/\") && ",
+  "new": "",
   "what": "git's files don't make stale"
  },
  {
@@ -2679,7 +2686,7 @@
  {
   "stage": "4.1",
   "file": "core/src/paths.rs",
-  "old": "            .filter_entry(|e| e.file_name() != \".git\")\n",
+  "old": ".filter_entry(|e| e.file_name() != \".git\")",
   "new": "",
   "what": "the @ picker offers .git"
  },
@@ -2821,7 +2828,7 @@
   "stage": "4.5",
   "file": "app/Sources/Localsmith/ChatRows.swift",
   "old": "rows.append(.divider(id: m.message, text: \"Older messages summarised for the model\"))",
-  "new": "rows.append(.agent(id: m.message, text: m.text, thinking: nil))",
+  "new": "rows.append(.agent(id: m.message, text: m.text))",
   "what": "the summary shows as a reply"
  },
  {
@@ -3209,8 +3216,8 @@
  {
   "stage": "5.3",
   "file": "core/src/mission.rs",
-  "old": "0 if out.is_empty() && t.running.is_empty() => \"All clear\".to_string(),",
-  "new": "0 if out.is_empty() => \"All clear\".to_string(),"
+  "old": "0 if out.is_empty() && t.running.is_empty() && !warned => \"All clear\".to_string(),",
+  "new": "0 if out.is_empty() && !warned => \"All clear\".to_string(),"
  },
  {
   "stage": "5.3",
@@ -3269,8 +3276,8 @@
  {
   "stage": "5.4",
   "file": "core/src/mission.rs",
-  "old": "done.into_iter().filter(|d| !hidden.contains_key(&format!(\"done:{}\", d.message))).collect();",
-  "new": "done.into_iter().collect();"
+  "old": "let done = done.into_iter().filter(|d| !hidden.contains_key(&format!(\"done:{}\", d.message)));",
+  "new": "let done = done.into_iter();"
  },
  {
   "stage": "5.4",
@@ -3467,8 +3474,8 @@
  {
   "stage": "5.5",
   "file": "core/src/task.rs",
-  "old": "format!(\"{} {WORK} {}\", prompt::APP, prompt::NEXT)",
-  "new": "format!(\"{} {WORK}\", prompt::APP)"
+  "old": "format!(\"{} {WORK} {UNDO} {}\", prompt::APP, prompt::NEXT)",
+  "new": "format!(\"{} {WORK} {UNDO}\", prompt::APP)"
  },
  {
   "stage": "5.5",
@@ -3563,7 +3570,7 @@
  {
   "stage": "5.6",
   "file": "app/Sources/Localsmith/AppModel.swift",
-  "old": "        mission = nil\n        screen = .new",
+  "old": "        (mission, missionChecking) = (nil, [])\n        screen = .new",
   "new": "        screen = .new"
  },
  {
@@ -4427,8 +4434,8 @@
  {
   "stage": "6.5",
   "file": "core/src/task.rs",
-  "old": "line: quoted?, check: None, quotes }",
-  "new": "line: quoted?, check: None, quotes: None }"
+  "old": "line: quoted?, check: None, quotes, tests: None }",
+  "new": "line: quoted?, check: None, quotes: None, tests: None }"
  },
  {
   "stage": "6.5",
@@ -4439,8 +4446,8 @@
  {
   "stage": "6.5",
   "file": "app/Sources/Localsmith/ChatRows.swift",
-  "old": "checkProblem || unfound",
-  "new": "checkProblem"
+  "old": "            unfound ? parts.last : nil,\n",
+  "new": ""
  },
  {
   "stage": "6.5",
@@ -4748,5 +4755,1028 @@
   "old": "            \"engine_trusted\" | \"engine_copy\" => return Err(",
   "new": "            \"engine_trusted\" => return Err(",
   "what": "the engine copy can't be set from outside"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/models.rs",
+  "old": "            \"full_attention_interval\" => self.full_every = Some(one as u32),\n",
+  "new": "",
+  "what": "the layer interval isn't read, so hybrid models look too big"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/models.rs",
+  "old": "(0..f.layers as usize).filter(|l| (l + 1) % every == 0)",
+  "new": "(0..f.layers as usize)",
+  "what": "every layer of a hybrid model counts context memory"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "    f.levels.is_some() && f.full_every.is_some()",
+  "new": "    f.levels.is_some()",
+  "what": "headers saved before the layer interval was read are kept"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/ollama.rs",
+  "old": "    Duration::from_secs_f64((limit as f64 / speed * 1.5).max(60.0))",
+  "new": "    Duration::from_secs(60)",
+  "what": "a slow Ollama model writing a long tool call is cut off after 60 s"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/ollama.rs",
+  "old": "                if speed > 0.0 {\n                    self.speed = speed;\n                }\n",
+  "new": "",
+  "what": "Ollama's quiet limit never learns the model's speed"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/models.rs",
+  "old": "            \"attention.sliding_window_pattern\" if nums.len() == 1 && one > 1 => {\n                self.short = (1..=one).map(|i| i < one).collect()\n            }\n",
+  "new": "",
+  "what": "Ollama's one-number layer pattern is read as one flag"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/models.rs",
+  "old": "        let repeat = if f.short.len() > 1 { layer % f.short.len() } else { layer };",
+  "new": "        let repeat = layer;",
+  "what": "a short layer pattern isn't repeated over the model"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "    let (Some(used), Some(at)) = (measured, saved[\"measured_at\"].as_u64()) else {",
+  "new": "    let (Some(used), Some(at), false) = (measured, saved[\"measured_at\"].as_u64(), true) else {",
+  "what": "a model that has loaded is still sized by the estimate"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "(used as i64 + ctx(now) - ctx(at)).max(size as i64) as u64",
+  "new": "(used as i64).max(size as i64) as u64",
+  "what": "a bigger context than the one measured adds no memory"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "(used as i64 + ctx(now) - ctx(at)).max(size as i64) as u64",
+  "new": "(used as i64 + ctx(now) - ctx(at)) as u64",
+  "what": "a measured need can fall below the model's file"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/db.rs",
+  "old": "WHEN json_extract(settings, '$.checked') IS NULL\n                AND json_extract",
+  "new": "WHEN json_extract",
+  "what": "a model's family undoes the trust its test score set"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "c.of > 0 && c.passed * 3 >= c.of * 2",
+  "new": "c.of > 0 && c.passed * 2 >= c.of",
+  "what": "a model passing half its test tasks counts as ready"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "Some(c) if m.fits && ready(c) =>",
+  "new": "Some(c) if ready(c) =>",
+  "what": "a model too big for the graphics chip is recommended"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/models.rs",
+  "old": "        } else if i > 0 && is_shrink(t) {",
+  "new": "        } else if false {",
+  "what": "shrinking words stay in a model's name"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/ModelChoice.swift",
+  "old": "?? builds.filter(\\.usable).max { $0.score < $1.score } ?? builds[0]",
+  "new": "?? builds[0]",
+  "what": "a model's row picks its first build, not its best checked one"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/ChatList.swift",
+  "old": "        guard kept, table.numberOfRows == old.count else { return table.reloadData() }",
+  "new": "        return table.reloadData()",
+  "what": "every streamed word replaces every row's view"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/ChatList.swift",
+  "old": "red: red, open: thinkingOpen, toggle: toggle)",
+  "new": "red: red, open: false, toggle: toggle)",
+  "what": "open evidence closes on the next change and its row doesn't grow"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "(self.screen, notFitting) = (screen, nil)",
+  "new": "self.screen = screen",
+  "what": "a memory warning follows you to another screen"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Projects.swift",
+  "old": "        if open { openProjects.insert(project) } else { openProjects.remove(project) }",
+  "new": "        if open { openProjects = [project] } else { openProjects.remove(project) }",
+  "what": "opening one project closes the others"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Markdown.swift",
+  "old": "            a[range].link = nil",
+  "new": "            _ = range",
+  "what": "a link in a reply can be clicked open"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Markdown.swift",
+  "old": "if (1...6).contains(hashes), trimmed.dropFirst(hashes).first == \" \" {",
+  "new": "if false {",
+  "what": "a reply's headings show as ## text"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/ChatList.swift",
+  "old": "        if case .step = rows[row], case .step = rows[row - 1] { return 4 }",
+  "new": "        _ = 0",
+  "what": "steps in a run are as far apart as replies"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "        app += &format!(\" {TASKS}\");",
+  "new": "        app += \"\";",
+  "what": "the model isn't told when to keep a task list"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "            self.db.step_ended(row, a.state, you.as_deref().filter(|_| wrong))?;\n",
+  "new": "",
+  "what": "a failed step is saved as done, so the chat shows it as worked"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/db.rs",
+  "old": "        || result.strip_prefix(\"The command ended with exit code \").is_some_and(|r| !r.starts_with(\"0.\"));",
+  "new": "        ;",
+  "what": "an older failed command shows as worked"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/ChatRows.swift",
+  "old": "                        id: m.message, text: m.text + why, problem: [.failed, .blocked, .denied].contains(state),",
+  "new": "                        id: m.message, text: m.text + why, problem: false,",
+  "what": "a saved failed step isn't red"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "    name_chat(&cx, &mut **e, w);\n",
+  "new": "",
+  "what": "a new chat keeps its long first-message name"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/db.rs",
+  "old": "        Ok(row.filter(|(t, text)| *t == first_title(text) && long(t, text)).map(|(_, text)| text))",
+  "new": "        Ok(row.filter(|(t, text)| long(t, text)).map(|(_, text)| text))",
+  "what": "a name you gave is replaced by the model's"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/prompt.rs",
+  "old": "    let words: Vec<&str> = line.split_whitespace().take(6).collect();",
+  "new": "    let words: Vec<&str> = line.split_whitespace().collect();",
+  "what": "a model's long name is kept whole"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/ChatList.swift",
+  "old": ".frame(minHeight: 0, maxHeight: .infinity, alignment: .top))",
+  "new": ".frame(maxHeight: .infinity, alignment: .top))",
+  "what": "an opening row drifts up and jumps"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/ChatList.swift",
+  "old": "                    Text(\"Thinking\")\n",
+  "new": "                    Text(\"Thinking\").padding(.leading, 5)\n",
+  "what": "Thinking sits off the reply's edge"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/ChatRows.swift",
+  "old": "(text.isEmpty ? [] : [.agent(id: id, text: text)])",
+  "new": "[.agent(id: id, text: text)]",
+  "what": "thinking with no words yet leaves an empty reply under it"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/mission.rs",
+  "old": " && !warned =>",
+  "new": " =>",
+  "what": "all clear above a warning"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/mission.rs",
+  "old": "d.did.is_some() || unseen.contains(&d.chat)",
+  "new": "true",
+  "what": "a seen chat that did nothing stays in Done"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/mission.rs",
+  "old": "        _ if c.stale => \"check out of date\".to_string(),\n",
+  "new": "        _ if false => String::new(),\n",
+  "what": "an out-of-date check shows as passed"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/pipe.rs",
+  "old": "            again.store(true, Ordering::SeqCst);\n            return Ok(());",
+  "new": "            return Ok(());",
+  "what": "a refresh asked for while one runs is lost"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "let saved = screen != .mission",
+  "new": "let saved = false",
+  "what": "git is read again for every task on any screen"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "if !saved { self?.missionChecking = Set(f.projects.map(\\.id)) }",
+  "new": "",
+  "what": "old facts look current"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "checking: missionChecking.contains(p.id))",
+  "new": "checking: false)",
+  "what": "Continue tells the model old facts"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "!(checking && n.from == \"notes\")",
+  "new": "true",
+  "what": "Continue gives an old next step from the notes"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Markdown.swift",
+  "old": ".frame(maxWidth: Look.line * zoom, alignment: .leading)",
+  "new": "",
+  "what": "a reply's lines run the whole column"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Markdown.swift",
+  "old": "case (_, .heading): return 26",
+  "new": "case (_, .heading): return 8",
+  "what": "a heading sits as close to the text above as below"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Markdown.swift",
+  "old": "if let header = paragraph.last, let table = table(header, trimmed) {",
+  "new": "if let header = paragraph.last, let table = table(header, trimmed), false {",
+  "what": "a table shows as bars"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Markdown.swift",
+  "old": ".lineSpacing(size * zoom / 3)",
+  "new": "",
+  "what": "a reply's lines are packed"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Markdown.swift",
+  "old": "a[range].swiftUI.backgroundColor = Color(Look.card)",
+  "new": "",
+  "what": "code in a line has no tint"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/prompt.rs",
+  "old": "asked_before(&rows[..from], keep, w)",
+  "new": "String::new()",
+  "what": "a long task summarised part-way loses your message"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/prompt.rs",
+  "old": "steps.iter().find(|&&i| small(i)).or(steps.last()).copied()",
+  "new": "None::<usize>.or(steps.last().copied().filter(|_| false))",
+  "what": "one long task has nothing to summarise and fails"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "prompt::summary_ask(&saved[..cut.min(saved.len())], w)",
+  "new": "prompt::summary_ask(&rows[..cut.min(saved.len())], w)",
+  "what": "an approved secret goes into a saved summary"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "s.why.is_none() && cut_call(cx, e, &s)?",
+  "new": "false && cut_call(cx, e, &s)?",
+  "what": "a reply cut inside a tool call ends the task"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/run.rs",
+  "old": "            files.insert(text, (size, date, ino));",
+  "new": "            if files.len() < 20_000 {\n                files.insert(text, (size, date, ino));\n            }",
+  "what": "files past the first 20,000 are not tracked"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/run.rs",
+  "old": " && built(n, &cargo).is_none()",
+  "new": "",
+  "what": "a build marks a passed check out of date"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/run.rs",
+  "old": "folder == \"target\" && cargo.contains(&&name[..=end])",
+  "new": "folder == \"target\"",
+  "what": "a source folder called target is counted, not named"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/run.rs",
+  "old": "let more = changed.len().saturating_sub(NAMED);",
+  "new": "let more = 0 * NAMED;",
+  "what": "the model is named every changed file, however many"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/files.rs",
+  "old": "then_some(shown));\n            continue;\n",
+  "new": "then_some(shown.clone()));\n",
+  "what": "a search opens secret files"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/files.rs",
+  "old": "hits.secret.extend((p.class(path) == Class::Secret).then_some(shown));",
+  "new": "let _ = shown;",
+  "what": "a search doesn't say which files it skipped"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/files.rs",
+  "old": "let rest = hits.secret.len().saturating_sub(SKIPPED);",
+  "new": "let rest = 0 * SKIPPED;",
+  "what": "a search doesn't say how many more files it skipped"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/files.rs",
+  "old": "let case = if any_case(&[words]) {",
+  "new": "let case = if false {",
+  "what": "a search that found nothing doesn't say capitals were ignored"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/files.rs",
+  "old": "if text.outside || !matches!(text.class, Class::Normal | Class::Control) || text.form",
+  "new": "if !matches!(text.class, Class::Normal | Class::Control) || text.form",
+  "what": "a search shows a file with a second name outside the project"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/files.rs",
+  "old": "holds(line).map(|_| crate::secrets::hide_keys(line))",
+  "new": "holds(line).map(|_| line.to_string())",
+  "what": "a search shows part of a key"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/files.rs",
+  "old": "            if key_block {\n                key_block",
+  "new": "            if false {\n                key_block",
+  "what": "a search shows lines inside a private key"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/files.rs",
+  "old": "if stop() || began.elapsed()",
+  "new": "if began.elapsed()",
+  "what": "Stop doesn't end a search"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "{\n        app += &format!(\" {SANDBOX}\");\n    }",
+  "new": "{}",
+  "what": "the model isn't told what the sandbox stops"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "model += &format!(\"\\n{told}\");",
+  "new": "",
+  "what": "a command that failed for want of Node doesn't say so"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/tools.rs",
+  "old": "    (\n        \"open\",\n        \"open can't work here: commands can't open apps, files or web pages. For an HTML file in the project, tell the person to click Open in Browser beside its step or in the Files panel; no server is needed\",\n    ),\n",
+  "new": "",
+  "what": "open is tried in the sandbox instead of refused with a reason"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "db.set_why(message, why.as_deref())",
+  "new": "db.set_why(message, None)",
+  "what": "why a task failed is lost at a restart"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/db.rs",
+  "old": ".map(crate::secrets::hide_keys);\n        let sql = \"UPDATE messages SET why",
+  "new": ".map(str::to_string);\n        let sql = \"UPDATE messages SET why",
+  "what": "a key in an engine's words is saved"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/NodeSetup.swift",
+  "old": "        if reached.contains(where: { runs($0 + \"/node\") }) { return nil }\n",
+  "new": "        _ = reached\n",
+  "what": "Node is offered though commands have it"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/ChatRows.swift",
+  "old": "(\"Failed\" + because, true)",
+  "new": "(\"Failed\", true)",
+  "what": "a failed task doesn't say why under its message"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "        if case .chat(let chat) = place, undoTyped(text, in: chat) { return }  // Undo.swift\n",
+  "new": "",
+  "what": "typing undo goes to the model"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Undo.swift",
+  "old": "chats.first(where: { $0.chat == chat })?.project != nil\n",
+  "new": "true\n",
+  "what": "undo is caught in Recents, which has none"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Undo.swift",
+  "old": "attached[.chat(chat)]?.isEmpty ?? true,",
+  "new": "true,",
+  "what": "undo with a file attached is caught"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Undo.swift",
+  "old": "        if activeTask(in: chat) != nil {\n            problem",
+  "new": "        if false {\n            problem",
+  "what": "undo is offered while a task runs"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Undo.swift",
+  "old": "} else if UndoWords.byCommand(m) {",
+  "new": "} else if false {",
+  "what": "undo goes past files a command changed"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Undo.swift",
+  "old": "findUndo(places.dropFirst(), in: chat)",
+  "new": "problem = UndoWords.nothing",
+  "what": "undo typed again goes no further back"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "{WORK} {UNDO} {PLAN}",
+  "new": "{WORK} {PLAN}",
+  "what": "in Plan the model isn't told it can't undo"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/task.rs",
+  "old": "{WORK} {UNDO} {}",
+  "new": "{WORK} {}",
+  "what": "the model isn't told it can't undo"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/prompt.rs",
+  "old": "\"divider\" if r.text.starts_with(UNDID) =>",
+  "new": "\"divider\" if false =>",
+  "what": "the model isn't told you used Undo"
+ },
+ {
+  "stage": "7",
+  "file": "core/src/prompt.rs",
+  "old": "\"divider\" if r.text.starts_with(UNDID) =>",
+  "new": "\"divider\" =>",
+  "what": "a switch of model is told as an undo"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/SidebarRow.swift",
+  "old": ".selectionHighlightStyle = .none",
+  "new": ".selectionHighlightStyle = .regular",
+  "what": "the picked chat turns blue"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/ChatList.swift",
+  "old": "if other || list?.atEnd == true {",
+  "new": "if list?.atEnd == true {",
+  "what": "a chat opens where the last was scrolled"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/ChatList.swift",
+  "old": "let end = frame.height - clip.bounds.height",
+  "new": "let end = rect(ofRow: numberOfRows - 1).minY",
+  "what": "a tall last reply opens at its top"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/ChatList.swift",
+  "old": "        settling = atEnd\n        guard !holding",
+  "new": "        guard !holding",
+  "what": "the list jumps back down after you scroll up"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/SidebarRow.swift",
+  "old": "!event.modifierFlags.contains(.control), ",
+  "new": "",
+  "what": "a right-click opens a chat"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/SidebarRow.swift",
+  "old": "return hit === table || hit.isDescendant(of: table)",
+  "new": "_ = hit\n            return true",
+  "what": "a click on the RAM card opens the chat under it"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "f.done.filter { unseen.contains($0.message) }",
+  "new": "f.done",
+  "what": "a finished task stays after you have seen it"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "screen == .mission, now().timeIntervalSince(missionRead) >= 60 else",
+  "new": "screen == .mission else",
+  "what": "every switch to the app reads every project again"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "guard coreRunning, screen == .mission, now()",
+  "new": "guard coreRunning, now()",
+  "what": "coming back reads git with another screen showing"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "let read = p.why == nil ? nil : p.read",
+  "new": "let read = p.why != nil ? nil : p.read",
+  "what": "facts that could not be refreshed look current"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/PageOpener.swift",
+  "old": "tool != \"delete_file\" else",
+  "new": "true else",
+  "what": "a deleted page still offers to open"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/PageOpener.swift",
+  "old": "seen.insert(path).inserted, ",
+  "new": "",
+  "what": "a page edited five times has five buttons"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/PageOpener.swift",
+  "old": "guard isPage(path), !parts.contains(\"..\")",
+  "new": "guard !parts.contains(\"..\")",
+  "what": "anything opens in the browser, not only pages"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/PageOpener.swift",
+  "old": "!parts.contains(\"..\"), ",
+  "new": "",
+  "what": "a page outside the project opens"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/PageOpener.swift",
+  "old": "parts.first != \"\"",
+  "new": "true",
+  "what": "a full path opens as if in the project"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/PageOpener.swift",
+  "old": "        ask(.filesRead(project: p.project, path: path)) { [weak self] r in\n            guard let self, case .opened = r else { return }\n            if !showPage(url)",
+  "new": "        do {\n            if !showPage(url)",
+  "what": "a page opens without the core checking its file"
+ },
+ {
+  "stage": "7",
+  "file": "app/Sources/Localsmith/ChatRows.swift",
+  "old": "return PageOpener.mark(rows)",
+  "new": "return rows",
+  "what": "no step offers to open its page"
+ },
+ {
+  "stage": "7.8",
+  "file": "core/src/tools.rs",
+  "old": "            (Some('\"'), '\\\\') => word.extend(chars.next()),\n",
+  "new": "",
+  "what": "an escaped quote hides the next command's rm"
+ },
+ {
+  "stage": "7.8",
+  "file": "core/src/tools.rs",
+  "old": "            (None, '\\'') if out.ends_with('$') => return None,\n",
+  "new": "",
+  "what": "$' quoting hides a command"
+ },
+ {
+  "stage": "7.8",
+  "file": "core/src/tools.rs",
+  "old": "quote.is_none().then_some(out)",
+  "new": "Some(out)",
+  "what": "an open quote hides the rest of the command"
+ },
+ {
+  "stage": "7.8",
+  "file": "core/src/tools.rs",
+  "old": "            || unclear(&prog, &words)\n",
+  "new": "",
+  "what": "a program named by a variable is trusted"
+ },
+ {
+  "stage": "7.8",
+  "file": "core/src/tools.rs",
+  "old": "    !named || wrapped\n",
+  "new": "    !named\n",
+  "what": "env's own options hide the program"
+ },
+ {
+  "stage": "7.8",
+  "file": "core/src/tools.rs",
+  "old": "    let text = without_heredocs(cmd);",
+  "new": "    let text = cmd.to_string();",
+  "what": "Python's open( in a heredoc is refused"
+ },
+ {
+  "stage": "7.8",
+  "file": "core/src/tools.rs",
+  "old": "    if shell { cmd.into() } else { out }",
+  "new": "    out",
+  "what": "a shell's heredoc isn't read"
+ },
+ {
+  "stage": "7.8",
+  "file": "core/src/tools.rs",
+  "old": "if !plain && lines[i..i + n]",
+  "new": "if false && lines[i..i + n]",
+  "what": "$( ) in a heredoc isn't read"
+ },
+ {
+  "stage": "7.8",
+  "file": "core/src/tools.rs",
+  "old": "            (None, '#') if i == 0",
+  "new": "            (None, '#') if false && i == 0",
+  "what": "a comment starts a heredoc that hides a command"
+ },
+ {
+  "stage": "7.8",
+  "file": "core/src/tools.rs",
+  "old": "            (None, '<') if c[i..].starts_with(&['<', '<', '<']) => i += 2,\n",
+  "new": "",
+  "what": "<<< gets a harmless heredoc refused"
+ },
+ {
+  "stage": "7.8",
+  "file": "core/src/tools.rs",
+  "old": "            (None, '`' | '(') => return None,\n",
+  "new": "",
+  "what": "arithmetic hides the next lines"
+ },
+ {
+  "stage": "7.8",
+  "file": "app/Sources/Localsmith/Approval.swift",
+  "old": "let whole = isLong ? Approval.codes(ask.shows.what, strict: true) : nil",
+  "new": "let whole: String? = nil",
+  "what": "a long command isn't shown whole, and Allow works unread"
+ },
+ {
+  "stage": "7.8",
+  "file": "app/Sources/Localsmith/Approval.swift",
+  "old": "readToEnd = (detail.map(Approval.lines) ?? 0)",
+  "new": "readToEnd = (ask.shows.detail.map(Approval.lines) ?? 0)",
+  "what": "a long command needn't be read to its end"
+ },
+ {
+  "stage": "7.8",
+  "file": "app/Sources/Localsmith/StepLine.swift",
+  "old": "return first.count < command.count || command.count > 110 ? String(first) : nil",
+  "new": "return nil",
+  "what": "a script fills the chat"
+ },
+ {
+  "stage": "7.8",
+  "file": "app/Sources/Localsmith/StepLine.swift",
+  "old": " || state == .waiting {",
+  "new": " {",
+  "what": "a folded step doesn't say it needs you"
+ },
+ {
+  "stage": "7.8",
+  "file": "app/Sources/Localsmith/ChatList.swift",
+  "old": "    @objc private func resized() { if settling { toEnd() } }",
+  "new": "    @objc private func resized() {}",
+  "what": "the chat stops following under an approval card",
+  "layer": "the list goes to its end whenever its own size is set, too; with both off, two tests fail"
+ },
+ {
+  "stage": "7.9",
+  "file": "core/src/run.rs",
+  "old": "tests(cmd).is_some_and(|t| t.piped)",
+  "new": "tests(cmd).is_some_and(|_| false)",
+  "what": "failing tests piped to tail end with exit code 0"
+ },
+ {
+  "stage": "7.9",
+  "file": "core/src/run.rs",
+  "old": "        return Some((\n            \"commands can't reach your home folder or Desktop\"",
+  "new": "        return None;\n        #[allow(unreachable_code)]\n        return Some((\n            \"commands can't reach your home folder or Desktop\"",
+  "what": "a missing home folder isn't explained"
+ },
+ {
+  "stage": "7.9",
+  "file": "core/src/run.rs",
+  "old": "if [\"Desktop\", \"Documents\", \"Downloads\"].iter().any(yours) {",
+  "new": "if [\"Desktop\"].iter().any(|d| false && yours(d)) {",
+  "what": "a copy to the private Desktop passes for yours"
+ },
+ {
+  "stage": "7.9",
+  "file": "core/src/tools.rs",
+  "old": "t.known &= t.last || parts[end].1 == '\\u{1}';",
+  "new": "",
+  "what": "`pytest; echo done` counts as a pass"
+ },
+ {
+  "stage": "7.9",
+  "file": "core/src/tools.rs",
+  "old": "    t.known &= !(t.piped && others);\n",
+  "new": "",
+  "what": "`pytest | head` counts as a pass"
+ },
+ {
+  "stage": "7.9",
+  "file": "core/src/tools.rs",
+  "old": "        || (0..parts.len()).any(|i| TURNS.contains(&name(i).as_str()));",
+  "new": ";",
+  "what": "`exit 0; pytest` counts as a pass"
+ },
+ {
+  "stage": "7.9",
+  "file": "core/src/tools.rs",
+  "old": "'\\u{2}', '&'])\n",
+  "new": "'&'])\n",
+  "what": "`pytest || true` counts as a pass"
+ },
+ {
+  "stage": "7.9",
+  "file": "core/src/tools.rs",
+  "old": "    if text.contains('#') {",
+  "new": "    if false {",
+  "what": "tests named in a comment count as run"
+ },
+ {
+  "stage": "7.9",
+  "file": "core/src/tools.rs",
+  "old": "    if dry || rest.iter().any(|w| shows.contains(w)) {",
+  "new": "    if false {",
+  "what": "`pytest --version` counts as tests"
+ },
+ {
+  "stage": "7.9",
+  "file": "core/src/project.rs",
+  "old": "if failed.is_empty() { TestsEnd::Passed } else { TestsEnd::Partly }",
+  "new": "TestsEnd::Passed",
+  "what": "a narrower pass hides a failure"
+ },
+ {
+  "stage": "7.9",
+  "file": "core/src/project.rs",
+  "old": "                failed.retain(|f| !covers(f));\n",
+  "new": "",
+  "what": "tests fixed and run again still count as failed"
+ },
+ {
+  "stage": "7.9",
+  "file": "core/src/project.rs",
+  "old": "            l.after.extend(new.into_iter().filter(|f| !l.after.contains(f)).collect::<Vec<_>>());\n",
+  "new": "            let _ = (l, new);\n",
+  "what": "a change after the tests isn't shown"
+ },
+ {
+  "stage": "7.9",
+  "file": "core/src/project.rs",
+  "old": "            t.stale = true;\n",
+  "new": "",
+  "what": "tests never go out of date"
+ },
+ {
+  "stage": "7.9",
+  "file": "core/src/project.rs",
+  "old": "        TestsEnd::Passed if t.tests.iter().any(|f| !f.how.starts_with(\"created\")) => {",
+  "new": "        TestsEnd::Passed if false => {",
+  "what": "changed tests aren't mentioned"
+ },
+ {
+  "stage": "7.9",
+  "file": "core/src/task.rs",
+  "old": "wrong.then(|| tools::first_words(&a.model))",
+  "new": "None",
+  "what": "a refused step doesn't say why"
+ },
+ {
+  "stage": "7.9",
+  "file": "app/Sources/Localsmith/ChatRows.swift",
+  "old": "text: m.text + why,",
+  "new": "text: m.text,",
+  "what": "why a step failed is gone when the chat is opened again"
+ },
+ {
+  "stage": "7.9",
+  "file": "app/Sources/Localsmith/ChatRows.swift",
+  "old": "checkProblem || [.partly, .failed].contains(e.tests?.end)",
+  "new": "checkProblem",
+  "what": "failed tests aren't red"
+ },
+ {
+  "stage": "7.10",
+  "file": "app/Sources/Localsmith/ChatList.swift",
+  "old": "guard settling, let clip = enclosingScrollView?.contentView",
+  "new": "guard false, let clip = enclosingScrollView?.contentView",
+  "what": "a small scroll leaves the result line hidden"
+ },
+ {
+  "stage": "7.10",
+  "file": "app/Sources/Localsmith/ChatList.swift",
+  "old": "guard !holding else { return }",
+  "new": "",
+  "what": "the chat moves under your fingers"
+ },
+ {
+  "stage": "7.10",
+  "file": "app/Sources/Localsmith/ChatList.swift",
+  "old": "            clip.animator().setBoundsOrigin(clip.bounds.origin)\n",
+  "new": "            _ = clip\n",
+  "what": "the slide back pulls against a new scroll"
+ },
+ {
+  "stage": "7.10",
+  "file": "app/Sources/Localsmith/ChatList.swift",
+  "old": "height: max(newSize.height, rowsHeight)",
+  "new": "height: newSize.height",
+  "what": "the end of a chat is cut off"
+ },
+ {
+  "stage": "7.11",
+  "file": "app/Sources/Localsmith/MainView.swift",
+  "old": "                Rule()  // under the title bar; the panel's edge meets it\n",
+  "new": "",
+  "what": "no line under the title bar"
+ },
+ {
+  "stage": "7.11",
+  "file": "app/Sources/Localsmith/Look.swift",
+  "old": "        .zIndex(1)\n",
+  "new": "        .padding(.horizontal, 2)\n",
+  "what": "the panel's lines don't meet"
+ },
+ {
+  "stage": "7.11",
+  "file": "app/Sources/Localsmith/ChatList.swift",
+  "old": "        table.style = .plain\n",
+  "new": "",
+  "what": "rows are measured wider than they are drawn"
+ },
+ {
+  "stage": "7.11",
+  "file": "app/Sources/Localsmith/ChatList.swift",
+  "old": "                context.duration = 0\n                noteHeight",
+  "new": "                noteHeight",
+  "what": "rows keep an old height as a panel opens"
+ },
+ {
+  "stage": "7.12",
+  "file": "app/Sources/Localsmith/CodeView.swift",
+  "old": "if found.count > 1, found.last == at { found.removeLast() }",
+  "new": "",
+  "what": "a file shows a line it does not have"
+ },
+ {
+  "stage": "7.12",
+  "file": "app/Sources/Localsmith/CodeView.swift",
+  "old": "s.headIndent = letter * CGFloat(min(indent, 16) + 2)",
+  "new": "",
+  "what": "a wrapped line goes back to the edge"
+ },
+ {
+  "stage": "7.12",
+  "file": "app/Sources/Localsmith/CodeView.swift",
+  "old": "            layoutManager?.ensureLayout(for: textContainer)",
+  "new": "            _ = textContainer",
+  "what": "code cannot be shown without wrapping"
+ },
+ {
+  "stage": "7.12",
+  "file": "app/Sources/Localsmith/CodeColours.swift",
+  "old": "guard all.length <= most, let kind",
+  "new": "guard let kind",
+  "what": "colouring holds up a very long file"
+ },
+ {
+  "stage": "7.12",
+  "file": "app/Sources/Localsmith/CodeColours.swift",
+  "old": "found += find(style.location == NSNotFound ? .slashes : .style, in: code, body)",
+  "new": "found += find(.page, in: code, body)",
+  "what": "a page's styles and scripts have no colours"
+ },
+ {
+  "stage": "7.12",
+  "file": "app/Sources/Localsmith/Files.swift",
+  "old": ".zfont(size: 12).padding(.horizontal, 12).frame(height: Self.bar * zoom)",
+  "new": ".zfont(size: 12).padding(.horizontal, 12)",
+  "what": "the line under the bars breaks at the tree"
+ },
+ {
+  "stage": "7.12",
+  "file": "app/Sources/Localsmith/CodeView.swift",
+  "old": "return i >= 0 && text.character(at: i) != 10",
+  "new": "return true",
+  "what": "an indent sits on a row of its own"
+ },
+ {
+  "stage": "7.13",
+  "file": "app/Sources/Localsmith/Press.swift",
+  "old": "e.type == .leftMouseDown && !e.modifierFlags.contains(.control)",
+  "new": "true",
+  "what": "a file's right-click menu doesn't open"
+ },
+ {
+  "stage": "7.13",
+  "file": "app/Sources/Localsmith/Files.swift",
+  "old": "return shown[current] == nil && last.map({ shown[$0] != nil }) == true ? last : current",
+  "new": "return current",
+  "what": "the panel goes blank between files"
+ },
+ {
+  "stage": "7.13",
+  "file": "app/Sources/Localsmith/ChatList.swift",
+  "old": "        context.coordinator.warm(besides: panel)\n",
+  "new": "",
+  "what": "a long chat holds up opening a panel"
  }
 ]

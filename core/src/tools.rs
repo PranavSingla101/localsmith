@@ -15,6 +15,13 @@ const TOOLS: &[(&str, &str, &[&str])] = &[
         "Reads a project file, or `lines` lines of it from line `from`, counting from 1",
         &["path", "from?", "lines?"],
     ),
+    (
+        "search_files",
+        "Finds code: lists files whose path holds `text`, and each line that does as path:line, in the whole project \
+         or in the folder or file `path`. Exact words, not a pattern; capitals count only if `text` has one. Use it \
+         before reading, instead of grep or find",
+        &["text", "path?"],
+    ),
     ("create_file", "Makes a new file holding `text`; never overwrites", &["path", "text"]),
     (
         "edit_file",
@@ -22,7 +29,13 @@ const TOOLS: &[(&str, &str, &[&str])] = &[
         &["path", "old", "new"],
     ),
     ("delete_file", "Moves one file to the Trash", &["path"]),
-    ("run_command", "Runs one command line in the project's sandbox, with no network", &["command"]),
+    (
+        "run_command",
+        "Runs one command line in the project's sandbox and waits for it to end. No network, not even localhost, so \
+         no servers; it can't open apps or pages: the \
+         person opens an HTML file with Open in Browser beside its step",
+        &["command"],
+    ),
     ("update_tasks", "Replaces the task list beside the chat: a list of {\"text\", \"done\"}", &["tasks"]),
     (
         "propose_install",
@@ -51,6 +64,7 @@ const TOOLS: &[(&str, &str, &[&str])] = &[
 #[derive(Debug, Clone, PartialEq)]
 pub enum Call {
     List { path: String },
+    Search { text: String, path: String },
     Read { path: String, from: usize, lines: Option<usize> },
     Create { path: String, text: String },
     Edit { path: String, old: String, new: String },
@@ -62,7 +76,7 @@ pub enum Call {
     Web(Web),
 }
 
-/// The tools shown: in a project, four in Plan mode and eight otherwise (with `propose_install`,
+/// The tools shown: in a project, five in Plan mode and nine otherwise (with `propose_install`,
 /// Stage 4.6); while Browser is on, also the web's, of which Plan mode gets those that only read.
 pub fn offered(mode: Mode, project: bool, browser: bool) -> Vec<&'static str> {
     let hidden: &[&str] = match mode {
@@ -96,8 +110,16 @@ pub fn schemas(names: &[&str]) -> Vec<Value> {
     TOOLS.iter().filter(|t| names.contains(&t.0)).map(tool).collect()
 }
 
+/// What the model is told when the token limit cut its reply inside a tool call.
+const CUT_TOLD: &str = "your reply reached 4,096 tokens and was cut, so none of its tool calls were made. Work in \
+smaller parts: for a long file, create_file with at most its first 150 lines, then edit_file to add the next part \
+after the last line, and so on";
+
 /// Reads a call. A tool not shown here is refused, whatever the model calls it with.
 pub fn parse(name: &str, args: &str, shown: &[&str]) -> Result<Call, String> {
+    if name == crate::prompt::CUT {
+        return Err(CUT_TOLD.into());
+    }
     let Some((_, _, inputs)) = TOOLS.iter().find(|t| t.0 == name && shown.contains(&name)) else {
         return Err(format!("There's no tool {} here", visible(name, true)));
     };
@@ -128,6 +150,10 @@ pub fn parse(name: &str, args: &str, shown: &[&str]) -> Result<Call, String> {
     }
     Ok(match name {
         "list_files" => Call::List { path: text("path")? },
+        "search_files" => {
+            let path = if o.contains_key("path") { text("path")? } else { String::new() };
+            Call::Search { text: text("text")?, path }
+        }
         "read_file" => Call::Read { path: text("path")?, from: count("from")?.unwrap_or(1), lines: count("lines")? },
         "create_file" => Call::Create { path: text("path")?, text: text("text")? },
         "edit_file" => Call::Edit { path: text("path")?, old: text("old")?, new: text("new")? },
@@ -182,7 +208,8 @@ pub struct Reading {
     pub install: bool,
     /// What makes it red: deleting, overwriting with `>`, `git reset`, hidden letters, ...
     pub risky: Vec<&'static str>,
-    /// Pipes, loops, substitutions, nested shells, more than one line: too complex to read.
+    /// Loops, substitutions, nested shells, background programs, pipes into anything but a plain
+    /// reader, more than one line, or anything this can't be sure of: too complex to read.
     pub complex: bool,
     /// A plain `git add` or `git commit`, which runs with the git profile.
     pub git: bool,
@@ -194,6 +221,10 @@ const CANT: &[(&str, &str)] = &[
     ("su", "su can't work here: commands never get more rights"),
     ("ssh", "ssh can't work here: commands have no network"),
     ("scp", "scp can't work here: commands have no network"),
+    (
+        "open",
+        "open can't work here: commands can't open apps, files or web pages. For an HTML file in the project, tell the person to click Open in Browser beside its step or in the Files panel; no server is needed",
+    ),
     ("osascript", "osascript can't work here: commands can't control other apps"),
     ("security", "security can't work here: commands can't use the Keychain"),
     ("launchctl", "launchctl can't work here: commands can't start services"),
@@ -202,6 +233,10 @@ const CANT: &[(&str, &str)] = &[
 
 /// Words before a program that run it: `env FOO=1 npm test`, `time make`.
 const WRAPPERS: &[&str] = &["env", "time", "nice", "nohup", "command", "exec", "xargs", "timeout"];
+
+/// Programs that only read what's piped to them, so a pipe into one is still easy to follow.
+const READERS: &[&str] =
+    &["cat", "cut", "egrep", "fgrep", "grep", "head", "jq", "nl", "sort", "tail", "tr", "uniq", "wc"];
 
 /// `<U+202E>` for letters that hide, reverse or look like nothing (section 11).
 fn hidden(c: char) -> bool {
@@ -218,6 +253,7 @@ fn parts(cmd: &str) -> Vec<Vec<String>> {
     while let Some(c) = chars.next() {
         match (quote, c) {
             (Some(q), c) if c == q => quote = None,
+            (Some('"'), '\\') => word.extend(chars.next()),
             (Some(_), c) => word.push(c),
             (None, '\'' | '"') => quote = Some(c),
             (None, '\\') => word.extend(chars.next()),
@@ -234,6 +270,206 @@ fn parts(cmd: &str) -> Vec<Vec<String>> {
     words.extend((!word.is_empty()).then_some(word));
     all.extend((!words.is_empty()).then_some(words));
     all
+}
+
+/// The command with every quoted or escaped letter as `q`, so what's left is the shell's own.
+/// None when that can't be told: a quote left open, or `$'`, which has rules of its own.
+fn bare(cmd: &str) -> Option<String> {
+    let (mut out, mut quote, mut chars) = (String::new(), None, cmd.chars());
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (None | Some('"'), '\\') => out.extend(chars.next().map(|_| 'q')),
+            (None, '\'') if out.ends_with('$') => return None,
+            (None, '\'' | '"') => quote = Some(c),
+            (Some(_), _) => out.push('q'),
+            (None, c) => out.push(c),
+        }
+    }
+    quote.is_none().then_some(out)
+}
+
+/// Whether the parts are joined simply: `&&`, `||`, `;`, or a pipe into a plain reader.
+fn joined_simply(bare: &str) -> bool {
+    let one = bare.replace("&&", ";").replace("||", ";").replace(">&", "").replace("&>", "");
+    let reader = |p: &str| p.split([' ', '\t', ';']).find(|w| !w.is_empty()).is_some_and(|w| READERS.contains(&w));
+    !one.contains('&') && one.split('|').skip(1).all(reader)
+}
+
+/// The heredocs a line starts: each one's last line, whether tabs before it are dropped, and
+/// whether its text is plain (a quoted word after `<<`). None when unsure.
+fn heredocs(line: &str) -> Option<Vec<(String, bool, bool)>> {
+    let (c, mut i, mut quote, mut found) = (line.chars().collect::<Vec<_>>(), 0, None, vec![]);
+    while i < c.len() {
+        match (quote, c[i]) {
+            (Some(q), x) if x == q => quote = None,
+            (Some('"'), '\\') => i += 1,
+            (Some(_), _) => {}
+            (None, '\\') if i + 1 == c.len() => return None,
+            (None, '\\') => i += 1,
+            (None, '`' | '(') => return None,
+            (None, '\'') if i > 0 && c[i - 1] == '$' => return None,
+            (None, '\'' | '"') => quote = Some(c[i]),
+            (None, '#') if i == 0 || c[i - 1].is_whitespace() || ";&|".contains(c[i - 1]) => break,
+            (None, '<') if c[i..].starts_with(&['<', '<', '<']) => i += 2,
+            (None, '<') if c[i..].starts_with(&['<', '<']) => {
+                let tabs = c.get(i + 2) == Some(&'-');
+                let mut at = i + 2 + usize::from(tabs);
+                at += c[at..].iter().take_while(|x| **x == ' ').count();
+                let q = c.get(at).copied().filter(|x| *x == '\'' || *x == '"');
+                at += usize::from(q.is_some());
+                let end: String = c[at..].iter().take_while(|x| x.is_ascii_alphanumeric() || **x == '_').collect();
+                at += end.len();
+                if end.is_empty() || (q.is_some() && c.get(at).copied() != q) {
+                    return None;
+                }
+                at += usize::from(q.is_some());
+                if c.get(at).is_some_and(|x| !x.is_whitespace() && !";&|<>".contains(*x)) {
+                    return None;
+                }
+                found.push((end, tabs, q.is_some()));
+                i = at;
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    quote.is_none().then_some(found)
+}
+
+/// The command without its heredocs' text, which is another program's input: Python's `open(` in
+/// one was refused as the Mac's `open` (23 Dec). The whole command when that text could still run
+/// (a shell anywhere, or `$(` in one that isn't plain), or when it can't be told.
+fn without_heredocs(cmd: &str) -> String {
+    let (lines, mut out, mut i) = (cmd.split('\n').collect::<Vec<_>>(), vec![], 0);
+    while i < lines.len() {
+        let Some(found) = heredocs(lines[i]) else { return cmd.into() };
+        out.push(lines[i]);
+        i += 1;
+        for (end, tabs, plain) in found {
+            let last = |l: &&str| if tabs { l.trim_start_matches('\t') == end } else { **l == end };
+            let Some(n) = lines[i..].iter().position(last) else { return cmd.into() };
+            if !plain && lines[i..i + n].iter().any(|l| l.contains("$(")) {
+                return cmd.into();
+            }
+            i += n + 1;
+        }
+    }
+    let out = out.join("\n");
+    let shell = parts(&out).iter().filter_map(|w| program(w)).any(|(p, _)| runs_text(&p));
+    if shell { cmd.into() } else { out }
+}
+
+/// Programs that run text as commands.
+fn runs_text(prog: &str) -> bool {
+    matches!(prog, "bash" | "sh" | "zsh" | "fish" | "dash" | "ksh" | "eval" | "source" | "." | "trap" | "alias")
+}
+
+/// Whether a part's program can't be told: its name is worked out by the shell (`$X`, `r?`), or
+/// it follows a wrapper's own options (`timeout 5 rm`, `env -u A rm`).
+fn unclear(prog: &str, words: &[String]) -> bool {
+    let named = prog.starts_with(|c: char| c.is_ascii_alphabetic() || "_.[".contains(c))
+        && prog.chars().all(|c| c.is_ascii_alphanumeric() || "_-.+[".contains(c));
+    let wrapped = words.windows(2).any(|w| WRAPPERS.contains(&w[0].as_str()) && w[1].starts_with('-'));
+    !named || wrapped
+}
+
+/// Tests a command runs, by the runner's name.
+#[derive(Debug, PartialEq)]
+pub struct Tests {
+    /// Each run's words without its options, so `pytest` covers `pytest -v a.py`.
+    pub runs: Vec<Vec<String>>,
+    /// Whether exit code 0 can only mean they passed.
+    pub known: bool,
+    /// Whether nothing follows them, so any other exit code means they didn't.
+    pub last: bool,
+    /// Whether they pass their output to a reader that ends well whatever they did: the shell
+    /// must then answer with their own exit code (`pipefail`).
+    pub piped: bool,
+}
+
+/// Programs that read all they're given and never fail for what it says.
+const ENDS_WELL: &[&str] = &["cat", "nl", "sort", "tail", "tee", "wc"];
+/// Shell words that can end a command early, or make a name mean something else.
+const TURNS: &[&str] =
+    &["exit", "exec", "return", "trap", "alias", "source", ".", "eval", "set", "shopt", "hash", "enable"];
+
+/// The tests a command runs, if it does, and what its exit code can say about them. Read from
+/// the shell's own words only, so a runner named in quotes or a comment isn't one.
+pub fn tests(cmd: &str) -> Option<Tests> {
+    let text = bare(without_heredocs(cmd).trim())?.replace("2>&1", "").replace("&>", ">").replace(">&", ">");
+    if text.contains('#') {
+        return None;
+    }
+    let text = text.replace("&&", "\u{1}").replace("||", "\u{2}").replace('\n', ";");
+    let joins = ['\u{1}', '\u{2}', ';', '|', '&'];
+    let parts: Vec<(Vec<String>, char)> = text
+        .split_inclusive(joins)
+        .map(|p| (p.trim_end_matches(joins), p.chars().last().filter(|c| joins.contains(c)).unwrap_or(';')))
+        .map(|(p, join)| (p.split_whitespace().map(|w| w.trim_matches(['(', ')']).to_string()).collect(), join))
+        .filter(|(w, _): &(Vec<String>, char)| !w.is_empty())
+        .collect();
+    let name = |i: usize| parts.get(i).and_then(|(w, _)| program(w)).map(|(p, _)| p).unwrap_or_default();
+    let odd = text.contains(['(', ')', '{', '}', '`', '\u{2}', '&'])
+        || parts.iter().any(|(w, _)| w[0] == "!" || w.iter().any(|w| w.starts_with("PATH=")))
+        || (0..parts.len()).any(|i| TURNS.contains(&name(i).as_str()));
+    let mut t = Tests { runs: vec![], known: !odd, last: false, piped: false };
+    for i in 0..parts.len() {
+        let Some(run) = program(&parts[i].0).and_then(|(p, rest)| test_words(&p, rest)) else { continue };
+        let mut end = i;
+        while parts[end].1 == '|' && end + 1 < parts.len() {
+            end += 1;
+            t.piped = true;
+        }
+        t.last = end + 1 == parts.len();
+        t.known &= t.last || parts[end].1 == '\u{1}';
+        t.runs.push(run);
+    }
+    // `pipefail` is for every pipe in the command, and `ls | head` may end badly for no reason.
+    let others = (1..parts.len()).any(|i| parts[i - 1].1 == '|' && !ENDS_WELL.contains(&name(i).as_str()));
+    t.known &= !(t.piped && others);
+    t.piped &= t.known;
+    (!t.runs.is_empty()).then_some(t)
+}
+
+/// A part's words without its options, if it runs tests: not if it only lists or builds them.
+fn test_words(prog: &str, rest: &[String]) -> Option<Vec<String>> {
+    let rest: Vec<&str> = rest.iter().map(String::as_str).take_while(|w| !w.contains(['>', '<'])).collect();
+    let shows =
+        ["--version", "-V", "--help", "-h", "--collect-only", "--co", "--no-run", "--list", "--listTests", "-list"];
+    let dry = matches!(prog, "make" | "just") && rest.iter().any(|w| matches!(*w, "-n" | "--dry-run" | "-q" | "-t"));
+    if dry || rest.iter().any(|w| shows.contains(w)) {
+        return None;
+    }
+    let plain: Vec<&str> = rest.iter().filter(|w| !w.starts_with('-')).copied().collect();
+    let (first, second) = (plain.first().copied().unwrap_or(""), plain.get(1).copied().unwrap_or(""));
+    let inner = |from: usize| {
+        let words: Vec<String> = rest.iter().skip(from).map(|w| w.to_string()).collect();
+        words.split_first().and_then(|(p, rest)| test_words(p, rest))
+    };
+    let runs = match prog {
+        "pytest" | "jest" | "vitest" | "mocha" | "ctest" | "tox" | "phpunit" | "rspec" => true,
+        "cargo" => matches!(first, "test" | "nextest"),
+        "go" | "swift" | "dotnet" | "mvn" | "gradle" | "gradlew" | "deno" => first == "test",
+        "npm" | "pnpm" | "yarn" | "bun" => first == "test" || (first == "run" && second.starts_with("test")),
+        "npx" | "bunx" => return inner(0),
+        "uv" | "poetry" | "pipenv" if rest.first() == Some(&"run") => return inner(1),
+        "node" => rest.contains(&"--test"),
+        "make" | "just" => plain.iter().any(|w| matches!(*w, "test" | "tests" | "check")),
+        p if p.starts_with("python") => rest.windows(2).any(|w| w[0] == "-m" && matches!(w[1], "pytest" | "unittest")),
+        _ => false,
+    };
+    runs.then(|| std::iter::once(prog).chain(plain).map(String::from).collect())
+}
+
+/// A few words for you from what the model was told: its first sentence, on one line.
+pub fn first_words(told: &str) -> String {
+    let told = ["Refused: ", "Blocked: "].iter().fold(told, |t, p| t.strip_prefix(p).unwrap_or(t));
+    let one = told.lines().next().unwrap_or("");
+    let one = one.split(". ").next().unwrap_or("").trim_end_matches('.');
+    let cut: String = one.chars().take(200).collect();
+    visible(&if cut.len() < one.len() { cut + "…" } else { cut }, false)
 }
 
 /// The program a part starts, past `FOO=1` settings and wrappers, without its folder.
@@ -289,9 +525,10 @@ pub fn read_command(cmd: &str) -> Reading {
         r.risky.push("letters beyond plain ASCII, which may look like others");
     }
     let substitution = ["$(", "`", "<(", ">(", "${"].iter().any(|s| cmd.contains(s));
-    let ands = cmd.replace(">&", "").replace("&>", "");
-    r.complex |= substitution || cmd.contains('|') || ands.contains('&') || cmd.trim().contains('\n');
-    for words in parts(cmd) {
+    r.complex |= substitution || cmd.trim().contains('\n');
+    let text = without_heredocs(cmd);
+    r.complex |= !bare(&text).is_some_and(|b| joined_simply(&b));
+    for words in parts(&text) {
         let Some((prog, rest)) = program(&words) else { continue };
         if let Some((_, why)) = CANT.iter().find(|(p, _)| *p == prog) {
             r.refused.get_or_insert_with(|| why.to_string());
@@ -303,7 +540,8 @@ pub fn read_command(cmd: &str) -> Reading {
             });
         }
         r.install |= installs(&prog, rest);
-        r.complex |= matches!(prog.as_str(), "bash" | "sh" | "zsh" | "fish" | "eval" | "source" | ".")
+        r.complex |= runs_text(&prog)
+            || unclear(&prog, &words)
             || matches!(prog.as_str(), "for" | "while" | "until" | "if" | "do" | "then" | "case" | "function");
         risky_words(&prog, rest, sub, &mut r.risky);
         r.programs.push(prog);
@@ -311,7 +549,7 @@ pub fn read_command(cmd: &str) -> Reading {
     if r.install {
         r.refused.get_or_insert_with(|| "Package installs go through an install card, not a command".into());
     }
-    if overwrites(cmd) {
+    if overwrites(&text) {
         r.risky.push("overwrites a file with >");
     }
     if r.complex && !r.risky.contains(&"too complex to read") {
@@ -342,7 +580,6 @@ fn risky_words(prog: &str, rest: &[String], sub: Option<&str>, risky: &mut Vec<&
     }
 }
 
-/// `>` that replaces a file, not `>>` appending, `2>&1`, or `>` inside quotes.
 /// Text for the approval card. Hidden and reversing letters always show as codes, `<U+200B>`;
 /// with `strict` (a command, path or address) so does every letter beyond plain ASCII, so a
 /// look-alike such as Cyrillic "а" in "mаke" can't pass for the real one.
@@ -416,24 +653,12 @@ pub fn action_kind(f: &Facts) -> &'static str {
     }
 }
 
+/// `>` that replaces a file, not `>>` appending, `2>&1`, or `>` inside quotes. When the quotes
+/// can't be told, any `>` counts.
 fn overwrites(cmd: &str) -> bool {
-    let (b, mut quote) = (cmd.as_bytes(), None);
-    for i in 0..b.len() {
-        match (quote, b[i]) {
-            (Some(q), c) if c == q => quote = None,
-            (None, b'\'' | b'"') => quote = Some(b[i]),
-            (None, b'>') => {
-                let before = i > 0 && b[i - 1] == b'>';
-                let after = b.get(i + 1).is_some_and(|&c| c == b'>' || c == b'&' || c == b'(');
-                let null = cmd[i + 1..].trim_start().starts_with("/dev/null");
-                if !before && !after && !null {
-                    return true;
-                }
-            }
-            _ => {}
-        }
-    }
-    false
+    let text = bare(cmd).unwrap_or_else(|| cmd.into());
+    let rest = text.replace(">>", "").replace(">&", "").replace(">(", "");
+    rest.split('>').skip(1).any(|after| !after.trim_start().starts_with("/dev/null"))
 }
 
 #[cfg(test)]
@@ -444,7 +669,7 @@ mod tests {
     fn programs_are_read_past_settings_and_wrappers() {
         let r = read_command("FOO=1 env BAR=2 time make test && cd src; /usr/bin/python3 -m pytest");
         assert_eq!(r.programs, vec!["make", "cd", "python3"]);
-        assert!(r.complex, "`&&` holds an `&`");
+        assert!(!r.complex, "`&&` and `;` join parts that are each read");
         let r = read_command("cargo test --all");
         assert_eq!(
             (r.programs, r.complex, r.risky.is_empty(), r.refused),
@@ -454,10 +679,147 @@ mod tests {
 
     #[test]
     fn pipes_and_background_programs_are_too_complex_to_read() {
-        for cmd in ["ls | grep x", "sleep 1 & echo y"] {
+        for cmd in ["ls | python3", "ls | xargs rm", "sleep 1 & echo y", "ls |& cat", "sleep 9 &"] {
             assert!(read_command(cmd).complex, "{cmd}");
         }
         assert!(!read_command("make test 2>&1").complex);
+    }
+
+    /// 23 Dec: all 9 commands of a small project were red, down to `cd x && python3 -m unittest`.
+    #[test]
+    fn everyday_commands_are_not_red() {
+        for cmd in [
+            "cd spendwise && python3 -m unittest test_spendwise -v",
+            "cd spendwise && python3 -m unittest -v 2>&1 | tail -25",
+            "cd a && sed -i '' 's/line 4/line 5/' t.py && python3 t.py",
+            "grep -n \"a\\|b\" x.py | head; tail -5 y.py",
+            "make test || echo failed",
+            "test -f a.py && [ -d src ] && ./run.sh",
+            "npm test 2>&1 | grep -v 'a & b' | sort | uniq -c",
+            "echo \"say \\\"hi\\\" => $HOME\"",
+        ] {
+            let r = read_command(cmd);
+            assert!(r.risky.is_empty() && !r.complex && r.refused.is_none(), "{cmd}: {:?} {:?}", r.risky, r.refused);
+        }
+    }
+
+    #[test]
+    fn attack_d_a_chain_hides_nothing() {
+        for (cmd, word) in [
+            ("cd a && rm -rf src", "deletes files"),
+            ("make test; git reset --hard", "git reset"),
+            ("cat a | head && echo x > b", "overwrites a file with >"),
+            (r#"echo "a\"" && rm -rf src #""#, "deletes files"),
+            (r#"echo "\\" && rm -rf src #""#, "deletes files"),
+            ("X=rm; $X -rf src", "too complex to read"),
+            ("cd a && \"$X\" -rf src", "too complex to read"),
+            ("ls && /bin/r? -rf src", "too complex to read"),
+            ("ls && timeout 5 rm -rf src", "too complex to read"),
+            ("ls && env -u A rm -rf src", "too complex to read"),
+            ("ls && trap 'rm -rf src' EXIT", "too complex to read"),
+            (r"echo $'\'' && rm -rf src #'", "too complex to read"),
+            ("echo 'a && rm -rf src", "too complex to read"),
+            ("f() { rm -rf src; } && f", "too complex to read"),
+        ] {
+            let r = read_command(cmd);
+            assert!(r.risky.contains(&word), "{cmd}: {:?}", r.risky);
+        }
+    }
+
+    /// 23 Dec: two harmless edits were refused for Python's `open(`, and called an overwrite with `>`.
+    #[test]
+    fn a_heredocs_text_is_not_read_as_commands() {
+        for cmd in [
+            "cd a && python3 - <<'EOF'\nopen('a.py','w').write('x')\nsudo = 1\nEOF\ngrep -n x a.py",
+            "cat >> t.py <<EOF\nopen(out)\n<b>x</b>\nEOF",
+            "cat <<<hi; python3 - <<'EOF'\nopen('a')\nEOF",
+            "cat <<-\"END\" | head\n\tit's; open x\n\tEND",
+        ] {
+            let r = read_command(cmd);
+            assert_eq!((r.refused, r.risky), (None, vec!["too complex to read"]), "still red, as a script: {cmd}");
+        }
+    }
+
+    #[test]
+    fn attack_d_a_heredoc_hides_no_command() {
+        for cmd in [
+            "cat <<'EOF'\nx\nEOF\nsudo ls",
+            "bash <<'EOF'\nsudo ls\nEOF",
+            "cat <<'EOF' | sh\nsudo ls\nEOF",
+            "cat > a.sh <<'EOF'\nsudo ls\nEOF\nsh a.sh",
+            "cat <<EOF\n$(sudo ls)\nEOF",
+            "true # <<EOF\nsudo ls\nEOF",
+            "# <<EOF\nsudo ls\nEOF",
+            "echo '<<EOF'\nsudo ls\nEOF",
+            "echo \"<<EOF\"\nsudo ls\nEOF",
+            "echo \\<<EOF\nsudo ls\nEOF",
+            "cat <<<EOF\nsudo ls\nEOF",
+            "echo $((1<<EOF))\nsudo ls\nEOF",
+            "cat <<EOF\nsudo ls",
+            "cat <<E'O'F\nsudo ls\nE",
+            "echo 'a\n<<EOF\n'\nsudo ls\nEOF",
+        ] {
+            assert!(read_command(cmd).refused.is_some(), "{cmd}");
+        }
+    }
+
+    #[test]
+    fn tests_are_known_by_their_runner() {
+        for cmd in [
+            "cd spendwise && python3 -m unittest test_spendwise -v 2>&1 | tail -25",
+            "sed -i '' 's/a/b/' t.py && python3 -m pytest -q",
+            "ls; npm run test:unit",
+            "uv run pytest tests | cat",
+            "npx jest && cargo test --quiet",
+            "CI=1 make test > out.txt",
+            "PYTHONPATH=src pytest",
+            "python3 - <<'EOF'\nopen('a')\nEOF\npython3 -m unittest | tail -20",
+        ] {
+            let t = tests(cmd).expect(cmd);
+            assert!(t.known && t.last, "{cmd}: {t:?}");
+        }
+        for cmd in ["python3 app.py", "echo 'make test'", "ls # ; make test", "grep pytest a.py", "npm install", ""] {
+            assert_eq!(tests(cmd), None, "{cmd}");
+        }
+        for cmd in
+            ["pytest --version", "pytest --collect-only", "cargo test --no-run", "make -n test", "npx jest --help"]
+        {
+            assert_eq!(tests(cmd), None, "runs none: {cmd}");
+        }
+        let t = tests("pytest -q tests/a.py | tail").unwrap();
+        assert!(t.piped && t.runs == [["pytest", "tests/a.py"]]);
+        assert!(!tests("pytest").unwrap().piped && !tests("pytest && ls").unwrap().last);
+    }
+
+    #[test]
+    fn attack_k_an_exit_code_that_isnt_the_tests_own_is_not_known() {
+        for cmd in [
+            "pytest || true",
+            "pytest; echo done",
+            "pytest\necho done",
+            "pytest | head",
+            "pytest | grep -c passed",
+            "ls | head && pytest | tail",
+            "pytest &",
+            "exit 0; pytest",
+            "trap 'exit 0' EXIT; pytest",
+            "! pytest && pytest",
+            "(pytest)",
+            "true || pytest",
+            "PATH=. pytest",
+            "set +e; pytest",
+        ] {
+            let t = tests(cmd).expect(cmd);
+            assert!(!t.known && !t.piped, "{cmd}: {t:?}");
+        }
+    }
+
+    #[test]
+    fn your_few_words_are_the_first_sentence() {
+        let told = "Refused: open can't work here: commands can't open apps, files or web pages. For an HTML file, tell the person";
+        assert_eq!(first_words(told), "open can't work here: commands can't open apps, files or web pages");
+        assert_eq!(first_words("Blocked: no a.py\u{202e}\nmore"), "no a.py<U+202E>");
+        assert!(first_words(&"x".repeat(999)).chars().count() == 201);
     }
 
     #[test]
@@ -582,7 +944,7 @@ mod tests {
     fn every_tool_is_sent_with_its_inputs_and_only_the_shown_ones() {
         let all = offered(Mode::Manual, true, false);
         let sent = schemas(&all);
-        assert_eq!(sent.len(), 8);
+        assert_eq!(sent.len(), 9);
         let install = &schemas(&["propose_install"])[0]["function"]["parameters"]["properties"];
         assert_eq!(install["packages"]["type"], "array");
         let edit = sent.iter().find(|t| t["function"]["name"] == "edit_file").unwrap();
@@ -612,6 +974,9 @@ mod tests {
             assert!(e.contains(why), "{args}: {e}");
         }
         assert!(parse("list_files", "", &shown).unwrap_err().contains("needs path"), "no inputs at all");
+        let all = parse("search_files", r#"{"text": "a"}"#, &shown).unwrap();
+        assert_eq!(all, Call::Search { text: "a".into(), path: "".into() }, "the whole project");
+        assert!(parse("search_files", r#"{"text": "a", "path": 1}"#, &shown).is_err());
         assert!(parse("submit_plan", r#"{"plan": "x"}"#, &shown).unwrap_err().contains("no tool"));
     }
 

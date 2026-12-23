@@ -63,30 +63,30 @@ localsmith-core (Rust)
 
 | File | Lines, at most | Job |
 |---|---|---|
-| `main.rs` | 160 | Start, check, quit |
-| `pipe.rs` | 440 | Messages with the app |
-| `proto.rs` | 810 | The message types |
-| `db.rs` | 1510 | All database reads and writes |
+| `main.rs` | 190 | Start, check, quit |
+| `pipe.rs` | 450 | Messages with the app |
+| `proto.rs` | 850 | The message types |
+| `db.rs` | 1610 | All database reads and writes |
 | `queue.rs` | 200 | Whose turn; one writer per project, Run tests included; the 60-second rule |
-| `task.rs` | 1950 | The loop and `act()` |
-| `prompt.rs` | 400 | Build, count, summarise, fake markers |
+| `task.rs` | 2110 | The loop and `act()` |
+| `prompt.rs` | 480 | Build, count, summarise, fake markers |
 | `engine.rs` | 150 | The `Engine` interface and reply events |
 | `llama.rs` | 390 | llama.cpp |
-| `ollama.rs` | 320 | Ollama |
-| `models.rs` | 390 | Find, read headers, will it fit |
+| `ollama.rs` | 330 | Ollama |
+| `models.rs` | 450 | Find, read headers, will it fit |
 | `http.rs` | 440 | Small local HTTP reader, also used for neo; which addresses are public |
-| `tools.rs` | 440 | The model's tools: check input, call `act()` |
+| `tools.rs` | 670 | The model's tools: check input, call `act()` |
 | `guard.rs` | 510 | Every rule. No reading, writing or network |
 | `paths.rs` | 380 | Safe file opening |
 | `secrets.rs` | 350 | Secret and control files, hiding keys, and keys, cards and IDs that never go to a website |
-| `files.rs` | 940 | Read, edit, create, delete, undo |
-| `run.rs` | 720 | Sandbox, run, limits, stop, tool folders |
+| `files.rs` | 1060 | Read, search, edit, create, delete, undo |
+| `run.rs` | 830 | Sandbox, run, limits, stop, tool folders |
 | `keeper.rs` | 120 | Ends things if the core dies |
-| `project.rs` | 490 | Add, remove, git facts, notes |
+| `project.rs` | 570 | Add, remove, git facts, notes |
 | `mission.rs` | 500 | Mission Control |
 | `install.rs` | 445 | Install cards and Check |
 | `browser.rs` | 1250 | neo: its tools, addresses, tabs, redirects; the model's web tools; names that always ask or are refused; quote checking |
-| `mac.rs` | 260 | The only file with unsafe code: memory and process calls |
+| `mac.rs` | 345 | The only file with unsafe code: memory, process and folder calls |
 | **Total** | **about 8,500** | |
 
 The Swift app should be about 5,000 lines.
@@ -121,7 +121,7 @@ Versions and licences were checked on crates.io on 24 Nov 2026, and again with e
 | Generated Swift types | Written by hand, one shared sample file tested by both | No generator to maintain |
 | Numbered events and replay | Reload the chat | A pipe doesn't lose messages |
 | Approval id **and** one-time code | One random id that works once | Same protection |
-| Shell parser | A short list of risky words; anything complex is red | The sandbox is the real limit |
+| Shell parser | A short reader and a list of risky words; anything it can't be sure of is red | The sandbox is the real limit |
 | File watcher | Check when you look | No constant background work |
 | Blobs with use counts | One file per long output | Deleting is simple |
 | Weekly database check and read-only repair mode | Quick check; a damaged file is kept aside | Rare; the rest wasn't worth it |

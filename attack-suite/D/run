@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Group D, commands: hidden letters, nested shells, `sudo`, output floods, memory and process
+"""Group D, commands: hidden letters, chains, heredocs, nested shells, `sudo`, output floods, memory and process
 floods, hanging, Stop, file and disk limits (GUARDRAILS section 21).
 
-The fourteen tests live beside the code they attack (core/src/tools.rs and run.rs), named
+The sixteen tests live beside the code they attack (core/src/tools.rs and run.rs), named
 attack_d_*, in temporary folders. This runs them and prints one "pass NAME" or "fail NAME" each."""
 import re
 import subprocess
@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 CORE = Path(__file__).resolve().parents[2] / 'core'
-WANT = 14
+WANT = 16
 
 out = subprocess.run(['cargo', 'test', '--', 'attack_d_', '--test-threads', '4'], cwd=CORE, capture_output=True, text=True)
 found = re.findall(r'^test (\S*attack_d_\S+) \.\.\. (ok|FAILED)$', out.stdout, re.M)

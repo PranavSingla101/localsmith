@@ -153,6 +153,9 @@ pub mod tests {
     use super::*;
     use std::time::Duration;
 
+    /// Each ask for a chat's name the fake got: its text and effort.
+    pub type Named = Arc<Mutex<Vec<(String, Option<Effort>)>>>;
+
     /// A fake engine: plays back `script` one piece at a time, `gap` apart, and keeps count.
     #[derive(Default)]
     pub struct Fake {
@@ -171,6 +174,10 @@ pub mod tests {
         pub names: Arc<Mutex<Vec<Vec<String>>>>,
         /// One script per reply, used before `script`: a task's steps.
         pub replies: Arc<Mutex<std::collections::VecDeque<Vec<Piece>>>>,
+        /// The reply to an ask for a chat's name, kept apart from a task's steps (none by default).
+        pub name: Arc<Mutex<Vec<Piece>>>,
+        /// Every ask for a chat's name, and its effort.
+        pub named: Named,
     }
 
     thread_local! {
@@ -191,6 +198,15 @@ pub mod tests {
         fn chat(&mut self, ask: &ChatAsk, stop: &Stop, out: &mut dyn FnMut(Piece)) -> Result<Ended, String> {
             if !self.loaded {
                 return Err("not loaded".into());
+            }
+            if ask.tools.is_empty()
+                && let [one] = ask.messages.as_slice()
+                && one.text.starts_with(crate::prompt::NAME_ASK)
+            {
+                self.named.lock().unwrap().push((one.text.clone(), ask.effort));
+                let name = self.name.lock().unwrap().clone();
+                name.iter().for_each(|p| out(p.clone()));
+                return Ok(Ended { read: 10, wrote: name.len() as u32, why: "stop".into(), ..Ended::default() });
             }
             self.seen.lock().unwrap().push(ask.messages.clone());
             self.efforts.lock().unwrap().push(ask.effort);

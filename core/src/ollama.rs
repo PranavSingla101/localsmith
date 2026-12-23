@@ -57,7 +57,7 @@ pub fn list(addr: &Addr) -> Result<Vec<Listed>, String> {
             continue;
         }
         let info = &details["model_info"];
-        let mut facts = Facts { kind: "model".into(), ..Facts::default() };
+        let mut facts = Facts { kind: "model".into(), full_every: Some(0), ..Facts::default() };
         facts.arch = info["general.architecture"].as_str().unwrap_or("").into();
         for (k, v) in info.as_object().into_iter().flatten() {
             if let Some(field) = k.strip_prefix(&format!("{}.", facts.arch)) {
@@ -157,12 +157,24 @@ pub struct Ollama {
     context: u32,
     /// Set only after you agree to use a copy another program already loaded.
     pub share: bool,
+    /// Writing speed from its last reply, in tokens per second; 0 before the first.
+    speed: f64,
+}
+
+/// How long a reply may go quiet after its first word. Ollama sends a tool call only once it's
+/// whole, so a slow model writing a file is silent for as long as writing takes: the whole reply
+/// at its speed, half again for spare, at least 60 s; 10 minutes while the speed isn't known.
+pub fn quiet_limit(limit: u32, speed: f64) -> Duration {
+    if speed <= 0.0 {
+        return Duration::from_secs(600);
+    }
+    Duration::from_secs_f64((limit as f64 / speed * 1.5).max(60.0))
 }
 
 impl Ollama {
     /// Every request sends the same context: a different one makes Ollama reload the model.
     pub fn new(addr: Addr, model: &str, context: u32) -> Ollama {
-        Ollama { addr, model: model.into(), ours: None, memory: 0, context, share: false }
+        Ollama { addr, model: model.into(), ours: None, memory: 0, context, share: false, speed: 0.0 }
     }
 
     fn mine(&self) -> Result<Option<Running>, String> {
@@ -240,7 +252,7 @@ impl Engine for Ollama {
             if let Some(e) = d["error"].as_str() {
                 return Err(format!("Ollama: {e}"));
             }
-            lines.wait(Duration::from_secs(60)); // the first word may take minutes; silence after it, 60 s
+            lines.wait(quiet_limit(ask.limit, self.speed)); // the first word may take minutes
             let m = &d["message"];
             for (k, piece) in [("thinking", Piece::Thinking as fn(String) -> Piece), ("content", Piece::Text)] {
                 if let Some(t) = m[k].as_str().filter(|t| !t.is_empty()) {
@@ -257,6 +269,9 @@ impl Engine for Ollama {
                 let why = d["done_reason"].as_str().unwrap_or("stop").into();
                 let secs = d["eval_duration"].as_f64().unwrap_or(0.0) / 1e9; // nanoseconds
                 let speed = if secs > 0.0 { n("eval_count") as f64 / secs } else { 0.0 };
+                if speed > 0.0 {
+                    self.speed = speed;
+                }
                 end = Ended { read: n("prompt_eval_count"), reused: 0, wrote: n("eval_count"), why, speed };
                 break;
             }
@@ -568,10 +583,20 @@ pub mod tests {
         let call = Piece::Call { index: 0, name: "read".into(), args: r#"{"path":"a"}"#.into() };
         assert_eq!(got, [Piece::Thinking("Hmm.".into()), Piece::Text("Hello".into()), call]);
         assert_eq!(end, Ended { read: 12, reused: 0, wrote: 5, why: "stop".into(), speed: 20.0 });
+        assert_eq!(e.speed, 20.0, "kept for the next reply's quiet limit");
         let sent = st.lock().unwrap().asked.iter().find(|a| a.0 == "/api/chat").unwrap().1.clone();
         assert_eq!((&sent["think"], &sent["truncate"], &sent["shift"]), (&json!(true), &json!(false), &json!(false)));
         assert_eq!(sent["options"], json!({"num_ctx": 32768, "num_predict": 100, "stop": STOPS}));
         assert!(e.unload().is_ok(), "chatting kept it ours");
+    }
+
+    #[test]
+    fn a_slow_model_writing_a_long_tool_call_may_go_quiet_that_long() {
+        // Qwen 3.8 27B, 19 Dec: an 837-token call at 7.5 tokens/s was silent for 109 s.
+        assert!(quiet_limit(4096, 7.5) > Duration::from_secs(109 * 4096 / 837));
+        assert_eq!(quiet_limit(4096, 7.5), Duration::from_secs_f64(4096.0 / 7.5 * 1.5));
+        assert_eq!(quiet_limit(100, 50.0), Duration::from_secs(60), "never under a minute");
+        assert_eq!(quiet_limit(4096, 0.0), Duration::from_secs(600), "speed not known yet");
     }
 
     #[test]

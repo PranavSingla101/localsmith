@@ -37,6 +37,20 @@ extension AppModel {
         return has.first
     }
 
+    /// The menu's rows: builds of one model together. Ready (a build passed 2 in 3 test tasks
+    /// and fits), best first; then More, as found.
+    func groups() -> (ready: [ModelGroup], more: [ModelGroup]) {
+        var order: [String] = []
+        var builds: [String: [ModelInfo]] = [:]
+        for m in models {
+            if builds[m.name] == nil { order.append(m.name) }
+            builds[m.name, default: []].append(m)
+        }
+        let all = order.map { ModelGroup(name: $0, builds: builds[$0]!) }
+        let ready = all.filter(\.ready).sorted { $0.score > $1.score }
+        return (ready, all.filter { !$0.ready })
+    }
+
     func name(_ model: String) -> String {
         models.first { $0.model == model }?.name ?? model
     }
@@ -89,4 +103,25 @@ extension AppModel {
         case .mission: break
         }
     }
+}
+
+/// One model and its builds on this Mac.
+struct ModelGroup: Equatable {
+    let name: String
+    let builds: [ModelInfo]
+
+    var ready: Bool { builds.contains(where: \.usable) }
+    /// The best build's score, counting how many tasks back it: 28 of 30 beats 3 of 3.
+    var score: Double { builds.filter(\.usable).map(\.score).max() ?? -1 }
+
+    /// What the row picks: the build in use, else the best ready one, else the first.
+    func pick(current: String) -> ModelInfo {
+        builds.first { $0.model == current } ?? builds.filter(\.usable).max { $0.score < $1.score } ?? builds[0]
+    }
+}
+
+extension ModelInfo {
+    /// Checked at 2 in 3 or better, and under the graphics chip's limit.
+    var usable: Bool { fits && (checked?.ready ?? false) }
+    var score: Double { checked.map { Double($0.passed + 1) / Double($0.of + 2) } ?? 0 }
 }

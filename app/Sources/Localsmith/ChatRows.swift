@@ -6,27 +6,33 @@ enum ChatRow: Hashable, Identifiable {
     case you(id: UInt64, text: String)
     /// A steering message (F12): waiting to be read, with edit and delete, or read.
     case steer(id: UInt64, text: String, waiting: Bool)
-    case agent(id: UInt64, text: String, thinking: String?)
+    /// The model's thinking, folded, above what it says. Its own row, so opening it slides the reply
+    /// down whole.
+    case thinking(id: UInt64, text: String)
+    case agent(id: UInt64, text: String)
     /// Switching models and undoing leave a divider. An undo's can be undone (`undo`).
     case divider(id: UInt64, text: String, undo: Bool = false)
-    /// A tool call: "Read src/a.rs · 48 lines".
-    case step(id: UInt64, text: String, problem: Bool)
+    /// A tool call: "Read src/a.rs · 48 lines", with its tool (for the icon) and how it ended.
+    /// `page`: a web page it made or edited, to open in your browser.
+    case step(
+        id: UInt64, text: String, problem: Bool, tool: String = "", state: StepState = .done, page: String? = nil)
     /// What a task is doing now: "Waiting for the model", "Loading", "Writing", or why it ended.
     case state(id: UInt64, text: String, problem: Bool)
     /// "Continue" under the chat's last task when it stopped or was interrupted (UI.md section 6).
     case resume(id: UInt64)
     /// The evidence line at the end of a task, from the app (GUARDRAILS section 16), with each
     /// file and command it counted. A failed command marks it as a problem.
-    case evidence(id: UInt64, line: String, details: [String], problem: Bool)
+    case evidence(id: UInt64, line: String, details: [String], red: [String])
 
     var id: String {
         switch self {
         case .you(let id, _): "y\(id)"
         case .steer(let id, _, let waiting): waiting ? "w\(id)" : "y\(id)"
-        case .agent(let id, _, _): "a\(id)"
+        case .thinking(let id, _): "h\(id)"
+        case .agent(let id, _): "a\(id)"
         case .divider(let id, _, _): "d\(id)"
         case .state(let id, _, _): "s\(id)"
-        case .step(let id, _, _): "t\(id)"
+        case .step(let id, _, _, _, _, _): "t\(id)"
         case .resume(let id): "r\(id)"
         case .evidence(let id, _, _, _): "e\(id)"
         }
@@ -47,7 +53,7 @@ enum ChatRow: Hashable, Identifiable {
                 rows.append(.you(id: m.message, text: m.text))
                 let answered = messages.indices.contains(i + 1) && messages[i + 1].role != .user
                 if let l = live[m.message], !answered {
-                    rows.append(.agent(id: m.message, text: l.text, thinking: l.thinking.isEmpty ? nil : l.thinking))
+                    rows += reply(m.message, text: l.text, thinking: l.thinking)
                     for (n, s) in l.steps.enumerated() {
                         rows += l.read.filter { $0.after == n }.map { .steer(id: $0.id, text: $0.text, waiting: false) }
                         rows.append(step(s))
@@ -56,7 +62,7 @@ enum ChatRow: Hashable, Identifiable {
                         .steer(id: $0.id, text: $0.text, waiting: false)
                     }
                 }
-                if let s = state(m.state, live: live[m.message]) {
+                if let s = state(m.state, why: m.why, live: live[m.message]) {
                     rows.append(.state(id: m.message, text: s.0, problem: s.1))
                 }
                 if i == lastTask, [.stopped, .interrupted].contains(m.state) {
@@ -69,13 +75,21 @@ enum ChatRow: Hashable, Identifiable {
                     }
                     lastModel = model
                 }
-                rows.append(.agent(id: m.message, text: m.text, thinking: m.thinking))
+                rows += reply(m.message, text: m.text, thinking: m.thinking ?? "")
             case .steer:
                 rows.append(.steer(id: m.message, text: m.text, waiting: false))
             case .tool:
-                rows.append(.step(id: m.message, text: m.text, problem: false))
+                let state = m.step?.state ?? .done
+                let why = m.why.map { " · \(state.rawValue): \($0)" } ?? ""
+                rows.append(
+                    .step(
+                        id: m.message, text: m.text + why, problem: [.failed, .blocked, .denied].contains(state),
+                        tool: m.step?.tool ?? "", state: state))
             case .check:  // the app's own run of your check command; its text says so
-                rows.append(.step(id: m.message, text: m.text, problem: m.state == .failed))
+                rows.append(
+                    .step(
+                        id: m.message, text: m.text, problem: m.state == .failed, tool: "check",
+                        state: m.state == .failed ? .failed : .done))
             case .summary:  // the model's summary; you still see every message (F18)
                 rows.append(.divider(id: m.message, text: "Older messages summarised for the model"))
             case .divider:
@@ -85,12 +99,20 @@ enum ChatRow: Hashable, Identifiable {
             }
         }
         if let e = ending { rows.append(e) }
-        return rows + steers.map { .steer(id: $0.id, text: $0.text, waiting: true) }
+        return PageOpener.mark(rows) + steers.map { .steer(id: $0.id, text: $0.text, waiting: true) }
+    }
+
+    /// What the model said, under its thinking if it did any. Thinking with no words yet is one row.
+    private static func reply(_ id: UInt64, text: String, thinking: String) -> [ChatRow] {
+        guard !thinking.isEmpty else { return [.agent(id: id, text: text)] }
+        return [.thinking(id: id, text: thinking)] + (text.isEmpty ? [] : [.agent(id: id, text: text)])
     }
 
     static func evidence(_ id: UInt64, _ e: Evidence) -> ChatRow {
         let files = e.files.map { "\($0.how.prefix(1).uppercased())\($0.how.dropFirst()): \($0.path)" }
-        let commands = e.commands.map { "Ran \($0.command) · \($0.ok ? "" : "failed, ")\($0.end)" }
+        let commands = e.commands.map {
+            "Ran \(StepLine.folded($0.command).map { "\($0)…" } ?? $0.command) · \($0.ok ? "" : "failed, ")\($0.end)"
+        }
         var check: [String] = []
         if let c = e.check {
             let tries = c.tries == 1 ? "1 try" : "\(c.tries) tries"
@@ -106,8 +128,30 @@ enum ChatRow: Hashable, Identifiable {
             return "\(text) · \(page)\(q.given ? "" : ", an address the answer doesn't give")"
         }
         let unfound = e.quotes?.contains { $0.page == nil } ?? false
-        let problem = e.commands.contains { !$0.ok } || checkProblem || unfound
-        return .evidence(id: id, line: e.line, details: files + commands + check + quotes, problem: problem)
+        let parts = e.line.components(separatedBy: " · ")
+        let ran = parts.first { $0.contains("command") && $0.hasSuffix(" failed") }
+        let red = [
+            ran.flatMap { $0.components(separatedBy: ", ").last },
+            checkProblem || [.partly, .failed].contains(e.tests?.end) ? (parts.count > 2 ? parts[2] : e.line) : nil,
+            unfound ? parts.last : nil,
+        ].compactMap { $0 }
+        return .evidence(id: id, line: e.line, details: files + commands + check + tests(e.tests) + quotes, red: red)
+    }
+
+    /// The tests the model ran, said to be its own choice: only your check command makes a "Check".
+    private static func tests(_ t: Evidence.Tests?) -> [String] {
+        guard let t else { return [] }
+        let command = StepLine.folded(t.command).map { "\($0)…" } ?? t.command
+        let end =
+            switch t.end {
+            case .passed: "passed"
+            case .partly: "passed, but earlier tests never did"
+            case .failed: "didn't pass"
+            case .unknown: "result not known, as the command hides it"
+            }
+        return ["Tests the model chose to run: \(command) · \(end)"]
+            + t.tests.map { "Test or control file \($0.how): \($0.path)" }
+            + t.after.map { "Changed after the tests: \($0)" }
     }
 
     /// A step as it streams: what, then its state or result.
@@ -116,25 +160,28 @@ enum ChatRow: Hashable, Identifiable {
             switch s.state {
             case .done: s.result
             case .waiting: "needs you"
-            case .running: "…"
+            case .running: nil  // a spinner shows it
             default: s.result.map { "\(s.state.rawValue): \($0)" } ?? s.state.rawValue
             }
         let problem = [.failed, .blocked, .denied].contains(s.state)
-        return .step(id: s.step, text: [s.what, after].compactMap { $0 }.joined(separator: " · "), problem: problem)
+        return .step(
+            id: s.step, text: [s.what, after].compactMap { $0 }.joined(separator: " · "), problem: problem,
+            tool: s.tool, state: s.state)
     }
 
     /// The state line under your message, or nil once it's done.
-    private static func state(_ s: TaskState, live: AppModel.Live?) -> (String, Bool)? {
-        switch s {
+    private static func state(_ s: TaskState, why: String?, live: AppModel.Live?) -> (String, Bool)? {
+        let because = why.map { ": \($0)" } ?? ""
+        return switch s {
         case .queued: ("Waiting for the model", false)
         case .loading: ("Loading the model…", false)
         case .working:
             live?.text.isEmpty == false ? nil : (live?.thinking.isEmpty == false ? "Thinking…" : "Reading…", false)
         case .waiting: ("Needs you", false)
         case .done: nil
-        case .stopped: ("Stopped", false)
-        case .failed: ("Failed", true)
-        case .interrupted: ("Interrupted", true)
+        case .stopped: ("Stopped" + because, false)
+        case .failed: ("Failed" + because, true)
+        case .interrupted: ("Interrupted" + because, true)
         }
     }
 }

@@ -74,8 +74,8 @@ enum Ask: Equatable, Sendable {
     case chatBrowse(chat: UInt64, on: Bool, accept: String? = nil)
     /// Check on an install card (F25).
     case installCheck(tool: String, packages: [InstallPackage])
-    /// Mission Control's facts (F19); `mission` events follow as git is read again.
-    case missionGet
+    /// Mission Control's facts (F19); `mission` events follow as git is read again, unless `saved`.
+    case missionGet(saved: Bool = false)
     /// Hides one thing by its key: a notes item until `until`, or a finished task. Never an approval.
     case missionHide(key: String, until: UInt64? = nil)
     /// Run tests (F19): answered when the check ends; `testing` events say what it waits for.
@@ -156,8 +156,10 @@ struct Request: Encodable, Equatable, Sendable {
         try c.encode(id, forKey: "id")
         try c.encode(ask.name, forKey: "ask")
         switch ask {
-        case .chatList, .modelList, .modelUnload, .settingsGet, .dataDelete, .dataGet, .logClear, .missionGet:
+        case .chatList, .modelList, .modelUnload, .settingsGet, .dataDelete, .dataGet, .logClear:
             break
+        case .missionGet(let saved):
+            if saved { try c.encode(true, forKey: "saved") }
         case .chatCreate(let text, let model, let effort, let project, let mode, let files, let anyway):
             try c.encode(text, forKey: "text")
             try c.encodeIfPresent(model, forKey: "model")
@@ -328,6 +330,8 @@ struct MissionTask: Codable, Equatable, Sendable {
     let state: String
     let at: UInt64
     var approval: UInt64? = nil
+    /// "2 files · check passed", from the app's record, never the model's words.
+    var did: String? = nil
 }
 
 /// A project's git facts. `git`: "yes", "none", "failed" or "unread"; `read`: when.
@@ -478,6 +482,16 @@ struct Message: Codable, Equatable, Sendable {
     let time: UInt64
     /// On your message once its task has ended in a project: the app's own account of it.
     var evidence: Evidence? = nil
+    /// On a step: its tool and how it ended.
+    var step: StepInfo? = nil
+    /// On your message: why its task failed, was stopped by a limit or was cut off.
+    var why: String? = nil
+}
+
+/// A saved step's tool and how it ended, for its icon and mark.
+struct StepInfo: Codable, Equatable, Sendable {
+    let tool: String
+    let state: StepState
 }
 
 /// What a finished task changed and ran, from the core's records, never the model's words
@@ -513,22 +527,49 @@ struct Evidence: Codable, Equatable, Sendable {
         var page: String? = nil
         let given: Bool
     }
+    /// The last tests the model ran itself, from their exit code. `tests`: test and control files
+    /// the task changed. `after`: files changed after the tests. `stale`: changed since the task.
+    struct Tests: Codable, Equatable, Sendable {
+        enum End: String, Codable, Sendable { case passed, partly, failed, unknown }
+        let command: String
+        let end: End
+        let why: String
+        let tests: [FileChange]
+        let after: [String]
+        let stale: Bool
+        let files: String
+    }
     let files: [FileChange]
     let commands: [RanCommand]
     let line: String
     var check: Check? = nil
+    /// Only if it ran tests and the project has no check result.
+    var tests: Tests? = nil
     /// Only if it browsed.
     var quotes: [Quote]? = nil
 }
 
+/// How many test tasks a model passed, of how many it ran.
+struct Checked: Codable, Equatable, Sendable {
+    let passed: UInt32
+    let of: UInt32
+    /// 2 in 3 or better: ready to use.
+    var ready: Bool { of > 0 && passed * 3 >= of * 2 }
+}
+
+/// `name` is the same for each build of one model; `build` says whose file and how it's shrunk.
 struct ModelInfo: Codable, Equatable, Sendable {
     let model: String
     let name: String
+    let build: String
     let engine: EngineKind
     let size: UInt64
     let context: UInt32
     let efforts: [Effort]
     let loaded: Bool
+    let checked: Checked?
+    let fits: Bool
+    let recommended: Bool
 }
 
 enum UndoChange: String, Codable, Sendable { case restore, remove, recreate }

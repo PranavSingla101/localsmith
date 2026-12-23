@@ -1,0 +1,8 @@
+How long may one code search run before it is cut off, and where is that set? Don't change anything.
+Which files in core/src use the function hide_keys, and what does it do? Don't change anything.
+Where does the error "secret files aren't searched" come from? Don't change anything.
+Does core or app use Redis anywhere? Don't change anything.
+Which Swift file writes the word "Failed" with the reason under a message in the chat? Don't change anything.
+What happens to a file's undo copy after a day, and which function does it? Don't change anything.
+Which files in core/src start other programs, leaving out tests? Don't change anything.
+Rename the function undo_size to undo_bytes everywhere it is used in core/src. Don't run any tests.

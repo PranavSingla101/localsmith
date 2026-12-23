@@ -25,7 +25,7 @@ private final class Core: Asking {
         }
     }
 
-    var gets: Int { asks.filter { $0 == .missionGet }.count }
+    var gets: Int { asks.filter { if case .missionGet = $0 { true } else { false } }.count }
 }
 
 private func chat(_ id: UInt64, project: UInt64? = nil, updated: UInt64 = 1) -> ChatSummary {
@@ -73,7 +73,7 @@ private func sampleFacts() -> MissionFacts {
 @MainActor @Test func thePageIsTheCoresOrderWithWorkLeftFirstAndQuietProjectsTucked() {
     let page = AppModel.page(sampleFacts())
     #expect(page.needs.map(\.kind) == ["approval", "failed", "notes"], "ranks 1 to 3, in order")
-    #expect(page.unseen == [40])
+    #expect(page.done.map(\.chat) == [4], "one you've seen is gone")
     #expect(page.running.map(\.chat) == [5, 6])
     #expect(page.projects.map(\.id) == [2, 1], "work left for 3 days first")
     #expect(page.quiet.map(\.id) == [9], "under Show 1 more")
@@ -108,6 +108,43 @@ private func sampleFacts() -> MissionFacts {
     m.apply(.mission(MissionEvent(project: p, order: [], heading: "All clear")))
     #expect(m.mission?.projects.first { $0.id == 2 }?.warning == "Tests failed")
     #expect(m.mission?.heading == "All clear" && m.needsYou == 0)
+}
+
+@MainActor @Test func savedFactsSayCheckingUntilReadAgainAndGitIsReadOnlyForThePage() {
+    let core = Core()
+    let m = AppModel(link: core)
+    m.open(.mission)
+    #expect(core.asks.last == .missionGet() && m.missionChecking == [1, 2, 9])
+    var p = project(2)
+    p.warning = "10 uncommitted"
+    #expect(AppModel.warning(p, checking: true) == "10 uncommitted · checking…")
+    #expect(AppModel.warning(p, checking: false) == "10 uncommitted")
+    #expect(AppModel.warning(project(9), checking: true) == nil, "nothing old to warn about")
+    m.apply(.mission(MissionEvent(project: p, order: [], heading: "")))
+    #expect(m.missionChecking == [1, 9], "read again")
+    m.continueProject(project(9))
+    #expect(m.drafts[.new] == "Let's continue in p9.", "neither git's old counts nor old notes reach the model")
+    core.asks = []
+    m.apply(.task(TaskEvent(chat: 1, message: 1, state: .done, why: nil, tokens: nil)))
+    #expect(core.asks.contains(.missionGet(saved: true)), "on another screen git isn't read")
+    #expect(m.missionChecking == [1, 9])
+}
+
+@MainActor @Test func aProjectsSecondLineIsNeverBlankWhenSomethingIsKnown() {
+    var p = project(2)
+    p.commit = "Add VAT"
+    #expect(AppModel.under(p) == "Next: Fix tax")
+    p.next = nil
+    #expect(AppModel.under(p) == "Last: Add VAT")
+    p.notes = MissionNotes(files: [], open: 0, waiting: [], conflicts: ["TODO.md is old"])
+    #expect(AppModel.under(p) == "Notes: TODO.md is old")
+    p.warning = "Tests failed"
+    #expect(
+        AppModel.brief(p)
+            == "Let's continue in p2.\nOn main: 2 uncommitted.\nLast commit: Add VAT\nTests failed last time.\nNotes may be out of date: TODO.md is old"
+    )
+    p.next = NextStep(text: "Open `index.html`", from: "notes", source: "TODO.md, line 1")
+    #expect(AppModel.under(p) == "Next: Open index.html", "no raw backticks")
 }
 
 @MainActor @Test func reviewOnlyOpensTheChatAndApprovalsAndFailuresCantBeHidden() {
@@ -212,9 +249,9 @@ private func sampleFacts() -> MissionFacts {
 }
 
 @MainActor @Test func runTestsLabelsSayWhenAResultIsOutOfDate() {
-    #expect(ProjectDetails.result(check(.failed)) == "Failed")
-    #expect(ProjectDetails.result(check(.failed, stale: true)) == "Failed, out of date: files changed since")
-    #expect(ProjectDetails.colour(check(.failed, stale: true)) == Look.quiet)
+    #expect(RunTests.result(check(.failed)) == "Failed")
+    #expect(RunTests.result(check(.failed, stale: true)) == "Failed, out of date: files changed since")
+    #expect(RunTests.colour(check(.failed, stale: true)) == Look.quiet)
 }
 
 @MainActor @Test func aNextStepTheModelWroteSaysSoOnThePageAndInTheBrief() {
@@ -227,4 +264,42 @@ private func sampleFacts() -> MissionFacts {
     #expect(p.next?.label == "Edit cart · model's note")
     p.next = nil
     #expect(!AppModel.brief(p).contains("Next"), "a missing step breaks nothing")
+}
+
+@MainActor @Test func aProjectsTipSaysOnlyWhatsKnownAndFromWhere() {
+    let now = Date(timeIntervalSince1970: 100 + 7200)
+    var p = project(2)
+    (p.commit, p.committed, p.read) = ("Add VAT", 100, 100)
+    #expect(
+        AppModel.details(p, now: now) == [
+            MissionFact(name: "Next", text: "Fix tax", source: "TASKS.md, line 3"),
+            MissionFact(name: "Last", text: "Add VAT · 2 h", source: "git, on main"),
+        ])
+    (p.next, p.uncommitted, p.why) = (nil, 0, "Couldn't refresh")
+    #expect(
+        AppModel.details(p, now: now) == [
+            MissionFact(name: "Last", text: "Add VAT · 2 h", source: "git, on main, read 2 h earlier")
+        ], "no Not known")
+    p.notes = MissionNotes(files: [], open: 0, waiting: [], conflicts: ["TODO.md is old"])
+    #expect(
+        AppModel.tip(p, now: now)
+            == "Couldn't refresh\nLast: Add VAT · 2 h (git, on main, read 2 h earlier)\nNotes disagree: TODO.md is old")
+}
+
+/// The page left open overnight showed the night before's facts.
+@MainActor @Test func comingBackToTheAppReadsAnOpenPageAgainOnceAMinuteAtMost() {
+    let core = Core()
+    let m = AppModel(link: core)
+    var time = Date(timeIntervalSince1970: 1_797_200_000)
+    m.now = { time }
+    m.open(.mission)
+    m.cameToFront()
+    #expect(core.gets == 1, "just read")
+    time += 60
+    m.cameToFront()
+    #expect(core.gets == 2)
+    m.open(.new)
+    time += 600
+    m.cameToFront()
+    #expect(core.gets == 2, "the page isn't showing")
 }

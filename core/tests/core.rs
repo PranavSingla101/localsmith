@@ -354,8 +354,8 @@ fn models_are_listed_with_their_records_and_an_engine_is_trusted_by_choosing_it(
     let llama: Vec<&Value> =
         list["ok"]["models"].as_array().unwrap().iter().filter(|m| m["engine"] == "llama").collect();
     let want = json!([
-        {"model": "inkling-2-mini", "name": "Inkling 2 Mini", "engine": "llama", "size": gguf("Inkling-2-Mini", "inkling2").len(), "context": 32768, "efforts": ["low", "medium", "high"], "loaded": false},
-        {"model": "odd-model", "name": "Odd Model", "engine": "llama", "size": gguf("Odd-Model", "oddarch").len(), "context": 8192, "efforts": ["low", "medium", "high"], "loaded": false},
+        {"model": "inkling-2-mini", "name": "Inkling 2 Mini", "build": "x Q3", "engine": "llama", "size": gguf("Inkling-2-Mini", "inkling2").len(), "context": 32768, "efforts": ["low", "medium", "high"], "loaded": false, "checked": null, "fits": true, "recommended": false},
+        {"model": "odd-model", "name": "Odd Model", "build": "x", "engine": "llama", "size": gguf("Odd-Model", "oddarch").len(), "context": 8192, "efforts": ["low", "medium", "high"], "loaded": false, "checked": null, "fits": true, "recommended": false},
     ]);
     assert_eq!(json!(llama), want, "an unknown model gets the safe 8k record");
     let bad = core.ask(json!({"id": 2, "ask": "settings.set", "key": "engine_trusted", "value": "abc"}));
@@ -402,6 +402,11 @@ fn the_load_command_loads_tests_measures_and_unloads_a_model() {
     let mut core = Core::start(&home.0);
     let log = core.ask(json!({"id": 1, "ask": "log.get"}));
     assert!(log["ok"]["entries"][0]["text"].as_str().unwrap().starts_with("inkling-2-mini loaded in "), "{log}");
+    let far = log["ok"]["entries"][1]["text"].as_str().unwrap();
+    assert!(
+        far.starts_with("inkling-2-mini: estimated ") && far.contains(" GB, used "),
+        "the fake's tiny memory is far off: {log}"
+    );
     core.close();
 }
 

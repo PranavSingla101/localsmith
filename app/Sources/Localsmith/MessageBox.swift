@@ -26,8 +26,25 @@ struct MessageBox: View {
         .padding(.horizontal, 14).padding(.vertical, 10)
         .background(Color(Look.card), in: .rect(cornerRadius: 18))
         .dropDestination(for: URL.self) { urls, _ in model.drop(urls) }
-        .onAppear { focused = true }
+        .onAppear { takeKeyboard() }
+        .onChange(of: model.wantsBox) { takeKeyboard() }
         .onChange(of: draft.wrappedValue) { _, now in model.typed(now) }
+    }
+
+    /// Takes the keyboard when the app wants it here, then adds any letters typed in the sidebar
+    /// after the text, not over it.
+    private func takeKeyboard() {
+        guard model.wantsBox else { return }
+        model.wantsBox = false
+        focused = true
+        let keys = model.typedAhead
+        model.typedAhead = ""
+        guard !keys.isEmpty else { return }
+        DispatchQueue.main.async {
+            guard let editor = NSApp.keyWindow?.firstResponder as? NSTextView else { return }
+            editor.moveToEndOfDocument(nil)
+            editor.insertText(keys, replacementRange: editor.selectedRange())
+        }
     }
 
     private var line: some View {

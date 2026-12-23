@@ -134,6 +134,10 @@ record!(
 );
 record!(ProjectRef { project: Id });
 record!(
+    /// Mission Control's facts. `saved`: only those, without reading git again.
+    MissionGet { saved: Option<bool> }
+);
+record!(
     /// Hides one thing in Mission Control by its `key` (F19): a notes item until `until` or until
     /// it changes, or a finished task. Approvals can't be hidden.
     MissionHide { key: String, until: Option<u64> }
@@ -186,8 +190,18 @@ record!(
 );
 record!(
     /// A task in Mission Control (F19): a chat's latest task, or with `approval`, the approval
-    /// waiting in it. `at`: when it was asked, started or ended, in Unix seconds.
-    MissionTask { chat: Id, message: Id, title: String, project: Option<Id>, state: String, at: u64, approval: Option<Id> }
+    /// waiting in it. `at`: when it was asked, started or ended, in Unix seconds. `did`: "2 files ·
+    /// check passed", from the app's record of it; none if it changed and ran nothing.
+    MissionTask {
+        chat: Id,
+        message: Id,
+        title: String,
+        project: Option<Id>,
+        state: String,
+        at: u64,
+        approval: Option<Id>,
+        did: Option<String>,
+    }
 );
 record!(
     /// A project's next step. `from`: "tasks" (the model's list), "notes" (yours) or "model" (its
@@ -348,7 +362,7 @@ asks! {
     "files.find" => FilesFind(FilesFind),
     "files.list" => FilesList(FilesList),
     "files.read" => FilesRead(FilesRead),
-    "mission.get" => MissionGet(NoFields),
+    "mission.get" => MissionGet(MissionGet),
     "mission.hide" => MissionHide(MissionHide),
     "project.check" => ProjectCheck(ProjectRef),
 }
@@ -516,12 +530,29 @@ record!(Message {
     model: Option<String>,
     time: u64,
     evidence: Option<Evidence>,
+    step: Option<StepInfo>,
+    why: Option<String>,
 });
+record!(
+    /// A saved step's tool and how it ended, so the app can mark it.
+    StepInfo { tool: String, state: StepState }
+);
 record!(
     /// The app's own account of a finished task (GUARDRAILS section 16), from what it recorded,
     /// never from the model's words: files changed, commands run, and the line you see. `quotes`:
     /// those in its answer, if it browsed.
-    Evidence { files: Vec<FileChange>, commands: Vec<RanCommand>, line: String, check: Option<CheckResult>, quotes: Option<Vec<Quote>> }
+    Evidence { files: Vec<FileChange>, commands: Vec<RanCommand>, line: String, check: Option<CheckResult>, quotes: Option<Vec<Quote>>, tests: Option<TestsRun> }
+);
+words!(
+    /// `Partly`: the last run passed, but an earlier run of other tests never did. `Unknown`: the
+    /// command's exit code can't say.
+    TestsEnd: Passed, Partly, Failed, Unknown
+);
+record!(
+    /// The last tests the model ran itself, from their real exit code (GUARDRAILS section 16).
+    /// `tests`: test and control files the task changed. `after`: files changed after the tests.
+    /// `stale` and `files` as in a check.
+    TestsRun { command: String, end: TestsEnd, why: String, tests: Vec<FileChange>, after: Vec<String>, stale: bool, files: String }
 );
 record!(
     /// `page`: the address of a page read in this chat that has these words; none if none does.
@@ -544,15 +575,28 @@ record!(
     FileChange { path: String, how: String }
 );
 record!(RanCommand { command: String, end: String, ok: bool });
-record!(ModelInfo {
-    model: String,
-    name: String,
-    engine: EngineKind,
-    size: u64,
-    context: u32,
-    efforts: Vec<Effort>,
-    loaded: bool,
-});
+record!(
+    /// How many test tasks a model passed, of how many it ran (evals/README.md).
+    Checked { passed: u32, of: u32 }
+);
+record!(
+    /// `name`: clean, the same for each build of one model; `build`: who made the file and how
+    /// it's shrunk. `fits`: under the graphics chip's limit. `recommended`: the best checked model
+    /// that fits.
+    ModelInfo {
+        model: String,
+        name: String,
+        build: String,
+        engine: EngineKind,
+        size: u64,
+        context: u32,
+        efforts: Vec<Effort>,
+        loaded: bool,
+        checked: Option<Checked>,
+        fits: bool,
+        recommended: bool,
+    }
+);
 record!(LogEntry { time: u64, text: String });
 record!(
     /// One part of the data folder and its size on disk (Settings, Data).

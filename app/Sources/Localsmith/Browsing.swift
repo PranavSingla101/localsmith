@@ -34,10 +34,10 @@ extension AppModel {
         browse(true, in: n.chat, accept: n.accept)
     }
 
-    /// The label beside a chat's title: never "Private" while the chat can reach the internet.
+    /// The place chip under the box: never "Local" while the chat can reach the internet.
     func privacy(of chat: UInt64) -> (text: String, open: Bool) {
-        if downloading(in: chat) { return ("This Mac · Downloading packages", false) }
-        return browsing(chat) ? ("This Mac · Browser on", true) : ("This Mac · Private", false)
+        if downloading(in: chat) { return ("Downloading packages", false) }
+        return browsing(chat) ? ("Browser on", true) : ("Local", false)
     }
 }
 
@@ -70,18 +70,23 @@ struct PlusMenu: View {
 }
 
 /// "Browser" in the row under the box, only while it's on; a click turns it off.
-struct BrowserChip: View {
+struct PlaceChip: View {
     @Bindable var model: AppModel
-    let chat: UInt64
+    /// The chat, or nil on New, which starts local.
+    let chat: UInt64?
 
     var body: some View {
-        if model.browsing(chat) {
+        if let chat, model.browsing(chat) {
             Button {
                 model.browse(false, in: chat)
             } label: {
-                Label("Browser", systemImage: "globe").foregroundStyle(Color(Look.amber))
+                Label("Browser on", systemImage: "globe").foregroundStyle(Color(Look.amber))
             }
             .buttonStyle(.plain).help("Turn Browser off for this chat").accessibilityLabel("Browser is on. Turn it off")
+        } else {
+            let text = chat.map { model.privacy(of: $0).text } ?? "Local"
+            Label(text, systemImage: "laptopcomputer").foregroundStyle(Color(Look.quiet))
+                .help("Runs on this Mac; nothing leaves it").accessibilityLabel("\(text): runs on this Mac")
         }
     }
 }

@@ -8,8 +8,8 @@ use crate::paths::Project;
 use crate::project::{self, Git};
 use crate::prompt;
 use crate::proto::{
-    Attention, CheckEnd, Id, MissionNotes, MissionProject, MissionTask, NextStep, NoteItem, NoteSource, ProjectTests,
-    Reply, TaskItem,
+    Attention, CheckEnd, Evidence, Id, MissionNotes, MissionProject, MissionTask, NextStep, NoteItem, NoteSource,
+    ProjectTests, Reply, TaskItem, TestsEnd,
 };
 use crate::run;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -39,11 +39,34 @@ pub fn get(db: &Db) -> Result<Reply, String> {
         decorate(p, activity.get(&p.id).cloned().unwrap_or_default(), t, now);
     }
     let hidden = hidden(db, now)?;
-    let done: Vec<MissionTask> =
-        done.into_iter().filter(|d| !hidden.contains_key(&format!("done:{}", d.message))).collect();
+    let done = done.into_iter().filter(|d| !hidden.contains_key(&format!("done:{}", d.message)));
+    // A chat that changed and ran nothing is finished work only until you've seen the answer.
+    let unseen = db.unseen_chats()?;
+    let done: Vec<MissionTask> = done.filter(|d| d.did.is_some() || unseen.contains(&d.chat)).collect();
     let tasks = Tasks { needs: &needs, running: &running, failed: &failed, done: &done };
-    let (order, heading) = sort(&tasks, &projects, &db.unseen_chats()?, &activity, &hidden, now);
+    let (order, heading) = sort(&tasks, &projects, &unseen, &activity, &hidden, now);
     Ok(Reply::Mission { needs, running, failed, done, projects, order, heading })
+}
+
+/// What a finished task did, from its saved evidence: "2 files · check passed", never the model's
+/// words. None if it changed and ran nothing.
+pub fn did(evidence: &str) -> Option<String> {
+    let e: Evidence = serde_json::from_str(evidence).ok()?;
+    let count = |n: usize, what: &str| (n > 0).then(|| format!("{n} {what}{}", if n == 1 { "" } else { "s" }));
+    let tests = e.tests.filter(|t| !t.stale).and_then(|t| match t.end {
+        TestsEnd::Passed if t.after.is_empty() => Some("tests passed".to_string()),
+        TestsEnd::Failed => Some("tests didn't pass".into()),
+        _ => None,
+    });
+    let check = e.check.map(|c| match c.end {
+        _ if c.stale => "check out of date".to_string(),
+        CheckEnd::NotRun => "check couldn't run".into(),
+        end => format!("check {}", format!("{end:?}").to_lowercase()),
+    });
+    let check = check.or(tests);
+    let work = count(e.files.len(), "file").or_else(|| count(e.commands.len(), "command"));
+    let parts: Vec<String> = [work, check].into_iter().flatten().collect();
+    (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
 /// The order and heading as things stand now, sent with each `mission` event.
@@ -212,8 +235,8 @@ struct Tasks<'a> {
 /// The order of importance (F19), fixed rules and no model: approvals, oldest first; failed or
 /// interrupted tasks, newest first; notes waiting on you, by project; finished work you haven't
 /// seen, newest first; work left uncommitted or unpushed for 3 days, longest first. Then the
-/// heading: what needs you (ranks 1 to 3), else "Nothing needs you" while anything shows or
-/// runs, else "All clear".
+/// heading: what needs you (ranks 1 to 3), else "Nothing needs you" while anything shows, runs
+/// or a project has a warning, else "All clear".
 fn sort(
     t: &Tasks,
     projects: &[MissionProject],
@@ -241,8 +264,9 @@ fn sort(
     }));
     out.retain(|a| a.rank == 1 || !hidden.contains_key(&a.key)); // approvals are never hidden
     let needs = out.iter().filter(|a| a.rank <= 3).count();
+    let warned = projects.iter().any(|p| p.warning.is_some());
     let heading = match needs {
-        0 if out.is_empty() && t.running.is_empty() => "All clear".to_string(),
+        0 if out.is_empty() && t.running.is_empty() && !warned => "All clear".to_string(),
         0 => "Nothing needs you".to_string(),
         1 => "1 thing needs you".to_string(),
         n => format!("{n} things need you"),
@@ -649,6 +673,7 @@ mod tests {
             state: state.into(),
             at,
             approval: None,
+            did: None,
         }
     }
 
@@ -724,10 +749,12 @@ mod tests {
         let run = [task(1, "Fix", "working", NOW)];
         let empty = Tasks { needs: &none, running: &none, failed: &none, done: &none };
         let quiet = [proj(1, 3, 0, Some(NOW))];
+        assert_eq!(sort(&empty, &quiet, &BTreeSet::new(), &BTreeMap::new(), &BTreeMap::new(), NOW).1, "All clear");
+        let warned = [MissionProject { warning: Some("3 uncommitted".into()), ..quiet[0].clone() }];
         assert_eq!(
-            sort(&empty, &quiet, &BTreeSet::new(), &BTreeMap::new(), &BTreeMap::new(), NOW).1,
-            "All clear",
-            "fresh uncommitted work isn't news"
+            sort(&empty, &warned, &BTreeSet::new(), &BTreeMap::new(), &BTreeMap::new(), NOW).1,
+            "Nothing needs you",
+            "not all clear above a warning"
         );
         let running = Tasks { running: &run, ..empty };
         assert_eq!(
@@ -777,7 +804,7 @@ mod tests {
         let mut seen = vec![];
         refreshed(&db, &mut |p, (_, h)| seen.push((p, h)));
         let first = seen[0].0.dirty.unwrap();
-        assert_eq!((seen[0].0.warning.as_deref(), seen[0].1.as_str()), (Some("1 uncommitted"), "All clear"));
+        assert_eq!((seen[0].0.warning.as_deref(), seen[0].1.as_str()), (Some("1 uncommitted"), "Nothing needs you"));
         let json = serde_json::to_string(&MissionProject { dirty: Some(first - 4 * 86_400), ..seen[0].0.clone() });
         db.set_mission_git(seen[0].0.id, &json.unwrap()).unwrap();
         let mut again = vec![];
@@ -925,6 +952,33 @@ mod tests {
         assert_eq!(done.iter().map(|d| d.message).collect::<Vec<_>>(), [m5], "a later success hides the failure");
         db.conn().execute("UPDATE chats SET updated = 1", []).unwrap();
         assert!(mission(&db)[3].is_empty(), "done over 7 days ago isn't shown");
+    }
+
+    #[test]
+    fn done_says_what_a_task_did_and_a_seen_answer_that_did_nothing_leaves_it() {
+        let e = |files: usize, commands: usize, check: &str| {
+            let f = vec![r#"{"path":"a","how":"edited"}"#; files].join(",");
+            let c = vec![r#"{"command":"ls","end":"exit code 0","ok":true}"#; commands].join(",");
+            format!(r#"{{"files":[{f}],"commands":[{c}],"line":"","check":{check},"quotes":null}}"#)
+        };
+        let check = |end: &str, stale: bool| {
+            format!(r#"{{"command":"t","end":"{end}","why":"","tries":1,"tests":[],"stale":{stale},"files":""}}"#)
+        };
+        assert_eq!(did(&e(2, 3, &check("passed", false))).as_deref(), Some("2 files · check passed"));
+        assert_eq!(did(&e(1, 0, &check("failed", true))).as_deref(), Some("1 file · check out of date"));
+        assert_eq!(did(&e(0, 1, &check("not_run", false))).as_deref(), Some("1 command · check couldn't run"));
+        assert_eq!((did(&e(0, 0, "null")), did("{")), (None, None));
+        let (_t, db) = db();
+        let (talk, m1) = db.create_chat("hey", None, None).unwrap();
+        let (work, m2) = db.create_chat("tax", None, None).unwrap();
+        state(&db, m1, "done");
+        state(&db, m2, "done");
+        db.conn().execute("UPDATE messages SET evidence = ?1 WHERE id = ?2", (e(2, 0, "null"), m2)).unwrap();
+        let shown = || mission(&db)[3].iter().map(|d| (d.chat, d.did.clone())).collect::<BTreeMap<_, _>>();
+        let worked = (work, Some("2 files".to_string()));
+        assert_eq!(shown(), BTreeMap::from([(talk, None), worked.clone()]), "an answer you haven't seen shows");
+        db.conn().execute("UPDATE chats SET seen = ?1", [db::now() + 60]).unwrap();
+        assert_eq!(shown(), BTreeMap::from([worked]));
     }
 
     #[test]

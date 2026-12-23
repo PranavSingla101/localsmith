@@ -111,7 +111,7 @@ The steps are in [Backend 1](docs/backend/1-RUNTIME.md), sections 4–6.
 **Summarising**
 1. Starts when you ask, when you accept the offer at 80%, or automatically at 90%.
 2. The model writes: goal, decisions, files changed, open problems, next step.
-3. The last 4 messages, the task list and the project notes stay whole.
+3. The last 4 messages, the task list and the project notes stay whole. If those are over about a quarter of the context, as in one long task, only the last steps that fit stay whole, and your latest message with them.
 4. Your full chat stays visible; only what the model sees is shortened.
 5. If summarising fails, nothing is removed and the task stops.
 
@@ -173,6 +173,7 @@ If loading fails, the app shows the reason in plain words and offers the previou
 | Tool | Input | Output limit |
 |---|---|---|
 | `list_files` | Folder, depth up to 3 | 300 names |
+| `search_files` | Words, and a folder or file if wanted | 100 lines, 20 file names |
 | `read_file` | Path, start line, count | 400 lines, 6,000 characters |
 | `create_file` | Path, text | — |
 | `edit_file` | Path, exact old text, new text | — |
@@ -182,7 +183,7 @@ If loading fails, the app shows the reason in plain words and offers the previou
 | `propose_install` | Tool, packages, exact versions, reason | — |
 
 - Descriptions say when to use each one, since Inkling tried `bash` first in all 6 of my test runs. For example: "Use `read_file`, not `cat`."
-- **No code search:** the agent finds files with `list_files`, `read_file` and your `@file`. Stage 0 measures how well that works.
+- **Code search:** exact words, not patterns, read from the files each time. No index is kept. You left it out at first and asked for it on 22 Dec.
 
 ## 9. Auto-check
 

@@ -112,7 +112,7 @@ impl Lines {
 fn broke(e: io::Error) -> String {
     match e.kind() {
         io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => {
-            "the engine stopped answering: no words for over a minute mid-reply".into()
+            "the engine stopped answering: no words mid-reply for longer than the whole reply should take".into()
         }
         _ => format!("the reply broke: {e}"),
     }

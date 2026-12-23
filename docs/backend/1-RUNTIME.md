@@ -125,7 +125,7 @@ Anything saved as "starting" but not "done":
 5. The first 40 KB and last 160 KB of output are kept, in a file.
 6. Time, memory, process count and free disk space are checked every second. *(Disk: [passed 5 of 5](../../stage0/results/disk1/README.md) in the test keeper.)*
 7. At the end, everything it started is stopped. *(Passed: hiding, replacing itself, tampering. Many programs at once isn't tested.)*
-8. Files in the project are compared with a list taken before, up to 20,000, and changes are named.
+8. Files in the project are compared with a list taken before, however many there are, and changes are named. Changes in a build folder (`target`, `node_modules` and the like) are one line with a count.
 
 **The warning before it runs** uses a short list: deleting, overwriting with `>`, `git reset`, and so on. Anything with pipes, loops or substitutions is simply marked "complex" and red. The sandbox is the real limit.
 

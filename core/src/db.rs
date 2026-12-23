@@ -5,7 +5,7 @@ use crate::guard::{Mode, RULE_SECS, Rule};
 use crate::prompt::Row;
 use crate::proto::{
     ChatSummary, CheckResult, Effort, Evidence, FileChange, Id, LogEntry, Message, MissionTask, RanCommand, Role,
-    State, Stored, Tokens,
+    State, StepInfo, StepState, Stored, Tokens,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::{BTreeMap, BTreeSet};
@@ -113,6 +113,10 @@ ALTER TABLE projects ADD COLUMN tests TEXT;
     r#"
 ALTER TABLE chats ADD COLUMN sites TEXT NOT NULL DEFAULT '{}';
 "#,
+    // Why a task failed or stopped, on your message, so it's still said after a restart.
+    r#"
+ALTER TABLE messages ADD COLUMN why TEXT;
+"#,
 ];
 
 /// Why a chat can't browse (GUARDRAILS section 8).
@@ -181,6 +185,9 @@ pub struct Opened {
     /// Tasks marked interrupted because the core stopped while they ran.
     pub interrupted: usize,
 }
+
+/// A change a task made: its kind, target and result, and the files a command changed.
+type Act = (String, String, String, Vec<String>);
 
 impl Db {
     pub fn open(dir: &Path) -> Result<(Db, Opened)> {
@@ -284,14 +291,13 @@ impl Db {
     /// After a crash: nothing starts again by itself, and waiting approvals are cancelled.
     /// Changes saved as "starting" are left for `task::after_crash`, which can look at the files.
     fn recover(&self) -> Result<usize> {
-        let n = self
-            .conn
-            .execute(
-                "UPDATE messages SET state = 'interrupted'
-                 WHERE role = 'you' AND state IN ('queued', 'loading', 'working', 'waiting')",
-                [],
-            )
-            .map_err(err)?;
+        let live = "role = 'you' AND state IN ('queued', 'loading', 'working', 'waiting')";
+        let count = format!("SELECT COUNT(*) FROM messages WHERE {live}");
+        let n = self.conn.query_row(&count, [], |r| r.get::<_, i64>(0)).map_err(err)? as usize;
+        if n > 0 {
+            let sql = "UPDATE messages SET state = 'interrupted', why = 'Localsmith closed before it ended' WHERE";
+            self.conn.execute(&format!("{sql} {live}"), []).map_err(err)?;
+        }
         self.conn.execute("UPDATE actions SET state = 'denied' WHERE state = 'waiting'", []).map_err(err)?;
         if n > 0 {
             self.log("crash", &format!("{n} unfinished tasks marked interrupted"))?;
@@ -343,7 +349,7 @@ impl Db {
                 title: r.get(1)?,
                 model: r.get(2)?,
                 effort: effort.and_then(|e| word(&e)),
-                state: state.and_then(|s| word(&s)).unwrap_or(State::Done),
+                state: state.as_deref().and_then(word).unwrap_or(State::Done),
                 updated: r.get(4)?,
                 project: r.get(5)?,
                 mode: word(&r.get::<_, String>(6)?).unwrap_or(crate::proto::ChatMode::Manual),
@@ -389,8 +395,7 @@ impl Db {
             Some(e) => Some(e),
             None => word(&self.setting("default_effort")?),
         };
-        let title: String =
-            text.lines().find(|l| !l.trim().is_empty()).unwrap_or("New chat").trim().chars().take(60).collect();
+        let title = first_title(text);
         self.conn
             .execute(
                 "INSERT INTO chats (title, model, effort, updated, project, mode) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -451,7 +456,7 @@ impl Db {
                    (SELECT t.text FROM messages t WHERE t.chat = m.chat AND t.role = 'thinking' AND t.id < m.id
                       AND t.id > (SELECT IFNULL(MAX(p.id), 0) FROM messages p
                                   WHERE p.chat = m.chat AND p.role <> 'thinking' AND p.id < m.id)
-                    ORDER BY t.id DESC LIMIT 1), evidence
+                    ORDER BY t.id DESC LIMIT 1), evidence, json_extract(output, '$.name'), json_extract(output, '$.result'), why
                  FROM messages m WHERE chat = ?1 AND id < ?2 AND (role IN ('you', 'agent', 'tool', 'check', 'summary') OR (role = 'divider' AND model IS NULL))
                  ORDER BY id DESC LIMIT ?3",
             )
@@ -472,16 +477,30 @@ impl Db {
                 },
                 text: r.get(2)?,
                 thinking: r.get(6)?,
-                state: state.and_then(|s| word(&s)).unwrap_or(State::Done),
+                state: state.as_deref().and_then(word).unwrap_or(State::Done),
                 model: r.get(4)?,
                 time: r.get(5)?,
                 evidence: r.get::<_, Option<String>>(7)?.and_then(|e| serde_json::from_str(&e).ok()),
+                step: (role == "tool")
+                    .then(|| step_info(r.get(8).ok().flatten(), state.as_deref(), r.get(9).ok().flatten())),
+                why: r.get(10)?,
             })
         });
         let mut out: Vec<Message> = rows.map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)?;
         let more = out.len() > PAGE;
         out.truncate(PAGE);
         Ok((out, more))
+    }
+
+    /// Your first message, while the chat still has the long name taken from it (over 5 words,
+    /// or cut): the model may then name it (UI.md section 2). A name you gave is kept.
+    pub fn to_name(&self, chat: Id) -> Result<Option<String>> {
+        let sql = "SELECT c.title, m.text FROM chats c JOIN messages m ON m.chat = c.id AND m.role = 'you'
+                   WHERE c.id = ?1 ORDER BY m.id LIMIT 1";
+        let row: Option<(String, String)> =
+            self.conn.query_row(sql, [chat], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(err)?;
+        let long = |t: &str, text: &str| t.split_whitespace().count() > 5 || first_line(text).chars().count() > 60;
+        Ok(row.filter(|(t, text)| *t == first_title(text) && long(t, text)).map(|(_, text)| text))
     }
 
     pub fn set_chat(&self, chat: Id, title: Option<&str>, model: Option<&str>, effort: Option<Effort>) -> Result<()> {
@@ -578,6 +597,13 @@ impl Db {
         word(&now).ok_or_else(|| format!("a task in state {now:?}"))
     }
 
+    /// Keeps why a task ended, or that nothing went wrong.
+    pub fn set_why(&self, message: Id, why: Option<&str>) -> Result<()> {
+        let why = why.filter(|w| !w.is_empty()).map(crate::secrets::hide_keys);
+        let sql = "UPDATE messages SET why = ?2 WHERE id = ?1 AND role = 'you'";
+        self.conn.execute(sql, params![message, why]).map(|_| ()).map_err(err)
+    }
+
     /// A chat's messages in order, up to and including `upto`, for the prompt.
     pub fn rows(&self, chat: Id, upto: Id) -> Result<Vec<Row>> {
         let sql = "SELECT role, text, output FROM messages WHERE chat = ?1 AND id <= ?2 ORDER BY id";
@@ -613,6 +639,14 @@ impl Db {
         let output = serde_json::json!({ "keep": keep }).to_string();
         self.conn.execute(sql, params![chat, text, output, model, now()]).map_err(err)?;
         Ok(self.conn.last_insert_rowid() as Id)
+    }
+
+    /// How a tool row's step ended, for its mark in the chat.
+    /// `why`: a few words for you when it didn't work, kept so they still show when the chat is
+    /// opened again.
+    pub fn step_ended(&self, row: Id, state: StepState, why: Option<&str>) -> Result<()> {
+        let sql = "UPDATE messages SET state = ?2, why = ?3 WHERE id = ?1 AND role = 'tool'";
+        self.conn.execute(sql, params![row, name(state), why]).map(|_| ()).map_err(err)
     }
 
     /// Saves a tool row: the line you see, and its call and result for the model.
@@ -860,11 +894,29 @@ impl Db {
         q.optional().map_err(err)
     }
 
-    /// Saves a model as found. Its settings record is made the first time and then kept.
+    /// Saves a model as found. Its settings record is made the first time and then kept, except
+    /// that when the model is newly trusted or no longer trusted (tools differ), it takes the
+    /// new record's context and tools. What was measured is kept.
     pub fn found(&self, key: &str, engine: &str, file: &str, size: u64, header: &str, record: &str) -> Result<()> {
         let sql = "INSERT INTO models (key, engine, file, size, header, settings) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-            ON CONFLICT(key) DO UPDATE SET engine = ?2, file = ?3, size = ?4, header = ?5";
+            ON CONFLICT(key) DO UPDATE SET engine = ?2, file = ?3, size = ?4, header = ?5,
+            settings = CASE WHEN json_extract(settings, '$.checked') IS NULL
+                AND json_extract(settings, '$.tools') IS NOT json_extract(?6, '$.tools')
+                THEN json_set(settings, '$.context', json_extract(?6, '$.context'),
+                    '$.tools', json(IIF(json_extract(?6, '$.tools') = 1, 'true', 'false')))
+                ELSE settings END";
         self.conn.execute(sql, params![key, engine, file, size, header, record]).map(drop).map_err(err)
+    }
+
+    /// A model's test-task score. It decides trust from then on: 2 in 3 or better gets 32k
+    /// context and tools, worse gets 8k and none. False if the model isn't saved.
+    pub fn checked(&self, key: &str, passed: u32, of: u32) -> Result<bool> {
+        let trusted = crate::task::ready(&crate::proto::Checked { passed, of });
+        let sql = "UPDATE models SET settings = json_set(settings, '$.checked', json_object('passed', ?2, 'of', ?3),
+            '$.context', ?4, '$.tools', json(?5)) WHERE key = ?1";
+        let (context, tools) = if trusted { (32768, "true") } else { (8192, "false") };
+        let n = self.conn.execute(sql, params![key, passed, of, context, tools]).map_err(err)?;
+        Ok(n == 1)
     }
 
     /// A model's engine, file, size, header facts and settings record, as saved.
@@ -874,11 +926,18 @@ impl Db {
         self.conn.query_row(sql, [key], row).optional().map_err(err)
     }
 
-    /// What a successful load measured. Speed, in tokens per second, goes in the record.
-    pub fn measured(&self, key: &str, load_ms: u64, memory: u64, speed: f64) -> Result<()> {
+    /// What a successful load measured. Speed, in tokens per second, and the context the memory
+    /// was measured at go in the record.
+    pub fn measured(&self, key: &str, load_ms: u64, memory: u64, speed: f64, context: u32) -> Result<()> {
         let sql = "UPDATE models SET load_ms = ?2, memory = ?3, tested = ?4,
-            settings = json_set(settings, '$.speed', round(?5, 1)) WHERE key = ?1";
-        self.conn.execute(sql, params![key, load_ms, memory, now(), speed]).map(drop).map_err(err)
+            settings = json_set(settings, '$.speed', round(?5, 1), '$.measured_at', ?6) WHERE key = ?1";
+        self.conn.execute(sql, params![key, load_ms, memory, now(), speed, context]).map(drop).map_err(err)
+    }
+
+    /// The memory a model's last load measured, if it has loaded.
+    pub fn memory_of(&self, key: &str) -> Result<Option<u64>> {
+        let q = self.conn.query_row("SELECT memory FROM models WHERE key = ?1", [key], |r| r.get(0));
+        Ok(q.optional().map_err(err)?.flatten())
     }
 
     /// Saves the chosen engine's fingerprint as trusted, and Localsmith's copy of it that runs
@@ -1246,6 +1305,20 @@ impl Db {
         Ok((files, commands))
     }
 
+    /// What a task did, in order: each change's kind, target, result and files, for telling
+    /// whether files changed after its tests ran.
+    pub fn acts(&self, chat: Id, task: Id) -> Result<Vec<Act>> {
+        let sql = "SELECT a.kind, IFNULL(a.target, ''), IFNULL(a.result, ''), IFNULL(a.output, '[]') FROM actions a
+                   JOIN messages t ON t.id = a.message WHERE t.chat = ?1 AND t.role = 'tool' AND t.id > ?2
+                   AND (a.kind IN ('command', 'install') OR a.state IN ('done', 'happened')) ORDER BY a.id";
+        let mut q = self.conn.prepare(sql).map_err(err)?;
+        let row = |r: &rusqlite::Row| {
+            let files = serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default();
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, files))
+        };
+        q.query_map(params![chat, task], row).map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)
+    }
+
     /// Saves a finished task's evidence line on your message.
     pub fn save_evidence(&self, task: Id, e: &Evidence) -> Result<()> {
         let json = serde_json::to_string(e).map_err(|e| e.to_string())?;
@@ -1304,15 +1377,15 @@ impl Db {
         let from = "FROM messages m JOIN chats c ON c.id = m.chat WHERE m.role = 'you' AND ";
         let week = now().saturating_sub(7 * DAY);
         let sqls = [
-            "SELECT m.chat, m.id, c.title, c.project, a.state, IFNULL(a.started, m.created), a.id FROM actions a
+            "SELECT m.chat, m.id, c.title, c.project, a.state, IFNULL(a.started, m.created), a.id, NULL FROM actions a
              JOIN messages m ON m.id = a.message JOIN chats c ON c.id = m.chat WHERE a.state = 'waiting' ORDER BY a.id"
                 .to_string(),
-            format!("{tasks}m.created, NULL {from}m.state IN {LIVE} ORDER BY m.id"),
+            format!("{tasks}m.created, NULL, NULL {from}m.state IN {LIVE} ORDER BY m.id"),
             format!(
-                "{tasks}c.updated, NULL {from}m.state IN ('failed', 'interrupted') AND {LAST_TASK} ORDER BY c.updated DESC"
+                "{tasks}c.updated, NULL, NULL {from}m.state IN ('failed', 'interrupted') AND {LAST_TASK} ORDER BY c.updated DESC"
             ),
             format!(
-                "{tasks}c.updated, NULL {from}m.state = 'done' AND {LAST_TASK} AND c.updated >= {week} ORDER BY c.updated DESC"
+                "{tasks}c.updated, NULL, m.evidence {from}m.state = 'done' AND {LAST_TASK} AND c.updated >= {week} ORDER BY c.updated DESC"
             ),
         ];
         let read = |sql: &String| -> Result<Vec<MissionTask>> {
@@ -1326,6 +1399,7 @@ impl Db {
                     state: r.get(4)?,
                     at: r.get(5)?,
                     approval: r.get(6)?,
+                    did: r.get::<_, Option<String>>(7)?.and_then(|e| crate::mission::did(&e)),
                 })
             };
             q.query_map([], row).map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)
@@ -1499,12 +1573,31 @@ fn file_name(p: &Path) -> String {
 }
 
 /// A lowercase word as one of the proto's word enums.
+/// A saved step's tool and end. Rows saved before 19 Dec have no state: a refusal or a command's
+/// non-zero exit code counts as failed, anything else as done.
+fn step_info(tool: Option<String>, state: Option<&str>, result: Option<String>) -> StepInfo {
+    let result = result.unwrap_or_default();
+    let failed = result.starts_with("Refused:")
+        || result.strip_prefix("The command ended with exit code ").is_some_and(|r| !r.starts_with("0."));
+    let guess = if failed { StepState::Failed } else { StepState::Done };
+    StepInfo { tool: tool.unwrap_or_default(), state: state.and_then(word).unwrap_or(guess) }
+}
+
 fn word<T: serde::de::DeserializeOwned>(w: &str) -> Option<T> {
     serde_json::from_value(serde_json::Value::String(w.to_string())).ok()
 }
 
 fn name<T: serde::Serialize>(e: T) -> String {
     serde_json::to_value(e).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
+}
+
+/// A new chat's name until the model gives a shorter one: your first line, at most 60 characters.
+fn first_title(text: &str) -> String {
+    first_line(text).chars().take(60).collect()
+}
+
+fn first_line(text: &str) -> &str {
+    text.lines().find(|l| !l.trim().is_empty()).unwrap_or("New chat").trim()
 }
 
 #[cfg(test)]
@@ -1536,6 +1629,54 @@ pub mod tests {
         let (db, opened) = Db::open(&t.0).unwrap();
         assert_eq!(opened, Opened::default());
         (t, db)
+    }
+
+    #[test]
+    fn a_score_decides_trust_and_a_family_no_longer_does() {
+        let (_t, db) = fresh();
+        let settings =
+            |k: &str| -> serde_json::Value { serde_json::from_str(&db.model(k).unwrap().unwrap().4).unwrap() };
+        let (safe, trusted) = (r#"{"context":8192,"tools":false}"#, r#"{"context":32768,"tools":true}"#);
+        db.found("q", "llama", "/q.gguf", 1, "{}", safe).unwrap();
+        assert!(db.checked("q", 2, 3).unwrap());
+        let s = settings("q");
+        assert_eq!(
+            (&s["context"], &s["tools"], &s["checked"]),
+            (&32768.into(), &true.into(), &serde_json::json!({"passed": 2, "of": 3}))
+        );
+        db.found("q", "llama", "/q.gguf", 1, "{}", safe).unwrap();
+        assert_eq!(settings("q")["tools"], true, "a family's lower trust doesn't undo a score");
+        assert!(db.checked("q", 1, 3).unwrap());
+        assert_eq!((settings("q")["context"].clone(), settings("q")["tools"].clone()), (8192.into(), false.into()));
+        db.found("q", "llama", "/q.gguf", 1, "{}", trusted).unwrap();
+        assert_eq!(settings("q")["tools"], false, "nor does a family's higher trust");
+        assert!(!db.checked("none", 3, 3).unwrap(), "an unsaved model");
+    }
+
+    #[test]
+    fn a_safe_record_takes_a_trusted_one_and_keeps_what_was_measured() {
+        let (_t, db) = fresh();
+        let settings =
+            |k: &str| -> serde_json::Value { serde_json::from_str(&db.model(k).unwrap().unwrap().4).unwrap() };
+        let (safe, trusted) = (r#"{"context":8192,"tools":false}"#, r#"{"context":32768,"tools":true}"#);
+        db.found("q", "llama", "/q.gguf", 1, "{}", safe).unwrap();
+        db.measured("q", 1, 1, 32.5, 8192).unwrap();
+        db.found("q", "llama", "/q.gguf", 1, "{}", safe).unwrap();
+        assert_eq!(settings("q")["context"], 8192, "a safe record stays safe while the model is unknown");
+        db.found("q", "llama", "/q.gguf", 1, "{}", trusted).unwrap();
+        assert_eq!(
+            settings("q"),
+            serde_json::json!({"context": 32768, "tools": true, "speed": 32.5, "measured_at": 8192})
+        );
+        db.found("t", "llama", "/t.gguf", 1, "{}", r#"{"context":16384,"tools":true}"#).unwrap();
+        db.found("t", "llama", "/t.gguf", 1, "{}", trusted).unwrap();
+        assert_eq!(settings("t")["context"], 16384, "a trusted record is kept as it is");
+        db.found("q", "llama", "/q.gguf", 1, "{}", safe).unwrap();
+        assert_eq!(
+            settings("q"),
+            serde_json::json!({"context": 8192, "tools": false, "speed": 32.5, "measured_at": 8192}),
+            "no longer trusted"
+        );
     }
 
     #[test]
@@ -1662,6 +1803,32 @@ pub mod tests {
     }
 
     #[test]
+    fn a_saved_step_comes_back_with_its_tool_and_how_it_ended() {
+        let (_t, db) = fresh();
+        let (chat, _) = db.create_chat("Fix", None, None).unwrap();
+        let call =
+            |name: &str, result: &str| serde_json::json!({"name": name, "args": "{}", "result": result}).to_string();
+        let edit = db.save_tool(chat, None, "Edit a.py", &call("edit_file", "ok")).unwrap();
+        db.step_ended(edit, StepState::Denied, None).unwrap();
+        db.save_tool(chat, None, "Run make", &call("run_command", "The command ended with exit code 2.\nx")).unwrap();
+        db.save_tool(chat, None, "Run ls", &call("run_command", "The command ended with exit code 0.\nx")).unwrap();
+        db.save_tool(chat, None, "Read b", &call("read_file", "Refused: outside the project")).unwrap();
+        let (shown, _) = db.messages(chat, None).unwrap();
+        let steps: Vec<_> =
+            shown.iter().rev().filter_map(|m| m.step.clone().map(|s| Some((s.tool, s.state)))).collect();
+        assert_eq!(
+            steps,
+            [
+                Some(("edit_file".into(), StepState::Denied)),
+                Some(("run_command".into(), StepState::Failed)),
+                Some(("run_command".into(), StepState::Done)),
+                Some(("read_file".into(), StepState::Failed)),
+            ],
+            "saved state first; for older rows a non-zero exit or a refusal is a failure"
+        );
+    }
+
+    #[test]
     fn export_has_commands_and_diffs_but_not_what_was_read() {
         let (_t, db) = fresh();
         let (chat, _) = db.create_chat("Fix", None, None).unwrap();
@@ -1783,6 +1950,7 @@ pub mod tests {
         assert_eq!(states, ["denied", "starting", "done"], "starting is left for task::after_crash");
         let (msgs, _) = db.messages(1, None).unwrap();
         assert_eq!(msgs.iter().map(|m| m.state).collect::<Vec<_>>(), [State::Done, State::Interrupted]);
+        assert_eq!(msgs[1].why.as_deref(), Some("Localsmith closed before it ended"));
         assert_eq!(db.log_page(None).unwrap().0[0].text, "1 unfinished tasks marked interrupted");
     }
 

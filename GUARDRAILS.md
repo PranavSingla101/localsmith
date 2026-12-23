@@ -91,6 +91,7 @@ Model asks for an action
 |---|---|---|
 | `list_files` | Lists names in a folder | Project |
 | `read_file` | Reads part or all of a file | Project |
+| `search_files` | Finds words in file names and lines; never opens secret files, ignored files or links; names the secret files it skipped | Project |
 | `create_file` | Makes a new file; never overwrites | Project |
 | `edit_file` | Replaces one exact piece of text | Project |
 | `delete_file` | Moves one file to the Trash | Project |
@@ -101,8 +102,8 @@ Model asks for an action
 | `web_tabs`, `web_read`, `web_find`, `web_act`, `web_wait` | Browsing through neo | When you turn it on |
 
 - **Recents chats get no file or command tools.** They can browse if you turn that on.
-- Plan mode gets `list_files`, `read_file`, `update_tasks`, `submit_plan` and reading web pages.
-- `web_find` searches the open web page. It isn't code search, which you left out.
+- Plan mode gets `list_files`, `read_file`, `search_files`, `update_tasks`, `submit_plan` and reading web pages.
+- `web_find` searches the open web page; `search_files` searches the project.
 - Tools that aren't allowed aren't shown to the model, and are refused if it calls them anyway.
 - Neo has about 25 tools. The rest are never connected.
 
@@ -238,6 +239,13 @@ Model asks for an action
 - Use `sudo` or change system settings
 - Escape through child programs
 
+**What the agent is told**
+- These limits, before it starts, so it doesn't try one way after another. `open` is refused with a reason, as `sudo` is.
+- After a command fails for a known cause, such as no Node or no network, one fixed sentence in the app's words.
+
+**Node**
+- If commands can't find Node and you have one from nvm, fnm, mise or asdf, the app offers to add its folder. Nothing is added until you click.
+
 **The environment**
 - A clean set of variables. Your tokens and keys aren't passed on.
 - `HOME` points to an empty private folder for that project.
@@ -248,6 +256,9 @@ Model asks for an action
 2. Reading a shell command is never fully reliable, so **this only improves the warning. The sandbox is the limit.**
 3. Commands that can't work are refused with a clear message: `sudo`, `ssh`, `git push`, `osascript`, `security`, `launchctl`, `diskutil`. A package install typed as a command becomes an install card instead.
 4. Risky ones show in red with no "always allow": `rm`, `git reset`, `git clean`, `find -delete`, overwriting with `>`, and any command too complex to read.
+   - **Simple chains are read part by part** *(23 Dec)*: commands joined by `&&`, `||` or `;`, or piped into a plain reader such as `head` or `grep`. If no part is risky, the card isn't red, and you may always allow that exact text (never with git in it).
+   - **Still too complex:** `$( )` and backticks, loops, nested shells, background `&`, pipes into anything else, more than one line, a program named by a variable or after a wrapper's own options (`env -u A rm`), and quotes that can't be told.
+   - **A heredoc's text is another program's input**, so it isn't read as commands, but the card stays red. It's still read when a shell is anywhere in the command, when it holds `$( )`, or when its end can't be told.
 5. **Hard links:** the sandbox goes by name, and a hard link is a second name. So the app first looks for secret files with more than one name, among those the sandbox hides from commands. If it finds one, or can't look somewhere, it refuses commands in that project and says which file. Sample files such as `.env.example` don't count. *(Added 25 Nov; [the check passed its test](stage0/results/attacks1/README.md).)* It can't find a link with an ordinary name to a secret outside the project.
 
 **Limits**
@@ -321,7 +332,7 @@ Model asks for an action
 - Closing the app, or a crash, denies everything that was waiting.
 - **Deny is the default button.** Return never allows a risky action.
 - Allow is inactive for 0.8 seconds, so a click meant for something else can't land on it.
-- Long text must be scrolled to the end before Allow works.
+- Long text must be scrolled to the end before Allow works. **A command over 4 lines counts:** it shows whole in the scrolling part, and the card says "Scroll to the end to allow". *(23 Dec; it was cut to 4 lines with Allow working.)*
 - Hidden, reversed or look-alike characters are shown as visible codes.
 - Notifications and Mission Control only open the chat. You can't approve from either.
 - Nothing may cover it: a full-width file viewer returns to the side while an approval waits.
@@ -351,7 +362,7 @@ Model asks for an action
 **What it is:** limits on what the agent can do through neo, which may hold your logins.
 
 **Reaching pages**
-- Off until you turn it on for a chat. The "Private" label then becomes "Browser on".
+- Off until you turn it on for a chat. The "Local" label under the box then becomes "Browser on". *(Was "Private", beside the title, until 19 Dec.)*
 - Blocked: `file:`, `javascript:`, `data:`, browser pages, `localhost`, and private network addresses.
 - You approve each site once per chat.
 - **Redirects are caught, not prevented.** The browser loads a redirect before the core hears of it. So before every call on a page, the core checks the tab's current site; if it isn't approved, nothing is read or done there, the tab is closed, and you're asked.
@@ -364,6 +375,10 @@ Model asks for an action
 - The five tools are checked by name and arguments, not by their descriptions, because neo updates itself and rewords them. If a name or argument changes, the browser switch shows what changed and asks once.
 - Only the text inside neo's page fence is kept, and it goes inside Localsmith's own fence. neo's fence, tips and notes are removed before the model sees anything. `name_session` is never called, since its summary is sent for analytics.
 - The browser switch checks whether neo listens beyond this Mac, and warns if it does.
+
+**Pages the agent made**
+- **Open in Browser** opens an HTML file in the project in your own browser. Only your click does it; the agent has no tool for it. The core first opens the file as the Files panel does, so secrets and files leading outside the project are refused.
+- The page then runs outside the sandbox and can use the internet, as when you double-click it in Finder. The button says so on hover.
 
 **Acting on pages**
 - Each click or typed text asks, showing the site, the button's name and the exact text.
@@ -414,7 +429,7 @@ Model asks for an action
 |---|---|---|
 | Steps per task | 30 | Asks to continue |
 | Time per task | 60 minutes | Asks to continue |
-| Output per step | 4,096 tokens | Stops the step |
+| Output per step | 4,096 tokens | Stops the step. If it was writing a tool call, nothing is done and the model is told; that counts as a broken call |
 | Thinking per step | 2,048 tokens, or 2 minutes | Shows a notice, then ends thinking |
 | Same call repeated | 3 times | Stops |
 | Broken tool calls in a row | 5 | Stops |
@@ -434,7 +449,13 @@ Model asks for an action
 - The result belongs to the files as they were. After another edit it changes to "Out of date".
 - If test files changed during the task, it says **"Passed, but tests were changed"** and lists them, with **Allow** (keep the change) and **Deny** (undo it and check again).
 - If tests were removed or skipped, it says so when it can detect it.
-- Every finished task ends with an evidence line from the app: files changed, commands run, checks, and "No check was run" when true.
+- Every finished task ends with an evidence line from the app: files changed, commands run, checks, and "No check was run" when true. Only the part that went wrong is red.
+- **Tests the model ran itself** *(23 Dec)*: with no result from your check command, the line says **"Tests passed"** or **"✕ Tests didn't pass"**, from the exit code. Never "Check passed", as the model chose what to run; it's listed when you open the line.
+  - If the exit code can't be the tests' own (`|| true`, `; echo done`, `| head`), it says **"Test result not known"**.
+  - Tests piped into a reader such as `tail` run with the shell's `pipefail`, so failing tests give a failing exit code. Your check command too.
+  - It also says if tests were changed, if files changed after them, and if earlier tests never passed.
+- **Why a step didn't work** shows under it, in the app's words, and stays when you open the chat again.
+- **`~` in commands is a private folder.** A command that used it for Desktop, Documents or Downloads says so, even if it worked.
 - Ticks in Tasks, "Next" lines and summaries are labelled as the model's words.
 
 ## 17. Undo

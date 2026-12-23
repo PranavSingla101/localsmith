@@ -12,7 +12,7 @@ use crate::proto::{self, Answer, Ask, ChatMode, Event, MAX_LINE, Problem, Refusa
 use crate::task::{self, Shared};
 use std::io::{self, BufRead, Write};
 use std::path::Path;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
 
@@ -111,10 +111,12 @@ fn read_asks<R: BufRead>(db: &Db, dir: &Path, input: &mut R, out: &Out, sh: &Arc
                     };
                     answer(id, task::model_list(db, loaded.as_deref()).map(|models| Reply::Models { models }))
                 }
-                Ok(Request { id, ask: Ask::MissionGet(_) }) => {
+                Ok(Request { id, ask: Ask::MissionGet(a) }) => {
                     let reply = answer(id, crate::mission::get(db));
                     send(out, &reply)?; // first the page as saved, then git read again
-                    mission_refresh(db, out);
+                    if a.saved != Some(true) {
+                        mission_refresh(db, out);
+                    }
                     continue;
                 }
                 Ok(Request { id, ask: Ask::ProjectCheck(a) }) => match run_tests(db, id, a.project, sh, out) {
@@ -144,11 +146,28 @@ fn mission_refresh(db: &Db, out: &Out) {
         let home = std::env::var_os("HOME").unwrap_or_default();
         let tools = crate::run::tool_folders(&own.setting("tool_folders").unwrap_or_default(), Path::new(&home));
         let mut each = |p, (order, heading)| say(&out, Event::Mission { project: Box::new(p), order, heading });
-        let done = crate::mission::refresh(&own, &tools.unwrap_or_default(), &mut each);
-        if let Err(e) = done {
+        let tools = tools.unwrap_or_default();
+        if let Err(e) = once_more(&AGAIN, || crate::mission::refresh(&own, &tools, &mut each)) {
             let _ = own.log("mission", &format!("Mission Control couldn't refresh: {e}"));
         }
     });
+}
+
+/// Mission Control was asked for while a refresh ran.
+static AGAIN: AtomicBool = AtomicBool::new(false);
+
+/// Runs `go`, which is false if one already runs: that one then goes once more at its end, so a
+/// task that finished meanwhile isn't missed.
+fn once_more(again: &AtomicBool, mut go: impl FnMut() -> Result<bool, String>) -> Result<(), String> {
+    loop {
+        if !go()? {
+            again.store(true, Ordering::SeqCst);
+            return Ok(());
+        }
+        if !again.swap(false, Ordering::SeqCst) {
+            return Ok(());
+        }
+    }
 }
 
 /// Tool folders (GUARDRAILS section 10): each checked by `run::tool_folders`, kept as found.
@@ -425,6 +444,21 @@ mod tests {
     use super::*;
     use crate::proto::tests::Rng;
     use std::io::{BufReader, Read};
+
+    #[test]
+    fn a_refresh_asked_for_while_one_runs_goes_once_more_after_it() {
+        let again = AtomicBool::new(false);
+        let mut ran = 0;
+        let asked = once_more(&again, || {
+            ran += 1;
+            if ran == 1 {
+                once_more(&again, || Ok(false)).unwrap(); // another ask, while this one runs
+            }
+            Ok(true)
+        });
+        assert_eq!((asked, ran), (Ok(()), 2), "once more, not for ever");
+        assert!(!again.load(Ordering::SeqCst));
+    }
 
     /// Hands out its bytes in pieces of the given sizes, as a pipe might.
     struct Pieces {

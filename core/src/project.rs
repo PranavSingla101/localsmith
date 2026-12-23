@@ -8,10 +8,12 @@ use crate::guard::Class;
 use crate::guard::{self, Decision, Facts, Kind, Mode};
 use crate::paths::{self, Project};
 use crate::proto::{
-    Ask, CheckEnd, CheckResult, Id, Look, Message, NotesFile, NotesState, ProjectAdd, ProjectInfo, ProjectSet, Reply,
+    Ask, CheckEnd, CheckResult, FileChange, Id, Look, Message, NotesFile, NotesState, ProjectAdd, ProjectInfo,
+    ProjectSet, Reply, TestsEnd, TestsRun,
 };
 use crate::run::{self, End};
 use crate::secrets::{self, fold};
+use crate::tools;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -387,10 +389,81 @@ pub fn check_words(c: &CheckResult) -> String {
     }
 }
 
-/// `chat.open`: a check result whose project files changed since it ran is out of date, and
+/// The last tests the model ran itself in a task, from the exit codes the app recorded, and what
+/// changed after them. An earlier run of other tests that never passed isn't forgotten.
+pub fn tests_run(
+    db: &Db,
+    chat: Id,
+    task: Id,
+    files: &[FileChange],
+    names: &[String],
+) -> Result<Option<TestsRun>, String> {
+    let (mut last, mut failed): (Option<TestsRun>, Vec<Vec<String>>) = (None, vec![]);
+    for (kind, target, result, changed) in db.acts(chat, task)? {
+        let ran = if kind == "command" { tools::tests(&target) } else { None };
+        let Some(t) = ran else {
+            let own = matches!(kind.as_str(), "create" | "edit" | "delete" | "undo");
+            let new = if own { vec![target] } else { changed };
+            let Some(l) = last.as_mut() else { continue };
+            l.after.extend(new.into_iter().filter(|f| !l.after.contains(f)).collect::<Vec<_>>());
+            continue;
+        };
+        let code = result.strip_prefix("exit code ").and_then(|c| c.split(':').next());
+        let covers = |f: &Vec<String>| t.runs.iter().any(|r| r.iter().all(|w| f.contains(w)));
+        let end = match code {
+            Some("0") if t.known => {
+                failed.retain(|f| !covers(f));
+                if failed.is_empty() { TestsEnd::Passed } else { TestsEnd::Partly }
+            }
+            Some("0" | "126" | "127") | None => TestsEnd::Unknown,
+            Some(_) if t.known && t.last => {
+                failed.extend(t.runs);
+                TestsEnd::Failed
+            }
+            Some(_) => TestsEnd::Unknown,
+        };
+        let after = if t.last { vec![] } else { changed };
+        let (command, tests, files) = (tools::visible(&target, true), vec![], String::new());
+        last = Some(TestsRun { command, end, why: result, tests, after, stale: false, files });
+    }
+    let class = |f: &&FileChange| is_test(&f.path) || secrets::class(&f.path, names) == Class::Control;
+    Ok(last.map(|l| TestsRun { tests: files.iter().filter(class).cloned().collect(), ..l }))
+}
+
+/// The tests' part of the evidence line. Never "Check passed", nor its tick: the model chose
+/// what to run.
+pub fn tests_words(t: &TestsRun) -> String {
+    let was = match t.end {
+        TestsEnd::Passed if t.tests.iter().any(|f| !f.how.starts_with("created")) => {
+            "Tests passed, but tests were changed"
+        }
+        TestsEnd::Passed if !t.tests.is_empty() => "Tests passed, with new tests",
+        TestsEnd::Passed => "Tests passed",
+        TestsEnd::Partly => "Last tests passed, but earlier ones didn't",
+        TestsEnd::Failed => "✕ Tests didn't pass",
+        TestsEnd::Unknown => "Test result not known",
+    };
+    match &t.after[..] {
+        _ if t.stale && t.end == TestsEnd::Unknown => was.into(),
+        _ if t.stale => format!(
+            "Tests out of date: they {} before later changes",
+            if t.end == TestsEnd::Failed { "didn't pass" } else { "passed" }
+        ),
+        [] => was.into(),
+        _ if t.end == TestsEnd::Unknown => was.into(),
+        [one] => format!("{was}, then {} changed", one.rsplit('/').next().unwrap_or(one)),
+        many => format!("{was}, then {} files changed", many.len()),
+    }
+}
+
+/// `chat.open`: a check or test result whose project files changed since it ran is out of date, and
 /// stays so (GUARDRAILS section 16). The project is looked at once, only if a result could change.
 pub fn mark_stale(db: &Db, chat: Id, messages: &mut [Message]) -> Result<(), String> {
-    let fresh = |m: &Message| m.evidence.as_ref().and_then(|e| e.check.as_ref()).is_some_and(|c| !c.stale);
+    let fresh = |m: &Message| {
+        let e = m.evidence.as_ref();
+        e.and_then(|e| e.check.as_ref()).is_some_and(|c| !c.stale)
+            || e.and_then(|e| e.tests.as_ref()).is_some_and(|t| !t.stale && !t.files.is_empty())
+    };
     if !messages.iter().any(fresh) {
         return Ok(());
     }
@@ -400,10 +473,17 @@ pub fn mark_stale(db: &Db, chat: Id, messages: &mut [Message]) -> Result<(), Str
     let now = run::files_state(&p.named(names.clone()), &names)?;
     for m in messages.iter_mut().filter(|m| fresh(m)) {
         let Some(e) = m.evidence.as_mut() else { continue };
-        let Some(c) = e.check.as_mut().filter(|c| c.files != now) else { continue };
-        let old = check_words(c);
-        c.stale = true;
-        e.line = e.line.replace(&old, &check_words(c));
+        if let Some(c) = e.check.as_mut().filter(|c| c.files != now) {
+            let old = check_words(c);
+            c.stale = true;
+            e.line = e.line.replace(&old, &check_words(c));
+        } else if let Some(t) = e.tests.as_mut().filter(|t| t.files != now) {
+            let old = tests_words(t);
+            t.stale = true;
+            e.line = e.line.replace(&old, &tests_words(t));
+        } else {
+            continue;
+        }
         db.save_evidence(m.message, e)?;
     }
     Ok(())

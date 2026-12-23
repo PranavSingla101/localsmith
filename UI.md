@@ -27,7 +27,9 @@ Sketches show layout, and their contents are examples. A clickable mock-up comes
 - All text colours were checked at 4.5:1 contrast or better on these backgrounds.
 - Colour is never the only signal. Each state has its own symbol. Sidebar marks show the symbol only, with the word on hover and for VoiceOver.
 - Fonts: the Mac's own (SF Pro for text, SF Mono for code).
-- Chat column: 760 points wide, centred.
+- Chat column: 1080 points wide, centred (760 until 19 Dec, 900 until 22 Dec).
+- Replies: 15-point text, about 1.5 times that from line to line. Words stop at 800 points; code, tables, steps and the message box use the whole column.
+- In a reply, headings are 20, 18 or 16 points with more room above than below, list items sit closer than paragraphs, and code in a line is smaller, on the card colour.
 - Movement is minimal, and off when macOS "Reduce motion" is on.
 
 ## 2. Main window
@@ -55,7 +57,8 @@ Sketches show layout, and their contents are examples. A clickable mock-up comes
 | Part | Size |
 |---|---|
 | Sidebar | 240 points; drag 200–320; hide with `⌘\` |
-| Right panel | Tasks 300 points, drag 240–460. Files 500, drag from 320 until the chat has 380 left. Double-click the edge to reset. Opened by two symbols beside the title; hidden by default |
+| Right panel | Tasks 300 points, drag 240–460. Files 500, drag from 320 until the chat has 380 left. Double-click the edge to reset. Opened by two symbols at the right of the title bar; hidden by default |
+| Title bar | One bar, like Claude's: the chat's title (or New chat, Mission Control), with Tasks and Files at its right. No app name. A new chat is named by its model in 2 to 5 words when your first message is long; until then, and for short ones, the first line is the name. Renaming keeps yours. A line runs under it, and the Tasks or Files panel's edge meets that line |
 | Smallest window | 900 × 600; the panel floats over the chat when it's narrow, and hides itself while something needs your approval |
 
 ## 3. Sidebar
@@ -75,7 +78,7 @@ Sketches show layout, and their contents are examples. A clickable mock-up comes
 | ▲ amber | Needs you: approval or question |
 | ○ grey | Queued: waiting for the model |
 | ✓ green | Done, not read yet |
-| ✕ red | Failed: stopped with a problem |
+| ✕ red | Failed: stopped with a problem. The reason is under your message, also after a restart |
 
 **`⋯` beside a project** (shown on hover, or by keyboard; right-click opens the same menu)
 
@@ -118,30 +121,33 @@ Remove from Localsmith
 ```
 2 things need you
 ╭─────────────────────────────────────────────────╮
-│ ▲  Run make bench                     [Review]  │
-│    notebook · 12 min                            │
-│ ▲  Ollama limits                       [Open]   │
+│ ▲  Run make bench             12 min  [Review]  │
+│    notebook                                     │
+│ ▲  Ollama limits                                │
 │    orderledger · your notes · 20 Nov            │
 ╰─────────────────────────────────────────────────╯
 Running
-│ ●  Fix cart                                  ■  │
-│    orderledger · 2 min                          │
+│ ●  Fix cart                           2 min  ■  │
+│    orderledger                                  │
 │ ○  Fix parser                                   │
-│    job-search · next                            │
+│    job-search · waiting its turn                │
 Done
-│ ✓  Review policy                         [See]  │
+│ ✓  Review policy                          3 h   │
 │    orderledger · 2 files · tests passed         │
 Projects
-│ ›  orderledger       2 uncommitted   [Continue] │
+│ 🗀  orderledger       2 uncommitted   [Continue] │
 │    Next: T-033                                  │
 Show 6 more
 ```
-- Simplified and approved 24 Nov: short words, two-line rows, one button each. Each section is one rounded group, and empty ones are hidden.
-- The heading is the summary: "2 things need you", "Nothing needs you", or "All clear".
+- Simplified and approved 24 Nov: short words, two-line rows, one button at most. Each section is one rounded group with a thin line between rows, and empty ones are hidden. The column is 800 points. The time is at the right; on hover, `×` takes its place.
+- The heading is the summary: "2 things need you", "Nothing needs you", or "All clear" (only when no project has a warning).
+- While git and the notes are read again, a project's old warning is grey, not amber, and says "checking…". Coming back to the app reads an open page again, once a minute at most.
+- **Done** says what the task did, from the app's record. A task leaves once you've opened its chat. Click the row to open it.
+- A project with no next step shows what's off in its notes, else its last commit.
 - No text box; **New** has one.
 - **Review** opens the chat at its approval panel. There's no Allow or Deny here.
 - **Continue** opens the last chat with a short brief in the message box; nothing runs until you send.
-- **Projects:** one warning at most, failed tests before uncommitted work. Click a project for Last, Next, Changes and Tests, each with its source, and **Run tests**.
+- **Projects:** one warning at most, failed tests before uncommitted work. Rows never open or move: a click anywhere on one continues it. Point at it for Next and Last, each with its source. **Run tests** and its last result sit beside Continue once it has a check command.
 - **Run tests** runs the project's check command in the sandbox, under the same rules as auto-check. No model is used. It's off until a check command is set.
 - `×` on hover hides a note until tomorrow or until it changes, clears a finished task, or removes a queued one. Approvals can't be hidden.
 - A next step written by a model says "model's note".
@@ -162,11 +168,12 @@ Fixed the discount calculation.
 
   2 files changed · 1 command · ✓ Check passed
 ```
-- Each action is one line. Click to expand.
+- Each action is one line. Click to expand. A command of several lines, or over 110 letters, shows its start and an arrow, with why it failed under it.
 - Thinking is folded as "Thought for 6 s".
 - Diffs longer than 40 lines start folded.
-- New text follows the bottom, unless you've scrolled up.
-- The evidence line at the end comes from the app.
+- New text follows the bottom, unless you've scrolled up. It still does when the approval card opens. A scroll that stops within 40 points of the end goes back to it, so the last line always shows.
+- The evidence line at the end comes from the app. It's grey, with only what went wrong in red.
+- A step that failed or was blocked says why in a few words, such as "exit code 1: commands can't reach your home folder or Desktop".
 - Switching models, summarising, and undoing leave a divider.
 
 **States**
@@ -197,7 +204,7 @@ Fixed the discount calculation.
 - While the agent works, the button is **■ Stop**. Typing and sending **steers**: "Will be read after this step", with edit and delete.
 - `+` opens files and a **Browser** switch, which lets this chat use websites. The switch needs a chat, so it isn't on New yet. Browser shows in the row only while it's on; click to turn it off.
 - `@` opens the file picker. Dropping a file does the same.
-- "This Mac · Private" sits beside the chat's title. It becomes **Browser on** in amber while browsing is on.
+- Under the box, at the left: a laptop and **Local**. It becomes **Browser on** in amber while browsing is on; click it to turn Browser off. (Beside the title as "This Mac · Private" until 19 Dec.)
 
 **Mode menu:** Manual, Plan, Accept edits, each with one line of explanation.
 
@@ -330,10 +337,10 @@ With a warning, a second line. With something to see, it's below:
 ```
  cart.py ×   reviewer.md ×                 ⤢  ×
 ───────────────────────────────────────────────
- src / cart.py                     ⇕  ☰  ⋯
-──────────────┬────────────────────────────────
- ⌕ Filter files│  1  """Totals for an order."""
- ▾ src         │  2
+ ⌕ Filter files│ ☰  src / cart.py             ⋯
+──────────────┼────────────────────────────────
+ ▾ src         │  1  """Totals for an order."""
+               │  2
    cart.py   M │  3  from discount import …
    discount.py A│
  ▸ tests       │
@@ -341,10 +348,13 @@ With a warning, a second line. With something to see, it's below:
 - Near-black, like Claude's viewer.
 - **No file open:** one row with the project's name, collapse, full width and close. The tree fills the panel.
 - Its header lines up with the chat's.
-- **Tabs:** one click opens a temporary tab (slanted name) that the next file replaces. Double-click keeps it.
-- **Buttons:** full width, close, source or formatted (Markdown), collapse all folders, hide the tree, and `⋯`: Add to chat `A`, Copy path `C`, Open in editor `O`, Show in Finder `F`, Wrap lines, Close other tabs `T`.
+- **Tabs:** one click opens a temporary tab (slanted name) that the next file replaces. Double-click keeps it. The last file stays on screen until the next one is ready.
+- **Buttons:** full width, close, source or formatted (Markdown), collapse all folders (beside the filter, while one is open), hide the tree, and `⋯`: Add to chat `A`, Copy path `C`, Open in Browser (web pages), Open in editor `O`, Show in Finder `F`, Wrap lines, Close other tabs `T`.
+- **Open in Browser** shows for `.html` and `.htm` files, here and on the last step in the chat that made or edited the page. Only your click opens it, in the app your Mac uses for web addresses.
 - **Resize:** drag the panel's edge or the tree's edge, use arrow keys on either, or double-click to reset.
-- **Tree:** coloured file symbols, `M` edited, `A` new, ignored folders in grey, full name and folder on hover, arrow keys to move. Right-click a file for its menu, including Undo changes.
+- **Tree:** coloured file symbols, `M` edited, `A` new, ignored folders in grey, full name and folder on hover, arrow keys to move. Right-click a file for its menu, including Undo changes. A click acts as the mouse goes down, and rows light up under the pointer.
+- **Text:** numbered lines, with comments, text, numbers, common words, tags and property names in colour (up to 300,000 letters). A wrapped line goes on under its own start. You can select across lines, and the numbers aren't copied.
+- **Narrow:** Open in Browser becomes a symbol before the file's path is cut short.
 - **Filter** matches names only. It doesn't search inside files.
 - File names in the chat open here.
 - Read-only. Secrets don't preview.

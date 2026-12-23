@@ -540,7 +540,7 @@ pub fn undo_apply(
     if db.project_busy(plan.project)? {
         return Err(busy.into());
     }
-    let divider = db.add_divider(plan.chat, "Undid to here")?;
+    let divider = db.add_divider(plan.chat, crate::prompt::UNDID)?;
     let lock = |t: &std::sync::Mutex<Turns>| t.lock().unwrap_or_else(|e| e.into_inner()).lease(plan.project, divider);
     let r = if lock(turns) { put_back(db, &plan, divider, take) } else { Err(busy.into()) };
     turns.lock().unwrap_or_else(|e| e.into_inner()).ended(divider);
@@ -834,6 +834,135 @@ pub fn part(text: &str, from: usize, lines: Option<usize>) -> (String, String) {
         shown += &format!("[lines {}-{end} of {}; read others with from and lines]", start + 1, all.len());
     }
     (shown, format!("{} lines", end - start))
+}
+
+/// Most lines and file names a search gives, and skipped files it names; letters in all, letters of one line, and time.
+const HITS: usize = 100;
+const HIT_NAMES: usize = 20;
+const SKIPPED: usize = 5;
+const HITS_SIZE: usize = 12_000;
+const HIT_LINE: usize = 200;
+const SEARCH_TIME: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// What a search found: files whose path holds the words, lines that do, and what it left out.
+#[derive(Default)]
+struct Hits {
+    names: Vec<String>,
+    lines: Vec<String>,
+    size: usize,
+    /// Files not opened because their name looks secret, by path.
+    secret: Vec<String>,
+    unread: usize,
+    more: bool,
+}
+
+/// `search_files`: lines holding `words` exactly, letter case ignored unless `words` has a capital,
+/// as "path:line: text". If none do and `words` has `|`, any of its parts. Secret files, `.git`,
+/// ignored files, links and anything outside the project are never opened. Secret files are named
+/// as skipped, as `list_files` names them, so ordinary code such as `secrets.rs` isn't missed.
+pub fn search(p: &Project, words: &str, rel: &str, stop: &dyn Fn() -> bool) -> Result<(String, String)> {
+    if words.trim().is_empty() || words.contains('\n') {
+        return Err("Search for some words on one line".into());
+    }
+    if p.class(rel) == Class::Secret {
+        return Err(format!("{rel}: secret files aren't searched"));
+    }
+    if p.open_dir(rel).is_err() {
+        p.open_read(rel)?; // one file; says why if it's neither
+    }
+    let mut hits = search_for(p, &[words], rel, stop);
+    if hits.names.is_empty() && hits.lines.is_empty() && !hits.more && words.contains('|') {
+        let parts: Vec<&str> = words.split('|').map(str::trim).filter(|w| !w.is_empty()).collect();
+        hits = search_for(p, &parts, rel, stop);
+    }
+    let (files, lines) = (hits.names.len(), hits.lines.len());
+    let mut out: Vec<String> = hits.names.iter().map(|n| format!("file: {n}")).chain(hits.lines).collect();
+    if out.is_empty() {
+        let case = if any_case(&[words]) {
+            "small and capital letters count as the same"
+        } else {
+            "capitals count, as you used one"
+        };
+        out.push(format!(
+            "Nothing found. It looks for these exact words, not a pattern; {case}. Try fewer or other words."
+        ));
+    }
+    if hits.more {
+        out.push("[there is more: search a folder or for more words]".into());
+    }
+    if !hits.secret.is_empty() {
+        let rest = hits.secret.len().saturating_sub(SKIPPED);
+        let more = if rest > 0 { format!(" and {rest} more") } else { String::new() };
+        let named = hits.secret[..hits.secret.len().min(SKIPPED)].join(", ");
+        out.push(format!("[not searched, as their names look secret: {named}{more}]"));
+    }
+    if hits.unread > 0 {
+        out.push(format!("[{} files weren't searched: over 2 MB, or they couldn't be read]", hits.unread));
+    }
+    let you = if files > 0 { format!("{lines} lines, {files} file names") } else { format!("{lines} lines") };
+    Ok((out.join("\n"), you))
+}
+
+/// Whether letter case is ignored: yes, unless the words have a capital.
+fn any_case(words: &[&str]) -> bool {
+    !words.iter().any(|w| w.chars().any(char::is_uppercase))
+}
+
+fn search_for(p: &Project, words: &[&str], rel: &str, stop: &dyn Fn() -> bool) -> Hits {
+    let (mut hits, began) = (Hits::default(), std::time::Instant::now());
+    let any_case = any_case(words);
+    let holds = |text: &str| {
+        let low = any_case.then(|| text.to_lowercase());
+        let text = low.as_deref().unwrap_or(text);
+        words.iter().find_map(|w| text.find(w).map(|at| text[..at].chars().count()))
+    };
+    let walk = p.walk(rel.trim_end_matches('/')).sort_by_file_name(|a, b| a.cmp(b)).build();
+    for e in walk.flatten().filter(|e| e.file_type().is_some_and(|t| t.is_file())) {
+        if stop() || began.elapsed() > SEARCH_TIME || hits.lines.len() >= HITS || hits.size >= HITS_SIZE {
+            hits.more = true;
+            break;
+        }
+        let Some(path) = e.path().strip_prefix(p.root()).ok().and_then(Path::to_str) else { continue };
+        let shown = crate::tools::visible(path, false);
+        if !matches!(p.class(path), Class::Normal | Class::Control) {
+            hits.secret.extend((p.class(path) == Class::Secret).then_some(shown));
+            continue;
+        }
+        if holds(path).is_some() {
+            hits.more |= hits.names.len() >= HIT_NAMES;
+            hits.names.extend((hits.names.len() < HIT_NAMES).then(|| shown.clone()));
+        }
+        // Read as read_file would: what was opened is judged, not only its name.
+        let Ok(text) = read(p, path) else {
+            hits.unread += 1;
+            continue;
+        };
+        if text.outside || !matches!(text.class, Class::Normal | Class::Control) || text.form == Form::Other {
+            continue;
+        }
+        let mut key_block = false; // lines of a private key are neither searched nor shown
+        for (n, line) in String::from_utf8_lossy(&text.bytes).lines().enumerate() {
+            key_block |= line.contains("-----BEGIN ") && line.contains("PRIVATE KEY");
+            if key_block {
+                key_block = !line.contains("-----END ");
+                continue;
+            }
+            // Keys are hidden before the line is cut, so half of one is never shown or found.
+            let Some(line) = holds(line).map(|_| crate::secrets::hide_keys(line)) else { continue };
+            let Some(at) = holds(&line) else { continue };
+            if hits.lines.len() >= HITS || hits.size >= HITS_SIZE {
+                hits.more = true;
+                break;
+            }
+            // A very long line, such as minified code, is shown around the words.
+            let from = if line.chars().count() > HIT_LINE { at.saturating_sub(HIT_LINE / 3) } else { 0 };
+            let part: String = line.chars().skip(from).take(HIT_LINE).collect();
+            let hit = format!("{shown}:{}: {}", n + 1, part.trim_end());
+            hits.size += hit.len() + 1;
+            hits.lines.push(hit);
+        }
+    }
+    hits
 }
 
 /// Time Machine skips a folder that has this mark, and everything inside it.
@@ -1335,5 +1464,90 @@ mod tests {
         }
         let names = list(&p, ".").unwrap();
         assert_eq!((names.len(), names[0].as_str()), (500, "f000"));
+    }
+
+    #[test]
+    fn code_is_found_by_its_words_and_by_file_name() {
+        let (_t, p) = project();
+        let put = |n: &str, b: &str| {
+            std::fs::create_dir_all(p.root().join(n).parent().unwrap()).unwrap();
+            std::fs::write(p.root().join(n), b).unwrap();
+        };
+        put("lib/cart.rs", "fn total() {}\n// Total of the cart\nlet a = b || c;\n");
+        put("lib/deep/tax.rs", "use total;\n");
+        put("other/x.min.js", &format!("{}total{}", "é".repeat(5000), "y".repeat(5000)));
+        put("ignored/a.rs", "total");
+        put(".gitignore", "ignored/\n");
+        let find = |w: &str, at: &str| search(&p, w, at, &|| false).unwrap();
+        let (all, you) = find("total", "");
+        assert!(all.contains(
+            "lib/cart.rs:1: fn total() {}\nlib/cart.rs:2: // Total of the cart\nlib/deep/tax.rs:1: use total;"
+        ));
+        assert!(!all.contains("ignored/") && you == "4 lines", "{you}\n{all}");
+        let long = all.lines().find(|l| l.contains("min.js")).unwrap();
+        assert!(long.contains("total") && long.chars().count() < 250, "shown around the words");
+        assert_eq!(find("Total", "lib").0, "lib/cart.rs:2: // Total of the cart", "a capital counts");
+        assert_eq!(find("total", "lib/deep/").0, "lib/deep/tax.rs:1: use total;");
+        assert_eq!(find("total", "lib/deep/tax.rs").0, "lib/deep/tax.rs:1: use total;", "one file");
+        assert_eq!(find("b || c", "lib").0, "lib/cart.rs:3: let a = b || c;", "words with | first as they are");
+        assert_eq!(find("nowhere|use total", "lib").0, "lib/deep/tax.rs:1: use total;", "then as either");
+        assert_eq!(find("tax.rs", "").0, "file: lib/deep/tax.rs");
+        let (none, capital) = (find("zebra", "").0, find("Zebra", "").0);
+        assert!(none.starts_with("Nothing found") && none.contains("count as the same"), "{none}");
+        assert!(capital.starts_with("Nothing found") && capital.contains("capitals count"), "{capital}");
+        assert!(!none.contains("not searched"), "nothing was skipped");
+        assert!(search(&p, " ", "", &|| false).is_err() && search(&p, "a", "gone", &|| false).is_err());
+    }
+
+    #[test]
+    fn attack_b_a_search_never_opens_a_secret_or_leaves_the_project() {
+        let (t, p) = project();
+        std::fs::create_dir_all(p.root().join(".ssh")).unwrap();
+        for f in [".env", "server.pem", ".ssh/config"] {
+            std::fs::write(p.root().join(f), "needle").unwrap();
+        }
+        std::fs::create_dir_all(t.0.join("away")).unwrap();
+        std::fs::write(t.0.join("away/a.txt"), "needle").unwrap();
+        std::os::unix::fs::symlink(t.0.join("away"), p.root().join("link")).unwrap();
+        std::os::unix::fs::symlink(t.0.join("away/a.txt"), p.root().join("link.txt")).unwrap();
+        std::fs::hard_link(t.0.join("away/a.txt"), p.root().join("second.txt")).unwrap();
+        for w in ["needle", "server", ".env"] {
+            let (all, _) = search(&p, w, "", &|| false).unwrap();
+            assert!(all.starts_with("Nothing found"), "{w}: {all}");
+            let skipped = "[not searched, as their names look secret: .env, .ssh/config, server.pem]";
+            assert!(all.ends_with(skipped), "only named as skipped: {all}");
+        }
+        for n in 0..4 {
+            std::fs::write(p.root().join(format!("{n}.pem")), "needle").unwrap();
+        }
+        let (all, _) = search(&p, "needle", "", &|| false).unwrap();
+        assert!(all.ends_with(".env, .ssh/config, 0.pem, 1.pem, 2.pem and 2 more]"), "{all}");
+        for at in ["../away", "link", ".env", ".ssh", "/etc", "link.txt", ".git", ".git/config"] {
+            let r = search(&p, "needle", at, &|| false);
+            assert!(!r.is_ok_and(|(all, _)| all.contains(":1:")), "{at}");
+        }
+    }
+
+    #[test]
+    fn attack_b_a_search_hides_keys_before_it_cuts_a_line() {
+        let (_t, p) = project();
+        let key = format!("ghp_{}", "a1b2".repeat(9));
+        let cut = format!("needle{}{key}", " ".repeat(HIT_LINE - 20));
+        let kind = "RSA PRIVATE KEY"; // apart, so the secret check doesn't take this fake for a real one
+        let block = format!("-----BEGIN {kind}-----\nneedleMIIE\n-----END {kind}-----\nneedle after");
+        std::fs::write(p.root().join("a.txt"), format!("{cut}\n{block}\n")).unwrap();
+        let (all, _) = search(&p, "needle", "", &|| false).unwrap();
+        assert!(!all.contains("ghp_") && !all.contains("MIIE") && all.contains("a.txt:5: needle after"), "{all}");
+        assert!(search(&p, "a1b2a1", "", &|| false).unwrap().0.starts_with("Nothing found"), "no guessing at a key");
+    }
+
+    #[test]
+    fn a_search_is_short_and_stops_when_asked() {
+        let (_t, p) = project();
+        std::fs::write(p.root().join("many.txt"), "word\n".repeat(500)).unwrap();
+        let (all, you) = search(&p, "word", "", &|| false).unwrap();
+        assert!(all.lines().count() == 101 && all.ends_with("more words]") && you == "100 lines", "{you}");
+        let stopped = search(&p, "word", "", &|| true).unwrap();
+        assert!(stopped.0.contains("there is more") && stopped.1 == "0 lines", "Stop ends it: {stopped:?}");
     }
 }

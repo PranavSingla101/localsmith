@@ -79,6 +79,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.alerts = alerts
     }
 
+    func applicationDidBecomeActive(_ notification: Notification) {
+        model.cameToFront()
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         link?.stop()
     }

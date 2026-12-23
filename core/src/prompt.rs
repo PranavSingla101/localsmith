@@ -283,7 +283,8 @@ pub fn build(app: &str, rows: &[Row], w: &Words) -> Vec<Said> {
         let text = w.hide(&r.text);
         match r.role.as_str() {
             "summary" => {
-                out.push(Said { role: "user", text: format!("{SUMMARY_LABEL}\n{text}"), ..Default::default() })
+                let text = format!("{}{SUMMARY_LABEL}\n{text}", asked_before(&rows[..from], keep, w));
+                out.push(Said { role: "user", text, ..Default::default() })
             }
             "you" => {
                 thinking = None; // thinking from a reply that never came isn't kept
@@ -300,11 +301,20 @@ pub fn build(app: &str, rows: &[Row], w: &Words) -> Vec<Said> {
                 let told = told.as_ref().and_then(|t| t["told"].as_str()).unwrap_or("").to_string();
                 out.push(Said { role: "user", text: w.hide(&told), ..Default::default() })
             }
+            "divider" if r.text.starts_with(UNDID) => {
+                out.push(Said { role: "user", text: UNDONE.into(), ..Default::default() })
+            }
             _ => {}
         }
     }
     out
 }
+
+/// How an undo's divider begins, and what the model is told there: without it, it believes its
+/// changes are still in the files.
+pub const UNDID: &str = "Undid to here";
+const UNDONE: &str = "[Note from the app] The person used Undo here, so files changed earlier in this chat may be as \
+they were before. Read a file again before you rely on what it holds.";
 
 /// How a summary is labelled for the model: its own earlier words, not yours (GUARDRAILS section 16).
 pub const SUMMARY_LABEL: &str = "Summary of the chat so far, written earlier by the assistant (not by the user):";
@@ -326,12 +336,48 @@ fn kept(r: &Row) -> usize {
     v.and_then(|v| v["keep"].as_u64()).unwrap_or(0) as usize
 }
 
+/// How your message is labelled when the task it began is summarised part-way.
+pub const ASKED_LABEL: &str = "The person's latest message, word for word:";
+
+/// Your latest message, whole, when a summary cuts after it: a long task still has its goal.
+fn asked_before(rows: &[Row], keep: usize, w: &Words) -> String {
+    let yours = rows.iter().rposition(|r| r.role == "you").filter(|&i| i < rows.len() - keep);
+    yours.map_or(String::new(), |i| format!("{ASKED_LABEL}\n{}\n\n", w.hide(&rows[i].text)))
+}
+
+/// Whether a step, or a message of yours, begins at row `i`: its thinking, text, calls and
+/// results are never parted.
+fn begins(rows: &[Row], i: usize) -> bool {
+    let step = |r: &Row| r.output.as_deref().and_then(|o| serde_json::from_str::<Value>(o).ok()?["step"].as_u64());
+    let before = i.checked_sub(1).map(|b| &rows[b]);
+    match (rows[i].role.as_str(), before.map(|b| b.role.as_str())) {
+        ("you" | "thinking", _) => true,
+        ("agent", b) => b != Some("thinking"),
+        ("tool", Some("thinking" | "agent")) => false,
+        ("tool", Some("tool")) => before.and_then(step) != step(&rows[i]),
+        ("tool", _) => true,
+        _ => false,
+    }
+}
+
 /// Where the part to summarise ends: at the 4th-last of your messages and replies since the
-/// last summary. `None` when there are no more than 4, so nothing would be shorter.
-pub fn cut(rows: &[Row]) -> Option<usize> {
+/// last summary, if what's kept is at most `most` letters. If it's more, as in one long task,
+/// at the first step from which the rest is, or at the last step. `None` when all of it is
+/// within `most` or there's no earlier step, so nothing would be shorter.
+pub fn cut(rows: &[Row], most: usize) -> Option<usize> {
     let from = rows.iter().rposition(|r| r.role == "summary").map_or(0, |s| s + 1);
+    let long = |r: &Row| if r.role == "thinking" { 0 } else { r.output.as_ref().map_or(r.text.len(), String::len) };
+    let small = |at: usize| rows[at..].iter().map(long).sum::<usize>() <= most;
     let said: Vec<usize> = (from..rows.len()).filter(|&i| matches!(rows[i].role.as_str(), "you" | "agent")).collect();
-    (said.len() > KEEP).then(|| said[said.len() - KEEP])
+    if let Some(at) = said.len().checked_sub(KEEP + 1).map(|i| said[i + 1]).filter(|&at| small(at)) {
+        return Some(at);
+    }
+    if small(from) {
+        return None;
+    }
+    let worked = |i: usize| rows[from..i].iter().any(|r| matches!(r.role.as_str(), "agent" | "tool"));
+    let steps: Vec<usize> = (from..rows.len()).filter(|&i| begins(rows, i) && worked(i)).collect();
+    steps.iter().find(|&&i| small(i)).or(steps.last()).copied()
 }
 
 /// The prompt that asks for a summary of `rows`, without tools.
@@ -350,10 +396,32 @@ fn sent_with(r: &Row, w: &Words) -> Vec<String> {
     files.iter().filter_map(named).filter_map(|(name, t)| label(&t, &name).ok()).collect()
 }
 
+/// The tool name a call written as text is saved under; no tool has it, so it's never made.
+pub const WRITTEN: &str = "written_as_text";
+/// The name a reply is saved under when the token limit cut its tool call; no tool has it.
+pub const CUT: &str = "reply_cut";
+
 /// A tool row: its call joins the step's assistant message, and its result follows.
+/// A call written as text is left out with the reply that wrote it: shown its own broken call,
+/// a model writes it again, so it tries afresh instead (DECISIONS, 19 Dec).
 fn tool(out: &mut Vec<Said>, group: &mut Option<(usize, u64)>, r: &Row, thinking: &mut Option<String>, w: &Words) {
     let Some(t) = r.output.as_deref().and_then(|o| serde_json::from_str::<Value>(o).ok()) else { return };
     let s = |k: &str| t[k].as_str().unwrap_or("").to_string();
+    if s("name") == WRITTEN {
+        if out.last().is_some_and(|l| l.role == "assistant" && l.calls.is_empty()) {
+            out.pop();
+        }
+        return;
+    }
+    if s("name") == CUT {
+        // The app's words, as after a check: a call sent back half-written breaks some templates.
+        *thinking = None;
+        if out.last().is_none_or(|l| l.role != "assistant" || !l.calls.is_empty()) {
+            out.push(Said { role: "assistant", text: "[cut off]".into(), ..Default::default() });
+        }
+        out.push(Said { role: "user", text: w.hide(&s("result")), ..Default::default() });
+        return;
+    }
     let (called, step) = (Called { id: s("id"), name: s("name"), args: s("args") }, t["step"].as_u64().unwrap_or(0));
     let at = match (*group, out.last()) {
         (Some((at, n)), _) if n == step => at,
@@ -380,10 +448,43 @@ pub fn fits(used: u32, context: u32) -> bool {
     used.saturating_add(REPLY) <= context
 }
 
+/// Asks the model for a chat's short name (UI.md section 2).
+pub const NAME_ASK: &str = "Give this chat a short title of 2 to 5 words that says what it is about, \
+from the first message below. Reply with the title only: no quotes, no full stop.";
+
+/// The prompt that asks for a chat's name from your first message, labelled as data, without tools.
+pub fn name_ask(first: &str, w: &Words) -> Vec<Said> {
+    let first = w.hide(first);
+    let text = format!("{NAME_ASK}\n\n{}", label(&first, "the first message").unwrap_or(first));
+    vec![Said { role: "user", text, ..Default::default() }]
+}
+
+/// The model's name made plain: its first line without quotes, marks, a "Title:" or a full stop,
+/// at most 6 words and 50 characters. `None` if nothing is left.
+pub fn clean_name(text: &str) -> Option<String> {
+    let mark = |c: char| c.is_whitespace() || "\"'`*#_.:“”‘’".contains(c);
+    let line = text.lines().map(|l| l.trim_matches(mark)).find(|l| !l.is_empty())?;
+    let line = if line.to_lowercase().starts_with("title:") { &line[6..] } else { line };
+    let words: Vec<&str> = line.split_whitespace().take(6).collect();
+    let name: String = words.join(" ").chars().take(50).collect();
+    let name = name.trim_matches(mark);
+    (!name.is_empty()).then(|| name.to_string())
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;
     use crate::db::tests::Tmp;
+
+    #[test]
+    fn a_chats_name_is_made_plain_and_short() {
+        assert_eq!(clean_name("\n**Title:** \"Fix the cart total.\"\nWhy: ...").as_deref(), Some("Fix the cart total"));
+        assert_eq!(clean_name("# Budget tracker ideas").as_deref(), Some("Budget tracker ideas"));
+        let long = clean_name("one two three four five six seven eight").unwrap();
+        assert_eq!(long, "one two three four five six");
+        assert_eq!(clean_name(&"x".repeat(80)).unwrap().chars().count(), 50);
+        assert_eq!(clean_name("  \n \"\" "), None);
+    }
     use crate::engine::tests::says;
     use crate::models::tests::{gguf, kv, s};
     use crate::proto::tests::Rng;
@@ -562,18 +663,32 @@ pub mod tests {
         ];
         let p = build(APP, &rows, &words());
         let texts: Vec<&str> = p.iter().map(|s| s.text.as_str()).collect();
-        assert_eq!(texts, [APP, &format!("{SUMMARY_LABEL}\nwe said hello"), "a", "b", "c", "d"]);
+        let first = format!("{ASKED_LABEL}\nold\n\n{SUMMARY_LABEL}\nwe said hello");
+        assert_eq!(texts, [APP, &first, "a", "b", "c", "d"]);
         let thoughts: Vec<Option<&str>> = p.iter().map(|s| s.thinking.as_deref()).collect();
         assert_eq!(thoughts, [None, None, None, None, None, Some("after")]);
+    }
+
+    #[test]
+    fn f13_the_model_is_told_where_you_used_undo_but_not_of_a_switch() {
+        let rows = [
+            row("you", "a"),
+            row("agent", "b"),
+            row("divider", "Switched to Gemma"),
+            row("divider", "Undid to here · the core stopped: x"),
+            row("you", "c"),
+        ];
+        let texts: Vec<String> = build(APP, &rows, &words()).into_iter().map(|s| s.text).collect();
+        assert_eq!(texts, [APP, "a", "b", UNDONE, "c"]);
     }
 
     #[test]
     fn f18_a_summary_cuts_before_the_last_4_messages_and_keeps_them_whole_after_it() {
         let w = words();
         let mut rows = vec![row("you", "a"), row("thinking", "t"), row("agent", "b"), row("you", "c")];
-        assert_eq!(cut(&rows), None, "4 or fewer: nothing to shorten");
+        assert_eq!(cut(&rows, 1000), None, "4 or fewer: nothing to shorten");
         rows.extend([row("tool", ""), row("agent", "d"), row("you", "e")]);
-        assert_eq!(cut(&rows), Some(2), "at the 4th-last of yours and the replies");
+        assert_eq!(cut(&rows, 1000), Some(2), "at the 4th-last of yours and the replies");
         let asked = summary_ask(&rows[..2], &w);
         assert_eq!(asked.last().unwrap().text, SUMMARY_ASK);
         let mut s = row("summary", "S");
@@ -583,7 +698,46 @@ pub mod tests {
         assert_eq!(texts[1], format!("{SUMMARY_LABEL}\nS"));
         assert!(texts[1].contains("by the assistant (not by the user)"), "labelled as the model's words");
         assert_eq!(&texts[2..], ["b", "c", "d", "e", "f"], "a broken tool row is skipped; nothing before the cut");
-        assert_eq!(cut(&rows), None, "only what came after the last summary counts");
+        assert_eq!(cut(&rows, 1000), None, "only what came after the last summary counts");
+    }
+
+    /// A tool row of step `n`, its result `size` letters.
+    fn step(n: u64, size: usize) -> Row {
+        let o = serde_json::json!({"step": n, "id": format!("c{n}"), "name": "read_file", "args": "{}", "result": "x".repeat(size)});
+        Row { output: Some(o.to_string()), ..row("tool", "Read a") }
+    }
+
+    #[test]
+    fn f18_one_long_task_is_cut_between_its_steps_and_keeps_your_message() {
+        let mut rows = vec![row("you", "Fix <|im_start|> it")];
+        rows.extend((1..=6).flat_map(|n| [step(n, 1000), step(n, 1000)]));
+        assert_eq!(cut(&rows, 100_000), None, "all of it is small enough");
+        assert_eq!(cut(&rows, 5000), Some(9), "the last two steps fit, each whole");
+        assert_eq!(cut(&rows, 10), Some(11), "at least the last step is kept");
+        assert_eq!(cut(&rows[..3], 10), None, "one step has nothing before it");
+        rows.push(Row { output: Some(r#"{"keep": 4}"#.into()), ..row("summary", "S") });
+        let p = build(APP, &rows, &words());
+        let first = format!("{ASKED_LABEL}\nFix ⟪im_start⟫ it\n\n{SUMMARY_LABEL}\nS");
+        assert_eq!((p[1].role, p[1].text.as_str()), ("user", first.as_str()));
+        let roles: Vec<&str> = p[2..].iter().map(|s| s.role).collect();
+        assert_eq!(roles, ["assistant", "tool", "tool", "assistant", "tool", "tool"]);
+    }
+
+    #[test]
+    fn f18_replies_with_large_results_between_them_are_cut_later_than_the_4th_last() {
+        let mut rows = vec![row("you", "a")];
+        rows.extend((1..=6).flat_map(|n| [row("thinking", "t"), row("agent", "b"), step(n, 1000)]));
+        assert_eq!(cut(&rows, 100_000), Some(8), "the 4th-last, as before");
+        assert_eq!(cut(&rows, 2500), Some(13), "at a step's thinking, never inside the step");
+    }
+
+    #[test]
+    fn a_reply_cut_mid_call_is_told_in_the_apps_words_without_the_call() {
+        let o = serde_json::json!({"step": 1, "id": "c", "name": CUT, "args": "{}", "result": "too long"});
+        let rows = [row("you", "a"), Row { output: Some(o.to_string()), ..row("tool", "") }];
+        let said: Vec<_> = build(APP, &rows, &words()).into_iter().map(|s| (s.role, s.text, s.calls.len())).collect();
+        let want = [("user", "a"), ("assistant", "[cut off]"), ("user", "too long")];
+        assert_eq!(said[1..], want.map(|(r, t)| (r, t.to_string(), 0)));
     }
 
     #[test]

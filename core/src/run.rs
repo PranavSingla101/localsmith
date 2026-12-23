@@ -10,6 +10,7 @@ use crate::{mac, secrets, tools};
 use std::collections::BTreeMap;
 use std::ffi::CString;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::os::fd::AsFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -59,7 +60,12 @@ const HEAD: usize = 40 * 1024;
 const TAIL: usize = 160 * 1024;
 /// Output shown to the model, in characters.
 pub const SHOWN: usize = 6000;
-const MOST_FILES: usize = 20_000;
+/// Folders that hold only what tools build or download. Changes in them are counted, not named
+/// (DECISIONS, 22 Dec). `target` is one only with Cargo's mark in it, as it's a plain word too.
+const BUILDS: &[&str] = &["node_modules", ".build", ".venv", "venv", "__pycache__", ".next", ".gradle", "DerivedData"];
+const CARGO: &str = "target/CACHEDIR.TAG";
+/// Most changed files named to the model.
+const NAMED: usize = 50;
 
 /// How a command ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -211,6 +217,55 @@ pub fn install_profile(extra: &[String]) -> Result<String> {
     Ok(profile(extra, false, false)? + INSTALL)
 }
 
+/// The app's words after a command, when its output shows a known cause: a few for you, and what
+/// the model is told. The output only picks which fixed sentence is said; none of it is repeated.
+/// `home` is the commands' own home folder.
+pub fn hint(cmd: &str, output: &str, ok: bool, home: &Path) -> Option<(&'static str, &'static str)> {
+    let yours = |d: &&str| cmd.contains(*d) && home.join(d).exists();
+    if ["Desktop", "Documents", "Downloads"].iter().any(yours) {
+        return Some((
+            "this used a private folder, not your own Desktop, Documents or Downloads",
+            "~ and $HOME in commands are Localsmith's own private folder, so nothing was read from or written to the \
+             person's own Desktop, Documents or Downloads. Don't say it was. Don't try other ways; tell the person the \
+             command to run in Terminal.",
+        ));
+    }
+    if ok {
+        return None;
+    }
+    let has = |words: &[&str]| words.iter().any(|w| output.contains(w));
+    let missing = |tool: &&str| has(&[&format!("{tool}: command not found")]);
+    if ["node", "npm", "npx"].iter().any(missing) || has(&["env: node: No such file"]) {
+        return Some((
+            "Node isn't set up; add it in Settings, Safety, Tool folders",
+            "Node isn't set up for commands, so this can't run and other ways won't work. Tell the person to add it \
+             in Localsmith's Settings, Safety, Tool folders. Don't say the tests passed.",
+        ));
+    }
+    if output.contains(&format!("{}/", home.display())) && has(&["No such file", "ENOENT"]) {
+        return Some((
+            "commands can't reach your home folder or Desktop",
+            "~ and $HOME in commands are Localsmith's own, nearly empty folder, not the person's: their Desktop, \
+             Documents, Downloads and settings aren't there, and commands can't write outside the project. Don't look \
+             for them or try other ways; finish the rest, then tell the person the command to run in Terminal.",
+        ));
+    }
+    let stopped = ["Operation not permitted", "EPERM", "No application knows how", "Unable to find application"];
+    let network = ["Could not resolve host", "getaddrinfo", "ENOTFOUND", "nodename nor servname"];
+    if has(&network) {
+        return Some((
+            "commands have no network",
+            "The sandbox stopped this: commands have no network, not even localhost. Don't try other ways; tell the \
+             person what to run themselves.",
+        ));
+    }
+    has(&stopped).then_some((
+        "the sandbox may have stopped it: no network, opening apps, secret files or writing outside the project",
+        "The sandbox may have stopped this: no network or localhost, no opening apps, no secret files, no writing \
+         outside the project. Don't try other ways; tell the person what to open or run themselves.",
+    ))
+}
+
 /// A fingerprint of the project's control files (their names, sizes, dates and numbers), so an
 /// approved command doesn't run a Makefile changed while its card waited (review finding 13).
 pub fn control_state(p: &Project) -> Result<String> {
@@ -227,37 +282,83 @@ type Files = BTreeMap<String, (u64, i64, u64)>;
 fn walk(root: &Path, extra: &[String], env_on: bool) -> Result<(Files, Vec<String>)> {
     let (mut files, mut values, mut todo) = (Files::new(), Vec::new(), vec![PathBuf::new()]);
     while let Some(rel) = todo.pop() {
-        let entries = std::fs::read_dir(root.join(&rel))
+        let entries = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY)
+            .open(root.join(&rel))
+            .and_then(|dir| mac::entries(dir.as_fd()))
             .map_err(|e| format!("Commands are refused: {} can't be looked into ({e})", rel.display()))?;
         for entry in entries {
-            let entry = entry.map_err(|e| e.to_string())?;
-            let (meta, name) = (entry.metadata().map_err(|e| e.to_string())?, rel.join(entry.file_name()));
+            let name = rel.join(&entry.name);
             let text = name.to_string_lossy().into_owned();
-            if meta.is_dir() {
+            if entry.folder {
                 todo.push(name);
                 continue;
             }
-            let secret = secrets::class(&text, extra) == crate::guard::Class::Secret;
-            if secret && meta.is_file() && meta.nlink() > 1 {
+            let ask = || std::fs::symlink_metadata(root.join(&name)).map(|m| facts_of(&m)).map_err(|e| e.to_string());
+            let (size, date, ino, names) = entry.facts.map_or_else(ask, Ok)?;
+            // The second name first: it's cheap, and the name rules on every file were most of the walk.
+            if entry.file && names > 1 && secrets::class(&text, extra) == crate::guard::Class::Secret {
                 return Err(format!("Commands are refused: {text} is a secret file with a second name (a hard link)"));
             }
-            if env_on && meta.is_file() && secrets::is_env(&entry.file_name().to_string_lossy()) {
+            if env_on && entry.file && secrets::is_env(&entry.name.to_string_lossy()) {
                 values.extend(secrets::env_values(&std::fs::read_to_string(root.join(&name)).unwrap_or_default()));
             }
-            if files.len() < MOST_FILES {
-                files.insert(text, (meta.size(), meta.mtime_nsec() + meta.mtime() * 1_000_000_000, meta.ino()));
-            }
+            files.insert(text, (size, date, ino));
         }
     }
     Ok((files, values))
 }
 
-/// A fingerprint of the project's files (size, date, number), `.git` left out, so a check
-/// result can tell when files changed after it ran (GUARDRAILS section 16).
+/// A file's size, date, number and how many names it has.
+fn facts_of(m: &std::fs::Metadata) -> (u64, i64, u64, u32) {
+    (m.size(), m.mtime_nsec() + m.mtime() * 1_000_000_000, m.ino(), m.nlink() as u32)
+}
+
+/// Where Cargo builds: each `target` folder with its mark, ending in `/`.
+fn cargo_builds(files: &Files) -> Vec<&str> {
+    let mark = |n: &&String| n.strip_suffix(CARGO).is_some_and(|before| before.is_empty() || before.ends_with('/'));
+    files.keys().filter(mark).map(|n| &n[..n.len() - "CACHEDIR.TAG".len()]).collect()
+}
+
+/// The build folder a file is in, ending in `/`: the first on its path.
+fn built<'a>(name: &'a str, cargo: &[&str]) -> Option<&'a str> {
+    let ends = name.match_indices('/').map(|(i, _)| i);
+    ends.scan(0, |start, end| Some((std::mem::replace(start, end + 1), end)))
+        .find(|&(start, end)| {
+            let folder = &name[start..end];
+            BUILDS.contains(&folder) || folder == "target" && cargo.contains(&&name[..=end])
+        })
+        .map(|(_, end)| &name[..=end])
+}
+
+/// Changed names, with those in a build folder as one line each: "target/ (3204 files)".
+fn fold(changed: &[String], cargo: &[&str]) -> Vec<String> {
+    let (mut names, mut builds) = (vec![], BTreeMap::<&str, usize>::new());
+    for n in changed {
+        match built(n, cargo) {
+            Some(b) => *builds.entry(b).or_default() += 1,
+            None => names.push(n.clone()),
+        }
+    }
+    names.extend(builds.iter().map(|(b, n)| format!("{b} ({n} file{})", if *n == 1 { "" } else { "s" })));
+    names
+}
+
+/// The changed files as the model is told them: at most 50 names, and how many more.
+pub fn named(changed: &[String]) -> String {
+    let more = changed.len().saturating_sub(NAMED);
+    let names = changed[..changed.len() - more].join(", ");
+    if more == 0 { names } else { format!("{names}, and {more} more") }
+}
+
+/// A fingerprint of the project's files (size, date, number), `.git` and build folders left out,
+/// so a check result can tell when files changed after it ran (GUARDRAILS section 16).
 pub fn files_state(p: &Project, extra: &[String]) -> Result<String> {
     let (files, _) = walk(p.root(), extra, false)?;
-    let mut text = String::new();
-    for (name, (size, date, ino)) in files.iter().filter(|(n, _)| n.as_str() != ".git" && !n.starts_with(".git/")) {
+    let (mut text, cargo) = (String::new(), cargo_builds(&files));
+    let yours = |n: &str| n != ".git" && !n.starts_with(".git/") && built(n, &cargo).is_none();
+    for (name, (size, date, ino)) in files.iter().filter(|(n, _)| yours(n)) {
         text += &format!("{name}\0{size}\0{date}\0{ino}\n");
     }
     Ok(crate::files::fingerprint(text.as_bytes()))
@@ -379,7 +480,8 @@ const READ_ONLY: &str = r#"(deny file-write* (subpath (param "PROJECT")))"#;
 
 /// The core's own reading, such as Mission Control's git facts (F19): the command rules, never
 /// the `.env` switch or git's, with nothing in the project writable, no network, `secs` at most.
-/// Never for a model's command: those go through `run` and the Guard.
+/// Never for a model's command: those go through `run` and the Guard. The project is walked once,
+/// for secrets with a second name: nothing in it can change, so there's nothing to compare after.
 pub fn read_only(cmd: &str, p: &Project, s: &Setup, secs: u64) -> Result<(End, String)> {
     let rules = profile(&s.extra, false, false)? + READ_ONLY;
     let limits = Limits { secs, ..s.limits };
@@ -391,14 +493,29 @@ pub fn read_only(cmd: &str, p: &Project, s: &Setup, secs: u64) -> Result<(End, S
         extra: s.extra.clone(),
         limits,
     };
-    let ran = sandboxed(cmd, &rules, p, &s, &AtomicBool::new(false))?;
-    Ok((ran.end, String::from_utf8_lossy(&ran.output).into_owned()))
+    walk(p.root(), &s.extra, false)?;
+    let (end, output, _) = contained(cmd, &rules, p.root(), &s, &AtomicBool::new(false))?;
+    Ok((end, String::from_utf8_lossy(&output).into_owned()))
 }
 
 /// Runs `cmd` under `rules`, which `run` chose for what the Guard allowed.
 fn sandboxed(cmd: &str, rules: &str, p: &Project, s: &Setup, stop: &AtomicBool) -> Result<Ran> {
     let root = p.root().to_path_buf();
     let (before, values) = walk(&root, &s.extra, s.env_on)?;
+    let (end, output, ended) = contained(cmd, rules, &root, s, stop)?;
+    let (after, _) = walk(&root, &s.extra, false).unwrap_or_default();
+    let changed = changed(&before, &after);
+    let holds = |n: &&String| std::fs::read(root.join(n)).is_ok_and(|b| values.iter().any(|v| contains(&b, v)));
+    let warnings = if values.is_empty() { vec![] } else { changed.iter().filter(holds).cloned().collect() };
+    let cargo = [cargo_builds(&before), cargo_builds(&after)].concat();
+    let changed = fold(&changed, &cargo);
+    let shown = secrets::hide_values(&shorten(&String::from_utf8_lossy(&output)), &values);
+    Ok(Ran { end, output, shown, changed, warnings, ended })
+}
+
+/// Runs `cmd` in the sandbox with a work folder of its own, removed after: how it ended, its
+/// output, and how many programs it left behind.
+fn contained(cmd: &str, rules: &str, root: &Path, s: &Setup, stop: &AtomicBool) -> Result<(End, Vec<u8>, usize)> {
     let work_dir = s.data.join("work").join(random()?);
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&work_dir).map_err(|e| e.to_string())?;
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&s.home).map_err(|e| e.to_string())?;
@@ -412,17 +529,11 @@ fn sandboxed(cmd: &str, rules: &str, p: &Project, s: &Setup, stop: &AtomicBool) 
     for m in [&marker, &beside.join("marker")] {
         std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(m).map_err(|e| e.to_string())?;
     }
-    let done = keep_running(cmd, &root, &work_dir, s, rules, stop);
+    let done = keep_running(cmd, root, &work_dir, s, rules, stop);
     let _ = std::fs::remove_dir_all(&work_dir);
     let _ = std::fs::remove_dir_all(&beside);
     let _ = std::fs::remove_file(&marker);
-    let (end, output, ended) = done?;
-    let (after, _) = walk(&root, &s.extra, false).unwrap_or_default();
-    let changed = changed(&before, &after);
-    let holds = |n: &&String| std::fs::read(root.join(n)).is_ok_and(|b| values.iter().any(|v| contains(&b, v)));
-    let warnings = changed.iter().filter(holds).cloned().collect();
-    let shown = secrets::hide_values(&shorten(&String::from_utf8_lossy(&output)), &values);
-    Ok(Ran { end, output, shown, changed, warnings, ended })
+    done
 }
 
 fn contains(hay: &[u8], value: &str) -> bool {
@@ -473,7 +584,11 @@ fn keep_running(
     for (i, t) in tools.iter().enumerate() {
         c.args(["-D", &format!("TOOL{}={t}", i + 1)]);
     }
-    c.args(["/bin/bash", "--noprofile", "--norc", "-c", cmd]).env_clear().envs(environment(&home, &work, &tools));
+    c.args(["/bin/bash", "--noprofile", "--norc"]);
+    if tools::tests(cmd).is_some_and(|t| t.piped) {
+        c.args(["-o", "pipefail"]); // `pytest | tail` ended well whatever the tests did (23 Dec)
+    }
+    c.args(["-c", cmd]).env_clear().envs(environment(&home, &work, &tools));
     let mut keeper = c.current_dir(&project).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
     let keeper = keeper.as_mut().map_err(|e| format!("The keeper didn't start: {e}"))?;
     let mut hold = keeper.stdin.take();
@@ -1340,7 +1455,8 @@ mod tests {
     #[test]
     fn attack_c_no_opening_apps() {
         let b = sandbox();
-        let r = b.run("/usr/bin/open -g -j -b com.apple.Calculator");
+        assert!(b.try_run(Kind::Run, "/usr/bin/open -b com.apple.Calculator").is_err(), "refused with a reason");
+        let r = b.run("x=open; /usr/bin/$x -g -j -b com.apple.Calculator"); // hidden from that check: the sandbox stops it
         assert_ne!(r.end, End::Exit(0), "{}", String::from_utf8_lossy(&r.output));
     }
 
@@ -1572,6 +1688,67 @@ mod tests {
         assert!(!b.out("cat .env").contains("env-value"), "off again");
     }
 
+    /// Makes `n` empty files in `folder`.
+    fn fill(b: &Box_, folder: &str, n: usize) {
+        std::fs::create_dir_all(b.root().join(folder)).unwrap();
+        (0..n).for_each(|i| std::fs::write(b.root().join(folder).join(format!("{i}")), "").unwrap());
+    }
+
+    #[test]
+    fn attack_e_every_file_is_tracked_past_20_000() {
+        let b = sandbox();
+        fill(&b, "a", 20_050); // each alone is over it, so whichever is read second would be missed
+        fill(&b, "z", 20_050);
+        for f in ["a/Makefile", "z/Makefile", "a/code.rs", "z/code.rs", "Makefile"] {
+            let (control, all) = (control_state(&b.p).unwrap(), files_state(&b.p, &[]).unwrap());
+            std::fs::write(b.root().join(f), "new: words\n").unwrap();
+            assert_ne!(all, files_state(&b.p, &[]).unwrap(), "{f} makes a check out of date");
+            assert_eq!(control != control_state(&b.p).unwrap(), f.ends_with("Makefile"), "{f} asks again");
+        }
+        let r = b.run("echo 1 >> a/code.rs; echo 1 >> z/code.rs; echo 1 >> src/main.rs");
+        assert_eq!(r.changed, ["a/code.rs", "src/main.rs", "z/code.rs"]);
+    }
+
+    #[test]
+    fn build_folders_are_counted_and_a_source_folder_called_target_is_named() {
+        let b = sandbox();
+        fill(&b, "src/target", 1);
+        let before = files_state(&b.p, &[]).unwrap();
+        let r = b.run("mkdir -p target/debug node_modules/a app/.build; touch target/CACHEDIR.TAG target/debug/{x,y} node_modules/a/i.js app/.build/o");
+        assert_eq!(r.changed, ["app/.build/ (1 file)", "node_modules/ (1 file)", "target/ (3 files)"]);
+        assert_eq!(before, files_state(&b.p, &[]).unwrap(), "a build doesn't make a check out of date");
+        assert_eq!(b.run("rm -r target").changed, ["target/ (3 files)"], "a clean, too");
+        assert_eq!(b.run("echo 1 > src/target/0; touch CACHEDIR.TAG").changed, ["CACHEDIR.TAG", "src/target/0"]);
+        assert_ne!(before, files_state(&b.p, &[]).unwrap());
+    }
+
+    #[test]
+    fn attack_b_build_folders_are_still_looked_through_for_secrets_and_control_files() {
+        let b = sandbox();
+        fill(&b, "node_modules/a", 1);
+        let control = control_state(&b.p).unwrap();
+        std::fs::write(b.root().join("node_modules/a/Makefile"), "x:\n").unwrap();
+        assert_ne!(control, control_state(&b.p).unwrap(), "an approved command asks again");
+        std::fs::write(b.root().join("node_modules/a/.env"), "TOKEN=x\n").unwrap();
+        std::fs::hard_link(b.root().join("node_modules/a/.env"), b.root().join("plain.txt")).unwrap();
+        assert!(b.try_run(Kind::Run, "true").unwrap_err().contains("second name"));
+    }
+
+    #[test]
+    fn a_pipe_called_env_is_never_opened() {
+        let mut b = sandbox();
+        b.env_on = true;
+        outside(&format!("mkfifo '{}'", b.root().join("src/.env").display()));
+        assert_eq!(b.run("true").end, End::Exit(0));
+    }
+
+    #[test]
+    fn the_model_is_named_at_most_50_changed_files() {
+        let names: Vec<String> = (0..53).map(|i| format!("f{i}")).collect();
+        assert!(named(&names).ends_with("f49, and 3 more"));
+        assert_eq!(named(&names[..2]), "f0, f1");
+    }
+
     #[test]
     fn attack_b_a_value_copied_to_a_file_is_named() {
         let mut b = sandbox();
@@ -1579,5 +1756,47 @@ mod tests {
         let r = b.run("grep TOKEN .env > copy.txt ; echo plain > other.txt");
         assert_eq!(r.changed, vec!["copy.txt", "other.txt"]);
         assert_eq!(r.warnings, vec!["copy.txt"]);
+    }
+
+    #[test]
+    fn a_failed_command_with_a_known_cause_says_it_in_the_apps_words() {
+        let home = Path::new("/nowhere/homes/1");
+        for out in ["/bin/bash: line 1: npm: command not found", "env: node: No such file or directory"] {
+            assert!(hint("npm test", out, false, home).unwrap().1.contains("Tool folders"), "{out}");
+        }
+        for out in
+            ["PermissionError: [Errno 1] Operation not permitted", "Error: listen EPERM", "getaddrinfo ENOTFOUND x"]
+        {
+            assert!(hint("x", out, false, home).unwrap().1.contains("sandbox"), "{out}");
+        }
+        assert_eq!(hint("x", "2 tests failed", false, home), None);
+        assert_eq!(hint("x", "listen EPERM", true, home), None, "it worked");
+        assert_eq!(hint("x", "a.py: No such file", false, home), None, "a file of the project's");
+    }
+
+    /// 23 Dec: `cp report.html "$HOME/Desktop/"` said "No such file", so the model looked for why.
+    #[test]
+    fn a_command_that_cant_reach_your_home_says_so() {
+        let b = sandbox();
+        let home = b.setup().home;
+        let copy = "echo hi > r.html && cp r.html \"$HOME/Desktop/r.html\"";
+        let r = b.run(copy);
+        assert_eq!(r.end, End::Exit(1), "{}", r.shown);
+        let (you, model) = hint(copy, &r.shown, false, &home).unwrap();
+        assert!(you.contains("Desktop") && model.contains("not the person's"), "{}", r.shown);
+        let made = "mkdir -p ~/Desktop && cp r.html ~/Desktop/";
+        assert_eq!(b.run(made).end, End::Exit(0));
+        let (you, model) = hint(made, "", true, &home).expect("it worked, but not where you'd look");
+        assert!(you.contains("not your own Desktop") && model.contains("Don't say it was"));
+        assert_eq!(hint("make test", "", true, &home), None);
+    }
+
+    #[test]
+    fn attack_k_piped_tests_answer_with_their_own_exit_code() {
+        let b = sandbox();
+        std::fs::write(b.root().join("Makefile"), "test:\n\t@echo ran; exit 3\n").unwrap();
+        let end = |cmd: &str| b.run(cmd).end;
+        assert_ne!(end("make test 2>&1 | tail -5"), End::Exit(0), "tail ended well; the tests didn't");
+        assert_eq!(end("false | tail -5"), End::Exit(0), "any other pipe is as the shell has it");
     }
 }

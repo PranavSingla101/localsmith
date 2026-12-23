@@ -475,3 +475,290 @@ Started on `stage-7`, from `main`, after Stages 3 to 6 were merged.
 - **Updates:** when the folder you chose changes, the settings reply carries `engine_newer` and the app shows "Unsloth updated its engine…" with **Update…** and **Not now**. Update… says which folder and fingerprint it will trust, then trusts and copies it. Not now saves `engine_skipped`, so that version isn't offered again. Nothing new runs without your yes.
 - **Your engine today:** chosen before copies, it's copied the first time a model loads, but only if it's still exactly what you trusted.
 - **Tests:** the copy is what you trusted; an update is offered, not taken; Not now; Update replaces the copy and removes the old one; `engine_copy` can't be set from outside; an old setup is copied only when unchanged. Limits: `llama.rs` 390, `pipe.rs` 440, `task.rs` 1950.
+
+## 19 Dec 2026: Qwen 4 gets 32k context and tools (Stage 7, your request)
+
+- **Why:** Qwen 4 (architecture `qwen4exp`) wasn't tried in Stage 0, so it got the safe record: 8k context. You asked to test it. Unsloth's build did Stage 0's ten tasks through the agent three times at 32k: 10, 8 and 10 of 10, with 2 false claims in 30. That's better than Qwen 3.6 (4, 8, 8) and Inkling (8, 9, 8). Details are in [evals/README.md](../evals/README.md).
+- **What changed:** `qwen4exp` joins the list of models trusted with 32k context and tools. This covers all three Qwen 4 builds on this Mac. Only Unsloth's was run; ISTA-DASLab's and Unbound's are other quantisations of the same model.
+- **Saved records:** a model's record is kept once made, so the three Qwen 4 builds already saved would have stayed at 8k. Now, when a model is found again, a safe record (no tools) takes the context and tools of a record that is now trusted. Measured speed is kept, and a trusted record is never changed.
+- **Found on the way:** the record's `tools` flag is saved but never read. Every model is sent the tools. That's left as it is here.
+- **For the test only:** `LOCALSMITH_CONTEXT` sets a model's context in `real_stage0_tasks_through_the_agent`, so a model can be tried at 32k before it's trusted.
+- Limit: `db.rs` 1520 lines.
+
+
+## 19 Dec 2026: A call written as text isn't sent back to the model (Stage 7, your choice)
+
+- **Why:** Qwen3 Coder on Ollama sometimes leaves out the `<tool_call>` token before `<function=…>`, so its call arrives as text. Ollama's token list showed the model itself skips it, 6 times in 10 on one task's first request. Localsmith sent the broken reply back with its refusal, and the model copied its own broken call until 5 in a row stopped the task. That happened in 6 of 30 tasks, task 1 in all three runs. A fresh try works about half the time on replays, less inside real tasks.
+- **What changed:** the prompt leaves out a text-written call and the reply that wrote it, so the next try starts from the same messages as the first. This changes the 9 Dec rule, under which the model was told to call the tool itself.
+- **Unchanged:** the call is never made. It's still saved and shown to you as a failed step, and it still counts toward the 5 broken calls in a row (GUARDRAILS section 15).
+- You chose this over reading the text as a call, which would have reversed "never made".
+- **Result:** task 1 on Qwen3 Coder got past its first step in 3 of 5 tries, against 0 of 4 before. Broken first calls stay common for this model (16 of 19), so it still often stops; it stays untrusted.
+- 1 removal added to `removals.json`; its test fails without the rule.
+
+## 19 Dec 2026: Gemma 4 12B is untrusted again; saved records follow the trusted list both ways (Stage 7, agreed before the screen)
+
+- **Why:** a three-task screen of the models trusted only by family. Gemma 4 12B (`gemma4_unified`) passed 0 of 3: it repeated a call until stopped, got two of four answers about the code wrong, and hit 30 steps. Gemma 4 26B passed 2 of 3 and stays. Details in [evals/README.md](../evals/README.md).
+- **What changed:** `gemma4_unified` leaves the trusted list, so Gemma 4 12B gets 8k and no tools. A saved record now takes the new record's context and tools whenever the model's trust changes either way, not only when it's raised. Measured speed is kept, and a record whose trust hasn't changed is left alone.
+
+## 19 Dec 2026: The memory estimate counts context only on layers that keep it (Stage 7, a guardrail, approved by you)
+
+- **Why:** Qwen 3.8 27B couldn't load: "needs about 25.0 GB, more than the 22.9 GB macOS lets the graphics chip use". Qwen 3.6, 3.8 and 4 keep full context on only every 4th layer (`full_attention_interval` 4); the others hold a small fixed state. The estimate counted every layer, so Qwen 3.8's context memory at 32k was taken as about 8.7 GB, not about 2.2 GB. That's probably also why Qwen 4 Unbound was reported as not fitting on 18 Dec.
+- **What changed:** the interval is read from GGUF headers and from Ollama's model facts. Only layers 4, 8, 12 and so on count context memory, as llama.cpp counts them. The fixed state of the other layers is left to the 1 GB spare. Qwen 3.8's need is now about 18.3 GB.
+- GGUF headers saved before this are read again once. Ollama's facts are read on every listing anyway.
+- **Unchanged:** GUARDRAILS section 15's rules. A model over the graphics chip's limit never loads, and Load Anyway works as before. The estimate still assumes 32k whatever a model's own context is, which overcounts for 8k models; that's left as it is.
+- You approved it on 19 Dec ("Yes, fix it"). 3 removals added to `removals.json`, 3 of 3 caught.
+
+## 19 Dec 2026: An Ollama reply may go quiet as long as the whole reply could take (Stage 7, your request)
+
+- **Why:** Ollama sends a tool call only once it's whole. Timed on Qwen 3.8 27B: an 837-token `create_file` call at 7.5 tokens/s was silent for 109 s. The core stopped any reply silent for 60 s after its first word, so slow models were cut off while writing a file: Qwen 3.8's task 9 today, a Qwen3 Coder task, and Qwen 3.6's first 4.7 run on 14 Dec. llama.cpp streams calls as they're written, so it isn't affected.
+- **What changed:** the Ollama engine keeps its writing speed from each reply, including the load's test reply. The silence allowed after the first word is the reply limit at that speed, plus half again, at least 60 s: about 13.7 minutes for Qwen 3.8 at 4096 tokens. While the speed isn't known it's 10 minutes. Stop still ends a reply at any moment. The message now says "no words mid-reply for longer than the whole reply should take".
+- **The cost:** a truly hung Ollama engine takes longer to be noticed.
+- 2 removals added to `removals.json`, 2 of 2 caught. Swapping the call back to a fixed 60 s isn't caught by a quick test, since that needs a minute of silence; the real rerun of task 9 is the check.
+- Limit: `ollama.rs` 330 lines.
+
+## 19 Dec 2026: Ollama's one-number layer pattern is read as a repeat (Stage 7, a guardrail, approved by you)
+
+- **Why:** for Muse Glimmer, Ollama gives `sliding_window_pattern` as one number, 4: three short-window layers, then a full one, repeating. GGUF files list every layer. The number was read as one flag ("layer 1 is short"), so the other 51 layers counted as full: about 1.3 GB too much at 32k, on the safe side.
+- **What changed:** a number over 1 becomes that repeat (short, short, short, full), and a pattern shorter than the model repeats over its layers. A one-flag pattern is read as before, so the count is never lower by mistake. Both Ollama Muse Glimmer builds now count 13 full layers, as the GGUF file does.
+- You approved it on 19 Dec. 2 removals added to `removals.json`, 2 of 2 caught.
+
+## 19 Dec 2026: The fit check uses what a model really used once it has loaded (Stage 7, a guardrail, your choice)
+
+- **Why:** every load saved the memory it used, but nothing read it back, so a misread model stayed misjudged. Qwen 3.8 was taken as 25.0 GB for a day while it uses 16 GB.
+- **What changed:** a load now also saves the context it was measured at. After that, the model's need is what it used, plus or minus the context memory of a different context since, and never less than its file. A model that has never loaded keeps the estimate. Measurements saved before today have no context, so they're not used until the next load.
+- **Found faster:** when the estimate is more than 15% from what a load used, the log says so ("estimated 25.0 GB, used 16.0 GB"), so the next misread shows up at once.
+- **Unchanged:** GUARDRAILS section 15's rules: 3 GB spare, red pressure, the graphics chip's limit, Load Anyway.
+- You chose this on 19 Dec ("Memory, then menu"). 3 removals added to `removals.json`, 3 of 3 caught.
+
+- Limits: `db.rs` 1530, `task.rs` 1970 lines.
+
+## 19 Dec 2026: The model menu shows test scores, and a score decides trust (Stage 7, your choice)
+
+- **Why:** the menu was a raw list of what's on disk: raw tags (`gemma4:12b`), three Qwen 4 builds on three lines, untested and weak models next to good ones. Trust came from a model's family, so builds never run were trusted and Gemma 4 12B was trusted until it failed.
+- **Scores:** a model's test-task score is saved in its record (`"checked": {"passed", "of"}`), set with `localsmith-core checked <model> <passed> <of>` after an eval. From then on the score decides trust: 2 in 3 or better gets 32k context and tools, worse gets 8k and none, and its family no longer changes that. A model with no score is still trusted by family, as before.
+- **The list:** each model has a clean name, the same for every build of it ("Qwen 4 35B"), and a build: who made the file and how it's shrunk ("unsloth UD-Q2_K_XL"). The name comes from the file's header or the Ollama tag; shrinking words, active-size words ("A3B") and "It" are left out of it. It also says whether the model is under the graphics chip's limit, and which one is recommended: the ready model that fits with the best (passed + 1) / (of + 2), so 28 of 30 beats 3 of 3.
+- **The menu:** Ready (a build passed 2 in 3 and fits), best first and numbered; More models in a submenu (not checked, weak, or too big, each saying which); Build of <model> when the model in use has more than one. The ⌥⌘M list shows Ready first, then More.
+- **Left out for now:** a Check a model action in the app. Scores are set from evals by hand until it's built.
+- **Scores saved on 19 Dec** from evals/README.md and Stage 0: Qwen 4 (Unsloth) 28 of 30, Inkling 2 Mini 25 of 30 (Stage 0's runs), Qwen 3.6 20 of 30, Qwen3 Coder 5 of 30, Muse Glimmer 1.5 3 of 3, Gemma 4 26B 2 of 3, Qwen 3.8 2 of 3, Gemma 4 12B 0 of 3. Muse Glimmer 1.5 is trusted by this score; the two Ollama Muse Glimmer builds and the other two Qwen 4 builds aren't checked.
+- 5 removals added to `removals.json`, 5 of 5 caught. Limits: `db.rs` 1540, `main.rs` 190, `models.rs` 450, `proto.rs` 830, `task.rs` 2010 lines.
+
+## 19 Dec 2026: Smoother clicks (Stage 7, your choice)
+
+- **Why:** you found clicks glitchy in the sidebar, the menus under the box and inside a chat, and some missed. Tried by hand in the app, then traced in the code.
+- **Inside a chat:** every change, each streamed word included, replaced every row's view. A click could land on a view being replaced, and the whole chat was drawn again. Now only rows that changed are drawn again, rows added at the end are inserted, and row views are reused. Anything else (rows taken away, another chat) reads the whole list again, as before.
+- **Evidence lines:** "▸ 1 file changed…" kept its open state inside the row, so each change closed it, and opening it didn't tell the list the row grew, so it was cut off. The list now holds it, as it does for Thinking.
+- **The memory warning as you pick a model:** after a pick nothing changed for 1 to 2 seconds, then a pop-up blocked the window. It's now a note under the box with Load Anyway and Cancel. What it does is unchanged (GUARDRAILS section 15): it still asks as you pick, the chat keeps its model until you answer, and a model over the graphics chip's limit never loads. It goes when you switch screens.
+- **Sidebar:** a picked row flashed blue, then turned grey as the message box took the keyboard. Now a sidebar click keeps the keyboard in the sidebar, so the row stays highlighted, as in Mail; typing a letter there moves it to the message box with that letter. Opening a screen any other way still puts the cursor in the box. (Making the list unable to take the keyboard was tried first: it lost New's highlight.)
+- **New:** the memory note sits over the space below the menus, so the centred box doesn't jump when it comes and goes.
+- 3 removals added to `removals.json`, 3 of 3 caught. The sidebar's keyboard has a test of the rules; where the letters land was checked in the app.
+
+## 19 Dec 2026: The sidebar draws its own project arrows (Stage 7, a gap you found)
+
+- **Why:** the arrows beside projects didn't work. Tried in the app: one click opened shop-manual and closed shop-plan; another opened shop-plan when shop-accept's arrow was clicked. Holding the open state in the app didn't help: the click no longer reached it at all. macOS's outline arrows (SwiftUI's DisclosureGroup in a List) were out of step with the rows drawn.
+- **What changed:** each project row is a plain button with its own arrow; a click anywhere on it opens or closes that project, and its chats are listed under it, indented. Which projects are open is kept between launches, and opening a chat opens its project, so its row shows picked. The right-click menu and dropping chats on a project are unchanged.
+- Checked in the app: each of the three arrows opens and closes only its own project, and a chat in a project opens and stays highlighted. 1 removal added to `removals.json`, caught.
+
+## 19 Dec 2026: Replies are drawn from their Markdown (Stage 7, a gap you found)
+
+- **Why:** replies showed `**`, `##` and `- ` as typed. SwiftUI reads Markdown only in text written into the code, and never draws headings, lists or code blocks.
+- **What changed:** `Markdown.swift`, written here with no library (map section 5): headings, paragraphs, bullet and numbered lists with nesting, quotes, rules and code blocks, and bold, italic, code and struck text within a line. Used for replies and their thinking. A code block not yet closed, as while a reply streams, runs to the end. Your own messages stay plain text.
+- **Links and images (GUARDRAILS section 18):** never loaded or opened. A link shows its text and then its full address, with nothing to click; an image shows its description and address. This keeps the rule stricter than "clicking shows the address first".
+- 2 removals added to `removals.json`, 2 of 2 caught.
+
+- **Chat column:** widened from 760 to 900 points, as you asked: the empty sides were too wide. The message box follows it.
+- **Chat spacing:** every row had the same 14-point gap, so "Read …" steps sat far apart while a reply's Thinking and text were cramped. Now steps in a run sit 4 points apart, other rows 16, and Thinking sits 12 above its reply. 1 removal added, caught.
+- **Opening Thinking (and the evidence line) slides:** the row grows or shrinks over 0.2 s instead of jumping. Opening draws the text first and lets the row reveal it; closing shrinks the row first and drops the text after. Rows are held to the top and clipped while they move. A turning chevron swung about mid-turn, so it flips at once.
+
+## 19 Dec 2026: The model is told when to keep a task list (Stage 7, a gap you found)
+
+- **Why:** the Tasks panel stayed empty: every saved chat's list was `[]`. The model had `update_tasks`, but nothing said when to use it, so Qwen 4 never did. Only Plan mode filled the list, from an approved plan.
+- **What changed:** in a project chat with tools, outside Plan mode, the model is told: for a job of three or more steps, list them first with update_tasks and tick each as it's done; skip the list for a question or a one-step job. A test checks it's said, and not in a Recents chat or Plan mode. 1 removal added, caught.
+- **Measured on Qwen 4** (ten tasks, evals/README.md): the first wording gave lists in 2 of 10 and 9 of 10 passed. Firmer wording ("your first tool call is update_tasks… right after you finish each step, call it again") gave lists in 3 of 10, ticked as it went, and 9 of 10 passed. Kept the firmer wording. The model still skips some multi-step jobs; the app doesn't make lists itself.
+
+## 19 Dec 2026: "Local" under the box, in place of "This Mac · Private" by the title (Stage 7, your request)
+
+- **Why:** you asked for it to look like Claude's: a laptop and "Local" under the message box.
+- **What changed:** the label left the chat header. Under the box, first in the row: a laptop and **Local**; while browsing it becomes an amber **Browser on**, which turns Browser off when clicked. It replaces the separate amber Browser chip, so there's one place for both. New shows **Local** too.
+- **Guardrail wording (GUARDRAILS section 13), changed at your request:** the label that changes when the chat can reach the internet is now "Local", not "Private". What it does is the same: it never says Local while browsing or installing packages. Tested in `BrowsingTests`.
+
+## 19 Dec 2026: Steps get icons and marks; Undo shows on hover (Stage 7, your pick from the visual list)
+
+- **Why:** the agent's steps ("Delete index.html", "Run mv …") looked like the reply's own text, and a failed one looked the same as one that worked. "Undo to here" under every message of yours was the noisiest thing on screen.
+- **Steps:** each has an icon for its tool (file, pencil, trash, terminal, …), a command in code type, and a mark: a spinner while it runs, a green ✓ when done, a red ✗ and red text when it failed, was blocked or denied. To mark saved steps, the core now saves how each step ended (the `state` of its tool row) and sends it with the tool's name (`step` on a message). Steps saved before today have no state: a refusal or a command's non-zero exit code counts as failed.
+- **Undo to here:** shows only while the pointer is over your message. It keeps its room, so rows don't move, and VoiceOver can still reach it.
+- 2 new tests; 3 removals added to `removals.json`, 3 of 3 caught. Hover isn't tested: tests here have no pointer.
+- `db.rs` limit raised from 1540 to 1570 (map section 4) for the step state.
+
+## 19 Dec 2026: One title bar (Stage 7, your request)
+
+- **Why:** the window showed "Localsmith" in its title bar and the chat's title in a second bar under it, as you pointed out. Claude shows one.
+- **What changed:** the chat's title is now the window's title, in the one bar, with Tasks and Files at its right. New chat and Mission Control name themselves. The second bar is gone, so the chat starts 38 points higher. The macOS bar keeps hiding the sidebar, dragging and double-click to zoom working.
+- The title bar's text is the system's, so it doesn't grow with zoom. The Tasks and Files panels' own headings now sit at the top of their columns, level with the chat's first row.
+
+## 19 Dec 2026: Chats get short names (Stage 7, your request)
+
+- **Why:** a chat was named by the first 60 characters of your first message, such as "ok so we need to build a project, give project ideas", and that now fills the one title bar.
+- **What changed:** when a task starts in a chat whose name is still taken from a long first message (over 5 words, or cut), the chat's own model is asked for a 2-to-5-word title first, at the least effort it offers (thinking off), with at most 300 tokens. Your message goes in labelled as data. The answer is made plain: first line, no quotes, marks, "Title:" or full stop, at most 6 words and 50 characters. It is asked once; a short first message or a name you gave is kept. If it fails or gives nothing, the old name stays and the task goes on.
+- **Cost:** one short extra call before the first reply, while the model is loaded anyway. Not yet timed with a real model.
+- 3 removals added. Limits raised: `db.rs` 1570 → 1580, `task.rs` 2010 → 2035, `prompt.rs` 400 → 420.
+
+## 22 Dec 2026: Thinking lines up and opens without a jump (Stage 7, your request)
+
+- **Why:** the arrow came before "Thinking" in a padded box, so neither lined up with the reply. On opening, the word jumped up 6 points, and the reply moved at once with its last line cut by the row's edge.
+- **What changed:** the word comes first, at the reply's left edge, with the arrow after it, as in Claude Code. The row brightens under the pointer. Thinking is now its own row, so it unfolds in place and the reply slides down whole.
+- **The jump:** a row being opened is shorter than its text, and its frame couldn't be, so the text was centred. The frame's minimum height is now zero, which holds it to the top. The evidence line gets this too.
+- 3 removals added, 3 of 3 caught. Hover isn't tested: tests here have no pointer.
+
+## 22 Dec 2026: Mission Control tells the truth sooner, and says more (Stage 7, your request)
+
+Found by using it on this repository (478,000 files, most in `core/target`).
+
+- **Old facts looked current:** it opened on "10 uncommitted" from an earlier refresh when git had none, and Continue put that in the message box. Now a project says "checking…", with its old warning grey, until it's read again. Meanwhile Continue leaves out git's facts and your notes.
+- **Slow refresh:** one project took 9 to 13 s; git itself takes 0.02 s. The project was walked before and after git, though nothing can change under the read-only sandbox, so the second walk is gone for `run::read_only`. The walk also put every file through the secret-name rules; it now looks first at whether the file has a second name. **The guardrail is unchanged:** the same files are refused (GUARDRAILS section 10, hard links), only in a cheaper order. Commands still walk before and after. Measured in the app on this repository: about 5 to 6 s, from 9 to 13 s. The 3 s limit in 1-RUNTIME covers git, not the walk before it. About half of what's left is macOS looking up each file. Leaving build folders out of that walk would fix it, but a secret hard-linked inside one would go unnoticed. **You chose to keep the check as it is** (22 Dec).
+- **Git is read only for the page:** a task ending while you're elsewhere asks for the saved facts (`mission.get` with `saved`), as ARCHITECTURE section 11 says. An ask during a refresh now makes it go once more, so a task that finished meanwhile isn't missed.
+- **Pressing a project with VoiceOver ran Continue,** as the row and its button were one element. The row's words are now a button of their own.
+- **Done** shows what each task did ("2 files · check passed"), as UI.md drew it. A chat that changed and ran nothing, such as "hey", leaves once you've seen it.
+- **A project with no next step** shows what's off in its notes, else its last commit. **"All clear"** no longer shows above a project's warning: it says "Nothing needs you". This changes 15 Dec's rule that fresh uncommitted work leaves it all clear.
+- **Continue's brief** adds the last commit, a failed check from a chat, and a warning that notes may be out of date.
+- File limits raised: `pipe.rs` 440 to 450, `proto.rs` 830 to 840.
+
+## 22 Dec 2026: Replies are easier to read (Stage 7, your request)
+
+- **Why:** a reply read as one block. Lines ran to 120 letters or more, the text was 13 points with the Mac's tight line spacing, every gap was 8 points, and a third-level heading was the size of the text.
+- **What changed:** 15-point text with room between lines; words stop at 800 points (about 105 letters); headings of 20, 18 and 16 points with 26 points above and 8 below; list items 10 points apart (6 looked like one more line of the item above); code in a line a little smaller, on a tint. Your own messages are 15 points too, steps go from 12 to 13, and thinking stays at 13. Zoom scales all of it.
+- **The column is 1080 points,** up from 900, as you asked: the space beside the sidebar was too wide (about 185 points in your window, now about 95; 75 was a little too tight). Words went from 720 to 800 with it. Code, tables, steps and the message box use all of it, and Mission Control follows.
+- **Tables** are drawn; they showed as `|` text. `\|` is a bar within a cell. The marks that align a column (`:---:`) are read but not used, and columns share the width evenly, so a wordy one may wrap with room to spare.
+- **The evidence line** ("No files changed · No commands run · No check was run") stays as it was, as you asked.
+
+## 22 Dec 2026: Every file is tracked, and long tasks don't fail (Stage 7, your request)
+
+**File tracking (a guardrail change, with your OK).** Only the first 20,000 files were recorded. This project has about 480,000, nearly all in build folders, so `core/src/run.rs` and `app/Package.swift` were never seen: a command's change to them wasn't listed, a passed check stayed current after them, and a Makefile among them could change while a command waited for your OK.
+- **No limit now.** Every file is recorded. The secret-file check and the "ask again" check for control files cover all of them, build folders included.
+- **Build folders are counted, not named:** `target` (only with Cargo's mark in it), `node_modules`, `.build`, `.venv`, `venv`, `__pycache__`, `.next`, `.gradle`, `DerivedData`. "Files changed" says "target/ (3204 files)". Changes only inside them no longer make a check out of date, which is slightly looser than before; you chose this.
+- **The model is named at most 50 changed files** and told how many more; it was sent all of them.
+- **Faster:** folders are read with macOS's `getattrlistbulk` (`mac.rs`, more unsafe code), and the name rules skip work plain names don't need, with the same answers. One scan here went from about 4.2 s to 1.1 s, or 1.5 s with the control files. A command you approve needs four, so about 17 s became about 5 s.
+- Checks saved before today may show as out of date once, as the fingerprint is made of different files.
+
+**Long tasks.** A summary cut at the 4th-last message, so a task that was one message and many steps had nothing to summarise and failed when the context filled. Now, if what would stay whole is over about a quarter of the context, it cuts between steps, and your latest message stays word for word. One step too big for the context still fails.
+- **A leak closed:** the summary was written from the chat with this task's approved secrets in it, and a summary is saved. It's now written from the chat as saved.
+
+**Large files.** A reply over 4,096 tokens while writing a tool call failed the whole task. Section 15 said it stops the step, and now it does: nothing is done, and the model is told to write the file in parts. Five in a row stop the task. An answer in words that long still ends the task. Ollama sends no half-written call, so there it's told by most of the reply's tokens missing. The limit itself is the same.
+
+**Limits raised:** `mac.rs` 260 to 345, `run.rs` 720 to 780, `prompt.rs` 420 to 470, `task.rs` 2035 to 2060, `tools.rs` 440 to 450.
+
+## 22 Dec 2026: Code search, sandbox limits said, Node, and kept reasons (Stage 7, your request)
+
+You asked for these four after an audit of what works badly for local coding ("now fix code search, sandbox limits, Node setup and failure reasons").
+
+**Code search (a guardrail change: one more tool).** `search_files` finds exact words in file names and lines. You had left code search out in REQUIREMENTS; your request puts it in. It falls under "List and read project files", so it needs no approval and is there in every mode, Plan included. It never opens secret files (not even with the `.env` switch on), `.git`, ignored files, links, or a file with a second name outside the project. Keys are hidden before a line is cut, so half of one can't show. At most 100 lines, 20 file names, 12,000 letters and 10 seconds; Stop ends it.
+
+**Sandbox limits.** The model is told what commands can't do before it starts, and gets one fixed sentence after a command fails for a known cause. A command's output only picks which sentence; none of it is repeated as the app's words. `open` is refused with a reason, as `sudo` is. The sandbox's own rules are unchanged.
+
+**Node.** If commands can't find Node and you have one from nvm, fnm, mise or asdf, the app offers to add its folder: in a chat whose project has a `package.json`, and in Settings, Safety. Nothing is added until you click, and the core checks the folder as before.
+
+**Reasons.** Why a task failed, stopped or was cut off is saved with your message (`messages.why`), keys hidden, and shown under it. In an open chat the bar at the top now shows only when it has a fix to offer. Tasks from before this have no saved reason.
+
+**Limits raised:** `files.rs` 940 to 1040, `run.rs` 780 to 795, `task.rs` 2060 to 2085, `tools.rs` 450 to 470, `db.rs` 1580 to 1590.
+
+## 22 Dec 2026: A search says what it skipped (Stage 7, your request)
+
+Asking Qwen 4 real questions ([result](../evals/search/RESULT.md)) showed two weak spots, and you asked for both to be fixed.
+
+**Skipped files are named (a guardrail change, with your OK).** A search left out files with secret-looking names and said nothing, so ordinary code such as `secrets.rs` went missing. It now ends with "not searched, as their names look secret:" and up to 5 names, then how many more. They still aren't opened, and a search for a secret file's own name still doesn't find it. This shows the model nothing new: `list_files` already names them. Reading one still asks you.
+
+**Capitals.** "Nothing found" now says whether small and capital letters counted as the same.
+
+**Limit raised:** `files.rs` 1040 to 1060.
+
+## 23 Dec 2026: "undo" uses the app's Undo (Stage 7, your request)
+
+On 19 Dec you typed "undo" after a page was deleted. The model looked in the Trash, then retyped the file from the chat and called it restored. It was the same that time, only because the chat still held every line.
+
+- **Typing it:** a message that is only "undo", "undo that" and the like, in a project chat, opens the "Undo to here" preview for the newest task that changed files. Nothing goes to the model and nothing changes until you click. Typed again, it goes one task further back. "undo the header colour" is an ordinary message.
+- **It stops at commands:** if the last change was a command's, which Undo can't reverse, it says so rather than offering an older task. While a task runs, it asks you to stop it first.
+- **The model** is told it can't undo, how you can, and never to rewrite a lost file from memory and call it restored. This is an instruction, so a model can still ignore it.
+- **After an Undo** the model is told files may be as they were before. It wasn't, so it believed its changes were still there.
+
+What Undo keeps, checks and restores is unchanged.
+
+**Limits raised:** `task.rs` 2085 to 2095, `prompt.rs` 470 to 480.
+
+## 23 Dec 2026: Mission Control shows less, and looks better (Stage 7, your request)
+
+- **Taken out:** finished tasks you've already opened, "not seen", "Quiet for 14 days", "Not known", "0 uncommitted, 0 unpushed", when git was read (unless reading failed), and Run tests in a project with no check command. This replaces 22 Dec's rule that a finished task which changed something stays in Done for 7 days after you've seen it. The core still sends it; the page leaves it out.
+- **The look:** a bigger heading with a mark, bigger rows with a thin line between them, times at the right, grey pills for buttons (white for Review), and a lighter row under the pointer. The column is 800 points, not the chat's 1080, as short rows looked lost in it.
+- **Projects no longer open.** You didn't like rows expanding and moving, so the arrow is gone and a row stays where it is. Clicking one does what Continue does. Its sources, a failed refresh and disagreeing notes show under the pointer; Run tests and its result are on the row.
+- **Coming back to the app** with the page open reads it again, once a minute at most. Before, a page left open overnight kept last night's facts. Times on it move each minute.
+
+What it can do is unchanged: it approves nothing, and approvals and failed tasks can't be hidden.
+
+## 23 Dec 2026: Open in Browser (Stage 7, your request)
+
+On 19 Dec you typed "open it in web". The model made 9 tool calls, then told you to use Finder.
+
+- **The button** is on the last step that made or edited an `.html` or `.htm` file, and in the Files panel and its menu. A page a later step deleted has none.
+- **Only your click opens it (guardrail text added, with your OK).** The model has no tool for it. The core first opens the file as the Files panel does, so a secret, a link out of the project, a file over 2 MB or one that's gone is refused.
+- **The risk you accepted:** the page runs in your browser, outside the sandbox, and can use the internet. A page the model wrote could send out what's written in it. This is the same as double-clicking it in Finder. The button says so on hover.
+- **Which app:** the one that opens web addresses, not the one set for `.html` files, which may be an editor.
+- **The model** is told about the button, so it can point you to it rather than try `open` or a server. This is an instruction, so a model can still ignore it. Not tried with a real model.
+
+## 23 Dec 2026: Clean chat and fairer commands (Stage 7, your request)
+
+Localsmith built a small project, Spendwise, with Inkling 2 Mini. It worked (10 tests), but needed 15 approvals; all 9 commands that ran were red, and 2 harmless ones were refused. You chose fixes 1 to 4.
+
+- **Clean chat.** A long command is one line until you click it. The chat keeps following when the approval card takes some of its room; it used to stop there.
+- **Heredocs (guardrail change, with your OK).** Python's `open(` in a heredoc was refused as the Mac's `open`, and the model weakened a test to avoid it. That text is no longer read as commands. If a shell is anywhere in the command, or the end can't be told, it still is.
+- **Simple chains (guardrail change, with your OK).** `cd x && python3 -m unittest` is no longer red, and can be always allowed as that exact text. Each part is still read, so `cd x && rm -rf src` is red.
+- **Stricter in return.** These now count as too complex even alone: a program named by a variable, one after a wrapper's own options (`timeout 5 rm`), `trap`, `alias`, and unclear quotes. An escaped quote can no longer hide a command.
+- **Whole commands on the card (guardrail fix, with your OK).** One over 4 lines was cut with no sign, and Allow worked at once. It now shows whole and must be scrolled to its end.
+- **The sandbox is unchanged.** It's still the real limit.
+
+**Limit raised:** `tools.rs` 470 to 570.
+
+## 23 Dec 2026: A fairer result line, and why something is blocked (Stage 7, your request)
+
+After Spendwise, the line said "No check was run", all in red, though the model had run the tests and they passed. The copy to your Desktop failed with only "No such file", so the model spent another command finding out why.
+
+- **Tests the model ran count (guardrail text added, your request).** With no check result, the line says "Tests passed", "✕ Tests didn't pass" or "Test result not known". It isn't called a check, as the model picked the command.
+- **Found on the way:** `unittest | tail -25` ends with `tail`'s exit code, so failing tests looked like "exit code 0", to the model too. Such a command now runs with `pipefail`. Only test commands do, and only when every pipe goes to `cat`, `nl`, `sort`, `tail`, `tee` or `wc`. The card still shows the command as written.
+- **What it can't tell:** whether the tests are any good, or that `npm test` really runs some. A file you change while the task runs, after its tests, isn't noticed.
+- **Red** is only for the part that went wrong.
+- **Reasons.** A refused, blocked or failed step says why in a few words, live and when the chat is opened again. Before, a refused step only said "failed".
+- **Your home folder.** `~` in commands is a private folder. The model is now told so at the start, and when a command misses there. If it makes its own `~/Desktop` and copies there, both of you are told it isn't yours.
+- **Older tasks** keep the line they had.
+
+**Limits raised:** `tools.rs` 570 to 670, `project.rs` 490 to 570, `run.rs` 795 to 830, `task.rs` 2095 to 2110, `db.rs` 1590 to 1610, `proto.rs` 840 to 850.
+
+## 23 Dec 2026: The result line can't sit hidden (Stage 7, your request)
+
+Two causes:
+
+- **The list was cut short.** As the Tasks panel opened, a line wrapped, but macOS gave the list its height from before: 1819 points for 1843 of rows. Its last 24 points couldn't even be scrolled to. The list is now never shorter than its rows. A test covers the rule; the timing itself was seen only in the app.
+- **"At its end" was too loose.** It meant within 40 points, but the result line takes only 35, so a small scroll hid it.
+
+What changed for the second:
+
+- When you let go within 40 points of the end, the chat slides back to it. It never moves while your fingers are on the trackpad, and stays put if you scrolled further up.
+- A rule for `pytest | head` that did nothing was taken out of `tools.rs`: another line already covers it, as a removal check showed.
+- The removal check on the last two commits caught 45 of 49. The four misses were weak checks, not open gaps: the `pytest | head` line above, two heredoc rules that now have a test each (a comment at the start of a line, and `<<<`), and following under the approval card, which two rules do, so it's marked a second layer.
+
+## 23 Dec 2026: Lines that meet (Stage 7, your request)
+
+The title bar had no line under it, so messages were cut off in mid-air as they scrolled, and the panel's edge started from nothing.
+
+- One line runs under the title bar on every screen, and the Tasks and Files panels' edges meet it.
+- Lines in the Files panel use the app's one line colour, and the gaps where they should touch are gone. The room to grab an edge now lies over it, 7 points wide; the Tasks panel's was 1.
+- Opening a panel could hide the last line of a reply. Rows were measured at the list's full width, but macOS drew them 32 points narrower, so text wrapped once more than was measured; and a height still being animated could be left behind. Rows are now as wide as the list, with the same margins as before, and take their new height at once.
+
+## 23 Dec 2026: A clearer Files panel (Stage 7, your request)
+
+- Code has colours, made by a small file of our own (`CodeColours.swift`), as there are no Swift libraries. It knows shapes most languages share, not their grammar.
+- The text is one view, so you can select and copy across lines; each line was its own before. Wrapped lines keep their indent.
+- The file's path is no longer squeezed out by its buttons: Collapse all folders moved beside the filter, and Open in Browser becomes a symbol when there's little room. The tree starts at 190 points, not 200, and a long name loses its middle, not its end.
+- Markdown files are drawn as replies are, with headings, lists and tables (over 200,000 bytes, as source).
+
+## 23 Dec 2026: Quicker Files panel (Stage 7, your request)
+
+- A click on a file or folder acts as the mouse goes down. It waited to see if a second click came, up to half a second. A double-click still keeps the tab.
+- A chat's rows are measured ahead for the widths it has beside a panel, a few milliseconds at a time while the app is idle. Opening a panel beside 60 messages took 89 ms and now takes about 25 to 40.
+- The last file stays on screen until the next one's text is here, so the panel doesn't go blank between them. Rows light up under the pointer.

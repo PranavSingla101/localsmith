@@ -121,6 +121,16 @@ private func model(_ core: FakeCore) -> AppModel {
     #expect(m.problem == "it reached 30 steps")
 }
 
+@MainActor @Test func anOpenChatSaysWhyItselfAndTheBarOnlyOffersAFix() {
+    let core = FakeCore()
+    let m = model(core)
+    m.screen = .chat(1)
+    m.apply(.task(TaskEvent(chat: 1, message: 1, state: .failed, why: "no model", tokens: nil)))
+    #expect(m.problem == nil, "it's under the message")
+    m.apply(.task(TaskEvent(chat: 1, message: 1, state: .failed, why: "it doesn't fit: too big", tokens: nil)))
+    #expect(m.problemAction() == "Load Anyway")
+}
+
 @MainActor @Test func continueSendsAnOrdinaryMessage() {
     let core = FakeCore()
     let m = model(core)
@@ -281,4 +291,55 @@ private func model(_ core: FakeCore) -> AppModel {
     m.settings["engine_newer"] = ""
     m.noticeEngine()
     #expect(m.problem == nil, "nothing newer, no notice")
+}
+
+@MainActor @Test func aMemoryWarningGoesWhenYouSwitchScreens() {
+    let core = FakeCore()
+    core.answer = { a in
+        if case .modelFit = a {
+            .success(.fit(ModelFit(fit: "too_big", why: "needs about 17.6 GB")))
+        } else {
+            .success(.done)
+        }
+    }
+    let m = model(core)
+    m.open(.chat(3))
+    m.choose(model: "qwen4")
+    #expect(m.notFitting?.model == "qwen4")
+    m.open(.new)
+    #expect(m.notFitting == nil, "a warning belongs to the screen it was asked on")
+}
+
+@MainActor @Test func aSidebarClickKeepsTheKeyboardAndTypingThereGoesToTheBox() {
+    let m = model(FakeCore())
+    m.wantsBox = false
+    m.open(.chat(3), fromSidebar: true)
+    #expect(!m.wantsBox, "picked in the sidebar: the keyboard stays there")
+    #expect(m.typeIntoBox("h") && m.wantsBox && m.typedAhead == "h", "a letter moves it to the box, letter and all")
+    m.wantsBox = false
+    m.open(.new)
+    #expect(m.wantsBox, "opened another way: the box takes it")
+    m.open(.mission, fromSidebar: true)
+    #expect(!m.typeIntoBox("x"), "Mission Control has no box")
+    #expect(!m.typeIntoBox("\u{7F}"), "nor do keys that aren't letters")
+}
+
+@MainActor @Test func eachProjectsArrowOpensOnlyThatProjectAndIsKept() {
+    let defaults = UserDefaults(suiteName: "open-\(UUID())")!
+    let m = model(FakeCore())
+    m.openProjects = []
+    m.setOpen(1, true, defaults: defaults)
+    m.setOpen(3, true, defaults: defaults)
+    #expect(m.openProjects == [1, 3], "opening one doesn't close another")
+    m.setOpen(1, false, defaults: defaults)
+    #expect(m.openProjects == [3], "closing one leaves the other open")
+    #expect(AppModel.savedOpen(defaults) == [3], "kept for the next launch")
+}
+
+@Test func theOneTitleBarShowsTheChatsTitleNotTheAppsName() {
+    let chats = [chat(7, updated: 1)]
+    #expect(MainView.title(of: .chat(7), chats: chats) == "c7")
+    #expect(MainView.title(of: .new, chats: chats) == "New chat")
+    #expect(MainView.title(of: .mission, chats: chats) == "Mission Control")
+    #expect(MainView.title(of: .chat(8), chats: chats) == "")
 }

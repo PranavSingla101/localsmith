@@ -37,11 +37,11 @@ private final class Core: Asking {
 @MainActor @Test func theLabelNeverSaysPrivateWhileBrowserIsOn() {
     let core = Core()
     let m = opened(core)
-    #expect(m.privacy(of: 5) == ("This Mac · Private", false))
+    #expect(m.privacy(of: 5) == ("Local", false))
     m.browse(true, in: 5)
-    #expect(m.browsing(5) && m.privacy(of: 5) == ("This Mac · Browser on", true))
+    #expect(m.browsing(5) && m.privacy(of: 5) == ("Browser on", true))
     m.browse(false, in: 5)
-    #expect(!m.browsing(5) && m.privacy(of: 5) == ("This Mac · Private", false))
+    #expect(!m.browsing(5) && m.privacy(of: 5) == ("Local", false))
 }
 
 @MainActor @Test func changedToolsKeepBrowserOffUntilYouAcceptExactlyThose() {

@@ -18,7 +18,11 @@ enum Look {
     static let green = pair(0x4CC38A, 0x19714A)
 
     /// The chat column's width.
-    static let column: CGFloat = 760
+    static let column: CGFloat = 1080
+    /// The size of a reply's text and yours, and the widest a line of a reply gets: about 105
+    /// letters. At 13 points and the whole column a line was 120 or more, hard to follow (22 Dec).
+    static let reading: CGFloat = 15
+    static let line: CGFloat = 800
 
     static func pair(_ dark: UInt32, _ light: UInt32) -> NSColor {
         NSColor(name: nil) { a in
@@ -53,5 +57,30 @@ struct Mark: View {
         case .failed, .interrupted: ("xmark", Look.red, "Failed")
         case .done, .stopped: nil
         }
+    }
+}
+
+/// A line between parts of the window: one point, in the one line colour.
+struct Rule: View {
+    var upright = false
+
+    var body: some View {
+        Rectangle().fill(Color(Look.lines)).frame(width: upright ? 1 : nil, height: upright ? nil : 1)
+    }
+}
+
+/// An upright line you drag to resize what's beside it. The room to grab it lies over its
+/// neighbours: kept beside the line, it left gaps where the lines should meet (23 Dec).
+struct Edge<G: Gesture>: View {
+    let drag: G
+    let reset: () -> Void
+
+    var body: some View {
+        Rule(upright: true).overlay {
+            Color.clear.frame(width: 7).contentShape(.rect).gesture(drag).onTapGesture(count: 2, perform: reset)
+                .onHover { $0 ? NSCursor.resizeLeftRight.push() : NSCursor.pop() }
+                .accessibilityLabel("Resize")
+        }
+        .zIndex(1)
     }
 }
