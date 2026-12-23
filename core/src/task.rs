@@ -2830,7 +2830,7 @@ mod tests {
         let program = home.clone() + "/.unsloth/llama.cpp/build/bin/llama-server";
         db.set_setting("engine_program", &program).unwrap();
         db.trust_engine(&crate::llama::fingerprint(Path::new(&program).parent().unwrap()).unwrap(), "").unwrap();
-        db.set_setting("busy_files", "~/Documents/Projects/refundtrail/.git/refundtrail-eval.lock").unwrap();
+        db.set_setting("busy_files", &busy_files()).unwrap();
         let only = std::env::var("LOCALSMITH_ONLY").unwrap_or_default();
         let models = model_list(&db, None).unwrap();
         let sh = Arc::new(Shared::default());
@@ -2966,7 +2966,13 @@ mod tests {
         })
     }
 
-    /// A fresh database with your llama-server, the other project's eval lock and `LOCALSMITH_MODEL`.
+    /// Another project's "busy" file: while it exists, no model is loaded. A real-model test won't
+    /// start until you name one, or say there's none with an empty `LOCALSMITH_BUSY`.
+    fn busy_files() -> String {
+        std::env::var("LOCALSMITH_BUSY").expect("LOCALSMITH_BUSY: another project's busy file, or empty for none")
+    }
+
+    /// A fresh database with your llama-server, `LOCALSMITH_BUSY` and `LOCALSMITH_MODEL`.
     fn real_setup() -> (Tmp, Db, String) {
         let t = Tmp::new();
         std::fs::create_dir_all(t.0.join("data")).unwrap();
@@ -2974,7 +2980,7 @@ mod tests {
         let program = std::env::var("HOME").unwrap() + "/.unsloth/llama.cpp/build/bin/llama-server";
         db.set_setting("engine_program", &program).unwrap();
         db.trust_engine(&crate::llama::fingerprint(Path::new(&program).parent().unwrap()).unwrap(), "").unwrap();
-        db.set_setting("busy_files", "~/Documents/Projects/refundtrail/.git/refundtrail-eval.lock").unwrap();
+        db.set_setting("busy_files", &busy_files()).unwrap();
         let model = std::env::var("LOCALSMITH_MODEL").expect("LOCALSMITH_MODEL: one model's key");
         (t, db, model)
     }
@@ -3357,7 +3363,7 @@ mod tests {
         let program = std::env::var("HOME").unwrap() + "/.unsloth/llama.cpp/build/bin/llama-server";
         db.set_setting("engine_program", &program).unwrap();
         db.trust_engine(&crate::llama::fingerprint(Path::new(&program).parent().unwrap()).unwrap(), "").unwrap();
-        db.set_setting("busy_files", "~/Documents/Projects/refundtrail/.git/refundtrail-eval.lock").unwrap();
+        db.set_setting("busy_files", &busy_files()).unwrap();
         let model = std::env::var("LOCALSMITH_ONLY").expect("LOCALSMITH_ONLY: one model's key");
         let (sh, mut words, mut passed) = (Arc::new(Shared::default()), HashMap::new(), 0);
         model_list(&db, None).unwrap();
@@ -6228,7 +6234,7 @@ mod tests {
         let program = home.clone() + "/.unsloth/llama.cpp/build/bin/llama-server";
         db.set_setting("engine_program", &program).unwrap();
         db.trust_engine(&crate::llama::fingerprint(Path::new(&program).parent().unwrap()).unwrap(), "").unwrap();
-        db.set_setting("busy_files", "~/Documents/Projects/refundtrail/.git/refundtrail-eval.lock").unwrap();
+        db.set_setting("busy_files", &busy_files()).unwrap();
         let model = std::env::var("LOCALSMITH_ONLY").expect("LOCALSMITH_ONLY names one model");
         let info = model_list(&db, None).unwrap().into_iter().find(|m| m.model == model).expect("a local model");
         let sh = Arc::new(Shared::default());
