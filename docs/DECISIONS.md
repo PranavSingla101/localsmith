@@ -264,7 +264,7 @@ Only 2 of the user's 67 project folders had a notes file Mission Control read, w
 - **Headings:** "Next up", "Next step" and "Next steps" hold open items. Smaller headings inside a list heading belong to it, except under the file's title.
 - **Lists** may be numbered. An item that only says "None" isn't one.
 - **Frozen** before the right answers were written (`evals/next58/ANSWERS.md`). The layouts had been looked at first, so the test shows it works for these projects, not for everyone's.
-- **After the run (8 of 10):** "Next, in order:", "Next step(s):", "Next up:" and "Next action(s):" also count as "Next:" lines, the model's too. refundtrail's log had shown an old step, as only an older entry wrote a plain "Next:". Any other words before the colon still don't count.
+- **After the run (8 of 10):** "Next, in order:", "Next step(s):", "Next up:" and "Next action(s):" also count as "Next:" lines, the model's too. ledger-lab's log had shown an old step, as only an older entry wrote a plain "Next:". Any other words before the colon still don't count.
 - Dates moved from `mission.rs` to `install.rs`, which already had their opposite. `install.rs` 400 to 445 lines.
 - **A fake key in the 5.7 commit:** a made-up Anthropic-style key in a test failed the secret check. The test now makes it at run time, and that one line of that one past file is passed in `PAST_FAKES`. It isn't a real key, and the commit isn't pushed.
 
@@ -769,3 +769,4 @@ The title bar had no line under it, so messages were cut off in mid-air as they 
 - PLAN, REQUIREMENTS, FEATURES, UI and ARCHITECTURE moved into `docs/`. GUARDRAILS stays at the top, as tests read it there and visitors should see it. No guardrail changed.
 - The branches `stage-1` to `stage-6` and `guard-review` were deleted; all their commits are in `main`.
 - Your email staying in the commit history is fine with you.
+- The names of your other projects were taken out of the files. The real-model tests now read its busy file's path from `LOCALSMITH_BUSY` and stop if it isn't set, so they still never run beside it.

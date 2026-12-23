@@ -62,7 +62,7 @@ The soak passed on 7 Dec.
 | 5.5 "Next" line | Built, 15 Dec | Tasks, then your notes, then the model's "Next:" line, one per project, each with its source. Steered chats now show as done or failed. Removals: 13 of 13 caught. Inkling wrote the line in 5 of 6 tasks with something left, and no step in 6 of 6 with nothing left (one after a fix). Other models not tried |
 | 5.6 Notifications and Dock badge | Built, 15 Dec | Approvals and failures, only while not in front; project name and kind only; a click opens the chat; badge counts what needs you. Removals: 12 of 12 caught. Tried by hand: the notification, its click and the badge worked |
 | 5.7 Hostile git and notes | Built, 15 Dec | A project's own programs ran in 7 of 10 tries before, 0 of 10 now. Hidden letters, keys, huge notes and a commit-encoding trick fixed. Core 461 tests, app 150, group G 16 of 16. Removals: 16 of 16 caught, plus 3 second layers |
-| 5.8 Test on 10 projects | Run, 16 Dec | **8 of 10**, the bar is 8 ([result](../evals/next58/RESULT.md)). Triage-agent shows no step; refundtrail showed an old one, fixed afterwards and not counted. `Progress-tracker.md`, "Next:" lines and "Next up" lists were added and frozen first. Core 462 tests, app 150. Removals: 18 of 18 caught |
+| 5.8 Test on 10 projects | Run, 16 Dec | **8 of 10**, the bar is 8 ([result](../evals/next58/RESULT.md)). Project 9 shows no step; ledger-lab showed an old one, fixed afterwards and not counted. `Progress-tracker.md`, "Next:" lines and "Next up" lists were added and frozen first. Core 462 tests, app 150. Removals: 18 of 18 caught |
 
 ## Stage 4
 

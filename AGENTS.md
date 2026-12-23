@@ -30,7 +30,7 @@ A Mac app that runs a coding agent on local models. Swift app (`app/`) and one R
 - **Rust 1.99.1** from Homebrew, no rustup. `rust-toolchain.toml` pins the same for CI; lint fails if they differ.
 - **Builds are signed with the Apple Development certificate, never ad-hoc**, so the Documents permission survives rebuilds. `SIGN=none` is for CI only and builds into `build/unsigned/`.
 - **No real secrets.** Tests make fake ones in temporary folders.
-- **Real-model runs** need the user's go-ahead, one model at a time. Check `ollama ps` and the other project's eval lock first.
+- **Real-model runs** need the user's go-ahead, one model at a time. Check `ollama ps` and the other project's busy file first, and give the tests its path in `LOCALSMITH_BUSY`.
 - Work on a copied test project until Stage 7, never the user's real ones.
 - Keep Localsmith files out of other projects.
 - Docs: plain, short words.
