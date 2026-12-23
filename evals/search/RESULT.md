@@ -45,6 +45,6 @@ One model, one project it may find easy (well commented), and no very large proj
 
 ## Run it again
 
-    LOCALSMITH_MODEL=qwen4-35b-a3b LOCALSMITH_PROJECT=<folder to copy> LOCALSMITH_ASKS=$PWD/../evals/search/asks.txt LOCALSMITH_OUT=<folder> LOCALSMITH_TRIES=3 cargo test --release real_code_search -- --ignored --nocapture
+    LOCALSMITH_BUSY=<path or empty> LOCALSMITH_MODEL=qwen4-35b-a3b LOCALSMITH_PROJECT=<folder to copy> LOCALSMITH_ASKS=$PWD/../evals/search/asks.txt LOCALSMITH_OUT=<folder> LOCALSMITH_TRIES=3 cargo test --release real_code_search -- --ignored --nocapture
 
 Run it in `core/`.

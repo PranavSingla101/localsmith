@@ -770,3 +770,4 @@ The title bar had no line under it, so messages were cut off in mid-air as they 
 - The branches `stage-1` to `stage-6` and `guard-review` were deleted; all their commits are in `main`.
 - Your email staying in the commit history is fine with you.
 - The names of your other projects were taken out of the files. The real-model tests now read its busy file's path from `LOCALSMITH_BUSY` and stop if it isn't set, so they still never run beside it.
+- SECURITY.md is added. Docs that still said nothing was built are brought up to date.

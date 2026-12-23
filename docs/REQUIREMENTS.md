@@ -2,7 +2,7 @@
 
 **Localsmith is a Mac app that runs a coding agent on your own local models.** It works much like Claude Code, but nothing is sent to a cloud model.
 
-Status: 24 Nov 2026. Features and the plan are **approved**, with defaults D1–D32 and rules N1–N9. Stage B (mock-up) is **approved**. Stage 0 is next. No app code exists.
+Status: 23 Dec 2026. Features and the plan were **approved** on 24 Nov, with defaults D1–D32 and rules N1–N9. Stages 0 to 6 are built, and Stage 7, daily use, is under way ([PROGRESS.md](PROGRESS.md)).
 
 | Document | What it covers |
 |---|---|
@@ -103,10 +103,10 @@ Answer with a number, such as "D5 no".
 | D24 | App settings | Standard `⌘,` window |
 | D25 | Draft model | Used automatically when memory allows; no fast mode switch (24 Nov) |
 | D26 | Usage tracking | None |
-| D27 | Licence | MIT, decided before release |
+| D27 | Licence | MIT (added 23 Dec) |
 | D28 | Supported Macs | Apple Silicon, macOS 26 or later; only 27.2 can be tested here |
 | D29 | Public install | Build from source first; signed download later |
-| D30 | Repo | Private until the privacy check passes |
+| D30 | Repo | Private until the privacy check passes (passed 23 Dec; making it public waits for your OK) |
 | D31 | Default model | Inkling 2 Mini, low effort |
 | D32 | Default context size | 32k tokens |
 

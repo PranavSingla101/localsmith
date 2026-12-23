@@ -59,7 +59,7 @@ Localsmith doesn't download models for you yet.
 
 ## Good to know
 
-- **Local models make mistakes.** In our last test of 10 small coding tasks, Qwen 3.6 35B got 4, 8 and 8 right over three runs. Check its work.
+- **Local models make mistakes.** On our 10 small coding tasks, three runs each, Qwen 4 35B got 10, 8 and 10 right, Qwen 3.6 35B got 4, 8 and 8, and Qwen3 Coder 30B got 2, 1 and 2. They sometimes say a job is done when it isn't, so check their work ([all results](evals/README.md)).
 - Commands have no network, so tests that open a local server fail. Swift and Xcode builds may fail too.
 - The browser part can go online, and so can package installs: the app asks the package registries and [osv.dev](https://osv.dev) about a package. Both wait for your click.
 
@@ -83,6 +83,10 @@ None of these needs a model. [AGENTS.md](AGENTS.md) has the rest, and the workin
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | How it's built |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | What was decided, and why |
 | [PLAN.md](docs/PLAN.md) and [docs/PROGRESS.md](docs/PROGRESS.md) | What's done and what's next |
+
+## Security problems
+
+Please report them privately: see [SECURITY.md](SECURITY.md).
 
 ## Licence
 

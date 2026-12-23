@@ -65,6 +65,6 @@ Models are now also told that titles, names, prices and dates are facts to quote
 
 ## Run it again
 
-Needs neo open, the other project's eval lock free, and your go-ahead.
+Needs neo open, the other project's busy file gone, and your go-ahead.
 
-    LOCALSMITH_MODEL=<model> LOCALSMITH_OUT=<folder> cargo test --bin localsmith-core real_browser_tasks -- --ignored --nocapture
+    LOCALSMITH_BUSY=<path or empty> LOCALSMITH_MODEL=<model> LOCALSMITH_OUT=<folder> cargo test --bin localsmith-core real_browser_tasks -- --ignored --nocapture

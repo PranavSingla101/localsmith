@@ -1,6 +1,6 @@
 # Backend 1: how it runs
 
-Start with [0-MAP.md](0-MAP.md). **Nothing here is built yet.** *(Stage 0)* means it must be proven first.
+Start with [0-MAP.md](0-MAP.md). **Built, Stages 1 to 7.** *(Stage 0)* marks what had to be proven before building.
 
 ---
 

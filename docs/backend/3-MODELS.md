@@ -2,7 +2,7 @@
 
 Start with [0-MAP.md](0-MAP.md).
 
-**Nothing here is built yet.** "Checked" means I read it on this Mac on 24 Nov 2026 without loading any model. Anything marked *(Stage 0)* must be proven first.
+**Built, Stages 1 to 7.** "Checked" means read on the Mac it was built on, on 24 Nov 2026, without loading any model. *(Stage 0)* marks what had to be proven before building.
 
 ---
 
