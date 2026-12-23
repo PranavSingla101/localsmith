@@ -4,6 +4,10 @@
 
 > **Early software.** This is a personal project in daily testing. It has a large set of safety tests, but nobody outside the project has reviewed its security. Use it on projects that are in git.
 
+![A finished task: the agent fixed two bugs in a small café project and the tests pass, with the changed file open beside the chat](docs/images/chat.png)
+
+*A real task on a made-up project, done by a model running on the Mac.*
+
 ## What it does
 
 - **Works on your code:** reads, searches and edits files, runs commands, and can check its own edits with your project's tests.
@@ -16,9 +20,17 @@
 - **Package installs:** you see each package's age, licence and known problems before you press Run.
 - **Browsing, if you want it:** through [BrowserOS neo](https://www.browseros.com), off until you turn it on for a chat.
 
+![Mission Control: one task is waiting for you, and each project shows its next step and test result](docs/images/mission-control.png)
+
+*Mission Control: what needs you, what's running, and what's next in each project.*
+
 ## How it stays safe
 
 The model never touches your files, commands or the internet directly. It asks, and a separate program written in Rust decides.
+
+![An approval card showing the exact line the agent wants to change, with Deny and Allow buttons](docs/images/approve.png)
+
+*In Manual mode, nothing changes until you've seen it and pressed Allow.*
 
 - Commands run in a macOS sandbox with **no network**.
 - Known kinds of secret files, such as `.env` and SSH keys, are hidden from commands. The model can only read one if you allow it.
