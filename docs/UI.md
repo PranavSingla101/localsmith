@@ -296,7 +296,7 @@ With a warning, a second line. With something to see, it's below:
 - Replying while it's open denies it and sends your message to the agent.
 - Only the `.env` switch still opens a sheet.
 - Fully usable by keyboard and VoiceOver.
-- Rules are in [GUARDRAILS.md](GUARDRAILS.md), section 11.
+- Rules are in [GUARDRAILS.md](../GUARDRAILS.md), section 11.
 
 **Install card** (in the chat)
 

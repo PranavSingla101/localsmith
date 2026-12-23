@@ -1,13 +1,13 @@
 # Localsmith: backend architecture and tech stack
 
-Safety rules are in [GUARDRAILS.md](GUARDRAILS.md). This document is the overview.
+Safety rules are in [GUARDRAILS.md](../GUARDRAILS.md). This document is the overview.
 
 | Full detail | Covers |
 |---|---|
-| [Backend map](docs/backend/0-MAP.md) | **Start here:** every part, every button, memory, what was cut |
-| [Backend 1: how it runs](docs/backend/1-RUNTIME.md) | Opening, messages, queue, tool calls, crashes, quitting |
-| [Backend 2: how files are saved](docs/backend/2-FILES.md) | Your files, undo, Localsmith's own files, the database |
-| [Backend 3: how models load](docs/backend/3-MODELS.md) | Finding, fitting, loading, replying, switching, unloading |
+| [Backend map](backend/0-MAP.md) | **Start here:** every part, every button, memory, what was cut |
+| [Backend 1: how it runs](backend/1-RUNTIME.md) | Opening, messages, queue, tool calls, crashes, quitting |
+| [Backend 2: how files are saved](backend/2-FILES.md) | Your files, undo, Localsmith's own files, the database |
+| [Backend 3: how models load](backend/3-MODELS.md) | Finding, fitting, loading, replying, switching, unloading |
 
 ---
 
@@ -48,7 +48,7 @@ Safety rules are in [GUARDRAILS.md](GUARDRAILS.md). This document is the overvie
 | Storage | SQLite | One local file, reliable |
 | From macOS | `trash`, `curl`, `sandbox-exec`, `git` (Xcode) | Nothing to add |
 
-- **Nine Rust libraries and no Swift ones.** The list, versions and reasons are in the [map](docs/backend/0-MAP.md), section 5.
+- **Nine Rust libraries and no Swift ones.** The list, versions and reasons are in the [map](backend/0-MAP.md), section 5.
 - Rust came from Homebrew without `rustup`, so the project can't switch Rust versions automatically. CI pins one.
 - The Codex CLI (Apache-2.0, mostly Rust) is worth studying for its sandbox. Any copied code must be credited.
 
@@ -69,7 +69,7 @@ localsmith/
 
 ## 4. Messages
 
-31 asks from the app and 10 kinds of event from the core, one JSON line each, at most 1 MB. All are listed in the [map](docs/backend/0-MAP.md), section 7. Both sides are tested against the same sample file.
+31 asks from the app and 10 kinds of event from the core, one JSON line each, at most 1 MB. All are listed in the [map](backend/0-MAP.md), section 7. Both sides are tested against the same sample file.
 
 ## 5. A task
 
@@ -83,7 +83,7 @@ queued → loading → working ⇄ waiting → checking → done
 - Calls run one at a time, in order. If you deny one, the rest of that group is cancelled.
 - A wrong tool call returns a short error so the model can correct itself.
 
-The steps are in [Backend 1](docs/backend/1-RUNTIME.md), sections 4–6.
+The steps are in [Backend 1](backend/1-RUNTIME.md), sections 4–6.
 
 ## 6. Building the prompt
 
@@ -236,7 +236,7 @@ If loading fails, the app shows the reason in plain words and offers the previou
 
 ## 13. Storage
 
-One folder, one SQLite file with **eight tables**: projects, chats, messages, actions, copies, models, settings, log. Long outputs and undo copies are ordinary files grouped by chat. The layout, what's kept how long, and how deleting works are in [Backend 2](docs/backend/2-FILES.md), sections 10–13.
+One folder, one SQLite file with **eight tables**: projects, chats, messages, actions, copies, models, settings, log. Long outputs and undo copies are ordinary files grouped by chat. The layout, what's kept how long, and how deleting works are in [Backend 2](backend/2-FILES.md), sections 10–13.
 
 ## 14. The Swift app
 

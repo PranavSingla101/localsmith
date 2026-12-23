@@ -4,7 +4,7 @@ For any coding agent (or person) working in this folder. Read this first.
 
 ## What this is
 
-A Mac app that runs a coding agent on local models. Swift app (`app/`) and one Rust program, `localsmith-core` (`core/`), talking over a private pipe. Design: [REQUIREMENTS](REQUIREMENTS.md), [ARCHITECTURE](ARCHITECTURE.md), [GUARDRAILS](GUARDRAILS.md), [UI](UI.md), [FEATURES](FEATURES.md), and the backend docs, starting with [the map](docs/backend/0-MAP.md). The plan and its ticks: [PLAN.md](PLAN.md). Where things stand: [docs/PROGRESS.md](docs/PROGRESS.md).
+A Mac app that runs a coding agent on local models. Swift app (`app/`) and one Rust program, `localsmith-core` (`core/`), talking over a private pipe. Design: [REQUIREMENTS](docs/REQUIREMENTS.md), [ARCHITECTURE](docs/ARCHITECTURE.md), [GUARDRAILS](GUARDRAILS.md), [UI](docs/UI.md), [FEATURES](docs/FEATURES.md), and the backend docs, starting with [the map](docs/backend/0-MAP.md). The plan and its ticks: [PLAN.md](docs/PLAN.md). Where things stand: [docs/PROGRESS.md](docs/PROGRESS.md).
 
 ## Commands
 

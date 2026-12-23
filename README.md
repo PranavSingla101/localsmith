@@ -1,0 +1,89 @@
+# Localsmith
+
+**A Mac app that runs a coding agent on your own local models.** It reads your project, edits files, runs commands and tests, and shows you what it did. No cloud model is ever used: your code and chats stay on your Mac unless you approve something that goes online.
+
+> **Early software.** This is a personal project in daily testing. It has a large set of safety tests, but nobody outside the project has reviewed its security. Use it on projects that are in git.
+
+## What it does
+
+- **Works on your code:** reads, searches and edits files, runs commands, and can check its own edits with your project's tests.
+- **Asks first:** you see the exact command or diff before you allow it. There's no "skip all approvals" mode.
+- **Three modes:** Manual asks before each change. Plan only reads. Accept edits changes ordinary files without asking, and still asks before commands.
+- **Undo:** takes files back to how they were before a message. Copies are kept for one day. It can't undo what a command did.
+- **Honest results:** the line under each task comes from what the app recorded, not from what the model says it did.
+- **Mission Control:** shows what needs you, and where you left off in each project.
+- **Files and Tasks panels:** coloured code, what changed, and the model's checklist beside the chat.
+- **Package installs:** you see each package's age, licence and known problems before you press Run.
+- **Browsing, if you want it:** through [BrowserOS neo](https://www.browseros.com), off until you turn it on for a chat.
+
+## How it stays safe
+
+The model never touches your files, commands or the internet directly. It asks, and a separate program written in Rust decides.
+
+- Commands run in a macOS sandbox with **no network**.
+- Known kinds of secret files, such as `.env` and SSH keys, are hidden from commands. The model can only read one if you allow it.
+- Text in files, web pages and command output can never give permission.
+- If a safety check can't run, the action doesn't happen.
+
+An attack suite of 259 tests tries to break these rules. A second check removes the rules one at a time, to see whether a test notices.
+
+**What it can't protect you from:** code the agent wrote that you later run yourself, an action you approved, or malware already on your Mac. Read the diff before you run anything. The full list of rules and limits is in [GUARDRAILS.md](GUARDRAILS.md).
+
+## What you need
+
+- A Mac with Apple Silicon and **macOS 26 or later**. It's only been tested on one Mac, an M5 with 32 GB of memory.
+- At least one local model that can use tools, through either:
+  - [Ollama](https://ollama.com), or
+  - [llama.cpp](https://github.com/ggml-org/llama.cpp), with GGUF models in your Hugging Face cache.
+- To build it: Xcode 26 or later, and Rust 1.99.1.
+- An **Apple Development certificate**. A free Apple account is enough: in Xcode's settings, add your account, then choose Manage Certificates and add one.
+
+There's no ready-made download yet, so you build it yourself.
+
+## Build and open it
+
+```bash
+git clone https://github.com/PranavSingla101/localsmith.git
+cd localsmith
+make build
+open build/Localsmith.app
+```
+
+Then:
+
+1. **Ollama:** start it, and your models appear in the model menu. **llama.cpp:** open Settings, Models, and choose your `llama-server` program.
+2. Click New, pick a project folder, and choose a model.
+3. Say what you want done.
+
+Localsmith doesn't download models for you yet.
+
+## Good to know
+
+- **Local models make mistakes.** In our last test of 10 small coding tasks, Qwen 3.6 35B got 4, 8 and 8 right over three runs. Check its work.
+- Commands have no network, so tests that open a local server fail. Swift and Xcode builds may fail too.
+- The browser part can go online, and so can package installs: the app asks the package registries and [osv.dev](https://osv.dev) about a package. Both wait for your click.
+
+## For developers
+
+The app is Swift (`app/`) and the core is one Rust program (`core/`). They talk over a private pipe.
+
+| Command | Does |
+|---|---|
+| `make build` | Builds and signs the app |
+| `make test` | Rust, Swift and script tests |
+| `make lint` | Formatting and code rules |
+| `make attack` | The attack suite |
+
+None of these needs a model. [AGENTS.md](AGENTS.md) has the rest, and the working rules.
+
+| Read | For |
+|---|---|
+| [GUARDRAILS.md](GUARDRAILS.md) | Every safety rule, and its limits |
+| [FEATURES.md](docs/FEATURES.md) | Every feature, and how it works |
+| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | How it's built |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | What was decided, and why |
+| [PLAN.md](docs/PLAN.md) and [docs/PROGRESS.md](docs/PROGRESS.md) | What's done and what's next |
+
+## Licence
+
+[MIT](LICENSE)

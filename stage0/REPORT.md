@@ -26,4 +26,4 @@
 ## How sure this is
 Most results come from one to three runs on tasks I wrote, on one Mac. The model scores are close enough that luck matters: Inkling's 10 of 10 was one run. Your own tasks haven't been added, and the first real week of use (Stage 1's "chat with three models for a day") is the better test.
 
-Every result is in [results/](results/README.md); the plan with each item is in [PLAN.md](../PLAN.md), Stage 0.
+Every result is in [results/](results/README.md); the plan with each item is in [PLAN.md](../docs/PLAN.md), Stage 0.
