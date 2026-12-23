@@ -420,7 +420,6 @@ pub fn tests(cmd: &str) -> Option<Tests> {
         let mut end = i;
         while parts[end].1 == '|' && end + 1 < parts.len() {
             end += 1;
-            t.known &= ENDS_WELL.contains(&name(end).as_str());
             t.piped = true;
         }
         t.last = end + 1 == parts.len();
@@ -733,6 +732,7 @@ mod tests {
         for cmd in [
             "cd a && python3 - <<'EOF'\nopen('a.py','w').write('x')\nsudo = 1\nEOF\ngrep -n x a.py",
             "cat >> t.py <<EOF\nopen(out)\n<b>x</b>\nEOF",
+            "cat <<<hi; python3 - <<'EOF'\nopen('a')\nEOF",
             "cat <<-\"END\" | head\n\tit's; open x\n\tEND",
         ] {
             let r = read_command(cmd);
@@ -749,6 +749,7 @@ mod tests {
             "cat > a.sh <<'EOF'\nsudo ls\nEOF\nsh a.sh",
             "cat <<EOF\n$(sudo ls)\nEOF",
             "true # <<EOF\nsudo ls\nEOF",
+            "# <<EOF\nsudo ls\nEOF",
             "echo '<<EOF'\nsudo ls\nEOF",
             "echo \"<<EOF\"\nsudo ls\nEOF",
             "echo \\<<EOF\nsudo ls\nEOF",

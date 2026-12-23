@@ -728,3 +728,16 @@ After Spendwise, the line said "No check was run", all in red, though the model 
 - **Older tasks** keep the line they had.
 
 **Limits raised:** `tools.rs` 570 to 670, `project.rs` 490 to 570, `run.rs` 795 to 830, `task.rs` 2095 to 2110, `db.rs` 1590 to 1610, `proto.rs` 840 to 850.
+
+## 23 Dec 2026: The result line can't sit hidden (Stage 7, your request)
+
+Two causes:
+
+- **The list was cut short.** As the Tasks panel opened, a line wrapped, but macOS gave the list its height from before: 1819 points for 1843 of rows. Its last 24 points couldn't even be scrolled to. The list is now never shorter than its rows. A test covers the rule; the timing itself was seen only in the app.
+- **"At its end" was too loose.** It meant within 40 points, but the result line takes only 35, so a small scroll hid it.
+
+What changed for the second:
+
+- When you let go within 40 points of the end, the chat slides back to it. It never moves while your fingers are on the trackpad, and stays put if you scrolled further up.
+- A rule for `pytest | head` that did nothing was taken out of `tools.rs`: another line already covers it, as a removal check showed.
+- The removal check on the last two commits caught 45 of 49. The four misses were weak checks, not open gaps: the `pytest | head` line above, two heredoc rules that now have a test each (a comment at the start of a line, and `<<<`), and following under the approval card, which two rules do, so it's marked a second layer.

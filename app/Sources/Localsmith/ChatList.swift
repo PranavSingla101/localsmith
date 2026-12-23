@@ -87,12 +87,62 @@ final class ListTable: NSTableView {
         guard let scroll = enclosingScrollView else { return }
         NotificationCenter.default.addObserver(
             self, selector: #selector(scrolled), name: NSScrollView.didLiveScrollNotification, object: scroll)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(held), name: NSScrollView.willStartLiveScrollNotification, object: scroll)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(letGo), name: NSScrollView.didEndLiveScrollNotification, object: scroll)
         scroll.contentView.postsFrameChangedNotifications = true
         NotificationCenter.default.addObserver(
             self, selector: #selector(resized), name: NSView.frameDidChangeNotification, object: scroll.contentView)
     }
 
-    @objc private func scrolled() { settling = atEnd }
+    /// Your fingers are on the trackpad, or the list is still gliding.
+    private var holding = false
+    private var sliding = false
+
+    /// A new scroll ends a slide back to the end, which would pull against it.
+    private func stopSliding() {
+        guard sliding, let clip = enclosingScrollView?.contentView else { return }
+        sliding = false
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            clip.animator().setBoundsOrigin(clip.bounds.origin)
+        }
+    }
+
+    @objc private func scrolled() {
+        stopSliding()
+        settling = atEnd
+        guard !holding else { return }  // a mouse wheel never says it's done, so wait for a pause
+        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(letGo), object: nil)
+        perform(#selector(letGo), with: nil, afterDelay: 0.2)
+    }
+
+    @objc private func held() {
+        holding = true
+        stopSliding()
+    }
+
+    /// Nearly at the end counts as at the end, so it goes all the way: the result line is shorter
+    /// than "nearly", and a small scroll hid it (23 Dec).
+    @objc private func letGo() {
+        holding = false
+        settling = atEnd
+        guard settling, let clip = enclosingScrollView?.contentView else { return }
+        let end = max(frame.height - clip.bounds.height, 0)
+        guard clip.bounds.minY < end else { return }  // past it, the list springs back by itself
+        sliding = true
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.15
+            clip.animator().setBoundsOrigin(NSPoint(x: clip.bounds.minX, y: end))
+        } completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.sliding else { return }
+                self.sliding = false
+                if self.settling { self.toEnd() }
+            }
+        }
+    }
 
     @objc private func resized() { if settling { toEnd() } }
 
@@ -101,9 +151,17 @@ final class ListTable: NSTableView {
         settling = atEnd
     }
 
+    /// The room the rows take, with the same space under the last as over the first. As the Tasks
+    /// panel opened, macOS gave the list its height from before a line wrapped, so its end, the
+    /// result line, was cut off and couldn't be scrolled to (23 Dec).
+    private var rowsHeight: CGFloat {
+        guard numberOfRows > 0, bounds.width >= 100 else { return 0 }
+        return rect(ofRow: numberOfRows - 1).maxY + rect(ofRow: 0).minY
+    }
+
     override func setFrameSize(_ newSize: NSSize) {
         let widthChanged = newSize.width != frame.width
-        super.setFrameSize(newSize)
+        super.setFrameSize(NSSize(width: newSize.width, height: max(newSize.height, rowsHeight)))
         if widthChanged, numberOfRows > 0 {
             noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<numberOfRows))
         }

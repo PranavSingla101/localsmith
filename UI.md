@@ -171,7 +171,7 @@ Fixed the discount calculation.
 - Each action is one line. Click to expand. A command of several lines, or over 110 letters, shows its start and an arrow, with why it failed under it.
 - Thinking is folded as "Thought for 6 s".
 - Diffs longer than 40 lines start folded.
-- New text follows the bottom, unless you've scrolled up. It still does when the approval card opens.
+- New text follows the bottom, unless you've scrolled up. It still does when the approval card opens. A scroll that stops within 40 points of the end goes back to it, so the last line always shows.
 - The evidence line at the end comes from the app. It's grey, with only what went wrong in red.
 - A step that failed or was blocked says why in a few words, such as "exit code 1: commands can't reach your home folder or Desktop".
 - Switching models, summarising, and undoing leave a divider.

@@ -5326,8 +5326,8 @@
  {
   "stage": "7",
   "file": "app/Sources/Localsmith/ChatList.swift",
-  "old": "@objc private func scrolled() { settling = atEnd }",
-  "new": "@objc private func scrolled() {}",
+  "old": "        settling = atEnd\n        guard !holding",
+  "new": "        guard !holding",
   "what": "the list jumps back down after you scroll up"
  },
  {
@@ -5489,7 +5489,7 @@
   "file": "core/src/tools.rs",
   "old": "            (None, '<') if c[i..].starts_with(&['<', '<', '<']) => i += 2,\n",
   "new": "",
-  "what": "<<< hides the next lines"
+  "what": "<<< gets a harmless heredoc refused"
  },
  {
   "stage": "7.8",
@@ -5531,7 +5531,8 @@
   "file": "app/Sources/Localsmith/ChatList.swift",
   "old": "    @objc private func resized() { if settling { toEnd() } }",
   "new": "    @objc private func resized() {}",
-  "what": "the chat stops following under an approval card"
+  "what": "the chat stops following under an approval card",
+  "layer": "the list goes to its end whenever its own size is set, too; with both off, two tests fail"
  },
  {
   "stage": "7.9",
@@ -5564,7 +5565,7 @@
  {
   "stage": "7.9",
   "file": "core/src/tools.rs",
-  "old": "            t.known &= ENDS_WELL.contains(&name(end).as_str());\n",
+  "old": "    t.known &= !(t.piped && others);\n",
   "new": "",
   "what": "`pytest | head` counts as a pass"
  },
@@ -5651,5 +5652,33 @@
   "old": "checkProblem || [.partly, .failed].contains(e.tests?.end)",
   "new": "checkProblem",
   "what": "failed tests aren't red"
+ },
+ {
+  "stage": "7.10",
+  "file": "app/Sources/Localsmith/ChatList.swift",
+  "old": "guard settling, let clip = enclosingScrollView?.contentView",
+  "new": "guard false, let clip = enclosingScrollView?.contentView",
+  "what": "a small scroll leaves the result line hidden"
+ },
+ {
+  "stage": "7.10",
+  "file": "app/Sources/Localsmith/ChatList.swift",
+  "old": "guard !holding else { return }",
+  "new": "",
+  "what": "the chat moves under your fingers"
+ },
+ {
+  "stage": "7.10",
+  "file": "app/Sources/Localsmith/ChatList.swift",
+  "old": "            clip.animator().setBoundsOrigin(clip.bounds.origin)\n",
+  "new": "            _ = clip\n",
+  "what": "the slide back pulls against a new scroll"
+ },
+ {
+  "stage": "7.10",
+  "file": "app/Sources/Localsmith/ChatList.swift",
+  "old": "height: max(newSize.height, rowsHeight)",
+  "new": "height: newSize.height",
+  "what": "the end of a chat is cut off"
  }
 ]

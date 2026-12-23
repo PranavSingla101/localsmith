@@ -235,3 +235,70 @@ private let long =
     say(4)
     #expect(fromEnd() > 500, "you scrolled up, so it stays")
 }
+
+/// 23 Dec: a small scroll hid the whole result line, and the chat still counted as at its end.
+@MainActor @Test func aSmallScrollNearTheEndGoesBackSoTheResultLineShows() async throws {
+    let tall = Array(repeating: long, count: 20).joined(separator: "\n\n")
+    let rows: [ChatRow] = [
+        .agent(id: 1, text: tall), .evidence(id: 1, line: "3 files changed · Tests passed", details: ["a"], red: []),
+    ]
+    let host = NSHostingView(rootView: ChatList(chat: 1, rows: rows))
+    let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: .borderless, backing: .buffered,
+        defer: false)
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+    func find(_ v: NSView) -> ListTable? { v as? ListTable ?? v.subviews.lazy.compactMap(find).first }
+    let table = try #require(find(host))
+    let scroll = try #require(table.enclosingScrollView)
+    func fromEnd() -> CGFloat { table.frame.height - scroll.contentView.bounds.maxY }
+    func tell(_ name: NSNotification.Name) { NotificationCenter.default.post(name: name, object: scroll) }
+    func move(up: CGFloat) {
+        table.toEnd()
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: scroll.contentView.bounds.minY - up))
+        tell(NSScrollView.didLiveScrollNotification)
+    }
+    func settled() async throws -> Bool {
+        for _ in 0..<40 where fromEnd() > 1 { try await Task.sleep(for: .milliseconds(50)) }
+        return fromEnd() <= 1
+    }
+    #expect(table.rect(ofRow: 1).height < 40, "the result line is shorter than nearly at the end")
+    tell(NSScrollView.willStartLiveScrollNotification)
+    move(up: 30)
+    try await Task.sleep(for: .milliseconds(400))
+    #expect(fromEnd() > 25, "it doesn't move under your fingers")
+    tell(NSScrollView.didEndLiveScrollNotification)
+    #expect(try await settled(), "\(fromEnd()) from the end after you let go")
+    move(up: 30)
+    #expect(try await settled(), "\(fromEnd()) from the end after a mouse wheel stops")
+    for _ in 0..<3 {
+        move(up: 30)
+        for _ in 0..<200 where fromEnd() > 29 { try await Task.sleep(for: .milliseconds(5)) }  // sliding back
+        move(up: 120)
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(fromEnd() > 100, "you scrolled up to read, so it stays: \(fromEnd())")
+    }
+}
+
+/// 23 Dec: macOS gave the list an old height as the Tasks panel opened, cutting off its last line.
+@MainActor @Test func theListIsNeverShorterThanItsRows() async throws {
+    let rows: [ChatRow] =
+        (1...30).map { .agent(id: $0, text: long) } + [
+            .evidence(id: 99, line: "3 files changed · Tests passed", details: ["a", "b"], red: [])
+        ]
+    let (l, table, _) = shown(rows)
+    func end() -> CGFloat { table.rect(ofRow: 30).maxY }
+    let right = table.frame.height
+    #expect(right >= end())
+    table.setFrameSize(NSSize(width: table.frame.width, height: right - 24))
+    #expect(table.frame.height == right, "\(table.frame.height), and its rows end at \(end())")
+    l.toggle("e99")
+    try await Task.sleep(for: .milliseconds(400))
+    #expect(table.frame.height > right + 20)
+    l.toggle("e99")
+    try await Task.sleep(for: .milliseconds(400))
+    #expect(table.frame.height == right, "no empty room is left after closing: \(table.frame.height)")
+    l.show(Array(rows.prefix(20)))
+    table.layoutSubtreeIfNeeded()
+    #expect(table.frame.height < right - 100, "nor after rows go: \(table.frame.height)")
+}
