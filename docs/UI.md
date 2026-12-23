@@ -1,6 +1,6 @@
 # Localsmith: screens
 
-Sketches show layout, and their contents are examples. A clickable mock-up comes before any app code (see [PLAN.md](PLAN.md)).
+Sketches show layout, and their contents are examples. They began with the [clickable mock-up](../mockup/index.html) and are updated as the app changes.
 
 ---
 

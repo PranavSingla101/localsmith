@@ -4,25 +4,17 @@ Where the work stands. The plan and its ticks are in [PLAN.md](PLAN.md); decisio
 
 ## Now
 
-**Stage 7, daily use**, started 17 Dec on `stage-7`, from `main`. Stages 3 to 6 were merged into `main` that day. Built so far: the rest of F23 (export with commands and diffs, storage used, FileVault, activity log export and clear). Left: your two weeks of use on real projects in git.
+**Stages 1 to 6 are built and in `main`.** Work goes on in `stage-7`, merged into `main` when you say so.
 
-**Stage 1: chat app**, on branch `stage-1`, all committed and pushed; not merged into `main`. Every item, 1.1 to 1.6, is built (3–6 Dec). Before Stage 1 is done:
+**Stage 7, daily use**, started 17 Dec. The table below has what's been built. Left: your two weeks of use on real projects in git.
 
-1. You chat with three models for a day.
-2. VoiceOver checked by hand with it on.
-3. Merge `stage-1` into `main`, with your OK.
+**Stage 8, open source**, has begun early, at your request. Done on 23 Dec: README, MIT licence, security policy, a secret check of every commit, other projects' names taken out of the files, and a build from a fresh copy on this Mac. Left before Stage 8 is done: a contribution guide, setup and model downloads for others, a try on someone else's Mac, and an outside review of the Guard. The repo is private until you make it public.
 
-The soak passed on 7 Dec.
+**Checks by hand still open from earlier stages**
 
-**Stage 2, agent and guardrails**, started 7 Dec on `stage-2`, branched from `stage-1` at your choice; `stage-1` merges into `main` once its checks are done.
-
-**Stage 6, browser**, started 16 Dec on `stage-6`, branched from `stage-5` while its pull request is open. 6.1 to 6.7 are built: the model has browser tools, each behind the approvals, and the app has the Browser switch. 6.7 has had three runs with real models. F22 passes as changed on 17 Dec, to judge the app and not the models: every fact was right in 7 of 9 tasks for Qwen and 8 of 9 for Inkling ([result](../evals/browser/RESULT.md)).
-
-**Stage 5, Mission Control**, started 14 Dec on `stage-5`, branched from `stage-4`. 5.1 to 5.8 committed. Left: the user's week of opening Mission Control each morning.
-
-**Stage 4, coding comfort**, started 11 Dec on `stage-4`, branched from `stage-3`; committed and pushed 14 Dec. Every item, 4.1 to 4.7, is built and checked. Before Stage 4 is done, you use it for a small real feature in a copied project, and try 4.3, 4.5 and the install card by hand.
-
-**Stage 3, undo, steer, auto-check**, started 9 Dec on `stage-3`, branched from `stage-2` (committed, not pushed). Stage 2's own check (two bugs fixed in a copied project, in each mode) was run in the real app on 10 Dec with Inkling: passed in Manual, Accept edits and Plan, after building the missing mode menu.
+- Stage 1: three models for a day, and VoiceOver.
+- Stage 4: a small real feature in a copied project; 4.3, 4.5 and the install card.
+- Stage 5: a week of opening Mission Control each morning.
 
 ## Stage 7
 
@@ -36,6 +28,7 @@ The soak passed on 7 Dec.
 | Open in Browser | Built, 23 Dec | Web pages open from their step and the Files panel, by your click only |
 | Clean chat, fairer commands | Built, 23 Dec | From building a small project, Spendwise, with Inkling: long commands fold, everyday chains aren't red, heredocs aren't misread, and a long command shows whole before Allow |
 | Fairer result line, reasons for blocks | Built, 23 Dec | Tests the model ran show as passed or not, from their own exit code even when piped; a failed or blocked step says why |
+| Clearer, quicker panels | Built, 23 Dec | Lines meet, replies no longer lose their last lines, coloured code, and files open as the button goes down. Opening Files beside 60 messages: 89 ms to about 40 |
 | Two weeks of daily use | Not started | Yours |
 
 ## Stage 6

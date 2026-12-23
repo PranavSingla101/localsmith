@@ -2,7 +2,7 @@
 
 The whole backend on one page: what each part is, what every button does, where it's saved, and how it stays small. Details are in [1-RUNTIME.md](1-RUNTIME.md), [2-FILES.md](2-FILES.md) and [3-MODELS.md](3-MODELS.md).
 
-**Nothing here is built yet.** Memory and size numbers are targets. *(Stage 0)* means it must be proven first.
+**Built, Stages 1 to 7.** This began as the design and is updated as parts change; [DECISIONS](../DECISIONS.md) says why. Memory and size numbers are targets unless marked as measured. *(Stage 0)* marks what had to be proven before building.
 
 ---
 

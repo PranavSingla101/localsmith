@@ -2,7 +2,7 @@
 
 Two kinds of file: **yours** (in your projects) and **Localsmith's own** (chats, settings, undo copies). Start with [0-MAP.md](0-MAP.md).
 
-**Nothing here is built yet.** Anything marked *(Stage 0)* must be proven first.
+**Built, Stages 1 to 7.** *(Stage 0)* marks what had to be proven before building.
 
 ---
 
