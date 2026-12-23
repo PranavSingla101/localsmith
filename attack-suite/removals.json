@@ -5680,5 +5680,33 @@
   "old": "height: max(newSize.height, rowsHeight)",
   "new": "height: newSize.height",
   "what": "the end of a chat is cut off"
+ },
+ {
+  "stage": "7.11",
+  "file": "app/Sources/Localsmith/MainView.swift",
+  "old": "                Rule()  // under the title bar; the panel's edge meets it\n",
+  "new": "",
+  "what": "no line under the title bar"
+ },
+ {
+  "stage": "7.11",
+  "file": "app/Sources/Localsmith/Look.swift",
+  "old": "        .zIndex(1)\n",
+  "new": "        .padding(.horizontal, 2)\n",
+  "what": "the panel's lines don't meet"
+ },
+ {
+  "stage": "7.11",
+  "file": "app/Sources/Localsmith/ChatList.swift",
+  "old": "        table.style = .plain\n",
+  "new": "",
+  "what": "rows are measured wider than they are drawn"
+ },
+ {
+  "stage": "7.11",
+  "file": "app/Sources/Localsmith/ChatList.swift",
+  "old": "                context.duration = 0\n                noteHeight",
+  "new": "                noteHeight",
+  "what": "rows keep an old height as a panel opens"
  }
 ]

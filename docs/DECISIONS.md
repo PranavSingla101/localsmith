@@ -741,3 +741,11 @@ What changed for the second:
 - When you let go within 40 points of the end, the chat slides back to it. It never moves while your fingers are on the trackpad, and stays put if you scrolled further up.
 - A rule for `pytest | head` that did nothing was taken out of `tools.rs`: another line already covers it, as a removal check showed.
 - The removal check on the last two commits caught 45 of 49. The four misses were weak checks, not open gaps: the `pytest | head` line above, two heredoc rules that now have a test each (a comment at the start of a line, and `<<<`), and following under the approval card, which two rules do, so it's marked a second layer.
+
+## 23 Dec 2026: Lines that meet (Stage 7, your request)
+
+The title bar had no line under it, so messages were cut off in mid-air as they scrolled, and the panel's edge started from nothing.
+
+- One line runs under the title bar on every screen, and the Tasks and Files panels' edges meet it.
+- Lines in the Files panel use the app's one line colour, and the gaps where they should touch are gone. The room to grab an edge now lies over it, 7 points wide; the Tasks panel's was 1.
+- Opening a panel could hide the last line of a reply. Rows were measured at the list's full width, but macOS drew them 32 points narrower, so text wrapped once more than was measured; and a height still being animated could be left behind. Rows are now as wide as the list, with the same margins as before, and take their new height at once.

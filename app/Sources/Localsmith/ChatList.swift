@@ -26,6 +26,9 @@ struct ChatList: NSViewRepresentable {
         table.addTableColumn(column)
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         table.headerView = nil
+        // Rows as wide as the list. The other styles inset them, so text wrapped sooner than it was
+        // measured to and lost its last line (23 Dec).
+        table.style = .plain
         table.selectionHighlightStyle = .none
         table.backgroundColor = Look.background
         table.intercellSpacing = NSSize(width: 0, height: 0)  // each row's own gap (RowView.gap)
@@ -163,7 +166,10 @@ final class ListTable: NSTableView {
         let widthChanged = newSize.width != frame.width
         super.setFrameSize(NSSize(width: newSize.width, height: max(newSize.height, rowsHeight)))
         if widthChanged, numberOfRows > 0 {
-            noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<numberOfRows))
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0
+                noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<numberOfRows))
+            }
         }
         if settling { toEnd() }
     }
@@ -330,7 +336,7 @@ struct RowView: View {
     @State private var hovering = false
 
     var body: some View {
-        content.frame(maxWidth: Look.column, alignment: .leading).padding(.horizontal, 24).padding(.top, gap)
+        content.frame(maxWidth: Look.column, alignment: .leading).padding(.horizontal, 40).padding(.top, gap)
             .frame(maxWidth: .infinity)
     }
 

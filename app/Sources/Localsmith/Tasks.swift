@@ -37,10 +37,9 @@ struct TasksPanel: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            Rectangle().fill(Color(Look.lines)).frame(width: 1)
-                .gesture(DragGesture().onChanged { width = min(460, max(240, width - $0.translation.width)) })
-                .onTapGesture(count: 2) { width = 300 }
-                .onHover { $0 ? NSCursor.resizeLeftRight.push() : NSCursor.pop() }
+            Edge(drag: DragGesture().onChanged { width = min(460, max(240, width - $0.translation.width)) }) {
+                width = 300
+            }
             VStack(alignment: .leading, spacing: 8) {
                 Text("Tasks").zfont(.headline)
                 if tasks.isEmpty {

@@ -150,7 +150,7 @@ struct FilesPanel: View {
             edge($width, range: 320...1200, reset: 500, flip: true)
             VStack(spacing: 0) {
                 header
-                Divider()
+                Rule()
                 HStack(spacing: 0) {
                     if !b.treeHidden || b.current == nil {
                         tree.frame(width: b.current == nil ? nil : treeWidth)
@@ -295,7 +295,7 @@ struct FilesPanel: View {
                 .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("More")
             }
             .padding(.horizontal, 12).padding(.vertical, 6)
-            Divider()
+            Rule()
             text(path)
         }
     }
@@ -349,16 +349,11 @@ struct FilesPanel: View {
 
     /// A drag edge: drag, or double-click to reset. `flip`: the edge is on the left.
     private func edge(_ size: Binding<CGFloat>, range: ClosedRange<CGFloat>, reset: CGFloat, flip: Bool) -> some View {
-        Rectangle().fill(Color(Look.lines)).frame(width: 1).padding(.horizontal, 2).contentShape(.rect)
-            .gesture(
-                DragGesture().onChanged { g in
-                    let moved = flip ? -g.translation.width : g.translation.width
-                    size.wrappedValue = min(range.upperBound, max(range.lowerBound, size.wrappedValue + moved / 8))
-                }
-            )
-            .onTapGesture(count: 2) { size.wrappedValue = reset }
-            .onHover { $0 ? NSCursor.resizeLeftRight.push() : NSCursor.pop() }
-            .accessibilityLabel("Resize")
+        let drag = DragGesture().onChanged { g in
+            let moved = flip ? -g.translation.width : g.translation.width
+            size.wrappedValue = min(range.upperBound, max(range.lowerBound, size.wrappedValue + moved / 8))
+        }
+        return Edge(drag: drag) { size.wrappedValue = reset }
     }
 }
 

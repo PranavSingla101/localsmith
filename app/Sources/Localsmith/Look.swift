@@ -59,3 +59,28 @@ struct Mark: View {
         }
     }
 }
+
+/// A line between parts of the window: one point, in the one line colour.
+struct Rule: View {
+    var upright = false
+
+    var body: some View {
+        Rectangle().fill(Color(Look.lines)).frame(width: upright ? 1 : nil, height: upright ? nil : 1)
+    }
+}
+
+/// An upright line you drag to resize what's beside it. The room to grab it lies over its
+/// neighbours: kept beside the line, it left gaps where the lines should meet (23 Dec).
+struct Edge<G: Gesture>: View {
+    let drag: G
+    let reset: () -> Void
+
+    var body: some View {
+        Rule(upright: true).overlay {
+            Color.clear.frame(width: 7).contentShape(.rect).gesture(drag).onTapGesture(count: 2, perform: reset)
+                .onHover { $0 ? NSCursor.resizeLeftRight.push() : NSCursor.pop() }
+                .accessibilityLabel("Resize")
+        }
+        .zIndex(1)
+    }
+}

@@ -10,6 +10,7 @@ struct MainView: View {
             Sidebar(model: model).navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 320)
         } detail: {
             VStack(spacing: 0) {
+                Rule()  // under the title bar; the panel's edge meets it
                 if let p = model.problem { problemBar(p) }
                 switch model.screen {
                 case .new: NewChat(model: model)
