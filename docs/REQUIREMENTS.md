@@ -7,11 +7,11 @@ Status: 24 Nov 2026. Features and the plan are **approved**, with defaults D1–
 | Document | What it covers |
 |---|---|
 | REQUIREMENTS.md (this file) | What we agreed, what's out, and what you still need to confirm |
-| [GUARDRAILS.md](GUARDRAILS.md) | Restrictions and safety: the most important part |
+| [GUARDRAILS.md](../GUARDRAILS.md) | Restrictions and safety: the most important part |
 | [FEATURES.md](FEATURES.md) | Every feature: what it is, what it does, how it works |
 | [UI.md](UI.md) | Every screen |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | The backend and tech stack, overview |
-| [docs/backend/](docs/backend/0-MAP.md) | The backend in full: [map](docs/backend/0-MAP.md), [running](docs/backend/1-RUNTIME.md), [files](docs/backend/2-FILES.md), [models](docs/backend/3-MODELS.md) |
+| [docs/backend/](backend/0-MAP.md) | The backend in full: [map](backend/0-MAP.md), [running](backend/1-RUNTIME.md), [files](backend/2-FILES.md), [models](backend/3-MODELS.md) |
 | [PLAN.md](PLAN.md) | The build, step by step |
 
 ---

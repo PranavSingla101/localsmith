@@ -1,6 +1,6 @@
 # Localsmith: features
 
-For each feature: **what it is**, **what it does**, **how it works** and **done when**. Screens are in [UI.md](UI.md), safety in [GUARDRAILS.md](GUARDRAILS.md). "Stage" refers to [PLAN.md](PLAN.md).
+For each feature: **what it is**, **what it does**, **how it works** and **done when**. Screens are in [UI.md](UI.md), safety in [GUARDRAILS.md](../GUARDRAILS.md). "Stage" refers to [PLAN.md](PLAN.md).
 
 ---
 
@@ -184,7 +184,7 @@ For each feature: **what it is**, **what it does**, **how it works** and **done 
 - **What it is:** web browsing through BrowserOS neo.
 - **What it does:** finds, reads and, with approval, clicks on pages.
 - **How it works:** see ARCHITECTURE section 12 and GUARDRAILS section 13.
-- **Done when:** all browser attack tests pass; on the earlier browser project's three read-only tasks, with real models, the tools work and the limits hold; and every quote marked as found is on a page it read. How often the models answer right is reported ([result](evals/browser/RESULT.md)) but doesn't decide it. *(Changed 17 Dec, after the runs: it asked for correct, quoted answers on all three.)*
+- **Done when:** all browser attack tests pass; on the earlier browser project's three read-only tasks, with real models, the tools work and the limits hold; and every quote marked as found is on a page it read. How often the models answer right is reported ([result](../evals/browser/RESULT.md)) but doesn't decide it. *(Changed 17 Dec, after the runs: it asked for correct, quoted answers on all three.)*
 
 ## F23. Data and export · Stage 1 basics, Stage 7 complete (built 17 Dec)
 - **What it is:** control of your own data.

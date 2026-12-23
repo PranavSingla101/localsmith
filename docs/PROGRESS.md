@@ -1,6 +1,6 @@
 # Progress
 
-Where the work stands. The plan and its ticks are in [PLAN.md](../PLAN.md); decisions in [DECISIONS.md](DECISIONS.md).
+Where the work stands. The plan and its ticks are in [PLAN.md](PLAN.md); decisions in [DECISIONS.md](DECISIONS.md).
 
 ## Now
 

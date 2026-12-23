@@ -762,3 +762,10 @@ The title bar had no line under it, so messages were cut off in mid-air as they 
 - A click on a file or folder acts as the mouse goes down. It waited to see if a second click came, up to half a second. A double-click still keeps the tab.
 - A chat's rows are measured ahead for the widths it has beside a panel, a few milliseconds at a time while the app is idle. Opening a panel beside 60 messages took 89 ms and now takes about 25 to 40.
 - The last file stays on screen until the next one's text is here, so the panel doesn't go blank between them. Rows light up under the pointer.
+
+## 23 Dec 2026: Ready to go public (your request)
+
+- A README and the MIT licence are added. The README gives the limits plainly: early software, no outside security review, one Mac tested.
+- PLAN, REQUIREMENTS, FEATURES, UI and ARCHITECTURE moved into `docs/`. GUARDRAILS stays at the top, as tests read it there and visitors should see it. No guardrail changed.
+- The branches `stage-1` to `stage-6` and `guard-review` were deleted; all their commits are in `main`.
+- Your email staying in the commit history is fine with you.
