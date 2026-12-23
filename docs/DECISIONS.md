@@ -749,3 +749,16 @@ The title bar had no line under it, so messages were cut off in mid-air as they 
 - One line runs under the title bar on every screen, and the Tasks and Files panels' edges meet it.
 - Lines in the Files panel use the app's one line colour, and the gaps where they should touch are gone. The room to grab an edge now lies over it, 7 points wide; the Tasks panel's was 1.
 - Opening a panel could hide the last line of a reply. Rows were measured at the list's full width, but macOS drew them 32 points narrower, so text wrapped once more than was measured; and a height still being animated could be left behind. Rows are now as wide as the list, with the same margins as before, and take their new height at once.
+
+## 23 Dec 2026: A clearer Files panel (Stage 7, your request)
+
+- Code has colours, made by a small file of our own (`CodeColours.swift`), as there are no Swift libraries. It knows shapes most languages share, not their grammar.
+- The text is one view, so you can select and copy across lines; each line was its own before. Wrapped lines keep their indent.
+- The file's path is no longer squeezed out by its buttons: Collapse all folders moved beside the filter, and Open in Browser becomes a symbol when there's little room. The tree starts at 190 points, not 200, and a long name loses its middle, not its end.
+- Markdown files are drawn as replies are, with headings, lists and tables (over 200,000 bytes, as source).
+
+## 23 Dec 2026: Quicker Files panel (Stage 7, your request)
+
+- A click on a file or folder acts as the mouse goes down. It waited to see if a second click came, up to half a second. A double-click still keeps the tab.
+- A chat's rows are measured ahead for the widths it has beside a panel, a few milliseconds at a time while the app is idle. Opening a panel beside 60 messages took 89 ms and now takes about 25 to 40.
+- The last file stays on screen until the next one's text is here, so the panel doesn't go blank between them. Rows light up under the pointer.

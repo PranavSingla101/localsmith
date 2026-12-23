@@ -33,12 +33,13 @@ extension AppModel {
 
 struct TasksPanel: View {
     let tasks: [TaskItem]
-    @State private var width: CGFloat = 300
+    static let usual: CGFloat = 300
+    @State private var width = usual
 
     var body: some View {
         HStack(spacing: 0) {
             Edge(drag: DragGesture().onChanged { width = min(460, max(240, width - $0.translation.width)) }) {
-                width = 300
+                width = Self.usual
             }
             VStack(alignment: .leading, spacing: 8) {
                 Text("Tasks").zfont(.headline)

@@ -5708,5 +5708,75 @@
   "old": "                context.duration = 0\n                noteHeight",
   "new": "                noteHeight",
   "what": "rows keep an old height as a panel opens"
+ },
+ {
+  "stage": "7.12",
+  "file": "app/Sources/Localsmith/CodeView.swift",
+  "old": "if found.count > 1, found.last == at { found.removeLast() }",
+  "new": "",
+  "what": "a file shows a line it does not have"
+ },
+ {
+  "stage": "7.12",
+  "file": "app/Sources/Localsmith/CodeView.swift",
+  "old": "s.headIndent = letter * CGFloat(min(indent, 16) + 2)",
+  "new": "",
+  "what": "a wrapped line goes back to the edge"
+ },
+ {
+  "stage": "7.12",
+  "file": "app/Sources/Localsmith/CodeView.swift",
+  "old": "            layoutManager?.ensureLayout(for: textContainer)",
+  "new": "            _ = textContainer",
+  "what": "code cannot be shown without wrapping"
+ },
+ {
+  "stage": "7.12",
+  "file": "app/Sources/Localsmith/CodeColours.swift",
+  "old": "guard all.length <= most, let kind",
+  "new": "guard let kind",
+  "what": "colouring holds up a very long file"
+ },
+ {
+  "stage": "7.12",
+  "file": "app/Sources/Localsmith/CodeColours.swift",
+  "old": "found += find(style.location == NSNotFound ? .slashes : .style, in: code, body)",
+  "new": "found += find(.page, in: code, body)",
+  "what": "a page's styles and scripts have no colours"
+ },
+ {
+  "stage": "7.12",
+  "file": "app/Sources/Localsmith/Files.swift",
+  "old": ".zfont(size: 12).padding(.horizontal, 12).frame(height: Self.bar * zoom)",
+  "new": ".zfont(size: 12).padding(.horizontal, 12)",
+  "what": "the line under the bars breaks at the tree"
+ },
+ {
+  "stage": "7.12",
+  "file": "app/Sources/Localsmith/CodeView.swift",
+  "old": "return i >= 0 && text.character(at: i) != 10",
+  "new": "return true",
+  "what": "an indent sits on a row of its own"
+ },
+ {
+  "stage": "7.13",
+  "file": "app/Sources/Localsmith/Press.swift",
+  "old": "e.type == .leftMouseDown && !e.modifierFlags.contains(.control)",
+  "new": "true",
+  "what": "a file's right-click menu doesn't open"
+ },
+ {
+  "stage": "7.13",
+  "file": "app/Sources/Localsmith/Files.swift",
+  "old": "return shown[current] == nil && last.map({ shown[$0] != nil }) == true ? last : current",
+  "new": "return current",
+  "what": "the panel goes blank between files"
+ },
+ {
+  "stage": "7.13",
+  "file": "app/Sources/Localsmith/ChatList.swift",
+  "old": "        context.coordinator.warm(besides: panel)\n",
+  "new": "",
+  "what": "a long chat holds up opening a panel"
  }
 ]

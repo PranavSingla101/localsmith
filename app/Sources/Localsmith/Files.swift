@@ -17,6 +17,13 @@ struct Browser: Equatable {
     var expanded: Set<String> = []
     /// Each file's text, or why it isn't shown.
     var shown: [String: Result<String, Problem>] = [:]
+    /// The last file shown. It stays until the next one's text is here, so nothing flickers.
+    var last: String?
+    /// The file whose text is on screen: the current one, or the last while that loads.
+    var visible: String? {
+        guard let current else { return nil }
+        return shown[current] == nil && last.map({ shown[$0] != nil }) == true ? last : current
+    }
     var filter = ""
     var found: [Found] = []
     var full = false
@@ -33,6 +40,7 @@ struct Browser: Equatable {
         } else {
             tabs.append(Tab(path: path, kept: keep))
         }
+        if let current, shown[current] != nil { last = current }
         current = path
     }
 
@@ -138,8 +146,12 @@ struct FilesPanel: View {
     @Bindable var model: AppModel
     let chat: UInt64
     let project: ProjectInfo
-    @State private var width: CGFloat = 500
-    @State private var treeWidth: CGFloat = 200
+    static let usual: CGFloat = 500
+    @State private var width = usual
+    @State private var treeWidth: CGFloat = 190
+    @Environment(\.zoom) private var zoom
+    /// The height of the filter and of the bar over the text, so the line under them is one line.
+    private static let bar: CGFloat = 32
 
     private var b: Browser { model.browsers[project.project] ?? Browser() }
     /// Full width, unless something needs your approval: then it returns to the side.
@@ -147,16 +159,16 @@ struct FilesPanel: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            edge($width, range: 320...1200, reset: 500, flip: true)
+            edge($width, range: 320...1200, reset: Self.usual, flip: true)
             VStack(spacing: 0) {
                 header
                 Rule()
                 HStack(spacing: 0) {
                     if !b.treeHidden || b.current == nil {
                         tree.frame(width: b.current == nil ? nil : treeWidth)
-                        if b.current != nil { edge($treeWidth, range: 140...400, reset: 200, flip: false) }
+                        if b.current != nil { edge($treeWidth, range: 140...400, reset: 190, flip: false) }
                     }
-                    if let path = b.current { viewer(path) }
+                    if let path = b.visible { viewer(path) }
                 }
             }
             .frame(width: wide ? nil : width)
@@ -198,8 +210,14 @@ struct FilesPanel: View {
         }
         .padding(.horizontal, 8).padding(.vertical, 4)
         .background(Color(b.current == t.path ? Look.hover : Look.background), in: .rect(cornerRadius: 6))
-        .onTapGesture(count: 2) { model.openFile(t.path, in: project, keep: true) }
-        .onTapGesture { model.browsers[project.project]?.current = t.path }
+        .onTapGesture {
+            // One tap for both: a second kind would make the first wait.
+            if (NSApp?.currentEvent.map(Press.clicks) ?? 1) == 2 {
+                model.openFile(t.path, in: project, keep: true)
+            } else {
+                model.browsers[project.project]?.current = t.path
+            }
+        }
         .help(t.path)
     }
 
@@ -214,8 +232,14 @@ struct FilesPanel: View {
                     text: Binding(get: { b.filter }, set: { model.filterFiles($0, in: project) })
                 )
                 .textFieldStyle(.plain)
+                if !b.expanded.isEmpty {
+                    icon("arrow.down.right.and.arrow.up.left", "Collapse all folders") {
+                        model.browsers[project.project]?.collapseAll()
+                    }
+                }
             }
-            .padding(8)
+            .zfont(size: 12).padding(.horizontal, 12).frame(height: Self.bar * zoom)
+            Rule()
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if b.filter.isEmpty {
@@ -228,6 +252,7 @@ struct FilesPanel: View {
                         }
                     }
                 }
+                .padding(6)
             }
         }
     }
@@ -237,7 +262,7 @@ struct FilesPanel: View {
         return HStack(spacing: 5) {
             Image(systemName: e.folder ? (open ? "chevron.down" : "chevron.right") : "doc.text")
                 .zfont(size: 10).frame(width: 12).foregroundStyle(symbol(e))
-            Text(e.name).lineLimit(1).foregroundStyle(Color(e.ignored ? Look.quiet : Look.text))
+            Text(e.name).lineLimit(1).truncationMode(.middle).foregroundStyle(Color(e.ignored ? Look.quiet : Look.text))
             Spacer()
             if e.secret { Image(systemName: "lock").zfont(size: 9).foregroundStyle(Color(Look.quiet)) }
             if let c = e.change {
@@ -246,12 +271,16 @@ struct FilesPanel: View {
             }
         }
         .zfont(size: 12).padding(.leading, CGFloat(depth) * 12 + 8).padding(.trailing, 8)
-        .padding(.vertical, 3).contentShape(.rect)
-        .background(b.current == path ? Color(Look.hover) : .clear)
-        .onTapGesture(count: 2) { if !e.folder { model.openFile(path, in: project, keep: true) } }
-        .onTapGesture {
-            if e.folder { model.toggleFolder(path, in: project, chat: chat) } else { model.openFile(path, in: project) }
-        }
+        .padding(.vertical, 4)
+        .modifier(
+            Press(picked: b.current == path) { clicks in
+                if e.folder {
+                    model.toggleFolder(path, in: project, chat: chat)
+                } else {
+                    model.openFile(path, in: project, keep: clicks == 2)
+                }
+            }
+        )
         .help(path)
         .contextMenu { if !e.folder { fileMenu(path) } }
         .accessibilityLabel(
@@ -268,36 +297,48 @@ struct FilesPanel: View {
 
     private func viewer(_ path: String) -> some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Text(Browser.crumbs(path)).zfont(size: 12).foregroundStyle(Color(Look.quiet)).lineLimit(1)
-                    .truncationMode(.head)
-                Spacer()
-                if PageOpener.isPage(path) { OpenPageButton { model.openPage(path, in: project) } }
-                if Browser.isMarkdown(path) {
-                    icon(
-                        b.formatted ? "chevron.left.forwardslash.chevron.right" : "doc.richtext", "Source or formatted"
-                    ) {
-                        model.browsers[project.project]?.formatted.toggle()
-                    }
-                }
-                icon("arrow.up.and.line.horizontal.and.arrow.down", "Collapse all folders") {
-                    model.browsers[project.project]?.collapseAll()
-                }
-                icon("sidebar.left", "Hide the tree") { model.browsers[project.project]?.treeHidden.toggle() }
-                Menu {
-                    fileMenu(path)
-                    Toggle("Wrap Lines", isOn: binding(\.wrap))
-                    Button("Close Other Tabs") { model.browsers[project.project]?.closeOthers() }
-                        .keyboardShortcut("t", modifiers: [])
-                } label: {
-                    Image(systemName: "ellipsis")
-                }
-                .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("More")
+            // The button gives up its words before the path is cut short ("…ml", 23 Dec).
+            ViewThatFits(in: .horizontal) {
+                bar(path, roomy: true)
+                bar(path, roomy: false)
             }
-            .padding(.horizontal, 12).padding(.vertical, 6)
+            .frame(height: Self.bar * zoom)
             Rule()
             text(path)
         }
+    }
+
+    private func bar(_ path: String, roomy: Bool) -> some View {
+        HStack(spacing: 12) {
+            icon("sidebar.left", b.treeHidden ? "Show the tree" : "Hide the tree") {
+                model.browsers[project.project]?.treeHidden.toggle()
+            }
+            Text(Browser.crumbs(path)).zfont(size: 12).foregroundStyle(Color(Look.quiet)).lineLimit(1)
+                .truncationMode(.middle).fixedSize(horizontal: roomy, vertical: false).help(path)
+            Spacer(minLength: 0)
+            if PageOpener.isPage(path) {
+                if roomy {
+                    OpenPageButton { model.openPage(path, in: project) }
+                } else {
+                    icon("arrow.up.right.square", PageOpener.title) { model.openPage(path, in: project) }
+                }
+            }
+            if Browser.isMarkdown(path) {
+                icon(b.formatted ? "chevron.left.forwardslash.chevron.right" : "doc.richtext", "Source or formatted") {
+                    model.browsers[project.project]?.formatted.toggle()
+                }
+            }
+            Menu {
+                fileMenu(path)
+                Toggle("Wrap Lines", isOn: binding(\.wrap))
+                Button("Close Other Tabs") { model.browsers[project.project]?.closeOthers() }
+                    .keyboardShortcut("t", modifiers: [])
+            } label: {
+                Image(systemName: "ellipsis")
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("More")
+        }
+        .padding(.horizontal, 12)
     }
 
     @ViewBuilder private func text(_ path: String) -> some View {
@@ -305,18 +346,12 @@ struct FilesPanel: View {
         case .none: ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         case .failure(let p):
             Text(p.text).foregroundStyle(Color(Look.quiet)).padding().frame(maxWidth: .infinity, maxHeight: .infinity)
-        case .success(let content) where Browser.isMarkdown(path) && b.formatted:
+        case .success(let content) where Browser.isMarkdown(path) && b.formatted && content.utf8.count < 200_000:
             ScrollView {
-                Text(
-                    (try? AttributedString(markdown: content, options: .init(interpretedSyntax: .full)))
-                        ?? .init(content)
-                )
-                .textSelection(.enabled).padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                MarkdownText(text: content, size: 13).padding(16).frame(maxWidth: .infinity, alignment: .leading)
             }
         case .success(let content):
-            ScrollView(b.wrap ? .vertical : [.vertical, .horizontal]) {
-                CodeLines(content: content, wrap: b.wrap)
-            }
+            CodeView(content: content, path: path, wrap: b.wrap)
         }
     }
 
@@ -354,26 +389,5 @@ struct FilesPanel: View {
             size.wrappedValue = min(range.upperBound, max(range.lowerBound, size.wrappedValue + moved / 8))
         }
         return Edge(drag: drag) { size.wrappedValue = reset }
-    }
-}
-
-/// A file's text with line numbers, monospaced.
-private struct CodeLines: View {
-    let content: String
-    let wrap: Bool
-
-    var body: some View {
-        let lines = content.split(separator: "\n", omittingEmptySubsequences: false)
-        LazyVStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text("\(i + 1)").foregroundStyle(Color(Look.quiet)).frame(minWidth: 32, alignment: .trailing)
-                    Text(String(line)).lineLimit(wrap ? nil : 1).fixedSize(horizontal: !wrap, vertical: false)
-                        .textSelection(.enabled)
-                }
-            }
-        }
-        .zfont(size: 12, design: .monospaced).padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

@@ -325,6 +325,8 @@ private struct ChatScreen: View {
                 chat: chat,
                 rows: ChatRow.build(
                     model.messages[chat] ?? [], live: model.live, names: names, steers: model.steers[chat] ?? []),
+                panel: model.filesOpen.contains(chat)
+                    ? FilesPanel.usual + 1 : model.tasksOpen.contains(chat) ? TasksPanel.usual + 1 : 0,
                 resume: { model.resume(chat) },
                 editSteer: { model.editSteer($0, in: chat) }, deleteSteer: { model.deleteSteer($0, in: chat) },
                 undo: summary?.project == nil ? nil : { model.previewUndo(chat: chat, message: $0) },

@@ -5,7 +5,7 @@ import Testing
 @testable import Localsmith
 
 /// The view drawn dark at one pixel a point, and whether a pixel has the line colour.
-@MainActor private func drawn(_ view: some View, _ size: NSSize) throws -> (Int, Int) -> Bool {
+@MainActor func drawn(_ view: some View, _ size: NSSize) throws -> (Int, Int) -> Bool {
     let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
     let window = NSWindow(
         contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless, backing: .buffered, defer: false)

@@ -337,10 +337,10 @@ With a warning, a second line. With something to see, it's below:
 ```
  cart.py ×   reviewer.md ×                 ⤢  ×
 ───────────────────────────────────────────────
- src / cart.py                     ⇕  ☰  ⋯
-──────────────┬────────────────────────────────
- ⌕ Filter files│  1  """Totals for an order."""
- ▾ src         │  2
+ ⌕ Filter files│ ☰  src / cart.py             ⋯
+──────────────┼────────────────────────────────
+ ▾ src         │  1  """Totals for an order."""
+               │  2
    cart.py   M │  3  from discount import …
    discount.py A│
  ▸ tests       │
@@ -348,11 +348,13 @@ With a warning, a second line. With something to see, it's below:
 - Near-black, like Claude's viewer.
 - **No file open:** one row with the project's name, collapse, full width and close. The tree fills the panel.
 - Its header lines up with the chat's.
-- **Tabs:** one click opens a temporary tab (slanted name) that the next file replaces. Double-click keeps it.
-- **Buttons:** full width, close, source or formatted (Markdown), collapse all folders, hide the tree, and `⋯`: Add to chat `A`, Copy path `C`, Open in Browser (web pages), Open in editor `O`, Show in Finder `F`, Wrap lines, Close other tabs `T`.
+- **Tabs:** one click opens a temporary tab (slanted name) that the next file replaces. Double-click keeps it. The last file stays on screen until the next one is ready.
+- **Buttons:** full width, close, source or formatted (Markdown), collapse all folders (beside the filter, while one is open), hide the tree, and `⋯`: Add to chat `A`, Copy path `C`, Open in Browser (web pages), Open in editor `O`, Show in Finder `F`, Wrap lines, Close other tabs `T`.
 - **Open in Browser** shows for `.html` and `.htm` files, here and on the last step in the chat that made or edited the page. Only your click opens it, in the app your Mac uses for web addresses.
 - **Resize:** drag the panel's edge or the tree's edge, use arrow keys on either, or double-click to reset.
-- **Tree:** coloured file symbols, `M` edited, `A` new, ignored folders in grey, full name and folder on hover, arrow keys to move. Right-click a file for its menu, including Undo changes.
+- **Tree:** coloured file symbols, `M` edited, `A` new, ignored folders in grey, full name and folder on hover, arrow keys to move. Right-click a file for its menu, including Undo changes. A click acts as the mouse goes down, and rows light up under the pointer.
+- **Text:** numbered lines, with comments, text, numbers, common words, tags and property names in colour (up to 300,000 letters). A wrapped line goes on under its own start. You can select across lines, and the numbers aren't copied.
+- **Narrow:** Open in Browser becomes a symbol before the file's path is cut short.
 - **Filter** matches names only. It doesn't search inside files.
 - File names in the chat open here.
 - Read-only. Secrets don't preview.

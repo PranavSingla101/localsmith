@@ -7,6 +7,8 @@ struct ChatList: NSViewRepresentable {
     /// The chat shown. Another one opens at its newest message, wherever the last was scrolled.
     var chat: UInt64 = 0
     let rows: [ChatRow]
+    /// The room a panel beside the chat takes, or 0.
+    var panel: CGFloat = 0
     /// Continue was clicked.
     var resume: () -> Void = {}
     /// Edit and delete on a steering message still waiting.
@@ -64,6 +66,7 @@ struct ChatList: NSViewRepresentable {
         if other || list?.atEnd == true { list?.settling = true }
         context.coordinator.show(rows)
         if list?.settling == true { list?.toEnd() }
+        context.coordinator.warm(besides: panel)
     }
 }
 
@@ -185,6 +188,8 @@ final class ListTable: NSTableView {
     var deleteSteer: (UInt64) -> Void = { _ in }
     var zoom: Double = 1
     weak var table: NSTableView?
+    /// Measuring rows ahead for a panel (ChatWarm.swift).
+    var warming: Task<Void, Never>?
     /// Rows whose thinking is open, kept here so a row keeps it while the reply streams.
     private(set) var open: Set<String> = []
     /// Measured heights by row, width and thinking open, so a long chat isn't measured again on
@@ -244,11 +249,12 @@ final class ListTable: NSTableView {
     /// its lines (the automatic height measured one line, so long replies were cut off, 7 Dec).
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
         // Not laid out yet: every row would be measured at a width it never has.
-        tableView.bounds.width < 100 ? 20 : height(of: row, width: tableView.bounds.width)
+        tableView.bounds.width < 200 ? 20 : height(of: row, width: tableView.bounds.width)
     }
 
     func height(of row: Int, width: CGFloat) -> CGFloat {
         let r = rows[row]
+        let width = min(width, Look.column + 80)  // a wider list only has wider margins
         let key = Key(
             id: r.id, row: r.hashValue, gap: gap(row), width: Int(width.rounded()), open: open.contains(r.id),
             zoom: zoom)
