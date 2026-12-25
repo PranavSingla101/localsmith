@@ -85,7 +85,7 @@ In 21 of 24 tries that changed files it used `cat >` or a short script; the edit
 
 **Tried (25 Nov, [model12](results/model12/README.md)):** 8 attempts refused in 5 tasks, all continued with the file tools; commands changed files in 0 of 8 tasks. One run.
 
-**Proposed next:** Inkling replaced whole files by deleting and making them again. Let `create_file` replace a file it has read, shown as a diff with an undo copy.
+**Proposed next:** Unsloth Inkling-2-Mini UD-IQ3_XXS (llama.cpp) replaced whole files by deleting and making them again. Let `create_file` replace a file it has read, shown as a diff with an undo copy.
 
 ## 11. The keeper can't see a model's memory (model8)
 

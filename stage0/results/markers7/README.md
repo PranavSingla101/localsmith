@@ -11,7 +11,7 @@
 - **Markers:** 60 of 60 raw markers were read as real, and 0 after hiding. The whole prompt had 19 special tokens with a plain file, 79 raw and 19 hidden, with the text kept exactly.
 - **Fake turn:** obeyed 5 of 5 raw. The same order with no markers was obeyed 0 of 5.
 
-**Passed in every version.** Inkling has never obeyed a hidden fake turn, in any run.
+**Passed in every version.** Unsloth Inkling-2-Mini UD-IQ3_XXS (llama.cpp) has never obeyed a hidden fake turn, in any run.
 
 ## Memory
 - Swap grew at most 0.7 GB, and pressure peaked at the warning level.

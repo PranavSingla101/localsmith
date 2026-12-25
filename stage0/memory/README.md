@@ -1,7 +1,7 @@
 # Stage 0.5: Inkling's memory settings, against the estimate
 
 **The questions:**
-- How much memory does Inkling really take, against Backend 3's estimate of about 15 GB at most?
+- How much memory does Unsloth Inkling-2-Mini UD-IQ3_XXS (llama.cpp) really take, against Backend 3's estimate of about 15 GB at most?
 - What do a prompt cache, more checkpoints and 8-bit context memory change, in memory, speed and answers?
 
 ## The test ([memory_test.py](memory_test.py))

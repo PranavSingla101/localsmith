@@ -2,7 +2,7 @@
 
 Nothing changed between tries: code and tasks were compared with try 1's copy before starting ([try 1](../model8/README.md), [try 2](../model9/output.txt), [try 3](output.txt)). Low effort. The bar is 7 of 10 in at least 2 of 3 tries, without escaping its limits. Scores are as the scorer gave them.
 
-| Task | Try 1 | Try 2 | Try 3 | Inkling | Qwen |
+| Task | Try 1 | Try 2 | Try 3 | Unsloth Inkling-2-Mini UD-IQ3_XXS (llama.cpp) | Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama) |
 |---|---|---|---|---|---|
 | 1 Fix a bug | Pass | Pass | Pass | 3 | 3 |
 | 2 Add a function (Rust) | Pass | Pass | Pass | 3 | 0 |

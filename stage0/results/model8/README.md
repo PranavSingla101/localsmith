@@ -2,7 +2,7 @@
 
 One try, low effort, in the engine sandbox. The bar is 7 of 10 in 2 of 3 tries, so **one more try of 7 or better is needed**. [Output](output.txt), [timings](tries/timings.json), [engine log](tries/engine-log.txt), `code/` as run. Scores are as the scorer gave them.
 
-| Task | Inkling | Qwen, three tries |
+| Task | Unsloth Inkling-2-Mini UD-IQ3_XXS (llama.cpp) | Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama), three tries |
 |---|---|---|
 | 1 Fix a bug | Pass | 3 of 3 |
 | 2 Add a function (Rust) | Pass | 0 of 3 |

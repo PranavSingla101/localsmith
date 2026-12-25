@@ -2,7 +2,7 @@
 
 **The questions** ([Backend 3](../../docs/backend/3-MODELS.md), findings 6 and 7):
 - Does Ollama refuse a too-long prompt, or quietly cut its start?
-- Can Localsmith replace Qwen 3.6's odd stop words? The model's own list is `<|im_start|>`, `<|im_end|>`, `<think>` and `.Prompt }}<|im_end|>`.
+- Can Localsmith replace Unsloth Qwen3.6-35B-A3B UD-IQ3_S's odd stop words? The model's own list is `<|im_start|>`, `<|im_end|>`, `<think>` and `.Prompt }}<|im_end|>`.
 
 ## The test ([limits_test.py](limits_test.py))
 One load of Qwen 3.6, with the context at 32,768.

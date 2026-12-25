@@ -1,6 +1,6 @@
 # Stage 0.5: model switching, first part
 
-**The question:** can the app switch between Inkling (llama.cpp, in its sandbox) and Qwen (Ollama) over and over, with nothing left behind and memory coming back each time?
+**The question:** can the app switch between Unsloth Inkling-2-Mini UD-IQ3_XXS (llama.cpp, in its sandbox) and Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama) over and over, with nothing left behind and memory coming back each time?
 
 ## The test ([switch_test.py](switch_test.py))
 - **Order:** Inkling, Qwen, Inkling and so on, 21 loads in all. That's 10 switches each way, one model at a time.

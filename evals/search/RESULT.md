@@ -1,6 +1,6 @@
 # Code search with a real model: 22 of 24 right, then 24 of 24
 
-Run 22 Dec with Qwen 4 (Unsloth's `Qwen4-35B-A3B`, llama.cpp, 32k) through the real agent. The eight questions in [asks.txt](asks.txt) were each asked three times, every time in a new chat about a fresh copy of Localsmith's own code (412 files). None of them mentions searching. Answers were checked by hand against `git grep` and the code.
+Run 22 Dec with Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp, 32k) through the real agent. The eight questions in [asks.txt](asks.txt) were each asked three times, every time in a new chat about a fresh copy of Localsmith's own code (412 files). None of them mentions searching. Answers were checked by hand against `git grep` and the code.
 
 | # | Question | Right | Seconds |
 |---|---|---|---|

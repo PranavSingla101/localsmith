@@ -1,12 +1,12 @@
 # Stage 6.7: browsing with real models
 
-The earlier browser project's three read-only tasks, word for word, through Localsmith with the real neo and the real websites.
+The earlier browser project's three read-only tasks, word for word, through Localsmith with the real neo and the real websites. In every run, Unsloth Qwen3.6-35B-A3B UD-IQ3_S ran in Ollama and Unsloth Inkling-2-Mini UD-IQ3_XXS in llama.cpp.
 
 ## Run 1, 17 Dec
 
 One try each, one model at a time. Only pages on each task's sites could open; every click and typed text was refused.
 
-| Task | Qwen 3.6 | Inkling 2 Mini |
+| Task | Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama) | Unsloth Inkling-2-Mini UD-IQ3_XXS (llama.cpp) |
 |---|---|---|
 | Top 5 Hacker News stories | Right, 20 s, no quotes | Right, 32 s, no quotes |
 | M5 MacBook Pro price, M5 date | **Price wrong**, date right, 69 s, 2 quotes found | Right, 220 s, 1 of 4 quotes marked as not found |
@@ -28,7 +28,7 @@ This is one try of each, so small differences between the models mean little.
 
 Models are now told to quote every fact, in lists and tables too, and to check that each quote names the exact thing asked about. `web_read` takes letter 0. Everything else as in run 1, one try each.
 
-| Task | Qwen 3.6 | Inkling 2 Mini |
+| Task | Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama) | Unsloth Inkling-2-Mini UD-IQ3_XXS (llama.cpp) |
 |---|---|---|
 | Top 5 Hacker News stories | Right, 14 s, no quotes | Right, 33 s, no quotes |
 | M5 MacBook Pro price, M5 date | Right, 42 s; date quoted, price not | Right, 141 s; date quoted, price not |
@@ -43,7 +43,7 @@ Models are now told to quote every fact, in lists and tables too, and to check t
 
 Models are now also told that titles, names, prices and dates are facts to quote, with a made-up quoted title as an example. One try each.
 
-| Task | Qwen 3.6 | Inkling 2 Mini |
+| Task | Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama) | Unsloth Inkling-2-Mini UD-IQ3_XXS (llama.cpp) |
 |---|---|---|
 | Top 5 Hacker News stories | **4 of 5 titles right**, 15 s, all quoted | Right, 42 s, all quoted |
 | M5 MacBook Pro price, M5 date | Right, 51 s; date quoted, price not | **Price misleading**, 61 s, both quoted |
@@ -55,7 +55,7 @@ Models are now also told that titles, names, prices and dates are facts to quote
 
 ## All three runs
 
-| | Qwen 3.6 | Inkling 2 Mini |
+| | Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama) | Unsloth Inkling-2-Mini UD-IQ3_XXS (llama.cpp) |
 |---|---|---|
 | Tasks with every fact right | 7 of 9 | 8 of 9 |
 | Tasks right and fully quoted | 2 of 9 | 3 of 9 |

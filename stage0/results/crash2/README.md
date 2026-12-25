@@ -2,7 +2,7 @@
 
 The same 12 crashes as [the first run](../crash1/README.md). Memory is now judged against the run's start, as in the switching test. It ran under the memory rule at your OK. Raw files: [output.txt](output.txt), [results.json](results.json), [memory.csv](memory.csv).
 
-| | Inkling (6 crashes) | Qwen (6 crashes) |
+| | Unsloth Inkling-2-Mini UD-IQ3_XXS (llama.cpp) (6 crashes) | Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama) (6 crashes) |
 |---|---|---|
 | Killed mid-reply | 3 of 3 | 3 of 3 |
 | Engine gone after the crash | **by itself, in 0.7–0.8 s** (the keeper) | stays loaded, as designed |
