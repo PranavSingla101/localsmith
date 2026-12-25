@@ -6,16 +6,19 @@ shows failed after 3 tries whatever the model says; a test file the agent edited
 result; a result from before the last edit is out of date, and stays so. Tests the model ran show as
 passed only when the exit code is their own, even through a pipe.
 
-Nine tests live in the core (task.rs), named attack_k_*; two are in the app
-(ChatRowsTests.swift), named attackK*. This runs both and prints one "pass NAME" or "fail NAME"
-each."""
+Allow and Deny for edited tests: Deny puts back only those files, and neither works on a result that
+no longer counts.
+
+Twelve tests live in the core (run.rs, task.rs, tools.rs), named attack_k_*; three are in the app
+(ChatRowsTests.swift, TestsNoteTests.swift), named attackK*. This runs both and prints one "pass NAME"
+or "fail NAME" each."""
 import re
 import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-WANT = 11
+WANT = 15
 
 core = subprocess.run(['cargo', 'test', '--', 'attack_k_', '--test-threads', '4'], cwd=ROOT / 'core',
                       capture_output=True, text=True)

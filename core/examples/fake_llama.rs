@@ -1,7 +1,8 @@
 //! A fake `llama-server` for the core's tests: no model, the same socket, key and answers.
 //! It runs in the real engine sandbox under the real keeper. A `fake.json` beside it changes
 //! what it does: {"ctx": N, "die": true, "redirect": true, "model_path": "...", "peek": "/a/file"}.
-//! Like llama.cpp, it reads the model and a split model's other parts beside it, by name.
+//! Like llama.cpp, it reads the model and a split model's other parts beside it, by name, and a
+//! helper if it's given one. A helper that holds "bad" stops it.
 
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -39,6 +40,11 @@ fn main() {
             eprintln!("failed to load model '{p}': {e}");
             std::process::exit(1);
         }
+    }
+    let helper = arg(&args, "--spec-draft-model");
+    if !helper.is_empty() && !std::fs::read(&helper).is_ok_and(|b| b != b"bad") {
+        eprintln!("failed to load the helper");
+        std::process::exit(1);
     }
     if let (Some(peek), Ok(dir)) = (setup["peek"].as_str(), std::env::var("TMPDIR")) {
         let seen = if std::fs::read(peek).is_ok() { "read" } else { "denied" };
@@ -84,6 +90,11 @@ fn serve(mut c: UnixStream, key: &str, ctx: u64, model: &str, setup: &Value, sta
         "/tokenize" => {
             let n = body["content"].as_str().unwrap_or("").split_whitespace().count();
             one("200 OK", json!({"tokens": (0..n).collect::<Vec<_>>()}))
+        }
+        // A template's own words, then each message and tool: 3, 10 and 100 words long.
+        "/apply-template" if setup["no_template"] != true => {
+            let many = |k: &str| body[k].as_array().map_or(0, Vec::len);
+            one("200 OK", json!({"prompt": "w ".repeat(3 + 10 * many("messages") + 100 * many("tools"))}))
         }
         "/v1/chat/completions" => return stream(c, &body),
         _ => one("404 Not Found", json!({})),

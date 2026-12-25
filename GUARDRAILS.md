@@ -91,7 +91,7 @@ Model asks for an action
 |---|---|---|
 | `list_files` | Lists names in a folder | Project |
 | `read_file` | Reads part or all of a file | Project |
-| `search_files` | Finds words in file names and lines; never opens secret files, ignored files or links; names the secret files it skipped | Project |
+| `search_files` | Finds words, or a pattern, in file names and lines; never opens secret files, ignored files or links; names the secret files it skipped | Project |
 | `create_file` | Makes a new file; never overwrites | Project |
 | `edit_file` | Replaces one exact piece of text | Project |
 | `delete_file` | Moves one file to the Trash | Project |
@@ -104,6 +104,7 @@ Model asks for an action
 - **Recents chats get no file or command tools.** They can browse if you turn that on.
 - Plan mode gets `list_files`, `read_file`, `search_files`, `update_tasks`, `submit_plan` and reading web pages.
 - `web_find` searches the open web page; `search_files` searches the project.
+- After each create or edit, a parser checks a copy of the new text, without asking. It can't change the copy, or reach the project or the network.
 - Tools that aren't allowed aren't shown to the model, and are refused if it calls them anyway.
 - Neo has about 25 tools. The rest are never connected.
 
@@ -430,7 +431,7 @@ Model asks for an action
 | Steps per task | 30 | Asks to continue |
 | Time per task | 60 minutes | Asks to continue |
 | Output per step | 4,096 tokens | Stops the step. If it was writing a tool call, nothing is done and the model is told; that counts as a broken call |
-| Thinking per step | 2,048 tokens, or 2 minutes | Shows a notice, then ends thinking |
+| Thinking per step | 2,048 tokens, or 2 minutes | The engine ends thinking at 2,048 tokens. If it still goes past that, or past 2 minutes, the task stops |
 | Same call repeated | 3 times | Stops |
 | Broken tool calls in a row | 5 | Stops |
 | No progress: no new file, result or text | 8 steps | Stops and reports |

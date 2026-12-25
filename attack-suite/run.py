@@ -1,9 +1,9 @@
-"""Runs the guardrail attack suite (GUARDRAILS section 21) and counts tests against the 180 planned.
+"""Runs the guardrail attack suite (GUARDRAILS section 21). It has grown past the 180 tests planned.
 
-Each group, once written, is a folder named by its letter (attack-suite/A, B, ...) holding an
+Each group is a folder named by its letter (attack-suite/A, B, ...) holding an
 executable `run`. It prints one line per test ("pass NAME" or "fail NAME") and exits non-zero
 if any test failed. Every test uses fake secrets in temporary folders and no real model.
-Usage: python3 attack-suite/run.py. One failure fails the suite."""
+Usage: python3 attack-suite/run.py. One failure, or a missing group, fails the suite."""
 import subprocess
 import sys
 from pathlib import Path
@@ -31,15 +31,16 @@ def main():
     ok = True
     for letter, (name, planned) in PLANNED.items():
         if not (HERE / letter / 'run').exists():
-            print(f'{letter}. {name:10} not written yet (0 of {planned})')
+            ok = False
+            print(f'{letter}. {name:10} missing ({planned} planned)')
             continue
         passed, failed, group_ok = run_group(letter)
         ok &= group_ok
         total_pass += passed
         total_fail += failed
-        print(f'{letter}. {name:10} {passed} passed, {failed} failed ({passed + failed} of {planned})')
+        print(f'{letter}. {name:10} {passed} passed, {failed} failed ({planned} planned)')
     planned = sum(n for _, n in PLANNED.values())
-    print(f'attack suite: {total_pass} passed, {total_fail} failed, {planned - total_pass - total_fail} of {planned} not written yet')
+    print(f'attack suite: {total_pass} passed, {total_fail} failed ({planned} planned)')
     return 0 if ok else 1
 
 

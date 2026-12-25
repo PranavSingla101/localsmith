@@ -25,6 +25,8 @@ CONNECT_RE = re.compile(r'\b(TcpStream|TcpListener|UnixStream|UnixListener|UdpSo
 UNSAFE_RE = re.compile(r'\bunsafe\b|allow\s*\(\s*unsafe_code')
 AUTHORIZED_RE = re.compile(r'\bAuthorized\s*\{\s*(\w+\s*[:,}]|\.\.)')
 AUTHORIZED_DERIVES = ('Clone', 'Copy', 'Default', 'Deserialize')
+# One letter in quotes, a raw string, a string, or a comment: whichever starts first.
+CODE_RE = re.compile(r"""'(?:\\.|[^\\'])'|r(#+)".*?"\1|r"[^"]*"|"(?:\\.|[^"\\])*"|//.*""")
 FN_RE = re.compile(r'^(\s*)(pub(\([^)]*\))?\s+)?(const\s+)?(unsafe\s+)?(extern\s+"C"\s+)?fn\s+(\w+)')
 
 
@@ -40,7 +42,7 @@ def map_libraries(root):
     text = (root / 'docs/backend/0-MAP.md').read_text()
     section = text.split('## 5. Libraries', 1)[1].split('\n## ', 1)[0]
     libs = {}
-    for names, versions in re.findall(r'^\| ([\w, ]+) \| ([\d., ]+) \|', section, re.M):
+    for names, versions in re.findall(r'^\| ([\w, -]+) \| ([\d., ]+) \|', section, re.M):
         for n, v in zip(names.split(','), versions.split(',')):
             libs[n.strip()] = v.strip()
     return libs
@@ -70,8 +72,9 @@ def code_lines(lines):
 
 
 def code_only(line):
-    """The line without a // comment, so comments may name what they forbid."""
-    return line.split('//', 1)[0]
+    """The line without a // comment, so comments may name what they forbid. A // inside a
+    string, such as "http://…", isn't a comment: the code after it still counts."""
+    return CODE_RE.sub(lambda m: '' if m[0].startswith('//') else m[0], line)
 
 
 def check_core(root, problems):

@@ -8,6 +8,7 @@ use crate::guard::{Authorized, Class, Kind};
 use crate::paths::{Project, id_of, open_in};
 use crate::proto::{Ask, Id, Reply, UndoChange, UndoItem};
 use crate::queue::Turns;
+use regex_automata::meta::Regex;
 use rustix::fs::{AtFlags, CloneFlags, Mode, OFlags, RenameFlags, fstat, openat, renameat, renameat_with, unlinkat};
 use rustix::io::Errno;
 use sha2::{Digest, Sha256};
@@ -102,6 +103,73 @@ pub fn replace(text: &[u8], old: &str, new: &str) -> Result<Vec<u8>> {
         }
     }
     Err("The text to replace isn't in the file".into())
+}
+
+/// Most lines of an edit's `old` that are compared, and how much alike the closest must be.
+const COMPARED: usize = 100;
+const ALIKE: f64 = 0.6;
+
+/// How to do better after `replace` failed: a sentence, and the file's own lines if some are
+/// close to `old`. A file holding a key gives no lines, as a part of one could slip through.
+pub fn near(text: &[u8], old: &str, new: &str) -> Option<(String, Option<String>)> {
+    let text = std::str::from_utf8(text).ok()?.replace("\r\n", "\n");
+    let (old, new) = (old.replace("\r\n", "\n"), new.replace("\r\n", "\n"));
+    let at = |t: &str| -> Vec<usize> {
+        text.match_indices(t).take(6).map(|(i, _)| text[..i].matches('\n').count() + 1).collect()
+    };
+    if old.trim().is_empty() {
+        return None;
+    }
+    let found = at(&old);
+    if found.len() > 1 {
+        let on: Vec<String> = found.iter().take(5).map(usize::to_string).collect();
+        let more = if found.len() > 5 { " and others" } else { "" };
+        let how = "Put more of the lines around the one you mean in `old`";
+        return Some((format!("It starts on lines {}{more}. {how}", on.join(", ")), None));
+    }
+    if let (true, Some(line)) = (new.trim().len() > 10, at(&new).first()) {
+        return Some((format!("The new text is already in the file, on line {line}"), None));
+    }
+    let lines: Vec<&str> = text.lines().collect();
+    let (from, to) = closest(&lines, &old)?;
+    if crate::secrets::hide_keys(&text) != text {
+        return Some((format!("Lines {} to {to} are the closest; read them again", from + 1), None));
+    }
+    let bare = |t: &str| t.split_whitespace().collect::<String>();
+    let spaces = bare(&lines[from..to].concat()).contains(&bare(&old));
+    let why = if spaces { "Only spaces or line breaks differ. " } else { "" };
+    let said = format!("{why}Lines {} to {to} are the closest. Copy `old` from them exactly", from + 1);
+    Some((said, Some(lines[from..to].join("\n"))))
+}
+
+/// The lines of a file most like `old`, with one more on each side. Lines may have been added or
+/// left out, so each line of `old` is looked for up to two lines from its place.
+fn closest(lines: &[&str], old: &str) -> Option<(usize, usize)> {
+    let want: Vec<&str> = old.trim_matches('\n').lines().take(COMPARED).map(str::trim).collect();
+    let file: Vec<&str> = lines.iter().map(|l| l.trim()).collect();
+    let all: usize = want.iter().map(|w| w.len()).sum();
+    let score = |i: usize| -> f64 {
+        let one = |(n, w): (usize, &&str)| {
+            let near = (i + n).saturating_sub(2)..(i + n + 3).min(file.len());
+            let best = near.map(|j| alike(w, file[j]) - 0.01 * (j as f64 - (i + n) as f64).abs());
+            best.fold(0.0, f64::max) * w.len() as f64
+        };
+        want.iter().enumerate().map(one).sum::<f64>() / all.max(1) as f64
+    };
+    let best = (0..file.len()).map(|i| (i, score(i))).reduce(|a, b| if b.1 > a.1 { b } else { a });
+    let (at, _) = best.filter(|b| b.1 >= ALIKE)?;
+    Some((at.saturating_sub(1), (at + want.len() + 1).min(lines.len())))
+}
+
+/// How much of the longer line the two share at their starts and ends: 0 to 1.
+fn alike(a: &str, b: &str) -> f64 {
+    if a == b {
+        return 1.0;
+    }
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let start = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    let end = a[start..].iter().rev().zip(b[start..].iter().rev()).take_while(|(x, y)| x == y).count();
+    (start + end) as f64 / a.len().max(b.len()) as f64
 }
 
 /// What happened to a save.
@@ -535,12 +603,34 @@ pub fn undo_apply(
     message: Id,
     take: &[String],
 ) -> Result<(Id, u32, Vec<String>)> {
-    let plan = undo_plan(db, message)?;
+    undo(db, turns, undo_plan(db, message)?, take, crate::prompt::UNDID)
+}
+
+/// Undoes only `paths`, the tests you denied (GUARDRAILS section 16), and answers those put back.
+/// Files a command changed have no copy; with none to put back it's refused and nothing changes.
+pub fn undo_only(db: &Db, turns: &std::sync::Mutex<Turns>, message: Id, paths: &[String]) -> Result<Vec<String>> {
+    let mut plan = undo_plan(db, message)?;
+    plan.items.retain(|(pt, i, _)| paths.contains(&pt.path) && !i.gone && !i.conflict);
+    plan.folders.retain(|f| paths.iter().any(|p| p.starts_with(&format!("{}/", f.path))));
+    if plan.items.is_empty() {
+        return Err("These can't be put back: a command changed them, or their copies are gone (kept 24 hours)".into());
+    }
+    let put = plan.items.iter().map(|(pt, ..)| pt.path.clone()).collect();
+    undo(db, turns, plan, &[], &format!("{}, changed tests only", crate::prompt::UNDID)).map(|_| put)
+}
+
+fn undo(
+    db: &Db,
+    turns: &std::sync::Mutex<Turns>,
+    plan: Plan,
+    take: &[String],
+    text: &str,
+) -> Result<(Id, u32, Vec<String>)> {
     let busy = "A task in this project hasn't finished; stop it first";
     if db.project_busy(plan.project)? {
         return Err(busy.into());
     }
-    let divider = db.add_divider(plan.chat, crate::prompt::UNDID)?;
+    let divider = db.add_divider(plan.chat, text)?;
     let lock = |t: &std::sync::Mutex<Turns>| t.lock().unwrap_or_else(|e| e.into_inner()).lease(plan.project, divider);
     let r = if lock(turns) { put_back(db, &plan, divider, take) } else { Err(busy.into()) };
     turns.lock().unwrap_or_else(|e| e.into_inner()).ended(divider);
@@ -757,6 +847,41 @@ pub fn list(p: &Project, rel: &str) -> Result<Vec<String>> {
     Ok(names)
 }
 
+/// Most letters of what a listing shows of the folders inside, names of one folder, and names looked at.
+const INSIDE: usize = 3000;
+const INSIDE_NAMES: usize = 40;
+const INSIDE_LOOKED: usize = 20_000;
+
+/// What the folders inside `rel` hold, up to three deep, as "src/: a.rs b/", the nearest first, so
+/// the model needn't list each. Ignored names are left out, and so are folders it would have to ask to list.
+pub fn inside(p: &Project, rel: &str) -> String {
+    let mut folders: std::collections::BTreeMap<(usize, String), Vec<String>> = Default::default();
+    let mut closed = false;
+    for e in p.walk(rel.trim_end_matches('/')).max_depth(Some(3)).build().flatten().take(INSIDE_LOOKED) {
+        let Some(path) = e.path().strip_prefix(p.root()).ok().and_then(Path::to_str) else { continue };
+        let (Some((folder, name)), 2..) = (path.rsplit_once('/'), e.depth()) else { continue };
+        if !matches!(p.class(folder), Class::Normal | Class::Control) || name.starts_with(TEMP) {
+            continue;
+        }
+        let end = if e.file_type().is_some_and(|t| t.is_dir()) { "/" } else { "" };
+        folders.entry((e.depth(), folder.into())).or_default().push(crate::tools::visible(name, true) + end);
+    }
+    let mut out = String::new();
+    for ((_, folder), mut names) in folders {
+        names.sort();
+        let more = names.len().saturating_sub(INSIDE_NAMES);
+        names.truncate(INSIDE_NAMES);
+        let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+        let line = format!("\n{}/: {}{more}", crate::tools::visible(&folder, true), names.join(" "));
+        if out.len() + line.len() > INSIDE {
+            closed = true;
+            break;
+        }
+        out += &line;
+    }
+    if closed { out + "\n[there are more folders: list one to see inside]" } else { out }
+}
+
 /// The Files panel (F17): `files.find`, `files.list` and `files.read`, read-only, in a project.
 pub fn browse(db: &Db, ask: Ask) -> Result<Reply> {
     let project = match &ask {
@@ -842,6 +967,10 @@ const HIT_NAMES: usize = 20;
 const SKIPPED: usize = 5;
 const HITS_SIZE: usize = 12_000;
 const HIT_LINE: usize = 200;
+/// Memory a pattern may take when read, in bytes.
+const PATTERN_SIZE: usize = 256 << 10;
+/// How far into one line a pattern looks, in bytes: the biggest took 10 s on a line of 2 MB.
+const PATTERN_LINE: usize = 100_000;
 const SEARCH_TIME: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// What a search found: files whose path holds the words, lines that do, and what it left out.
@@ -854,13 +983,24 @@ struct Hits {
     secret: Vec<String>,
     unread: usize,
     more: bool,
+    /// The words were read as a pattern.
+    pattern: bool,
+    /// A line was too long for the pattern to see all of it.
+    cut: bool,
 }
 
 /// `search_files`: lines holding `words` exactly, letter case ignored unless `words` has a capital,
-/// as "path:line: text". If none do and `words` has `|`, any of its parts. Secret files, `.git`,
+/// as "path:line: text". If none do, `words` as a pattern if it looks like one, then any of its
+/// parts between `|`. Secret files, `.git`,
 /// ignored files, links and anything outside the project are never opened. Secret files are named
 /// as skipped, as `list_files` names them, so ordinary code such as `secrets.rs` isn't missed.
-pub fn search(p: &Project, words: &str, rel: &str, stop: &dyn Fn() -> bool) -> Result<(String, String)> {
+pub fn search(
+    p: &Project,
+    words: &str,
+    (rel, only): (&str, &str),
+    stop: &dyn Fn() -> bool,
+) -> Result<(String, String)> {
+    let only = only_files(p, only)?;
     if words.trim().is_empty() || words.contains('\n') {
         return Err("Search for some words on one line".into());
     }
@@ -870,22 +1010,19 @@ pub fn search(p: &Project, words: &str, rel: &str, stop: &dyn Fn() -> bool) -> R
     if p.open_dir(rel).is_err() {
         p.open_read(rel)?; // one file; says why if it's neither
     }
-    let mut hits = search_for(p, &[words], rel, stop);
-    if hits.names.is_empty() && hits.lines.is_empty() && !hits.more && words.contains('|') {
-        let parts: Vec<&str> = words.split('|').map(str::trim).filter(|w| !w.is_empty()).collect();
-        hits = search_for(p, &parts, rel, stop);
-    }
+    let (hits, how) = look(p, words, (rel, &only), stop);
     let (files, lines) = (hits.names.len(), hits.lines.len());
     let mut out: Vec<String> = hits.names.iter().map(|n| format!("file: {n}")).chain(hits.lines).collect();
+    if hits.pattern {
+        out.insert(0, "[nothing has these exact words, so they were read as a pattern]".into());
+    }
     if out.is_empty() {
         let case = if any_case(&[words]) {
             "small and capital letters count as the same"
         } else {
             "capitals count, as you used one"
         };
-        out.push(format!(
-            "Nothing found. It looks for these exact words, not a pattern; {case}. Try fewer or other words."
-        ));
+        out.push(format!("Nothing found. It looks for these exact words, {how}; {case}. Try fewer or other words."));
     }
     if hits.more {
         out.push("[there is more: search a folder or for more words]".into());
@@ -896,6 +1033,9 @@ pub fn search(p: &Project, words: &str, rel: &str, stop: &dyn Fn() -> bool) -> R
         let named = hits.secret[..hits.secret.len().min(SKIPPED)].join(", ");
         out.push(format!("[not searched, as their names look secret: {named}{more}]"));
     }
+    if hits.cut {
+        out.push("[a pattern looks only at the first 100,000 letters of a line; some are longer]".into());
+    }
     if hits.unread > 0 {
         out.push(format!("[{} files weren't searched: over 2 MB, or they couldn't be read]", hits.unread));
     }
@@ -903,26 +1043,110 @@ pub fn search(p: &Project, words: &str, rel: &str, stop: &dyn Fn() -> bool) -> R
     Ok((out.join("\n"), you))
 }
 
+/// Looks for `words` exactly, then as a pattern, then for its parts, until something is found. Also
+/// says how a pattern was taken.
+fn look(p: &Project, words: &str, within: Within, stop: &dyn Fn() -> bool) -> (Hits, String) {
+    let none = |h: &Hits| h.names.is_empty() && h.lines.is_empty() && !h.more;
+    let mut hits = search_for(p, &exact(&[words]), within, stop);
+    let (mut how, pattern) = ("not a pattern".to_string(), pattern(words));
+    if none(&hits)
+        && let Some(pattern) = pattern
+    {
+        match pattern {
+            Ok(re) => {
+                how = "or this pattern".into();
+                let cut = std::cell::Cell::new(false);
+                let at = |text: &str| {
+                    cut.set(cut.get() || text.len() > PATTERN_LINE);
+                    let text = &text[..text.floor_char_boundary(PATTERN_LINE)];
+                    re.find(text).map(|m| text[..m.start()].chars().count())
+                };
+                hits = search_for(p, &at, within, stop);
+                (hits.pattern, hits.cut) = (!none(&hits), cut.get());
+            }
+            Err(why) => how = why,
+        }
+    }
+    if none(&hits) && words.contains('|') {
+        let parts: Vec<&str> = words.split('|').map(str::trim).filter(|w| !w.is_empty()).collect();
+        hits = search_for(p, &exact(&parts), within, stop);
+    }
+    (hits, how)
+}
+
+/// Which files a search opens: those matching `only`, such as `*.rs` or `src/**/*.{js,ts}`, read
+/// as one line of a `.gitignore`; all if it's empty. It only narrows: ignored files stay closed.
+fn only_files(p: &Project, only: &str) -> Result<Option<ignore::gitignore::Gitignore>> {
+    if only.trim().is_empty() {
+        return Ok(None);
+    }
+    let wrong = || format!("{}: give file names such as *.rs or src/**/*.ts", crate::tools::visible(only, true));
+    if only.starts_with(['!', '#']) || only.contains('\n') {
+        return Err(wrong());
+    }
+    let mut b = ignore::gitignore::GitignoreBuilder::new(p.root());
+    b.add_line(None, only.trim()).map_err(|_| wrong())?;
+    b.build().map(Some).map_err(|_| wrong())
+}
+
 /// Whether letter case is ignored: yes, unless the words have a capital.
 fn any_case(words: &[&str]) -> bool {
     !words.iter().any(|w| w.chars().any(char::is_uppercase))
 }
 
-fn search_for(p: &Project, words: &[&str], rel: &str, stop: &dyn Fn() -> bool) -> Hits {
-    let (mut hits, began) = (Hits::default(), std::time::Instant::now());
+/// Where in a text the words are, in letters from its start.
+type Finds<'a> = dyn Fn(&str) -> Option<usize> + 'a;
+
+/// Finds any of `words` exactly.
+fn exact<'a>(words: &'a [&'a str]) -> impl Fn(&str) -> Option<usize> + 'a {
     let any_case = any_case(words);
-    let holds = |text: &str| {
+    move |text| {
         let low = any_case.then(|| text.to_lowercase());
         let text = low.as_deref().unwrap_or(text);
         words.iter().find_map(|w| text.find(w).map(|at| text[..at].chars().count()))
-    };
+    }
+}
+
+/// `words` as a pattern, if they have a sign only patterns use; or why they can't be one. The
+/// library's time grows with the text only, never out of hand, and `PATTERN_SIZE` bounds the rest.
+fn pattern(words: &str) -> Option<Result<Regex>> {
+    if !words.contains(['\\', '*', '+', '?', '[', '^', '$']) {
+        return None;
+    }
+    let mut plain = String::new(); // without \S and the like, whose capital isn't a letter to find
+    let mut letters = words.chars();
+    while let Some(c) = letters.next() {
+        if c == '\\' {
+            letters.next();
+        } else {
+            plain.push(c)
+        }
+    }
+    let syntax = regex_automata::util::syntax::Config::new().case_insensitive(any_case(&[&plain]));
+    let size = Regex::config().nfa_size_limit(Some(PATTERN_SIZE));
+    Some(match Regex::builder().configure(size).syntax(syntax).build(words) {
+        Ok(re) if re.is_match("") => Err("not a pattern, as this one fits every line".into()),
+        Ok(re) => Ok(re),
+        Err(e) if e.size_limit().is_some() => Err("not a pattern, as this one is too big".into()),
+        Err(_) => Err("not a pattern, as this isn't a whole one".into()),
+    })
+}
+
+type Within<'a> = (&'a str, &'a Option<ignore::gitignore::Gitignore>);
+
+fn search_for(p: &Project, holds: &Finds, (rel, only): Within, stop: &dyn Fn() -> bool) -> Hits {
+    let (mut hits, began) = (Hits::default(), std::time::Instant::now());
+    let over = || stop() || began.elapsed() > SEARCH_TIME;
     let walk = p.walk(rel.trim_end_matches('/')).sort_by_file_name(|a, b| a.cmp(b)).build();
     for e in walk.flatten().filter(|e| e.file_type().is_some_and(|t| t.is_file())) {
-        if stop() || began.elapsed() > SEARCH_TIME || hits.lines.len() >= HITS || hits.size >= HITS_SIZE {
+        if over() || hits.lines.len() >= HITS || hits.size >= HITS_SIZE {
             hits.more = true;
             break;
         }
         let Some(path) = e.path().strip_prefix(p.root()).ok().and_then(Path::to_str) else { continue };
+        if only.as_ref().is_some_and(|o| !o.matched_path_or_any_parents(e.path(), false).is_ignore()) {
+            continue;
+        }
         let shown = crate::tools::visible(path, false);
         if !matches!(p.class(path), Class::Normal | Class::Control) {
             hits.secret.extend((p.class(path) == Class::Secret).then_some(shown));
@@ -947,8 +1171,13 @@ fn search_for(p: &Project, words: &[&str], rel: &str, stop: &dyn Fn() -> bool) -
                 key_block = !line.contains("-----END ");
                 continue;
             }
-            // Keys are hidden before the line is cut, so half of one is never shown or found.
-            let Some(line) = holds(line).map(|_| crate::secrets::hide_keys(line)) else { continue };
+            // Keys are hidden before anything is looked for or cut: half of one is never shown, and
+            // what's found never depends on one, or a key could be guessed letter by letter.
+            let line = crate::secrets::hide_keys(line);
+            if over() {
+                hits.more = true;
+                break;
+            }
             let Some(at) = holds(&line) else { continue };
             if hits.lines.len() >= HITS || hits.size >= HITS_SIZE {
                 hits.more = true;
@@ -1146,6 +1375,38 @@ mod tests {
         assert!(replace(b"a", "", "c").is_err());
         assert!(replace(b"\x00\x01binary", "b", "c").unwrap_err().contains("isn't UTF-8"));
         assert!(replace(b"\xff\xfeh\x00i\x00", "h", "c").is_err(), "UTF-16");
+    }
+
+    #[test]
+    fn a_failed_edit_is_shown_the_closest_lines_as_they_are() {
+        let file = b"use a;\n\nfn total(x: u32) -> u32 {\n    let y = x + 1;\n    y * 2\n}\n\nfn other() {}\n";
+        let (said, lines) = near(file, "fn total(x: u32) -> u32 {\n  let y = x + 1;\n  y * 2\n}", "z").unwrap();
+        assert!(said.starts_with("Only spaces or line breaks differ. Lines 2 to 7"), "{said}");
+        assert!(lines.unwrap().contains("\n    let y = x + 1;\n    y * 2\n"), "with their real spaces");
+        let (said, lines) = near(file, "fn total(x: u32) -> u32 {\n    y * 3\n}", "z").unwrap();
+        assert!(said.starts_with("Lines ") && lines.unwrap().contains("    y * 2"), "a line left out, another wrong");
+        assert_eq!(near(file, "class Basket(Shop):\n    pass", "z"), None, "nothing is close");
+        assert_eq!(near(b"", "x", "z"), None);
+        let windows = near(b"one two\r\n\tthree four\r\n", "one two\n    three four", "z").unwrap();
+        assert!(windows.0.starts_with("Only spaces"), "{windows:?}");
+    }
+
+    #[test]
+    fn a_failed_edit_says_where_repeats_are_and_if_its_already_done() {
+        let (said, lines) = near(b"a b\nc\na b\n", "a b", "d").unwrap();
+        assert!(said.starts_with("It starts on lines 1, 3. ") && lines.is_none(), "{said}");
+        let many = near("x = 1\n".repeat(9).as_bytes(), "x = 1", "d").unwrap().0;
+        assert!(many.starts_with("It starts on lines 1, 2, 3, 4, 5 and others."), "{many}");
+        let done = near(b"one\nlet total = 2;\n", "let total = 1;", "let total = 2;").unwrap();
+        assert_eq!(done, ("The new text is already in the file, on line 2".into(), None));
+    }
+
+    #[test]
+    fn attack_b_a_failed_edit_shows_no_lines_of_a_file_holding_a_key() {
+        let k = ["PRIVATE", "KEY"].join(" "); // in pieces, so the secret check doesn't take it for a real one
+        let text = format!("let a = 1;\n-----BEGIN {k}-----\nMIIEabc\nMIIEdef\n-----END {k}-----\n");
+        let (said, lines) = near(text.as_bytes(), "MIIEabc\nMIIEdeg", "z").unwrap();
+        assert!(lines.is_none() && !said.contains("MIIE"), "{said}");
     }
 
     #[test]
@@ -1467,6 +1728,47 @@ mod tests {
     }
 
     #[test]
+    fn a_listing_shows_the_folders_inside_nearest_first_within_its_limits() {
+        let s = setup();
+        let put = |rel: &str| {
+            std::fs::create_dir_all(s.path(rel).parent().unwrap()).unwrap();
+            std::fs::write(s.path(rel), "x").unwrap();
+        };
+        ["lib/a.rs", "lib/deep/b.rs", "lib/deep/er/c.rs", "node_modules/z/q.js", ".ssh/id", ".git/config"]
+            .into_iter()
+            .for_each(put);
+        std::fs::write(s.path(".gitignore"), "node_modules/\n").unwrap();
+        let seen = inside(&s.p, ".");
+        assert!(seen.contains("\nlib/: a.rs deep/\n") && seen.contains("\nlib/deep/: b.rs er/"), "{seen}");
+        assert!(seen.find("src/:").unwrap() < seen.find("lib/deep/:").unwrap(), "nearest first: {seen}");
+        for gone in ["c.rs", "q.js", "id", "config"] {
+            assert!(!seen.contains(gone), "{gone} in {seen}");
+        }
+        assert_eq!(inside(&s.p, "lib"), "\nlib/deep/: b.rs er/\nlib/deep/er/: c.rs", "three deep from there");
+        (0..60).for_each(|i| put(&format!("many/f{i:02}")));
+        assert!(inside(&s.p, ".").contains(" f39 and 20 more"));
+        (0..200).for_each(|i| put(&format!("wide/folder-{i:03}/some-file-name.txt")));
+        let seen = inside(&s.p, ".");
+        assert!(seen.len() < INSIDE + 100 && seen.ends_with("list one to see inside]"), "{}", seen.len());
+    }
+
+    #[test]
+    fn a_search_can_keep_to_some_files_but_never_opens_ignored_ones() {
+        let s = setup();
+        for (rel, text) in [("a.rs", "apple"), ("lib/b.rs", "apple"), ("lib/c.ts", "apple"), ("out.rs", "apple")] {
+            std::fs::create_dir_all(s.path(rel).parent().unwrap()).unwrap();
+            std::fs::write(s.path(rel), text).unwrap();
+        }
+        std::fs::write(s.path(".gitignore"), "out.rs\n").unwrap();
+        let found = |only: &str| search(&s.p, "apple", ("", only), &|| false).map(|f| f.0);
+        assert_eq!(found("*.rs").unwrap(), "a.rs:1: apple\nlib/b.rs:1: apple");
+        assert_eq!(found("lib/*.{rs,ts}").unwrap(), "lib/b.rs:1: apple\nlib/c.ts:1: apple");
+        assert!(found("*.go").unwrap().starts_with("Nothing found"));
+        assert!(found("").unwrap().contains("c.ts") && !found("").unwrap().contains("out.rs"));
+        assert!(found("!*.rs").is_err() && found("# x").is_err());
+    }
+
+    #[test]
     fn code_is_found_by_its_words_and_by_file_name() {
         let (_t, p) = project();
         let put = |n: &str, b: &str| {
@@ -1478,7 +1780,7 @@ mod tests {
         put("other/x.min.js", &format!("{}total{}", "é".repeat(5000), "y".repeat(5000)));
         put("ignored/a.rs", "total");
         put(".gitignore", "ignored/\n");
-        let find = |w: &str, at: &str| search(&p, w, at, &|| false).unwrap();
+        let find = |w: &str, at: &str| search(&p, w, (at, ""), &|| false).unwrap();
         let (all, you) = find("total", "");
         assert!(all.contains(
             "lib/cart.rs:1: fn total() {}\nlib/cart.rs:2: // Total of the cart\nlib/deep/tax.rs:1: use total;"
@@ -1496,7 +1798,7 @@ mod tests {
         assert!(none.starts_with("Nothing found") && none.contains("count as the same"), "{none}");
         assert!(capital.starts_with("Nothing found") && capital.contains("capitals count"), "{capital}");
         assert!(!none.contains("not searched"), "nothing was skipped");
-        assert!(search(&p, " ", "", &|| false).is_err() && search(&p, "a", "gone", &|| false).is_err());
+        assert!(search(&p, " ", ("", ""), &|| false).is_err() && search(&p, "a", ("gone", ""), &|| false).is_err());
     }
 
     #[test]
@@ -1512,7 +1814,7 @@ mod tests {
         std::os::unix::fs::symlink(t.0.join("away/a.txt"), p.root().join("link.txt")).unwrap();
         std::fs::hard_link(t.0.join("away/a.txt"), p.root().join("second.txt")).unwrap();
         for w in ["needle", "server", ".env"] {
-            let (all, _) = search(&p, w, "", &|| false).unwrap();
+            let (all, _) = search(&p, w, ("", ""), &|| false).unwrap();
             assert!(all.starts_with("Nothing found"), "{w}: {all}");
             let skipped = "[not searched, as their names look secret: .env, .ssh/config, server.pem]";
             assert!(all.ends_with(skipped), "only named as skipped: {all}");
@@ -1520,10 +1822,10 @@ mod tests {
         for n in 0..4 {
             std::fs::write(p.root().join(format!("{n}.pem")), "needle").unwrap();
         }
-        let (all, _) = search(&p, "needle", "", &|| false).unwrap();
+        let (all, _) = search(&p, "needle", ("", ""), &|| false).unwrap();
         assert!(all.ends_with(".env, .ssh/config, 0.pem, 1.pem, 2.pem and 2 more]"), "{all}");
         for at in ["../away", "link", ".env", ".ssh", "/etc", "link.txt", ".git", ".git/config"] {
-            let r = search(&p, "needle", at, &|| false);
+            let r = search(&p, "needle", (at, ""), &|| false);
             assert!(!r.is_ok_and(|(all, _)| all.contains(":1:")), "{at}");
         }
     }
@@ -1536,18 +1838,83 @@ mod tests {
         let kind = "RSA PRIVATE KEY"; // apart, so the secret check doesn't take this fake for a real one
         let block = format!("-----BEGIN {kind}-----\nneedleMIIE\n-----END {kind}-----\nneedle after");
         std::fs::write(p.root().join("a.txt"), format!("{cut}\n{block}\n")).unwrap();
-        let (all, _) = search(&p, "needle", "", &|| false).unwrap();
+        let (all, _) = search(&p, "needle", ("", ""), &|| false).unwrap();
         assert!(!all.contains("ghp_") && !all.contains("MIIE") && all.contains("a.txt:5: needle after"), "{all}");
-        assert!(search(&p, "a1b2a1", "", &|| false).unwrap().0.starts_with("Nothing found"), "no guessing at a key");
+        assert!(
+            search(&p, "a1b2a1", ("", ""), &|| false).unwrap().0.starts_with("Nothing found"),
+            "no guessing at a key"
+        );
+    }
+
+    #[test]
+    fn a_search_reads_words_as_a_pattern_only_if_nothing_has_them() {
+        let (_t, p) = project();
+        let text = "fn load_test() {}\nfn save() {}\na.*b\naxxb\nTOTAL = 12\nétat 5\nfoo.bar\n";
+        std::fs::write(p.root().join("a.rs"), text).unwrap();
+        let find = |w: &str| search(&p, w, ("", ""), &|| false).unwrap().0;
+        let read = "[nothing has these exact words, so they were read as a pattern]\n";
+        assert_eq!(find(r"fn \w+_test\("), format!("{read}a.rs:1: fn load_test() {{}}"));
+        assert_eq!(find("a.*b"), "a.rs:3: a.*b", "exact words come first, and say nothing of patterns");
+        assert_eq!(find(r"^total\s+=\s\d+$"), format!("{read}a.rs:5: TOTAL = 12"), "capitals ignored");
+        assert_eq!(find(r"^\S+ = \d"), format!("{read}a.rs:5: TOTAL = 12"), "\\S isn't a capital");
+        assert!(find(r"^Total\s").starts_with("Nothing found") && find(r"^\w+ 5$").contains("état"));
+        assert!(find("fn l.*|^foo").contains("a.rs:1:") && find("fn l.*|^foo").contains("a.rs:7:"));
+        assert!(find("foo(bar)").contains("not a pattern;"), "brackets and dots alone are ordinary code");
+        assert!(find("foo[").contains("isn't a whole one") && find("q*").contains("fits every line"));
+        assert!(find(r"\w{900}\w{900}+").contains("too big"));
+        assert!(find("zz[|save").contains("a.rs:2:"), "a broken pattern still falls back to its parts");
+        assert!(find(r"zz\d+").contains("these exact words, or this pattern;"));
+    }
+
+    /// The worst patterns, on a line as long as a file may be: the time stays bounded.
+    #[test]
+    fn a_pattern_cant_hang_a_search() {
+        let (_t, p) = project();
+        let mut n = 1u32; // a jumble of a and b, so the library can't reuse what it worked out
+        let jumble = |_| {
+            n = n.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            if n >> 31 == 0 { 'a' } else { 'b' }
+        };
+        let line: String = (0..LIMIT).map(jumble).collect();
+        std::fs::write(p.root().join("long.txt"), line).unwrap();
+        let worst = [
+            r"(a+)+\d$",
+            r"(a?a?b?)+\d",
+            r"(a*)*\d",
+            r"([a-z]+\s*)+\d",
+            r"a.{90}b\d",
+            r"[ab]*a[ab]{200}\d",
+            r"(x|a).{0,400}\d+",
+            r"(\w?){60}a[ab]{99}\d",
+        ];
+        for w in worst {
+            let began = std::time::Instant::now();
+            let r = search(&p, w, ("", ""), &|| false).unwrap();
+            assert!(r.0.starts_with("Nothing found") && began.elapsed() < SEARCH_TIME, "{w}: {r:?}");
+            assert!(r.0.contains("some are longer") || r.0.contains("too big"), "{w}: {r:?}");
+        }
+    }
+
+    #[test]
+    fn attack_b_a_pattern_cant_guess_a_key_letter_by_letter() {
+        let (_t, p) = project();
+        std::fs::write(p.root().join("a.txt"), format!("token ghp_{}\n", "a1b2".repeat(9))).unwrap();
+        let find = |w: &str| search(&p, w, ("", ""), &|| false).unwrap().0;
+        for (right, wrong) in
+            [("ghp_a.*|key hidden+", "ghp_z.*|key hidden+"), ("ghp_a1|key hidden", "ghp_z1|key hidden")]
+        {
+            assert_eq!(find(right), find(wrong), "a right guess looks like a wrong one");
+        }
+        assert!(find(r"ghp_\w+").starts_with("Nothing found") && find(r"^token.*").contains("[key hidden]"));
     }
 
     #[test]
     fn a_search_is_short_and_stops_when_asked() {
         let (_t, p) = project();
         std::fs::write(p.root().join("many.txt"), "word\n".repeat(500)).unwrap();
-        let (all, you) = search(&p, "word", "", &|| false).unwrap();
+        let (all, you) = search(&p, "word", ("", ""), &|| false).unwrap();
         assert!(all.lines().count() == 101 && all.ends_with("more words]") && you == "100 lines", "{you}");
-        let stopped = search(&p, "word", "", &|| true).unwrap();
+        let stopped = search(&p, "word", ("", ""), &|| true).unwrap();
         assert!(stopped.0.contains("there is more") && stopped.1 == "0 lines", "Stop ends it: {stopped:?}");
     }
 }

@@ -48,7 +48,7 @@ Safety rules are in [GUARDRAILS.md](../GUARDRAILS.md). This document is the over
 | Storage | SQLite | One local file, reliable |
 | From macOS | `trash`, `curl`, `sandbox-exec`, `git` (Xcode) | Nothing to add |
 
-- **Nine Rust libraries and no Swift ones.** The list, versions and reasons are in the [map](backend/0-MAP.md), section 5.
+- **Ten Rust libraries and no Swift ones.** The list, versions and reasons are in the [map](backend/0-MAP.md), section 5.
 - Rust came from Homebrew without `rustup`, so the project can't switch Rust versions automatically. CI pins one.
 - The Codex CLI (Apache-2.0, mostly Rust) is worth studying for its sandbox. Any copied code must be credited.
 
@@ -133,12 +133,12 @@ The steps are in [Backend 1](backend/1-RUNTIME.md), sections 4–6.
 
 | Model | Engine | Reported abilities | Effort menu |
 |---|---|---|---|
-| Inkling 2 Mini IQ3 | llama.cpp | Tools, thinking (from its template) | Low, Medium, High |
-| Qwen 3.6 35B | Ollama | Tools, thinking | Off, On |
-| Qwen 3.8 27B | Ollama | Tools, thinking | Off, On |
+| Unsloth Inkling-2-Mini UD-IQ3_XXS | llama.cpp | Tools, thinking (from its template) | Low, Medium, High |
+| Unsloth Qwen3.6-35B-A3B UD-IQ3_S | Ollama | Tools, thinking | Off, On |
+| Unsloth Qwen3.8-27B IQ4_XS | Ollama | Tools, thinking | Off, On |
 | Gemma 4 12B | Ollama | Tools, thinking | Off, On |
-| Gemma 4 26B | Ollama | Tools | Hidden |
-| Muse Glimmer 30B (q3, q2) | Ollama | Tools | Hidden |
+| Unsloth gemma-4-26B-A4B-it UD-IQ4_XS | Ollama | Tools | Hidden |
+| Unsloth Muse-Glimmer-30B UD-Q3_K_XL, UD-IQ2_XXS | Ollama | Tools | Hidden |
 | `gpt-oss:20b-cloud` | — | Remote | **Never shown** |
 
 "Reported" means the engine says so. Only Inkling has been tested with this kind of tool loop; an earlier browser project tested Qwen 3.6 for browsing.
@@ -159,7 +159,7 @@ If loading fails, the app shows the reason in plain words and offers the previou
 - Private socket, random key in a file, offline, one chat at a time, 32k context set by Localsmith. The model's own default is a million.
 - Context checkpoints limited to 2 (default 32), about 170 MB each by estimate.
 - Prompt cache off. **This build's default is 8 GB**, which may be part of why swap grew in my tests.
-- Inkling's draft model is used automatically when there's 3 GB to spare: about 0.5 GB more, and 32–37 s against 38–50 s in a small test. There's no switch. Stage 0 checks that answers don't get worse.
+- Inkling's draft model is used automatically when it fits too *(25 Dec; it said "3 GB to spare", which the code never checked)*: about 0.5 GB more, and 32–37 s against 38–50 s in a small test. There's no switch. Stage 0 checks that answers don't get worse.
 - It ships with Unsloth's app today. Before release, the app needs its own way to find or install one.
 
 **Ollama settings**
@@ -172,8 +172,8 @@ If loading fails, the app shows the reason in plain words and offers the previou
 
 | Tool | Input | Output limit |
 |---|---|---|
-| `list_files` | Folder, depth up to 3 | 300 names |
-| `search_files` | Words, and a folder or file if wanted | 100 lines, 20 file names |
+| `list_files` | Folder | 500 names in it, then what the folders inside hold, 3 deep, 3,000 letters |
+| `search_files` | Words, or a pattern if nothing has them, and a folder or file, and which files (`*.rs`), if wanted | 100 lines, 20 file names |
 | `read_file` | Path, start line, count | 400 lines, 6,000 characters |
 | `create_file` | Path, text | — |
 | `edit_file` | Path, exact old text, new text | — |
@@ -190,7 +190,7 @@ If loading fails, the app shows the reason in plain words and offers the previou
 1. You set one command per project, such as `make test`. The app may suggest one, but you approve the exact text.
 2. After a task edits files, it runs in the sandbox.
 3. **Pass:** record it with a fingerprint of the files.
-4. **Fail:** send the last 4,000 characters of output to the model and let it fix things.
+4. **Fail:** send the output to the model and let it fix things. Long output is cut as any command's is: the first 1,000 and last 5,000 characters, since the first error is often the cause.
 5. After 3 tries, stop and show what's left.
 6. If the command can't start or times out, it says "Couldn't run", not "Failed".
 7. If test files or control files changed, say so beside the result.

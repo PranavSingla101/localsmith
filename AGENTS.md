@@ -24,9 +24,10 @@ A Mac app that runs a coding agent on local models. Swift app (`app/`) and one R
 - **One stage at a time, one branch per stage.** Nothing is committed, pushed or merged without the user's OK.
 - **Tests with the code**, not after. Every rule has a test that fails when the rule is removed.
 - **Report real numbers**, failures included.
+- **Name the whole model in every evaluation**, each time: maker, model, any fine-tune, exact quant, engine and settings, such as `Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp, 32k)`.
 - **Guardrails:** a change to one needs a dated entry in [docs/DECISIONS.md](docs/DECISIONS.md) and the user's approval first.
 - **Simple code** ([map section 2](docs/backend/0-MAP.md)): the 24 core files only; no async; no file over its limit or 500 lines; no function over 60 lines; unsafe Rust only in `mac.rs`; only the listed files start programs or open connections. `make lint` checks these.
-- **Libraries:** the nine in map section 5, pinned with `=`, added only when first used. None in Swift. A new one needs a written reason and the user's OK.
+- **Libraries:** the ten in map section 5, pinned with `=`, added only when first used. None in Swift. A new one needs a written reason and the user's OK.
 - **Rust 1.99.1** from Homebrew, no rustup. `rust-toolchain.toml` pins the same for CI; lint fails if they differ.
 - **Builds are signed with the Apple Development certificate, never ad-hoc**, so the Documents permission survives rebuilds. `SIGN=none` is for CI only and builds into `build/unsigned/`.
 - **No real secrets.** Tests make fake ones in temporary folders.

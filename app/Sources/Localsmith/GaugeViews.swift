@@ -98,7 +98,7 @@ struct ContextRing: View {
                 Circle().trim(from: 0, to: facts.share).stroke(Color(colour), lineWidth: 2.5).rotationEffect(
                     .degrees(-90))
             }
-            .frame(width: 14, height: 14)
+            .frame(width: 14, height: 14).contentShape(.circle)  // its middle takes clicks too
         }
         .buttonStyle(.plain)
         .help(facts.summary)

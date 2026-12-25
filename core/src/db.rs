@@ -49,12 +49,17 @@ pub struct ProjectRow {
     pub name: String,
     pub path: String,
     pub file_id: String,
+    /// Commands may read `.env` files now (GUARDRAILS section 8).
     pub env: bool,
+    /// That was turned off, but you haven't confirmed that copies may remain.
+    pub env_left: bool,
     pub notes: Option<String>,
     /// Secret names you added (GUARDRAILS section 8).
     pub secrets: Vec<String>,
     /// The check command you set, as you typed it (ARCHITECTURE section 9).
     pub check: Option<String>,
+    /// Commands you always allow here, unused ones past 30 days left out.
+    pub rules: Vec<Rule>,
 }
 
 /// Each step upgrades by one version; `PRAGMA user_version` counts the steps done.
@@ -697,7 +702,9 @@ impl Db {
 
     /// Every project, oldest first.
     pub fn projects(&self) -> Result<Vec<ProjectRow>> {
-        let sql = "SELECT id, name, path, IFNULL(file_id, ''), env_on != 0, notes_hash, secrets, check_cmd FROM projects ORDER BY id";
+        let sql =
+            "SELECT id, name, path, IFNULL(file_id, ''), env_on = 1, notes_hash, secrets, check_cmd, env_on = 2, rules
+                   FROM projects ORDER BY id";
         let mut q = self.conn.prepare(sql).map_err(err)?;
         let row = |r: &rusqlite::Row| {
             Ok(ProjectRow {
@@ -709,6 +716,8 @@ impl Db {
                 notes: r.get(5)?,
                 secrets: serde_json::from_str(&r.get::<_, String>(6)?).unwrap_or_default(),
                 check: r.get(7)?,
+                env_left: r.get(8)?,
+                rules: kept(serde_json::from_str(&r.get::<_, String>(9)?).unwrap_or_default()),
             })
         };
         q.query_map([], row).map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)
@@ -905,7 +914,24 @@ impl Db {
                 THEN json_set(settings, '$.context', json_extract(?6, '$.context'),
                     '$.tools', json(IIF(json_extract(?6, '$.tools') = 1, 'true', 'false')))
                 ELSE settings END";
-        self.conn.execute(sql, params![key, engine, file, size, header, record]).map(drop).map_err(err)
+        let moved = self.under_another_name(key, file, size)?;
+        self.conn.execute(sql, params![key, engine, file, size, header, record]).map_err(err)?;
+        let Some((settings, load_ms, memory, tested)) = moved else { return Ok(()) };
+        let sql = "UPDATE models SET settings = ?2, load_ms = ?3, memory = ?4, tested = ?5 WHERE key = ?1";
+        self.conn.execute(sql, params![key, settings, load_ms, memory, tested]).map(drop).map_err(err)
+    }
+
+    /// What was saved for this very file under another key, if `key` isn't already its own. A
+    /// model's key gets its account in front while another has its name, so it can change.
+    fn under_another_name(&self, key: &str, file: &str, size: u64) -> Result<Option<Measures>> {
+        let sql =
+            "WITH known AS (SELECT *, IIF(json_valid(file), json_extract(file, '$.file'), file) AS path FROM models),
+                want AS (SELECT IIF(json_valid(?2), json_extract(?2, '$.file'), ?2) AS path)
+            SELECT settings, load_ms, memory, tested FROM known WHERE path = (SELECT path FROM want) AND size = ?3
+                AND NOT EXISTS (SELECT 1 FROM known WHERE key = ?1 AND path = (SELECT path FROM want))
+            ORDER BY json_extract(settings, '$.checked') IS NULL, tested DESC LIMIT 1";
+        let row = |r: &rusqlite::Row| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?));
+        self.conn.query_row(sql, params![key, file, size], row).optional().map_err(err)
     }
 
     /// A model's test-task score. It decides trust from then on: 2 in 3 or better gets 32k
@@ -926,12 +952,13 @@ impl Db {
         self.conn.query_row(sql, [key], row).optional().map_err(err)
     }
 
-    /// What a successful load measured. Speed, in tokens per second, and the context the memory
-    /// was measured at go in the record.
-    pub fn measured(&self, key: &str, load_ms: u64, memory: u64, speed: f64, context: u32) -> Result<()> {
-        let sql = "UPDATE models SET load_ms = ?2, memory = ?3, tested = ?4,
-            settings = json_set(settings, '$.speed', round(?5, 1), '$.measured_at', ?6) WHERE key = ?1";
-        self.conn.execute(sql, params![key, load_ms, memory, now(), speed, context]).map(drop).map_err(err)
+    /// What a successful load measured. Speed, in tokens per second, the context the memory was
+    /// measured at, and whether a helper was loaded too go in the record.
+    pub fn measured(&self, key: &str, m: &crate::engine::Measured, context: u32, helped: bool) -> Result<()> {
+        let sql = "UPDATE models SET load_ms = ?2, memory = ?3, tested = ?4, settings = json_set(settings,
+            '$.speed', round(?5, 1), '$.measured_at', ?6, '$.helped', json(IIF(?7, 'true', 'false'))) WHERE key = ?1";
+        let row = params![key, m.load_ms, m.memory, now(), m.speed, context, helped];
+        self.conn.execute(sql, row).map(drop).map_err(err)
     }
 
     /// The memory a model's last load measured, if it has loaded.
@@ -1005,7 +1032,11 @@ impl Db {
             self.conn.execute(sql, [project]).map_err(err)?;
         } else {
             let sql = "UPDATE projects SET env_on = 2 WHERE id = ?1 AND env_on = 1";
-            self.conn.execute(sql, [project]).map_err(err)?;
+            // Chats made or moved here while it was on may hold a value too.
+            if self.conn.execute(sql, [project]).map_err(err)? > 0 {
+                let sql = "UPDATE chats SET read_secret = 1, browser = 0 WHERE project = ?1";
+                self.conn.execute(sql, [project]).map_err(err)?;
+            }
         }
         self.log("env", &format!("project {project}: commands may read .env {}", if on { "on" } else { "off" }))
     }
@@ -1326,6 +1357,15 @@ impl Db {
         self.conn.execute(sql, params![task, json]).map(|_| ()).map_err(err)
     }
 
+    /// The chat's latest task and its evidence line, if it has one.
+    pub fn latest_evidence(&self, chat: Id) -> Result<Option<(Id, Evidence)>> {
+        let sql =
+            format!("SELECT m.id, m.evidence FROM messages m WHERE m.chat = ?1 AND m.role = 'you' AND {LAST_TASK}");
+        let row = |r: &rusqlite::Row| Ok((r.get(0)?, r.get::<_, Option<String>>(1)?));
+        let found: Option<(Id, Option<String>)> = self.conn.query_row(&sql, [chat], row).optional().map_err(err)?;
+        Ok(found.and_then(|(id, e)| Some((id, serde_json::from_str(&e?).ok()?))))
+    }
+
     /// Tasks a crash interrupted that have no evidence line yet: (chat, message).
     pub fn interrupted_unproven(&self) -> Result<Vec<(Id, Id)>> {
         let sql = "SELECT chat, id FROM messages WHERE role = 'you' AND state = 'interrupted' AND evidence IS NULL";
@@ -1485,15 +1525,36 @@ impl Db {
             .map_err(err)
     }
 
+    /// Removes the rule for one exact command, in one step, so a task marking another rule used
+    /// at the same moment can't bring it back from an older list.
+    pub fn forget_rule(&self, project: Id, command: &str) -> Result<()> {
+        let sql = "UPDATE projects SET rules = (SELECT json_group_array(json(value)) FROM json_each(rules)
+                   WHERE json_extract(value, '$.command') != ?2) WHERE id = ?1";
+        self.conn.execute(sql, params![project, command]).map_err(err)?;
+        self.log("project", &format!("project {project}: an always-allowed command removed"))
+    }
+
+    /// Marks a rule used now, if it's still there (you may have just removed it).
+    pub fn use_rule(&self, project: Id, rule: &Rule) -> Result<()> {
+        let sql = "UPDATE projects SET rules = (SELECT json_group_array(json(CASE
+                       WHEN json_extract(value, '$.command') = ?2 AND json_extract(value, '$.sandbox') = ?3
+                       THEN json_set(value, '$.used', ?4) ELSE value END)) FROM json_each(rules)) WHERE id = ?1";
+        self.conn.execute(sql, params![project, rule.command, rule.sandbox, now()]).map(|_| ()).map_err(err)
+    }
+
     /// Saves the project's rules, dropping any unused for 30 days.
     pub fn set_rules(&self, project: Id, rules: &[Rule]) -> Result<()> {
-        let kept: Vec<&Rule> = rules.iter().filter(|r| now().saturating_sub(r.used) <= RULE_SECS).collect();
-        let text = serde_json::to_string(&kept).map_err(err)?;
+        let text = serde_json::to_string(&kept(rules.to_vec())).map_err(err)?;
         self.conn
             .execute("UPDATE projects SET rules = ?1 WHERE id = ?2", params![text, project])
             .map(|_| ())
             .map_err(err)
     }
+}
+
+/// Rules used in the last 30 days (GUARDRAILS section 11).
+fn kept(rules: Vec<Rule>) -> Vec<Rule> {
+    rules.into_iter().filter(|r| now().saturating_sub(r.used) <= RULE_SECS).collect()
 }
 
 /// A change that started and never ended: its row, tool row, kind, path, fingerprints before
@@ -1515,6 +1576,9 @@ pub type Task = (Id, Id, String, Option<Effort>);
 
 /// A saved model: engine, file, size, header facts and settings record, as JSON where not plain.
 pub type ModelRow = (String, String, u64, String, String);
+
+/// A model's settings record, load time, memory and when it was measured.
+type Measures = (String, Option<u64>, Option<u64>, Option<u64>);
 
 /// Settings and their defaults: Inkling 2 Mini at low effort (REQUIREMENTS D31). No engine is
 /// chosen at first; `engine_trusted` is its folder's fingerprint and `engine_copy` the copy that
@@ -1632,6 +1696,32 @@ pub mod tests {
     }
 
     #[test]
+    fn a_score_follows_its_file_when_another_model_of_its_name_comes_and_goes() {
+        let (_t, db) = fresh();
+        let found = |key: &str, file: &str, size| {
+            let file = serde_json::json!({"file": file, "draft": null}).to_string();
+            db.found(key, "llama", &file, size, "{}", r#"{"context":8192,"tools":false}"#).unwrap()
+        };
+        let score = |key: &str| {
+            let saved: serde_json::Value = serde_json::from_str(&db.model(key).unwrap().unwrap().4).unwrap();
+            (saved["checked"]["passed"].as_u64(), saved["context"].as_u64())
+        };
+        found("q", "/a.gguf", 1);
+        db.checked("q", 28, 30).unwrap();
+        found("a-q", "/a.gguf", 1); // another account's "q" arrives, so both get their account in front
+        found("b-q", "/b.gguf", 2);
+        assert_eq!((score("a-q"), score("b-q")), ((Some(28), Some(32768)), (None, Some(8192))));
+        db.checked("b-q", 5, 30).unwrap();
+        found("q", "/b.gguf", 2); // the first is deleted, so the other gets the plain name
+        assert_eq!(score("q"), (Some(5), Some(8192)), "its own score, not the one saved under that name");
+        db.checked("q", 25, 30).unwrap();
+        found("q", "/b.gguf", 2);
+        assert_eq!(score("q").0, Some(25), "later scores stay");
+        found("q", "/new/b.gguf", 3);
+        assert_eq!(score("q").0, Some(25), "as before, a new file under the same name keeps it");
+    }
+
+    #[test]
     fn a_score_decides_trust_and_a_family_no_longer_does() {
         let (_t, db) = fresh();
         let settings =
@@ -1660,13 +1750,14 @@ pub mod tests {
             |k: &str| -> serde_json::Value { serde_json::from_str(&db.model(k).unwrap().unwrap().4).unwrap() };
         let (safe, trusted) = (r#"{"context":8192,"tools":false}"#, r#"{"context":32768,"tools":true}"#);
         db.found("q", "llama", "/q.gguf", 1, "{}", safe).unwrap();
-        db.measured("q", 1, 1, 32.5, 8192).unwrap();
+        let m = crate::engine::Measured { load_ms: 1, memory: 1, speed: 32.5, low_memory: false, note: None };
+        db.measured("q", &m, 8192, false).unwrap();
         db.found("q", "llama", "/q.gguf", 1, "{}", safe).unwrap();
         assert_eq!(settings("q")["context"], 8192, "a safe record stays safe while the model is unknown");
         db.found("q", "llama", "/q.gguf", 1, "{}", trusted).unwrap();
         assert_eq!(
             settings("q"),
-            serde_json::json!({"context": 32768, "tools": true, "speed": 32.5, "measured_at": 8192})
+            serde_json::json!({"context": 32768, "tools": true, "speed": 32.5, "measured_at": 8192, "helped": false})
         );
         db.found("t", "llama", "/t.gguf", 1, "{}", r#"{"context":16384,"tools":true}"#).unwrap();
         db.found("t", "llama", "/t.gguf", 1, "{}", trusted).unwrap();
@@ -1674,7 +1765,7 @@ pub mod tests {
         db.found("q", "llama", "/q.gguf", 1, "{}", safe).unwrap();
         assert_eq!(
             settings("q"),
-            serde_json::json!({"context": 8192, "tools": false, "speed": 32.5, "measured_at": 8192}),
+            serde_json::json!({"context": 8192, "tools": false, "speed": 32.5, "measured_at": 8192, "helped": false}),
             "no longer trusted"
         );
     }
@@ -2061,6 +2152,18 @@ pub mod tests {
         db.mark_secret_read(d).unwrap();
         assert!(db.no_browsing(d).unwrap(), "a chat that read a secret");
         assert!(db.no_browsing(9999).unwrap(), "an unknown chat");
+    }
+
+    #[test]
+    fn attack_b_a_chat_made_while_the_env_switch_was_on_never_browses_after() {
+        let (_t, db) = fresh();
+        db.conn.execute("INSERT INTO projects (id, name, path) VALUES (1, 'p', '/tmp/p')", []).unwrap();
+        db.set_env(1, true).unwrap();
+        let (a, _) = db.create_chat("hi", None, None).unwrap();
+        db.conn.execute("UPDATE chats SET project = 1 WHERE id = ?1", [a]).unwrap();
+        db.set_env(1, false).unwrap();
+        db.confirm_env_off(1).unwrap();
+        assert!(db.no_browsing(a).unwrap(), "its commands could read .env");
     }
 
     pub fn browsing(db: &Db, chat: Id) -> bool {

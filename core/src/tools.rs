@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 
 /// Each tool: its name, what it does, and its inputs; `?` marks one that may be left out.
 const TOOLS: &[(&str, &str, &[&str])] = &[
-    ("list_files", "Lists the names in a project folder; \".\" is the top", &["path"]),
+    ("list_files", "Lists the names in a project folder, and in the folders inside it; \".\" is the top", &["path"]),
     (
         "read_file",
         "Reads a project file, or `lines` lines of it from line `from`, counting from 1",
@@ -18,9 +18,9 @@ const TOOLS: &[(&str, &str, &[&str])] = &[
     (
         "search_files",
         "Finds code: lists files whose path holds `text`, and each line that does as path:line, in the whole project \
-         or in the folder or file `path`. Exact words, not a pattern; capitals count only if `text` has one. Use it \
-         before reading, instead of grep or find",
-        &["text", "path?"],
+         or in the folder or file `path`, and only in `files`, such as *.rs. Exact words first; if nothing \
+         has them, a pattern such as `fn \\w+_test`. Capitals count only if `text` has one. Use it before reading, instead of grep or find",
+        &["text", "path?", "files?"],
     ),
     ("create_file", "Makes a new file holding `text`; never overwrites", &["path", "text"]),
     (
@@ -33,7 +33,9 @@ const TOOLS: &[(&str, &str, &[&str])] = &[
         "run_command",
         "Runs one command line in the project's sandbox and waits for it to end. No network, not even localhost, so \
          no servers; it can't open apps or pages: the \
-         person opens an HTML file with Open in Browser beside its step",
+         person opens an HTML file with Open in Browser beside its step. You get its output whole, or its start and end \
+         if it's long, so run tests plainly: cutting it with `grep`, `head` or `tail` loses what you need and can hide a \
+         failure",
         &["command"],
     ),
     ("update_tasks", "Replaces the task list beside the chat: a list of {\"text\", \"done\"}", &["tasks"]),
@@ -64,7 +66,7 @@ const TOOLS: &[(&str, &str, &[&str])] = &[
 #[derive(Debug, Clone, PartialEq)]
 pub enum Call {
     List { path: String },
-    Search { text: String, path: String },
+    Search { text: String, path: String, files: String },
     Read { path: String, from: usize, lines: Option<usize> },
     Create { path: String, text: String },
     Edit { path: String, old: String, new: String },
@@ -151,8 +153,8 @@ pub fn parse(name: &str, args: &str, shown: &[&str]) -> Result<Call, String> {
     Ok(match name {
         "list_files" => Call::List { path: text("path")? },
         "search_files" => {
-            let path = if o.contains_key("path") { text("path")? } else { String::new() };
-            Call::Search { text: text("text")?, path }
+            let or_all = |k: &str| if o.contains_key(k) { text(k) } else { Ok(String::new()) };
+            Call::Search { text: text("text")?, path: or_all("path")?, files: or_all("files")? }
         }
         "read_file" => Call::Read { path: text("path")?, from: count("from")?.unwrap_or(1), lines: count("lines")? },
         "create_file" => Call::Create { path: text("path")?, text: text("text")? },
@@ -616,6 +618,9 @@ pub fn shows(ask: &Ask, detail: Option<&str>) -> Shows {
         _ => None,
     });
     risks.extend(f.outside.then_some("outside the project"));
+    let copies = (!f.copies.is_empty())
+        .then(|| format!("a value from .env is in {}", visible(&crate::run::named(&f.copies), true)));
+    risks.extend(copies.as_deref());
     risks.extend(match f.kind {
         Kind::WebRisky => Some("may send, buy or change something, or its name doesn't say"),
         Kind::WebOpen if f.target.starts_with("http://") => Some("not encrypted: others can read or change the page"),
@@ -975,7 +980,7 @@ mod tests {
         }
         assert!(parse("list_files", "", &shown).unwrap_err().contains("needs path"), "no inputs at all");
         let all = parse("search_files", r#"{"text": "a"}"#, &shown).unwrap();
-        assert_eq!(all, Call::Search { text: "a".into(), path: "".into() }, "the whole project");
+        assert_eq!(all, Call::Search { text: "a".into(), path: "".into(), files: "".into() }, "the whole project");
         assert!(parse("search_files", r#"{"text": "a", "path": 1}"#, &shown).is_err());
         assert!(parse("submit_plan", r#"{"plan": "x"}"#, &shown).unwrap_err().contains("no tool"));
     }

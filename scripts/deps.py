@@ -2,6 +2,7 @@
 From stage0/deps/check.py (Stage 0.9). Sends only crate names and versions to osv.dev.
 Usage: python3 scripts/deps.py. Exits 1 if a licence isn't allowed or osv.dev knows a problem."""
 import json
+import re
 import subprocess
 import sys
 import urllib.request
@@ -12,9 +13,12 @@ CORE = Path(__file__).resolve().parent.parent / 'core'
 
 
 def ok(expr):
-    """True if some choice in the licence expression is allowed (OR = any one; AND = all)."""
-    expr = expr.replace('/', ' OR ').replace('(', ' ').replace(')', ' ')
-    return any(all(x.strip() in ALLOWED for x in part.split(' AND ')) for part in expr.split(' OR '))
+    """True if some choice in the licence expression is allowed (OR = any one; AND = all).
+    What's in brackets is decided first, from the inside out. One it can't read isn't allowed."""
+    expr = expr.replace('/', ' OR ')
+    while m := re.search(r'\(([^()]*)\)', expr):
+        expr = f"{expr[:m.start()]} {'MIT' if ok(m[1]) else 'refused'} {expr[m.end():]}"
+    return any(all(x.strip() in ALLOWED for x in re.split(r'\sAND\s', part)) for part in re.split(r'\sOR\s', expr))
 
 
 def libraries():

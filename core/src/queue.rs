@@ -9,7 +9,7 @@ use crate::guard::Mode;
 use crate::guard::{Answered, Ask};
 use crate::pipe::{Out, say};
 use crate::project;
-use crate::proto::{CheckEnd, CheckResult, Event, Id, ProjectTests};
+use crate::proto::{CheckEnd, CheckResult, Event, FileChange, Id, ProjectTests, TestsAnswer};
 use crate::run;
 use crate::task::{Shared, hold};
 use crate::tools;
@@ -140,6 +140,26 @@ const WAIT: std::time::Duration = std::time::Duration::from_millis(250);
 /// it waits and says `waiting`, then `running`; a task can't start changing it meanwhile.
 /// Stop everything ends it. The result is saved for Mission Control.
 pub fn run_tests(db: &Db, sh: &Shared, project: Id, said: &dyn Fn(&str)) -> Result<ProjectTests, String> {
+    let (c, waited, command) = check_now(db, sh, project, said)?;
+    let tests =
+        ProjectTests { result: outcome(&command, &c, vec![]), output: c.output, at: crate::db::now().max(waited) };
+    db.set_project_tests(project, &serde_json::to_string(&tests).map_err(|e| e.to_string())?)?;
+    Ok(tests)
+}
+
+/// A check you started, as it's saved: one try, by you.
+fn outcome(command: &str, c: &project::Checked, tests: Vec<String>) -> CheckResult {
+    let (command, end, why, files) = (command.into(), c.end, c.why.clone(), c.files.clone());
+    CheckResult { command, end, why, tries: 1, tests, stale: false, files, kept: None }
+}
+
+/// The project's check, once no task is changing it: how it ended, when, and the command.
+fn check_now(
+    db: &Db,
+    sh: &Shared,
+    project: Id,
+    said: &dyn Fn(&str),
+) -> Result<(project::Checked, u64, String), String> {
     let row = db.project(project)?.ok_or("No such project")?;
     let command = row.check.clone().ok_or("Set a check command first")?;
     let p = crate::paths::Project::open_saved(&row.path, &row.file_id)?.named(row.secrets.clone());
@@ -154,11 +174,48 @@ pub fn run_tests(db: &Db, sh: &Shared, project: Id, said: &dyn Fn(&str)) -> Resu
     let ran = leased(db, sh, (&row, &p, &command), &stop, said);
     hold(&sh.testing).remove(&project);
     hold(&sh.turns).release(project, RUN_TESTS);
-    let (c, waited) = ran?;
-    let result = CheckResult { command, end: c.end, why: c.why, tries: 1, tests: vec![], stale: false, files: c.files };
-    let tests = ProjectTests { result, output: c.output, at: crate::db::now().max(waited) };
-    db.set_project_tests(project, &serde_json::to_string(&tests).map_err(|e| e.to_string())?)?;
-    Ok(tests)
+    ran.map(|(c, waited)| (c, waited, command))
+}
+
+/// Allow or Deny for tests a task changed when its check passed (GUARDRAILS section 16). Only for
+/// the chat's latest task, and only while its result still counts. Allow marks the result. Deny
+/// puts those files back, runs the check again and saves that as the task's result.
+pub fn answer_tests(db: &Db, sh: &Shared, a: &TestsAnswer, said: &dyn Fn(&str)) -> Result<(), String> {
+    let chat = db.chat_of(a.message)?;
+    let (_, mut e) = db
+        .latest_evidence(chat)?
+        .filter(|(id, _)| *id == a.message)
+        .ok_or("Only the latest task's tests can be answered")?;
+    let (project, path, saved, _) = db.chat_project(chat)?.ok_or("Only a chat in a project has tests")?;
+    let names = db.project(project)?.map(|r| r.secrets).unwrap_or_default();
+    let now = run::files_state(&crate::paths::Project::open_saved(&path, &saved)?.named(names.clone()), &names)?;
+    let open = |c: &&mut CheckResult| c.end == CheckEnd::Passed && !c.tests.is_empty() && c.kept.is_none();
+    let c = e.check.as_mut().filter(open).ok_or("There are no changed tests to answer")?;
+    if c.stale || c.files != now {
+        return Err("Files changed after this check, so it no longer counts".into());
+    }
+    if a.keep {
+        let old = project::check_words(c);
+        c.kept = Some(true);
+        e.line = e.line.replace(&old, &project::check_words(c));
+        db.log("check", &format!("chat {chat}: changed tests allowed"))?;
+        return db.save_evidence(a.message, &e);
+    }
+    let paths: Vec<String> = project::tests_among(&e.files, &names).map(|f| f.path.clone()).collect();
+    let put = crate::files::undo_only(db, &sh.turns, a.message, &paths)?;
+    let back = |f: &FileChange| put.contains(&f.path);
+    db.log("check", &format!("chat {chat}: changed tests put back"))?;
+    let (c, _, command) = check_now(db, sh, project, said)?;
+    let left = project::tests_among(&e.files, &names).filter(|f| !back(f));
+    let result = outcome(&command, &c, left.map(project::with_how).collect());
+    let told = project::told(&command, &c, 1, c.end == CheckEnd::Failed)?;
+    let text =
+        format!("Localsmith check: {} · {}", crate::tools::visible(&command, true), project::check_words(&result));
+    let output = serde_json::json!({"result": result, "told": told}).to_string();
+    db.save_check(chat, None, &text, &output, c.end == CheckEnd::Passed)?;
+    let mut e = crate::task::evidence(db, chat, a.message).ok_or("the result couldn't be saved")?;
+    e.files.iter_mut().filter(|f| back(f)).for_each(|f| f.how += ", then put back");
+    db.save_evidence(a.message, &e)
 }
 
 type Leased<'a> = (&'a crate::db::ProjectRow, &'a crate::paths::Project, &'a str);
@@ -264,6 +321,19 @@ mod tests {
         assert!(hold(&sh.turns).lease(id, 7), "the project is let go after");
         db.set_check(id, None).unwrap();
         assert_eq!(run_tests(&db, &sh, id, &|_| {}).unwrap_err(), "Set a check command first");
+    }
+
+    #[test]
+    fn attack_b_run_tests_reads_env_only_while_the_switch_is_on() {
+        let (_t, db, id, root) = testing_project("cat .env");
+        std::fs::write(root.join(".env"), "TOKEN=not-a-real-secret\n").unwrap();
+        let sh = Shared::default();
+        let end = || run_tests(&db, &sh, id, &|_| {}).unwrap().result.end;
+        assert_eq!(end(), CheckEnd::Failed);
+        db.set_env(id, true).unwrap();
+        assert_eq!(end(), CheckEnd::Passed);
+        db.set_env(id, false).unwrap();
+        assert_eq!(end(), CheckEnd::Failed, "off is off, before the warning is confirmed too");
     }
 
     #[test]

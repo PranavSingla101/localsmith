@@ -59,6 +59,9 @@ struct ModelMenu: View {
     /// The warning's words: the numbers, and what Load Anyway costs.
     static func notFittingText(_ f: ModelFit) -> String {
         switch f.fit {
+        case ModelFit.tooLong:
+            "\(f.why ?? ""). When you next send, the model in use now summarises the older messages first, then "
+                + "this one loads. You still see every message."
         case "too_big":
             "It \(f.why ?? "needs more memory than macOS can free now"). Loading it anyway may slow the Mac "
                 + "while macOS squeezes your other apps; it's loaded for this chat's next reply only."
@@ -163,12 +166,16 @@ struct FitNote: View {
     var body: some View {
         if let n = model.notFitting {
             let tooBig = n.fit.fit == "too_big"
+            let tooLong = n.fit.fit == ModelFit.tooLong
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Image(systemName: "memorychip").foregroundStyle(Color(Look.amber))
+                Image(systemName: tooLong ? "text.badge.minus" : "memorychip").foregroundStyle(Color(Look.amber))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(
-                        tooBig
-                            ? "\(model.name(n.model)) may not fit in memory" : "\(model.name(n.model)) can't load now"
+                        tooLong
+                            ? "This chat is too long for \(model.name(n.model))"
+                            : tooBig
+                                ? "\(model.name(n.model)) may not fit in memory"
+                                : "\(model.name(n.model)) can't load now"
                     )
                     .zfont(.callout, weight: .semibold)
                     Text(ModelMenu.notFittingText(n.fit)).zfont(.callout).foregroundStyle(Color(Look.quiet))
@@ -178,7 +185,10 @@ struct FitNote: View {
                 if tooBig {
                     Button("Load Anyway") { model.take(n.model, anyway: true) }
                 }
-                Button(tooBig ? "Cancel" : "OK") { model.notFitting = nil }.keyboardShortcut(.cancelAction)
+                if tooLong {
+                    Button("Summarise and Switch") { model.choose(model: n.model, shorten: true) }
+                }
+                Button(tooBig || tooLong ? "Cancel" : "OK") { model.notFitting = nil }.keyboardShortcut(.cancelAction)
             }
             .padding(10).background(RoundedRectangle(cornerRadius: 8).fill(Color(Look.card)))
             .transition(.opacity)

@@ -38,6 +38,10 @@ pub struct Facts {
     /// 3.8 and 4: 4). Some(0): every layer. None: saved before this was read, so read again.
     #[serde(default)]
     pub full_every: Option<u32>,
+    /// The model a helper's header says it was made for, such as "Qwen4 35B A3B"; "" if it doesn't
+    /// say. None: saved before this was read, so read again.
+    #[serde(default)]
+    pub made_for: Option<String>,
 }
 
 impl Facts {
@@ -121,6 +125,7 @@ pub fn read_header(path: &Path) -> Result<Facts, String> {
     }
     let (tensors, count) = (h.len(1 << 20)?, h.len(100_000)?);
     let mut facts = Facts { kind: "model".into(), full_every: Some(0), ..Facts::default() };
+    facts.made_for = Some(String::new());
     let (mut ty, mut split, mut template) = (String::new(), 0, String::new());
     for _ in 0..count {
         let key = h.string(true)?;
@@ -133,6 +138,7 @@ pub fn read_header(path: &Path) -> Result<Facts, String> {
             ("general.basename", _) => facts.name = text,
             ("general.name", _) if facts.name.is_empty() => facts.name = text,
             ("general.type", _) => ty = text,
+            ("general.base_model.0.name", _) => facts.made_for = Some(text),
             ("split.no", _) => split = nums.first().copied().unwrap_or(0),
             ("tokenizer.ggml.pre", _) => facts.tokenizer = text,
             ("tokenizer.chat_template", _) => template = text,
@@ -253,6 +259,7 @@ pub struct Found {
 
 /// Every GGUF file under `folders`, sorted: models, with drafts attached by name and word
 /// list. `known` gives remembered facts for a file of this size and time, to skip rereading.
+/// A helper under another name is attached by what its header says (see `was_made_for`).
 pub fn find(folders: &[PathBuf], known: &dyn Fn(&Path, u64, u64) -> Option<Facts>) -> Vec<Found> {
     let mut files = Vec::new();
     folders.iter().for_each(|f| walk(f, 0, &mut files));
@@ -272,7 +279,8 @@ pub fn find(folders: &[PathBuf], known: &dyn Fn(&Path, u64, u64) -> Option<Facts
     all.retain(|f| f.facts.kind == "model");
     for m in &mut all {
         let same = |d: &&Found| d.facts.name == m.facts.name && d.facts.tokenizer == m.facts.tokenizer;
-        m.draft = drafts.iter().find(same).map(|d| (d.file.clone(), d.size));
+        let made = |d: &&Found| was_made_for(d, m);
+        m.draft = drafts.iter().find(same).or_else(|| drafts.iter().find(made)).map(|d| (d.file.clone(), d.size));
     }
     let keys: Vec<String> = all.iter().map(|m| m.key.clone()).collect();
     for m in all.iter_mut().filter(|m| keys.iter().filter(|k| **k == m.key).count() > 1) {
@@ -282,6 +290,21 @@ pub fn find(folders: &[PathBuf], known: &dyn Fn(&Path, u64, u64) -> Option<Facts
     all.sort_by(|a, b| a.key.cmp(&b.key));
     all.dedup_by(|a, b| a.key == b.key); // the same account's file twice, such as in two snapshots
     all
+}
+
+/// Whether a helper came in the model's own download and its header says it was made for that
+/// model. Its own name can be anything: Qwen 4's is called "Df2_Hf".
+fn was_made_for(helper: &Found, m: &Found) -> bool {
+    let download = |f: &Found| {
+        let mut up = f.file.ancestors();
+        up.find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("models--"))).map(Path::to_path_buf)
+    };
+    let plain = |name: &str| name.to_lowercase().replace(|c: char| !c.is_alphanumeric(), "");
+    let made_for = plain(helper.facts.made_for.as_deref().unwrap_or_default());
+    helper.facts.arch == "dflash"
+        && !made_for.is_empty()
+        && made_for == plain(&m.facts.name)
+        && download(helper).is_some_and(|d| Some(d) == download(m))
 }
 
 /// Who a file came from: the account in a Hugging Face cache folder (`models--<account>--<repo>`),
@@ -655,6 +678,37 @@ pub mod tests {
         let remembered = Facts { name: "Remembered".into(), kind: "model".into(), ..found[0].facts.clone() };
         let again = find(&[t.0.join("hub")], &|_, _, _| Some(remembered.clone()));
         assert!(again.iter().all(|f| f.facts.name == "Remembered"), "known facts are used, not reread");
+    }
+
+    #[test]
+    fn a_helper_under_another_name_goes_only_to_the_model_it_was_made_for() {
+        let helper = |made_for: &str, arch: &str| {
+            let base = kv("general.base_model.0.name", s(made_for));
+            gguf(&[kv("general.architecture", s(arch)), kv("general.name", s("Df2_Hf")), base])
+        };
+        let try_with = |file: &str, data: &[u8]| {
+            let t = Tmp::new("made-for");
+            t.put("hub/models--a--Tiny/snapshots/1/Q2/Tiny.gguf", &small("Tiny-4B", "llama"));
+            t.put(file, data);
+            find(&[t.0.join("hub")], &|_, _, _| None).remove(0).draft.map(|d| d.0.file_name().unwrap().to_owned())
+        };
+        let (here, good) = ("hub/models--a--Tiny/snapshots/1/MTP/dflash-Tiny.gguf", helper("Tiny 4B", "dflash"));
+        assert_eq!(try_with(here, &good).unwrap(), "dflash-Tiny.gguf");
+        assert_eq!(try_with(here, &helper("Tiny 9B", "dflash")), None, "made for another model");
+        assert_eq!(try_with(here, &helper("", "dflash")), None, "it doesn't say");
+        assert_eq!(try_with("hub/models--b--Tiny/snapshots/1/dflash.gguf", &good), None, "another download");
+        assert_eq!(try_with("hub/models--a--Tiny/snapshots/1/draft.gguf", &helper("Tiny 4B", "llama")), None);
+    }
+
+    /// By hand: which of this Mac's model files get a helper. Only headers are read; no model is
+    /// loaded.
+    #[test]
+    #[ignore = "reads this Mac's own model files"]
+    fn real_which_files_get_a_helper() {
+        for m in find(&[crate::task::hf_cache()], &|_, _, _| None) {
+            let helper = m.draft.map(|d| d.0.file_name().unwrap().to_string_lossy().into_owned());
+            println!("HELPER {} <- {}", m.key, helper.as_deref().unwrap_or("none"));
+        }
     }
 
     #[test]

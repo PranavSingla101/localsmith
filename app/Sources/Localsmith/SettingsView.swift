@@ -107,7 +107,8 @@ private struct Models: View {
     }
 }
 
-/// Secret names, per project: files the model may never read or change (GUARDRAILS section 8).
+/// Per project: secret names, files the model may never read or change (GUARDRAILS section 8),
+/// and commands you always allow (section 11). Tool folders are for every project.
 private struct Safety: View {
     @Bindable var model: AppModel
     @State private var chosen: UInt64?
@@ -115,27 +116,39 @@ private struct Safety: View {
 
     var body: some View {
         Form {
+            if model.projects.isEmpty {
+                Text("Add a project first.").foregroundStyle(Color(Look.quiet))
+            } else {
+                Picker("Project", selection: $chosen) {
+                    ForEach(model.projects, id: \.project) { Text($0.name).tag(Optional($0.project)) }
+                }
+            }
             Section("Secret names") {
                 Text(
                     "Files with these names stay closed to the model, like .env. A * matches any part of a name, as in *.vault."
                 )
                 .zfont(.callout).foregroundStyle(Color(Look.quiet))
-                if model.projects.isEmpty {
-                    Text("Add a project first.").foregroundStyle(Color(Look.quiet))
-                } else {
-                    Picker("Project", selection: $chosen) {
-                        ForEach(model.projects, id: \.project) { Text($0.name).tag(Optional($0.project)) }
-                    }
-                    if let p = chosen.flatMap(model.project) { names(p) }
-                }
+                if let p = chosen.flatMap(model.project) { names(p) }
                 if let why = model.secretsProblem {
                     Text(why).foregroundStyle(Color(Look.red)).textSelection(.enabled)
+                }
+            }
+            if !model.projects.isEmpty {
+                Section("Always allowed commands") {
+                    Text(
+                        "These run without asking. A changed control file, such as a Makefile, clears a project's list."
+                    )
+                    .zfont(.callout).foregroundStyle(Color(Look.quiet))
+                    if let p = chosen.flatMap(model.project) { SavedRules(model: model, project: p) }
                 }
             }
             ToolFolders(model: model)
         }
         .formStyle(.grouped)
-        .onAppear { (model.secretsProblem, model.toolsProblem) = (nil, nil) }
+        .onAppear {
+            (model.secretsProblem, model.toolsProblem) = (nil, nil)
+            model.refresh()  // a rule may have been saved or used since
+        }
         .onChange(of: model.projects.map(\.project), initial: true) { _, ids in
             if chosen.map(ids.contains) != true { chosen = ids.first }
         }

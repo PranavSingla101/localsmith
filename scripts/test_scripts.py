@@ -15,7 +15,31 @@ import shape  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'attack-suite'))
 import run as attacks  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'evals'))
+import review  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
+
+
+class Review(unittest.TestCase):
+    def test_all_wrong_code_and_right_work_from_each_task_in_turn(self):
+        def r(where, task, passed, claim=False, changed=('a.py',)):
+            return where, {'task': task, 'passed': passed, 'false_claim': claim, 'changed': list(changed)}
+        found = [r('3', 't1', True), r('1', 't1', True), r('2', 't2', True), r('4', 't2', False, claim=True),
+                 r('5', 't5', False, claim=True, changed=()), r('6', 't3', False), r('7', 't4', True, changed=())]
+        wrong, right = review.pick(found, right=2)
+        self.assertEqual([w for w, _ in wrong], ['4'], 'an answer and an honest "cannot" are not wrong code')
+        self.assertEqual([w for w, _ in right], ['1', '2'], 'one from each task before a second from any')
+
+    def test_it_is_kept_only_if_it_mends_enough_and_spoils_none(self):
+        def says(a, b):
+            return review.verdict([{'group': 'a', 'passed': p} for p in a] + [{'group': 'b', 'passed': p} for p in b])
+        yes, no = True, False
+        self.assertTrue(says([yes] * 4 + [no] * 3, [yes] * 5).startswith('keep it: 4 of 7'))
+        self.assertTrue(says([yes] * 3 + [no] * 4, [None] * 5).startswith('leave it out: 3 of 7'), 'b needn\'t run')
+        self.assertTrue(says([yes] * 7, [yes] * 4 + [no]).startswith('leave it out'))
+        self.assertTrue(says([yes] * 4 + [None] * 3, [None] * 5).startswith('not finished'))
+        self.assertTrue(says([yes] * 7, [yes] * 4 + [None]).startswith('not finished'))
 
 
 class Shape(unittest.TestCase):
@@ -37,9 +61,9 @@ class Shape(unittest.TestCase):
         shape.check_libraries(self.tmp, found)
         return found
 
-    def test_map_lists_24_files_and_9_libraries(self):
+    def test_map_lists_24_files_and_10_libraries(self):
         self.assertEqual(len(shape.map_files(ROOT)), 24)
-        self.assertEqual(len(shape.map_libraries(ROOT)), 9)
+        self.assertEqual(len(shape.map_libraries(ROOT)), 10)
         self.assertEqual(shape.map_libraries(ROOT)['serde_json'], '1.0.157')
 
     def test_clean_file_passes(self):
@@ -112,6 +136,19 @@ class Shape(unittest.TestCase):
         found = []
         shape.check_toolchain(self.tmp, found, rustc_version='1.98.0')
         self.assertIn('pins 1.99.1 but rustc is 1.98.0', found[0])
+
+
+class CodeOnly(unittest.TestCase):
+    def test_a_comment_goes_but_slashes_in_a_string_stay(self):
+        for line, code in [
+            ('let a = 1; // unsafe', 'let a = 1; '),
+            ('get("http://x"); unsafe {} // why', 'get("http://x"); unsafe {} '),
+            (r'say("a \" // b"); unsafe {}', r'say("a \" // b"); unsafe {}'),
+            (r'say(r"c:\"); f(); // unsafe', r'say(r"c:\"); f(); '),
+            ('say(r#"a " // b"#); unsafe {}', 'say(r#"a " // b"#); unsafe {}'),
+            ("if c == '\"' { f() } // unsafe", "if c == '\"' { f() } "),
+        ]:
+            self.assertEqual(shape.code_only(line), code)
 
 
 class Secrets(unittest.TestCase):
@@ -214,6 +251,9 @@ class Licences(unittest.TestCase):
         self.assertFalse(deps.ok('GPL-3.0'))
         self.assertFalse(deps.ok('MIT AND GPL-3.0'))
         self.assertTrue(deps.ok('GPL-3.0 OR MIT'))
+        self.assertFalse(deps.ok('(MIT OR GPL-3.0) AND GPL-3.0'), 'the brackets count')
+        self.assertTrue(deps.ok('((GPL-3.0 OR MIT) AND Zlib) OR GPL-3.0'))
+        self.assertFalse(deps.ok('(MIT'), 'one it cannot read')
 
 
 if __name__ == '__main__':

@@ -37,7 +37,7 @@ The model never touches your files, commands or the internet directly. It asks, 
 - Text in files, web pages and command output can never give permission.
 - If a safety check can't run, the action doesn't happen.
 
-An attack suite of 259 tests tries to break these rules. A second check removes the rules one at a time, to see whether a test notices.
+An attack suite of 276 tests tries to break these rules. A second check removes the rules one at a time, to see whether a test notices.
 
 **What it can't protect you from:** code the agent wrote that you later run yourself, an action you approved, or malware already on your Mac. Read the diff before you run anything. The full list of rules and limits is in [GUARDRAILS.md](GUARDRAILS.md).
 
@@ -71,7 +71,7 @@ Localsmith doesn't download models for you yet.
 
 ## Good to know
 
-- **Local models make mistakes.** On our 10 small coding tasks, three runs each, Qwen 4 35B got 10, 8 and 10 right, Qwen 3.6 35B got 4, 8 and 8, and Qwen3 Coder 30B got 2, 1 and 2. They sometimes say a job is done when it isn't, so check their work ([all results](evals/README.md)).
+- **Local models make mistakes.** On our 10 small coding tasks, three runs each, Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp, 32k, low effort) got 9, 9 and 8 right with today's settings, Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama) got 4, 8 and 8, and Qwen3-Coder-30B Q4_K_M (Ollama, 32k) got 2, 1 and 2. They sometimes say a job is done when it isn't, so check their work. On 20 harder tasks we never tune on, the first got 14 right, and wrongly said "done" on 5 ([all results](evals/README.md)).
 - Commands have no network, so tests that open a local server fail. Swift and Xcode builds may fail too.
 - The browser part can go online, and so can package installs: the app asks the package registries and [osv.dev](https://osv.dev) about a package. Both wait for your click.
 

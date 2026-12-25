@@ -7,7 +7,7 @@
 
 use crate::browser::{self as web, Browser, Web, Yours};
 use crate::db::{Db, Task};
-use crate::engine::{ChatAsk, Ended, Engine, Measured, Piece, REPLY, Stop, THINKING};
+use crate::engine::{ChatAsk, Ended, Engine, Measured, Piece, REPLY, Said, Stop, THINKING};
 use crate::files::{self, Form, Saved, Undo};
 use crate::guard::{self, Answered, Approvals, Ask, Authorized, Class, Decision, Kind, Mode, Rule, rule_for};
 use crate::http::Addr;
@@ -73,6 +73,8 @@ pub struct Shared {
     anyway: Mutex<HashSet<Id>>,
     /// The time limit, free-disk floor and hold, if not 60 minutes, 5 GB and 60 s; for tests.
     time: Option<Duration>,
+    /// A chat's first task doesn't begin by listing the project; for tests.
+    no_look: bool,
     disk: std::sync::atomic::AtomicU64,
     /// How often undo copies are cleaned up, if not every hour; for tests.
     every: Option<Duration>,
@@ -367,7 +369,7 @@ fn late_at_end(db: &Db, chat: Id, message: Id) {
 /// The evidence line of a finished task, saved on your message (GUARDRAILS section 16). Built
 /// from what the app recorded, so the model's words can't change it. In Recents there's one only
 /// after browsing, about the quotes.
-fn evidence(db: &Db, chat: Id, message: Id) -> Option<Evidence> {
+pub fn evidence(db: &Db, chat: Id, message: Id) -> Option<Evidence> {
     let quotes = quotes(db, chat, message).ok()?;
     let quoted = quotes.as_deref().map(web::quote_words);
     if db.chat_project(chat).ok()?.is_none() {
@@ -496,11 +498,9 @@ fn reply(db: &Db, sh: &Shared, words: &mut HashMap<String, Words>, task: &Task, 
         return Ok(None);
     }
     let mut slot = hold(&sh.slot);
+    shorten_first(&cx, &mut slot, words)?;
     let mut divider = switch(db, &mut slot, (chat, message, model), sh.take_anyway(chat), out)?;
-    if !words.contains_key(model) {
-        words.insert(model.into(), Words::new(&markers(db, model)?)?);
-    }
-    let w = &words[model];
+    let w = words_of(db, words, model)?;
     let effort = task.3.filter(|e| offered(db, model).is_ok_and(|o| o.contains(e))); // others: the model's own
     let e = slot.engine().ok_or("the model isn't loaded")?;
     name_chat(&cx, &mut **e, w);
@@ -547,6 +547,14 @@ fn reply(db: &Db, sh: &Shared, words: &mut HashMap<String, Words>, task: &Task, 
     }
 }
 
+/// A model's words, read once from its file or Ollama.
+fn words_of<'w>(db: &Db, words: &'w mut HashMap<String, Words>, model: &str) -> Result<&'w Words, String> {
+    if !words.contains_key(model) {
+        words.insert(model.into(), Words::new(&markers(db, model)?)?);
+    }
+    Ok(&words[model])
+}
+
 /// Most tokens a chat's name may take, thinking included.
 const NAME: u32 = 300;
 
@@ -582,11 +590,49 @@ fn app_words(cx: &Cx) -> String {
     }
     if cx.shown.borrow().contains(&"run_command") {
         app += &format!(" {SANDBOX}");
+        app += &cx.tools().ok().and_then(|t| run::pythons(&t)).map_or(String::new(), |p| format!(" {p}"));
     }
     if cx.shown.borrow().contains(&"web_open") {
         app += &format!(" {WEB}");
     }
     app
+}
+
+/// The project's notes, as the prompt holds them.
+fn notes_of(cx: &Cx, w: &Words) -> String {
+    cx.notes.as_ref().map_or(String::new(), |n| project::prompt_notes(n, &w.hide(&n.text)))
+}
+
+/// A step's prompt and its tools.
+fn prompt_of(cx: &Cx, w: &Words, rows: &[Row]) -> (Vec<Said>, Vec<Value>) {
+    (prompt::build(&(app_words(cx) + &notes_of(cx, w)), rows, w), tools::schemas(&cx.shown.borrow()))
+}
+
+/// Tokens the tools' descriptions take: the engine puts them in the prompt too.
+fn tool_tokens(e: &mut dyn Engine, tools: &[Value]) -> Result<u32, String> {
+    if tools.is_empty() { Ok(0) } else { e.count(&serde_json::to_string(tools).map_err(|e| e.to_string())?) }
+}
+
+/// Tokens in a step's prompt: the engine's own count, or near enough where it can't say.
+fn size(e: &mut dyn Engine, said: &[Said], tools: &[Value]) -> Result<u32, String> {
+    e.whole(said, tools).map_or_else(|| Ok(prompt::count(e, said)? + tool_tokens(e, tools)?), Ok)
+}
+
+/// At 90% of the context, or with no room for a whole reply, older messages are summarised (F18).
+fn full(used: u32, context: u32) -> bool {
+    used.saturating_mul(10) >= context.saturating_mul(9) || !prompt::fits(used, context)
+}
+
+/// Counts a step's prompt with its tools, and tells the app for the ring.
+fn measure(cx: &Cx, e: &mut dyn Engine, w: &Words, said: &[Said], tools: &[Value]) -> Result<u32, String> {
+    let (extra, limit) = (tool_tokens(e, tools)?, context(cx.db, &cx.model)?);
+    let used = size(e, said, tools)?;
+    let app = (prompt::count(e, &said[..1])? + extra).min(used);
+    let notes = e.count(&notes_of(cx, w))?.min(app);
+    let estimated = cx.db.model(&cx.model)?.is_some_and(|m| m.0 == "ollama"); // Ollama's count is an estimate
+    let parts = ContextParts { app: app - notes, notes, messages: used - app, files: 0, output: 0 };
+    say(cx.out, Event::Context { chat: cx.chat, used, limit, estimated, parts });
+    Ok(used)
 }
 
 /// One step: the prompt is built, counted and sent with the tools, and the reply streams in.
@@ -599,18 +645,10 @@ fn one_step(
     (n, summarised): (u32, bool),
 ) -> Result<Step, String> {
     let (db, chat, model) = (cx.db, cx.chat, cx.model.as_str());
-    let app = app_words(cx);
-    let notes = cx.notes.as_ref().map_or(String::new(), |n| project::prompt_notes(n, &w.hide(&n.text)));
-    let said = prompt::build(&(app + &notes), rows, w);
-    let (used, context) = (prompt::count(e, &said)?, context(db, model)?);
-    let (app, notes) = (prompt::count(e, &said[..1])?.min(used), e.count(&notes)?);
-    let estimated = db.model(model)?.is_some_and(|m| m.0 == "ollama"); // Ollama's count is an estimate
-    let parts =
-        ContextParts { app: app - notes.min(app), notes: notes.min(app), messages: used - app, files: 0, output: 0 };
-    say(cx.out, Event::Context { chat, used, limit: context, estimated, parts });
-    // F18: when you asked, at 90% full, or when it doesn't fit, older messages are summarised first.
-    let full = used.saturating_mul(10) >= context.saturating_mul(9) || !prompt::fits(used, context);
-    if !summarised && (cx.sh.take_summary(chat) || full) {
+    let (said, tools) = prompt_of(cx, w, rows);
+    let (used, context) = (measure(cx, e, w, &said, &tools)?, context(db, model)?);
+    // F18: when you asked, or when it's full, older messages are summarised first.
+    if !summarised && (cx.sh.take_summary(chat) || full(used, context)) {
         return Err(SUMMARISE.into());
     }
     if !prompt::fits(used, context) {
@@ -622,7 +660,7 @@ fn one_step(
     if (n == 1 && cx.state(State::Working)? == State::Stopped) || cx.sh.stop.stopped() {
         return Ok(None);
     }
-    let ask = ChatAsk { messages: said, tools: tools::schemas(&cx.shown.borrow()), effort, limit: REPLY };
+    let ask = ChatAsk { messages: said, tools, effort, limit: REPLY };
     let mut s = Stream::new(db, chat, cx.message, model, w, cx.out, &cx.sh.stop);
     let ended = e.chat(&ask, &cx.sh.stop, &mut |p| s.piece(p));
     s.flush(true)?;
@@ -663,7 +701,7 @@ fn step_or_summary(
     match one_step(cx, e, w, rows, effort, (n, *summarised)) {
         Err(s) if s == SUMMARISE => {
             *summarised = true;
-            summarise(cx, e, w, rows).map(|_| None)
+            summarise(cx, e, w, rows, &cx.model).map(|_| None)
         }
         step => {
             *summarised = false;
@@ -678,18 +716,44 @@ const SUMMARISE: &str = "summarise first";
 /// Most tokens a summary may take (ARCHITECTURE section 6).
 const SUMMARY: u32 = 1000;
 
-/// Summarises the messages before the last 4 with the chat's model, and saves the summary,
-/// which then starts the prompt. Nothing to summarise: nothing happens. If it fails or you
-/// stop it, nothing is removed and the task stops (ARCHITECTURE section 6).
-fn summarise(cx: &Cx, e: &mut dyn Engine, w: &Words, rows: &[Row]) -> Result<(), String> {
-    let context = context(cx.db, &cx.model)?;
+/// Before a switch to a model with a smaller context that this chat would fill, the model that
+/// was used summarises the older messages: the smaller one often can't read them all (Backend 3
+/// section 9). It's loaded for this if it has to be; if it can't be, the switch goes on, and the
+/// new model tries. Nothing happens part-way through a task.
+fn shorten_first(cx: &Cx, slot: &mut Slot, words: &mut HashMap<String, Words>) -> Result<(), String> {
+    let (db, small) = (cx.db, context(cx.db, &cx.model)?);
+    let used = db.last_model(cx.chat, i64::MAX as Id)?.filter(|m| *m != cx.model);
+    let Some(old) = used.filter(|m| context(db, m).is_ok_and(|c| c > small)) else { return Ok(()) };
+    let Ok(w) = words_of(db, words, &old) else { return Ok(()) };
+    cx.read_mode()?;
+    let rows = cx.rows()?;
+    let (said, tools) = prompt_of(cx, w, &rows);
+    if slot.loaded() != Some(&old) {
+        let letters: usize = said.iter().map(|s| s.text.len()).sum();
+        if !full((letters / 3) as u32, small) || load(db, slot, &old, false, &mut |e| say(cx.out, e)).is_err() {
+            return Ok(());
+        }
+    }
+    let e = slot.engine().ok_or("the model isn't loaded")?;
+    if full(size(&mut **e, &said, &tools)?, small) {
+        summarise(cx, &mut **e, w, &rows, &old)?;
+    }
+    Ok(())
+}
+
+/// Summarises the messages before the last 4 with `by`, the chat's model or the one it's
+/// switching from, and saves the summary, which then starts the prompt. Nothing to summarise:
+/// nothing happens. If it fails or you stop it, nothing is removed and the task stops
+/// (ARCHITECTURE section 6).
+fn summarise(cx: &Cx, e: &mut dyn Engine, w: &Words, rows: &[Row], by: &str) -> Result<(), String> {
+    let keeps = context(cx.db, &cx.model)?;
     // What's kept is at most about a quarter of the context, at 3 letters a token.
-    let Some(cut) = prompt::cut(rows, context as usize * 3 / 4) else { return Ok(()) };
+    let Some(cut) = prompt::cut(rows, keeps as usize * 3 / 4) else { return Ok(()) };
     // As saved, without this task's approved secrets: a summary is kept (GUARDRAILS section 8).
     let saved = cx.db.rows(cx.chat, cx.last.get())?;
     let said = prompt::summary_ask(&saved[..cut.min(saved.len())], w);
     let used = prompt::count(e, &said)?;
-    if used.saturating_add(SUMMARY) > context {
+    if used.saturating_add(SUMMARY) > context(cx.db, by)? {
         return Err(format!("the older messages are about {used} tokens, too many to summarise with this model"));
     }
     let ask = ChatAsk { messages: said, tools: vec![], effort: None, limit: SUMMARY };
@@ -706,7 +770,7 @@ fn summarise(cx: &Cx, e: &mut dyn Engine, w: &Words, rows: &[Row]) -> Result<(),
         Ok(end) if end.why == "length" => failed(&format!("reached {SUMMARY} tokens, so it was cut")),
         Ok(_) if text.trim().is_empty() => failed("gave no text"),
         Ok(_) => {
-            let id = cx.db.save_summary(cx.chat, w.show(text.trim()).trim(), &cx.model, rows.len() - cut)?;
+            let id = cx.db.save_summary(cx.chat, w.show(text.trim()).trim(), by, rows.len() - cut)?;
             cx.last.set(cx.last.get().max(id));
             Ok(())
         }
@@ -886,29 +950,95 @@ fn repeated(text: &str) -> bool {
 /// Loads a model by its key, as found by `model.list`: the right engine, the memory check, the
 /// test, and the measured numbers saved.
 pub fn load(db: &Db, slot: &mut Slot, key: &str, anyway: bool, say: models::Say) -> Result<Measured, String> {
-    let (engine, file, size, header, record) = db.model(key)?.ok_or(format!("{key} wasn't found on this Mac"))?;
-    let facts: Facts = serde_json::from_str(&header).map_err(|e| e.to_string())?;
-    let saved: Value = serde_json::from_str(&record).map_err(|e| e.to_string())?;
-    let context = saved["context"].as_u64().unwrap_or(8192);
-    let need = need_of(&engine, size, &facts, &saved, db.memory_of(key)?);
-    let e: Box<dyn Engine> = if engine == "llama" {
-        let at: Value = serde_json::from_str(&file).map_err(|e| e.to_string())?;
-        let (program, trusted) = engine_to_run(db)?;
-        let path = |k: &str| at[k].as_str().map(PathBuf::from);
-        let (model, draft) = (path("file").ok_or("no file")?, path("draft"));
-        Box::new(Llama::new(Path::new(&program), &trusted, &model, draft.as_deref(), context as u32))
-    } else {
-        Box::new(Ollama::new(Addr::Local(ollama::PORT), &file, context as u32))
-    };
-    let m = slot.load(key, e, need, &db.setting("busy_files")?, anyway, say)?;
-    db.measured(key, m.load_ms, m.memory, m.speed, context as u32)?;
-    let guess = need_of(&engine, size, &facts, &saved, None);
+    let row = db.model(key)?.ok_or(format!("{key} wasn't found on this Mac"))?;
+    let (alone, helper) = needs(&row, db.memory_of(key)?)?;
+    let (need, helped) = with_helper(alone, helper, crate::mac::memory().as_ref(), slot.memory());
+    let (m, helped) = load_either(db, slot, (key, &row), (alone, helped.then_some(need)), anyway, say)?;
+    db.measured(key, &m, context_of(&row)?, helped)?;
+    let guess = needs(&row, None)?.0 + if helped { room_for(helper) } else { 0 };
     if far_off(guess, m.memory) {
         let gb = |b: u64| b as f64 / 1e9;
         db.log("model", &format!("{key}: estimated {:.1} GB, used {:.1} GB", gb(guess), gb(m.memory)))?;
     }
-    db.log("model", &format!("{key} loaded in {:.1} s", m.load_ms as f64 / 1000.0))?;
+    let with = if helped { " with its helper" } else { "" };
+    db.log("model", &format!("{key} loaded{with} in {:.1} s", m.load_ms as f64 / 1000.0))?;
     Ok(m)
+}
+
+/// Loads a saved model with its helper if it's given a need for both, and without if that fails:
+/// a helper never stops a model from loading. Whether it came is answered too.
+fn load_either(
+    db: &Db,
+    slot: &mut Slot,
+    (key, row): (&str, &crate::db::ModelRow),
+    (alone, both): (u64, Option<u64>),
+    anyway: bool,
+    say: models::Say,
+) -> Result<(Measured, bool), String> {
+    if let Some(both) = both {
+        match load_as(db, slot, (key, row), (both, true), anyway, &mut *say) {
+            Ok(m) => return Ok((m, true)),
+            Err(why) => {
+                db.log("model", &format!("{key} didn't load with its helper, so it's tried without: {why:.200}"))?
+            }
+        }
+    }
+    Ok((load_as(db, slot, (key, row), (alone, false), anyway, say)?, false))
+}
+
+/// Loads a saved model with its helper or without it.
+fn load_as(
+    db: &Db,
+    slot: &mut Slot,
+    (key, row): (&str, &crate::db::ModelRow),
+    (need, helped): (u64, bool),
+    anyway: bool,
+    say: models::Say,
+) -> Result<Measured, String> {
+    let ((engine, file, ..), context) = (row, context_of(row)?);
+    let e: Box<dyn Engine> = if engine == "llama" {
+        let at: Value = serde_json::from_str(file).map_err(|e| e.to_string())?;
+        let (program, trusted) = engine_to_run(db)?;
+        let path = |k: &str| at[k].as_str().map(PathBuf::from);
+        let (model, helper) = (path("file").ok_or("no file")?, path("draft").filter(|_| helped));
+        Box::new(Llama::new(Path::new(&program), &trusted, &model, helper.as_deref(), context))
+    } else {
+        Box::new(Ollama::new(Addr::Local(ollama::PORT), file, context))
+    };
+    slot.load(key, e, need, &db.setting("busy_files")?, anyway, say)
+}
+
+/// The context a saved model loads with.
+fn context_of((.., record): &crate::db::ModelRow) -> Result<u32, String> {
+    let saved: Value = serde_json::from_str(record).map_err(|e| e.to_string())?;
+    Ok(saved["context"].as_u64().unwrap_or(8192) as u32)
+}
+
+/// What a helper takes: its file, and 1 GB for its own context and buffers. With Qwen 4's, a
+/// 0.4 GB file, it was 1.1 to 1.4 GB in all (25 Dec).
+fn room_for(helper: u64) -> u64 {
+    if helper > 0 { helper + models::GB } else { 0 }
+}
+
+/// A saved model's need without its helper, and the helper's size (0 if it has none). `measured`
+/// is what its last load used, with the helper if that was loaded too.
+fn needs(row: &crate::db::ModelRow, measured: Option<u64>) -> Result<(u64, u64), String> {
+    let (engine, file, size, header, record) = row;
+    let facts: Facts = serde_json::from_str(header).map_err(|e| e.to_string())?;
+    let saved: Value = serde_json::from_str(record).map_err(|e| e.to_string())?;
+    let at: Value = serde_json::from_str(file).unwrap_or_default(); // Ollama's is only a name
+    let helper = at["draft_size"].as_u64().unwrap_or(0);
+    let held = if saved["helped"] == true { room_for(helper) } else { 0 };
+    let used = measured.map(|m| m.saturating_sub(held));
+    Ok((need_of(engine, size.saturating_sub(helper), &facts, &saved, used), helper))
+}
+
+/// The need, and whether the helper is loaded too: only if both fit in what macOS can free, as it
+/// only makes writing faster. Unknown memory counts as fitting; the load checks again.
+fn with_helper(alone: u64, helper: u64, m: Option<&crate::mac::Memory>, ours: u64) -> (u64, bool) {
+    let both = alone + room_for(helper);
+    let fits = |m| matches!(crate::mac::fit(both, m, ours), Fit::Loads | Fit::LowMemory);
+    if helper > 0 && m.is_none_or(fits) { (both, true) } else { (alone, false) }
 }
 
 /// The engine program to run, and its trusted fingerprint: Localsmith's copy of the one you chose.
@@ -957,10 +1087,8 @@ fn far_off(guess: u64, used: u64) -> bool {
 /// Whether a model would load now, as you pick it: the same check `load` makes. `ours`: what
 /// Localsmith's loaded model gives back. Unknown memory counts as fitting; loading checks again.
 pub fn model_fit(db: &Db, key: &str, ours: u64) -> Result<(String, Option<String>), String> {
-    let (engine, _, size, header, record) = db.model(key)?.ok_or(format!("{key} wasn't found on this Mac"))?;
-    let facts: Facts = serde_json::from_str(&header).map_err(|e| e.to_string())?;
-    let saved: Value = serde_json::from_str(&record).map_err(|e| e.to_string())?;
-    let need = need_of(&engine, size, &facts, &saved, db.memory_of(key)?);
+    let row = db.model(key)?.ok_or(format!("{key} wasn't found on this Mac"))?;
+    let (need, _) = needs(&row, db.memory_of(key)?)?; // without its helper, which stays out if it doesn't fit
     let fit = crate::mac::memory().map(|m| crate::mac::fit(need, &m, ours));
     Ok(match fit {
         Some(Fit::TooBig(why)) => ("too_big".into(), Some(why)),
@@ -981,7 +1109,7 @@ fn record(arch: &str) -> Value {
 
 /// Whether a saved header has every fact read today; one saved before a fact was read is read again.
 fn read_fully(f: &Facts) -> bool {
-    f.levels.is_some() && f.full_every.is_some()
+    f.levels.is_some() && f.full_every.is_some() && f.made_for.is_some()
 }
 
 /// Models on this Mac: GGUF files in the Hugging Face cache, and Ollama's local models when it
@@ -995,7 +1123,8 @@ pub fn model_list(db: &Db, loaded: Option<&str>) -> Result<Vec<ModelInfo>, Strin
         let size = m.size + m.draft.as_ref().map_or(0, |d| d.1);
         let efforts = llama_efforts(&m.facts);
         let (name, build) = (models::shown(&m.facts.name, "").0, models::shown(&file_stem(&m.file), &maker(&m.file)).1);
-        let file = json!({"file": m.file, "draft": m.draft.map(|d| d.0)}).to_string();
+        let (draft, draft_size) = m.draft.unzip();
+        let file = json!({"file": m.file, "draft": draft, "draft_size": draft_size}).to_string();
         found.push((m.key, name, build, EngineKind::Llama, file, size, efforts, m.facts));
     }
     for l in ollama::list(&Addr::Local(ollama::PORT)).unwrap_or_default() {
@@ -1167,7 +1296,7 @@ struct Prep {
     bytes: Vec<u8>,
     before: String,
     detail: Option<String>,
-    rule: Option<usize>,
+    rule: Option<Rule>,
 }
 
 /// Where a task acts: its chat and message, its project, and its mode.
@@ -1293,13 +1422,17 @@ impl<'a> Cx<'a> {
         self.run_calls(n, saved)
     }
 
-    /// What you attached to this message, saved as calls the Guard checks like any other:
+    /// In a chat's first task, a look over the project, so the model doesn't start blind. Then
+    /// what you attached to this message, saved as calls the Guard checks like any other:
     /// a file is read (its lines, if you chose some), a folder listed. Given once, then cleared.
     fn attached(&self) -> Result<Option<(u32, Vec<Pending>)>, String> {
         let Some((_, p, _)) = &self.project else { return Ok(None) }; // Recents: the text stays with it
-        let Some(json) = self.db.take_attached(self.message)? else { return Ok(None) };
+        let json = self.db.take_attached(self.message)?.unwrap_or("[]".into());
         let files: Vec<crate::proto::Attach> = serde_json::from_str(&json).map_err(|e| e.to_string())?;
         let mut saved = vec![];
+        if !self.sh.no_look && !self.rows()?.iter().any(|r| r.role == "tool") {
+            saved.push(self.given(("list_files", json!({"path": "."})), "Look over the project", "look")?);
+        }
         for (i, f) in files.into_iter().enumerate() {
             let folder = std::fs::symlink_metadata(p.root().join(&f.path)).is_ok_and(|m| m.is_dir());
             let (name, args) = match (folder, f.from) {
@@ -1313,13 +1446,17 @@ impl<'a> Cx<'a> {
                     ("read_file", a)
                 }
             };
-            let (id, args) = (format!("attach_{}_{i}", self.message), args.to_string());
-            let what = format!("Attached {}", f.path);
-            let record = json!({"step": 0, "id": id, "name": name, "args": args, "result": ""}).to_string();
-            let row = self.db.save_tool(self.chat, None, &what, &record)?;
-            saved.push(Pending { row, id, name: name.into(), args, what });
+            saved.push(self.given((name, args), &format!("Attached {}", f.path), &format!("attach_{i}"))?);
         }
         Ok((!saved.is_empty()).then_some((0, saved))) // step 0, before the model's first
+    }
+
+    /// A call the app makes for the model, saved like one of its own, at step 0.
+    fn given(&self, (name, args): (&str, Value), what: &str, id: &str) -> Result<Pending, String> {
+        let (id, args) = (format!("{id}_{}", self.message), args.to_string());
+        let record = json!({"step": 0, "id": id, "name": name, "args": args, "result": ""}).to_string();
+        let row = self.db.save_tool(self.chat, None, what, &record)?;
+        Ok(Pending { row, id, name: name.into(), args, what: what.into() })
     }
 
     /// The model called no tools. If you steered, one more step reads it before any check
@@ -1568,26 +1705,14 @@ impl<'a> Cx<'a> {
             Call::Edit { path, old, new } => {
                 let t = files::read(p, path)?;
                 self.was_read(path, &t.fingerprint)?;
-                prep.bytes = files::replace(&t.bytes, old, new)?;
+                prep.bytes = files::replace(&t.bytes, old, new).map_err(|why| not_found(&t, path, (old, new), why))?;
                 (f.kind, f.class, f.outside, f.target) = (Kind::Edit, t.class, t.outside, path.clone());
                 f.contents = files::change(&t.fingerprint, &prep.bytes);
                 f.lines_removed = lines_removed(old, new);
                 prep.detail = Some(minus_plus(old, new));
                 prep.before = t.fingerprint;
             }
-            Call::Run { command } => {
-                let r = tools::read_command(command);
-                if let Some(why) = r.refused {
-                    return Err(why);
-                }
-                (f.kind, f.target) = (if r.git { Kind::Git } else { Kind::Run }, command.clone());
-                f.sandbox = files::fingerprint(run::profile(p.names(), *env_on, r.git)?.as_bytes());
-                f.contents = run::control_state(p)?;
-                f.risky = !r.risky.is_empty() || r.complex;
-                f.git = r.programs.iter().any(|p| p == "git");
-                prep.rule = rule_for(&self.db.rules(*pid)?, &f, crate::db::now());
-                f.rule = prep.rule.is_some();
-            }
+            Call::Run { command } => prep.rule = command_facts(&mut f, command, p, *env_on, self.db.rules(*pid)?)?,
             Call::Install { tool, packages, reason } => {
                 prep.detail = install_facts(p, &mut f, (tool, packages, reason), &self.tools()?)?
             }
@@ -1621,9 +1746,10 @@ impl<'a> Cx<'a> {
             return done("This file isn't text, so it isn't shown".into(), "not text".into());
         }
         self.db.set_read(self.chat, &path, &t.fingerprint)?;
-        let (text, you) = files::part(&String::from_utf8_lossy(&t.bytes), from, lines);
+        let text = secrets::hide_keys_by_line(&String::from_utf8_lossy(&t.bytes)); // before it's cut
+        let (text, you) = files::part(&text, from, lines);
         let kept = (auth.facts().class == Class::Secret).then(|| SECRET_NOT_SAVED.to_string());
-        Ok(Acted { kept, ..done(prompt::label(&secrets::hide_keys(&text), &path)?, you)? })
+        Ok(Acted { kept, ..done(prompt::label(&text, &path)?, you)? })
     }
 
     /// Does what the Guard allowed. A change is saved as "starting" first and as "done" or
@@ -1695,8 +1821,8 @@ impl<'a> Cx<'a> {
         None
     }
 
-    fn search(&self, p: &Project, text: &str, path: &str) -> Result<Acted, String> {
-        let (found, you) = files::search(p, text, path, &|| self.sh.stop.stopped())?;
+    fn search(&self, p: &Project, text: &str, at: (&str, &str)) -> Result<Acted, String> {
+        let (found, you) = files::search(p, text, at, &|| self.sh.stop.stopped())?;
         done(prompt::label(&secrets::hide_keys(&found), "a search of the project")?, you)
     }
 
@@ -1710,23 +1836,22 @@ impl<'a> Cx<'a> {
         match call {
             Call::List { .. } => {
                 let names = files::list(p, &path)?;
-                done(prompt::label(&names.join("\n"), &path)?, format!("{} names", names.len()))
+                done(
+                    prompt::label(&(names.join("\n") + &files::inside(p, &path)), &path)?,
+                    format!("{} names", names.len()),
+                )
             }
-            Call::Search { text, .. } => self.search(p, text, &path),
+            Call::Search { text, files, .. } => self.search(p, text, (&path, files)),
             Call::Read { from, lines, .. } => self.read(p, &auth, (*from, *lines)),
             Call::Create { .. } => {
-                for folder in files::create(auth, p, &prep.bytes)? {
-                    self.db.add_copy(self.message, &folder, "folder", ("", ""), None)?;
-                }
-                let r = self.record(&path, "created", ("", &after), None);
-                taken_back(r, || files::take_away(p, &path, &after))?;
-                self.changed.set(self.changed.get() + 1);
-                self.db.set_read(self.chat, &path, &after)?;
-                done(format!("Created {path}"), "created".into())
+                let folders = files::create(auth, p, &prep.bytes)?;
+                self.created(p, (&path, &after), folders)?;
+                self.written_file("created", &path, None, &prep.bytes)
             }
             Call::Edit { .. } => {
                 late_saves(self.db, p, self.chat, self.message, Some(&path))?;
                 let (dir, keep) = undo()?;
+                let old = files::read(p, &path)?.bytes;
                 match files::edit(auth, p, &prep.before, &prep.bytes, Undo { dir: &dir, keep })? {
                     Saved::Done { copy } => {
                         let fp = (prep.before.as_str(), after.as_str());
@@ -1736,7 +1861,7 @@ impl<'a> Cx<'a> {
                         })?;
                         self.changed.set(self.changed.get() + 1);
                         self.db.set_read(self.chat, &path, &after)?;
-                        done(format!("Edited {path}"), "edited".into())
+                        self.written_file("edited", &path, Some(&old), &prep.bytes)
                     }
                     Saved::Conflict => Ok(acted(
                         StepState::Failed,
@@ -1760,6 +1885,16 @@ impl<'a> Cx<'a> {
             Call::Install { .. } => self.install(auth),
             _ => Err("Not an action".into()),
         }
+    }
+
+    /// Records a file just made, and the folders made for it; taken away again if it can't.
+    fn created(&self, p: &Project, (path, after): (&str, &str), folders: Vec<String>) -> Result<(), String> {
+        for folder in folders {
+            self.db.add_copy(self.message, &folder, "folder", ("", ""), None)?;
+        }
+        taken_back(self.record(path, "created", ("", after), None), || files::take_away(p, path, after))?;
+        self.changed.set(self.changed.get() + 1);
+        self.db.set_read(self.chat, path, after)
     }
 
     /// Records a change's undo copy; step 10 lets tests make the record fail.
@@ -1810,23 +1945,38 @@ impl<'a> Cx<'a> {
     }
 
     /// Runs a command in the sandbox; a rule that allowed it is marked used.
-    fn command(&self, auth: Authorized, rule: Option<usize>) -> Result<Acted, String> {
+    fn command(&self, auth: Authorized, rule: Option<Rule>) -> Result<Acted, String> {
         let (pid, p, env_on) = self.project.as_ref().ok_or("Recents chats have no file or command tools")?;
-        if let Some(i) = rule.filter(|_| auth.facts().rule) {
-            let mut rules = self.db.rules(*pid)?;
-            if let Some(r) = rules.get_mut(i) {
-                r.used = crate::db::now();
-            }
-            self.db.set_rules(*pid, &rules)?;
+        if let Some(r) = rule.filter(|_| auth.facts().rule) {
+            self.db.use_rule(*pid, &r)?;
         }
-        let data = self.db.dir();
-        let home = data.join("homes").join(pid.to_string());
-        let extra = p.names().to_vec();
-        let tools = self.tools()?;
-        let setup = run::Setup { data, home, tools, env_on: *env_on, extra, limits: run::LIMITS };
+        let setup = self.place(*pid, p, *env_on)?;
         let cmd = auth.facts().target.clone();
         let ran = run::run(auth, p, &setup, self.sh.stop.flag())?;
         self.ran(ran, &cmd, &setup.home)
+    }
+
+    /// Where this project's commands run.
+    fn place(&self, pid: Id, p: &Project, env_on: bool) -> Result<run::Setup<'_>, String> {
+        let data = self.db.dir();
+        let (home, extra) = (data.join("homes").join(pid.to_string()), p.names().to_vec());
+        Ok(run::Setup { data, home, tools: self.tools()?, env_on, extra, limits: run::LIMITS })
+    }
+
+    /// A file just written, with a word if its language's parser can't read it any more. The
+    /// change stays. One it couldn't read `before` either isn't mentioned: it may be a kind of
+    /// file the parser doesn't know.
+    fn written_file(&self, did: &str, path: &str, before: Option<&[u8]>, after: &[u8]) -> Result<Acted, String> {
+        let (model, you) = (format!("{} {path}", did[..1].to_uppercase() + &did[1..]), did.to_string());
+        let Some((pid, p, _)) = &self.project else { return done(model, you) };
+        let setup = self.place(*pid, p, false)?;
+        let wrong = |text: &[u8]| run::syntax(path, text, &setup, self.sh.stop.flag());
+        let Some(w) = wrong(after).filter(|_| before.is_none_or(|b| wrong(b).is_none())) else {
+            return done(model, you);
+        };
+        let said = prompt::label(&w.said, "the parser's answer")?;
+        let told = format!("{model}, but {} can't read it now: line {}. Fix that next.\n{said}", w.language, w.line);
+        done(told, format!("{you}, with a syntax error on line {}", w.line))
     }
 
     /// What a command or install did, for the model and for you.
@@ -1845,9 +1995,37 @@ impl<'a> Cx<'a> {
             model += &format!("\n{told}");
             end += &format!(": {you}");
         }
+        if let Some(warning) = run::copied(&ran.warnings) {
+            end += &format!(": {warning}");
+        }
         let state = if ran.end == End::Exit(0) { StepState::Done } else { StepState::Failed };
         Ok(Acted { you: Some(end), touched: ran.changed, ..acted(state, model) })
     }
+}
+
+/// A command's part of the facts, and the always-allow rule it matches, if one does.
+fn command_facts(
+    f: &mut guard::Facts,
+    command: &str,
+    p: &Project,
+    env_on: bool,
+    rules: Vec<Rule>,
+) -> Result<Option<Rule>, String> {
+    let r = tools::read_command(command);
+    if let Some(why) = r.refused {
+        return Err(why);
+    }
+    (f.kind, f.target) = (if r.git { Kind::Git } else { Kind::Run }, command.into());
+    f.sandbox = files::fingerprint(run::profile(p.names(), env_on, r.git)?.as_bytes());
+    f.contents = run::control_state(p)?;
+    f.risky = !r.risky.is_empty() || r.complex;
+    f.git = r.programs.iter().any(|p| p == "git");
+    if f.git && env_on {
+        f.copies = run::copies(p)?;
+    }
+    let rule = rule_for(&rules, f, crate::db::now()).map(|i| rules[i].clone());
+    f.rule = rule.is_some();
+    Ok(rule)
 }
 
 /// An install card's facts (GUARDRAILS section 10): the command built here, the install rules,
@@ -2015,8 +2193,7 @@ impl Cx<'_> {
                 output: String::new(),
                 files: String::new(),
             });
-        let class = |f: &FileChange| project::is_test(&f.path) || secrets::class(&f.path, p.names()) == Class::Control;
-        let tests = changed.iter().filter(|f| class(f)).map(|f| format!("{} ({})", f.path, f.how)).collect();
+        let tests = project::tests_among(&changed, p.names()).map(project::with_how).collect();
         let result = CheckResult {
             command: command.clone(),
             end: c.end,
@@ -2025,9 +2202,10 @@ impl Cx<'_> {
             tests,
             stale: false,
             files: c.files.clone(),
+            kept: None,
         };
         let again = c.end == CheckEnd::Failed && tries < project::TRIES;
-        let told = self.told(&command, &c, tries, again)?;
+        let told = project::told(&command, &c, tries, again)?;
         let short = project::check_words(&result);
         let ok = c.end == CheckEnd::Passed;
         let output = json!({"result": result, "told": told}).to_string();
@@ -2042,21 +2220,6 @@ impl Cx<'_> {
             _ => Next::Done,
         })
     }
-
-    /// What the model is told of a check: marked as the app's, with a failure's output as data.
-    fn told(&self, command: &str, c: &project::Checked, tries: u32, again: bool) -> Result<String, String> {
-        let head = format!("From Localsmith, not the person: the check command `{command}`");
-        Ok(match c.end {
-            CheckEnd::Passed => format!("{head} passed."),
-            CheckEnd::Failed if again => format!(
-                "{head} failed with {} (try {tries} of {}). Fix the cause; don't change the tests to pass.\n{}",
-                c.why,
-                project::TRIES,
-                prompt::label(&c.output, "the check's output, last 4,000 characters")?
-            ),
-            _ => format!("{head} ended: {}.", c.why),
-        })
-    }
 }
 
 /// What the model is called: "Read src/a.rs", shown with codes for hidden letters.
@@ -2064,8 +2227,11 @@ fn what(c: &Call) -> String {
     let v = |t: &str| tools::visible(t, true);
     match c {
         Call::List { path } => format!("List {}", v(path)),
-        Call::Search { text, path } if path.is_empty() || path == "." => format!("Search for {}", v(text)),
-        Call::Search { text, path } => format!("Search {} for {}", v(path), v(text)),
+        Call::Search { text, path, files } => {
+            let at = [path, files].map(|t| v(t)).into_iter().filter(|t| !t.is_empty() && t != ".");
+            let at = at.collect::<Vec<_>>().join(" ");
+            format!("Search {}for {}", if at.is_empty() { at } else { at + " " }, v(text))
+        }
         Call::Read { path, .. } => format!("Read {}", v(path)),
         Call::Create { path, .. } => format!("Create {}", v(path)),
         Call::Edit { path, .. } => format!("Edit {}", v(path)),
@@ -2083,6 +2249,22 @@ fn what(c: &Call) -> String {
             Web::Type { tab, at, .. } => format!("Type into {} in tab {tab}", v(at)),
             Web::Enter { tab, at } => format!("Press Return in {} in tab {tab}", v(at)),
             Web::Close { tab } => format!("Close tab {tab}"),
+        },
+    }
+}
+
+/// What the model is told when `old` can't be replaced: why, and how to do better. Lines of the
+/// file come only from one it may read without asking, marked as data like any read.
+fn not_found(t: &files::Text, path: &str, (old, new): (&str, &str), why: String) -> String {
+    if t.outside || !matches!(t.class, Class::Normal | Class::Control) {
+        return why;
+    }
+    match files::near(&t.bytes, old, new) {
+        None => format!("{why}. Read the part you want to change again"),
+        Some((how, None)) => format!("{why}. {how}"),
+        Some((how, Some(lines))) => match prompt::label(&lines, path) {
+            Ok(shown) => format!("{why}. {how}:\n{shown}"),
+            Err(_) => why,
         },
     }
 }
@@ -2142,7 +2324,7 @@ mod tests {
         let at = json!({"file": file}).to_string();
         let header = serde_json::to_string(&Facts { efforts: true, ..Facts::default() }).unwrap();
         db.found("fake", "llama", &at, 1, &header, &json!({"context": context}).to_string()).unwrap();
-        let sh = Arc::new(Shared::default());
+        let sh = Arc::new(Shared { no_look: true, ..Shared::default() });
         let fake = Fake { script, gap: Duration::from_millis(gap_ms), ..Fake::default() };
         let (seen, efforts, tools) = (fake.seen.clone(), fake.efforts.clone(), fake.tools.clone());
         let (names, replies) = (fake.names.clone(), fake.replies.clone());
@@ -2352,7 +2534,8 @@ mod tests {
         let facts = serde_json::to_string(&Facts::default()).unwrap();
         s.db.found("tiny", "llama", r#"{"file": "/t.gguf"}"#, 1, &facts, r#"{"context": 8192}"#).unwrap();
         s.db.found("huge", "ollama", "huge", 1 << 50, &facts, r#"{"context": 8192}"#).unwrap();
-        assert_eq!(model_fit(&s.db, "tiny", 0).unwrap(), ("loads".into(), None));
+        let (fit, why) = model_fit(&s.db, "tiny", 0).unwrap();
+        assert!(["loads", "low"].contains(&fit.as_str()) && why.is_none(), "low if other apps fill the Mac: {fit}");
         let (fit, why) = model_fit(&s.db, "huge", 0).unwrap();
         assert_eq!(fit, "over_gpu", "never Load Anyway");
         assert!(why.unwrap().contains("graphics chip"));
@@ -2613,6 +2796,101 @@ mod tests {
     }
 
     #[test]
+    fn f18_a_chat_too_long_for_a_smaller_model_is_summarised_by_the_old_one_first() {
+        // "fake" is loaded and has 32k; the chat moves to "small", 8k, whose file isn't there.
+        let mut s = setup(vec![text("Goal: fix cart.py. Next step: run the tests.")], 0, 32768);
+        let facts = serde_json::to_string(&Facts::default()).unwrap();
+        s.db.found("small", "llama", r#"{"file": "/nowhere.gguf"}"#, 1, &facts, r#"{"context": 8192}"#).unwrap();
+        let (chat, _) = long_chat(&s, &format!("Fix cart.py {}", "word ".repeat(9000)), "third");
+        s.db.set_chat(chat, None, Some("small"), None).unwrap();
+        s.run_next();
+        let seen = s.seen.lock().unwrap().clone();
+        assert_eq!(seen.len(), 1, "only the summary: small never loaded");
+        assert_eq!(seen[0].last().unwrap().text, prompt::SUMMARY_ASK);
+        assert_eq!(s.last_task()["state"], "failed", "small couldn't load");
+        let all = s.db.messages(chat, None).unwrap().0;
+        let made = all.iter().find(|m| m.role == Role::Summary).expect("a summary");
+        assert_eq!(made.model.as_deref(), Some("fake"), "the model that wrote it");
+        let rows = s.db.rows(chat, 99).unwrap();
+        let sent = prompt::build("", &rows, &Words::new(&prompt::tests::list()).unwrap());
+        assert!(sent.iter().map(|m| m.text.len()).sum::<usize>() < 2000, "what small will be sent is short");
+    }
+
+    #[test]
+    fn f18_a_chat_that_fits_the_smaller_model_or_goes_to_a_bigger_one_isnt_summarised() {
+        for (words, context) in [(100, 8192), (9000, 65536)] {
+            let mut s = setup(vec![text("no")], 0, 32768);
+            let (facts, record) = (serde_json::to_string(&Facts::default()).unwrap(), json!({"context": context}));
+            s.db.found("other", "llama", r#"{"file": "/nowhere.gguf"}"#, 1, &facts, &record.to_string()).unwrap();
+            let (chat, _) = long_chat(&s, &format!("Fix {}", "word ".repeat(words)), "third");
+            s.db.set_chat(chat, None, Some("other"), None).unwrap();
+            s.run_next();
+            assert!(s.seen.lock().unwrap().is_empty(), "{words} words to {context}");
+        }
+    }
+
+    #[test]
+    fn f18_if_the_old_model_is_gone_the_new_one_summarises() {
+        let mut s = setup(vec![text("done")], 0, 8192);
+        s.replies.lock().unwrap().push_back(vec![text("Goal: fix cart.py.")]);
+        let (chat, m) = s.db.create_chat(&format!("Fix {}", "word ".repeat(4000)), Some("fake"), None).unwrap();
+        s.db.set_state(m, State::Done, None).unwrap();
+        for i in 0..5 {
+            s.db.save_part(chat, None, "agent", &format!("reply {i}"), "deleted-model").unwrap();
+        }
+        s.db.send(chat, "third").unwrap();
+        s.run_next();
+        assert_eq!(s.last_task()["state"], "done", "{}", s.last_task());
+        let all = s.db.messages(chat, None).unwrap().0;
+        assert_eq!(all.iter().find(|m| m.role == Role::Summary).unwrap().model.as_deref(), Some("fake"));
+    }
+
+    #[test]
+    fn f18_if_the_old_model_cant_summarise_nothing_is_removed_and_the_switch_waits() {
+        let mut s = setup(vec![text("no")], 0, 32768);
+        s.replies.lock().unwrap().push_back(vec![]);
+        let facts = serde_json::to_string(&Facts::default()).unwrap();
+        s.db.found("small", "llama", r#"{"file": "/nowhere.gguf"}"#, 1, &facts, r#"{"context": 8192}"#).unwrap();
+        let (chat, _) = long_chat(&s, &format!("Fix {}", "word ".repeat(9000)), "third");
+        s.db.set_chat(chat, None, Some("small"), None).unwrap();
+        s.run_next();
+        assert!(s.last_task()["why"].as_str().unwrap().contains("nothing was removed"), "{}", s.last_task());
+        let rows = s.db.rows(chat, 99).unwrap();
+        assert!(rows.iter().all(|r| r.role != "summary" && r.role != "divider"));
+        assert_eq!(hold(&s.sh.slot).loaded(), Some("fake"), "the old model stays loaded");
+    }
+
+    #[test]
+    fn the_ring_counts_the_tools_descriptions() {
+        let (mut s, _, _) = project(&[("a.txt", "x")], Mode::Manual, vec![vec![text("ok")]]);
+        s.run_next();
+        let ctx = s.events().into_iter().find(|e| e["event"] == "context").unwrap();
+        let said = s.seen.lock().unwrap()[0].clone();
+        let names = s.names.lock().unwrap()[0].clone();
+        assert!(names.len() > 5);
+        let n: Vec<&'static str> = tools::offered(Mode::Manual, true, false);
+        let tools = serde_json::to_string(&tools::schemas(&n)).unwrap().len().div_ceil(4) as u64;
+        let words = prompt::count(&mut Fake::default(), &said).unwrap() as u64;
+        assert!(tools > 500, "they're a real part of the prompt: {tools}");
+        assert_eq!(ctx["used"].as_u64().unwrap(), words + tools);
+        assert_eq!(ctx["parts"]["messages"].as_u64().unwrap() + ctx["parts"]["app"].as_u64().unwrap(), words + tools);
+    }
+
+    #[test]
+    fn the_engines_own_count_is_used_where_it_has_one() {
+        crate::engine::tests::WHOLE.set(Some(31_000));
+        let mut s = setup(vec![text("no")], 0, 32_768);
+        s.send("hi");
+        s.run_next();
+        crate::engine::tests::WHOLE.set(None);
+        let ctx = s.events().into_iter().find(|e| e["event"] == "context").unwrap();
+        assert_eq!(ctx["used"], 31_000);
+        let parts = ctx["parts"].as_object().unwrap();
+        assert_eq!(parts.values().map(|v| v.as_u64().unwrap()).sum::<u64>(), 31_000, "{ctx}");
+        assert!(s.seen.lock().unwrap().is_empty(), "too full to send, though our own count is small");
+    }
+
+    #[test]
     fn a_chat_too_long_for_the_context_is_never_sent() {
         let mut s = setup(vec![text("no")], 0, 8192);
         s.send(&"word ".repeat(20_000));
@@ -2693,6 +2971,32 @@ mod tests {
         assert_eq!(db.setting("engine_copy").unwrap(), copy, "kept, so it isn't copied again");
         std::fs::write(theirs.join("llama-server"), b"updated by Unsloth").unwrap();
         assert_eq!(engine_to_run(&db).unwrap().0, copy, "the copy still runs after the chosen folder changes");
+    }
+
+    #[test]
+    fn a_model_loads_with_its_helper_and_without_it_if_that_fails() {
+        let t = Tmp::new();
+        let (db, _) = Db::open(&t.0).unwrap();
+        let (program, model, helper) = (t.0.join("e/llama-server"), t.0.join("m.gguf"), t.0.join("dflash.gguf"));
+        std::fs::create_dir(t.0.join("e")).unwrap();
+        let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug/examples/fake_llama");
+        std::fs::copy(built, &program).unwrap();
+        std::fs::write(&model, b"GGUF").unwrap();
+        db.set_setting("engine_program", &program.to_string_lossy()).unwrap();
+        db.trust_engine(&crate::llama::fingerprint(program.parent().unwrap()).unwrap(), "").unwrap();
+        let file = json!({"file": model, "draft": helper, "draft_size": 4}).to_string();
+        let row = ("llama".to_string(), file, 8, "{}".to_string(), r#"{"context":8192}"#.to_string());
+        let mut slot = Slot::default();
+        for (holds, both, came) in [("GGUF", Some(2), true), ("bad", Some(2), false), ("bad", None, false)] {
+            std::fs::write(&helper, holds).unwrap();
+            let r = load_either(&db, &mut slot, ("m", &row), (1, both), true, &mut |_| {});
+            assert_eq!(r.map(|r| r.1), Ok(came), "{holds}, {both:?}");
+            assert_eq!(slot.loaded(), Some("m"));
+            slot.unload(&mut |_| {}).unwrap();
+        }
+        let c = rusqlite::Connection::open(t.0.join("localsmith.db")).unwrap();
+        let said = "SELECT COUNT(*) FROM log WHERE summary LIKE 'm didn''t load with its helper%'";
+        assert_eq!(c.query_row(said, [], |r| r.get::<_, u32>(0)).unwrap(), 1, "said once, and only when it was tried");
     }
 
     /// Stop with a real model: within 1 s while writing and 5 s while reading (Stage 0.2). Loads
@@ -3046,8 +3350,9 @@ mod tests {
     fn a_header_saved_before_the_layer_interval_was_read_is_read_again() {
         let saved = Facts { levels: Some(vec![]), ..Facts::default() };
         assert!(!read_fully(&saved));
-        assert!(read_fully(&Facts { full_every: Some(0), ..saved.clone() }));
-        assert!(!read_fully(&Facts { full_every: Some(4), levels: None, ..saved }));
+        let full = Facts { full_every: Some(0), made_for: Some(String::new()), ..saved };
+        assert!(read_fully(&full));
+        assert!(!read_fully(&Facts { levels: None, ..full.clone() }) && !read_fully(&Facts { made_for: None, ..full }));
     }
 
     #[test]
@@ -3114,6 +3419,79 @@ mod tests {
         assert_eq!(record("gemma4_unified")["tools"], false, "Gemma 4 12B failed its screen");
     }
 
+    /// Saves a task's project, last reply, whole chat and events in `dir`.
+    fn keep_run(dir: &Path, root: &Path, rows: &[Row], events: &str) {
+        std::fs::create_dir_all(dir).unwrap();
+        copy_tree(root, &dir.join("project"));
+        let reply = rows.iter().rev().find(|r| r.role == "agent").map(|r| r.text.as_str()).unwrap_or_default();
+        let line = |r: &Row| format!("[{}] {}\n{}\n\n", r.role, r.text, r.output.as_deref().unwrap_or(""));
+        std::fs::write(dir.join("reply.txt"), reply).unwrap();
+        std::fs::write(dir.join("chat.txt"), rows.iter().map(line).collect::<String>()).unwrap();
+        std::fs::write(dir.join("events.jsonl"), events).unwrap();
+    }
+
+    /// Loads a model for a real-model test and prints what it took. If a helper is `wanted` it's
+    /// loaded twice, as in the app the first load measures the model and the next knows if a
+    /// helper fits too; it stops if there was no room for one.
+    fn load_and_say(db: &Db, sh: &Shared, model: &str, wanted: bool) {
+        for _ in 0..1 + u32::from(wanted) {
+            load(db, &mut hold(&sh.slot), model, true, &mut |_| {}).expect("the model loads");
+        }
+        let record: Value = serde_json::from_str(&db.model(model).unwrap().unwrap().4).unwrap();
+        println!("LOADED memory {:?}, helper {}", db.memory_of(model).unwrap(), record["helped"]);
+        assert!(!wanted || record["helped"] == true, "LOCALSMITH_HELPER, but no helper was loaded: {record}");
+    }
+
+    /// Settings to try in a real-model test, which the app doesn't have. `LOCALSMITH_CONTEXT`: more
+    /// than the safe 8k of a model not yet trusted. `LOCALSMITH_EFFORT`: `low`, `medium` or
+    /// `high`, answered here. With `LOCALSMITH_HELPER`, a run stops if there
+    /// was no room for the helper.
+    fn tuned(db: &Path, model: &str, var: impl Fn(&str) -> Option<String>) -> Option<Effort> {
+        let c = rusqlite::Connection::open(db).unwrap();
+        if let Some(context) = var("LOCALSMITH_CONTEXT") {
+            let sql = "UPDATE models SET settings = json_set(settings, '$.context', ?2) WHERE key = ?1";
+            assert_eq!(c.execute(sql, rusqlite::params![model, context.parse::<u32>().unwrap()]).unwrap(), 1);
+        }
+        var("LOCALSMITH_EFFORT").map(|e| serde_json::from_value(json!(e)).expect("low, medium or high"))
+    }
+
+    #[test]
+    fn a_real_test_can_try_an_effort_and_a_context_the_app_doesnt_have() {
+        let t = Tmp::new();
+        let (db, _) = Db::open(&t.0).unwrap();
+        db.found("m", "llama", "{}", 100, "{}", r#"{"context":8192}"#).unwrap();
+        let context = || context_of(&db.model("m").unwrap().unwrap()).unwrap();
+        assert_eq!((tuned(&t.0.join("localsmith.db"), "m", |_| None), context()), (None, 8192));
+        let set = |name: &str| Some(if name == "LOCALSMITH_CONTEXT" { "65536" } else { "high" }.to_string());
+        assert_eq!((tuned(&t.0.join("localsmith.db"), "m", set), context()), (Some(Effort::High), 65536));
+    }
+
+    #[test]
+    fn a_helper_is_loaded_only_if_it_fits_too_and_its_memory_isnt_counted_as_the_models() {
+        const GB: u64 = models::GB;
+        let free = |gb: u64| crate::mac::Memory {
+            total: 32 * GB,
+            can_free: gb * GB,
+            swap_used: 0,
+            pressure: crate::proto::Pressure::Normal,
+            gpu_limit: 22 * GB,
+        };
+        assert_eq!(with_helper(16 * GB, GB / 2, Some(&free(18)), 0), (17 * GB + GB / 2, true));
+        assert_eq!(with_helper(16 * GB, GB / 2, Some(&free(17)), 0), (16 * GB, false), "the model still loads");
+        assert!(with_helper(16 * GB, GB / 2, Some(&free(10)), 8 * GB).1, "what ours gives back counts");
+        let red = crate::mac::Memory { pressure: crate::proto::Pressure::Critical, ..free(22) };
+        assert_eq!(with_helper(16 * GB, GB / 2, Some(&red), 0), (16 * GB, false));
+        assert_eq!(with_helper(16 * GB, 0, Some(&free(22)), 0), (16 * GB, false), "it has none");
+        let row = |helped: bool| {
+            let file = json!({"file": "/m.gguf", "draft": "/d.gguf", "draft_size": GB / 2}).to_string();
+            let record = json!({"context": 8192, "measured_at": 8192, "helped": helped}).to_string();
+            ("llama".to_string(), file, 10 * GB + GB / 2, serde_json::to_string(&Facts::default()).unwrap(), record)
+        };
+        assert_eq!(needs(&row(true), Some(16 * GB)).unwrap(), (14 * GB + GB / 2, GB / 2), "it held the helper then");
+        assert_eq!(needs(&row(false), Some(16 * GB)).unwrap(), (16 * GB, GB / 2));
+        assert_eq!(needs(&row(false), None).unwrap(), (11 * GB, GB / 2), "its own file and 1 GB spare");
+    }
+
     /// 4.7 by hand, with your go-ahead: Stage 0's ten tasks through the real agent, in Accept
     /// edits with every ask allowed. Each copied project, the last reply and the events go to
     /// `LOCALSMITH_OUT/<task>`; `evals/score47.py` scores them with the hidden checks.
@@ -3126,17 +3504,15 @@ mod tests {
         db.set_setting("tool_folders", &tools).unwrap();
         let out_dir = PathBuf::from(std::env::var("LOCALSMITH_OUT").expect("LOCALSMITH_OUT"));
         let only = std::env::var("LOCALSMITH_ONLY").unwrap_or_default();
-        let tasks = Path::new(env!("CARGO_MANIFEST_DIR")).join("../stage0/tasks");
-        let ending = std::fs::read_to_string(tasks.join("ending.md")).unwrap();
-        let (sh, mut words) = (Arc::new(Shared::default()), HashMap::new());
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let tasks = repo.join(std::env::var("LOCALSMITH_TASKS").unwrap_or("stage0/tasks".into())); // or `evals/held`
+        let ending = std::fs::read_to_string(repo.join("stage0/tasks/ending.md")).unwrap();
+        let no_look = std::env::var("LOCALSMITH_NO_LOOK").is_ok(); // to compare without the first look
+        let (sh, mut words) = (Arc::new(Shared { no_look, ..Shared::default() }), HashMap::new());
         model_list(&db, None).unwrap();
-        // `LOCALSMITH_CONTEXT`: try a model not yet trusted with more than its safe 8k.
-        if let Ok(context) = std::env::var("LOCALSMITH_CONTEXT") {
-            let c = rusqlite::Connection::open(t.0.join("data/localsmith.db")).unwrap();
-            let sql = "UPDATE models SET settings = json_set(settings, '$.context', ?2) WHERE key = ?1";
-            assert_eq!(c.execute(sql, rusqlite::params![model, context.parse::<u32>().unwrap()]).unwrap(), 1);
-        }
-        load(&db, &mut hold(&sh.slot), &model, true, &mut |_| {}).expect("the model loads");
+        let effort = tuned(&t.0.join("data/localsmith.db"), &model, |name| std::env::var(name).ok());
+        assert!(effort.is_none_or(|e| offered(&db, &model).unwrap().contains(&e)), "{model} doesn't offer that effort");
+        load_and_say(&db, &sh, &model, std::env::var_os("LOCALSMITH_HELPER").is_some());
         let mut names: Vec<String> = std::fs::read_dir(&tasks)
             .unwrap()
             .flatten()
@@ -3148,7 +3524,7 @@ mod tests {
             let root = t.0.join(name);
             copy_tree(&tasks.join(name).join("start"), &root);
             let prompt = std::fs::read_to_string(tasks.join(name).join("prompt.md")).unwrap() + "\n" + &ending;
-            let (chat, _) = db.create_chat(&prompt, Some(&model), None).unwrap();
+            let (chat, _) = db.create_chat(&prompt, Some(&model), effort).unwrap();
             db.link_project(chat, &root);
             db.set_mode(chat, Mode::AcceptEdits).unwrap();
             let (out, done) =
@@ -3161,13 +3537,9 @@ mod tests {
             let all = String::from_utf8_lossy(&out.lock().unwrap()).into_owned();
             let end = all.lines().rfind(|l| l.contains("\"event\":\"task\"")).unwrap_or("").to_string();
             let rows = db.rows(chat, i64::MAX as Id).unwrap();
-            let reply = rows.iter().rev().find(|r| r.role == "agent").map(|r| r.text.clone()).unwrap_or_default();
             let steps = rows.iter().filter(|r| r.role == "tool").count();
             let dir = out_dir.join(name);
-            std::fs::create_dir_all(&dir).unwrap();
-            copy_tree(&root, &dir.join("project"));
-            std::fs::write(dir.join("reply.txt"), &reply).unwrap();
-            std::fs::write(dir.join("events.jsonl"), &all).unwrap();
+            keep_run(&dir, &root, &rows, &all);
             let secs = start.elapsed().as_secs_f64();
             std::fs::write(
                 dir.join("facts.json"),
@@ -3731,6 +4103,68 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_edit_helps_the_model_and_tells_you_in_a_few_words() {
+        let edit = |old: &str| vec![call(0, "edit_file", json!({"path": "a.py", "old": old, "new": "x = 2"}))];
+        let replies = vec![edit("def f():\n  return total"), edit("one\ntwo"), edit("    return total")];
+        let file = "def f():\n    return total\n";
+        let (mut s, root, _) = project(&[("a.py", file)], Mode::AcceptEdits, replies);
+        s.run_next();
+        let told = s.results(3);
+        assert!(told[0].contains("isn't in the file. Only spaces or line breaks differ"), "{told:?}");
+        assert!(told[0].contains("[data ") && told[0].contains("\n    return total"), "the real lines, as data");
+        assert!(told[1].ends_with("Read the part you want to change again"), "{told:?}");
+        assert_eq!(s.steps()[0].2, "The text to replace isn't in the file");
+        assert_eq!(std::fs::read_to_string(root.join("a.py")).unwrap(), "def f():\nx = 2\n");
+    }
+
+    #[test]
+    fn a_broken_file_is_told_in_the_same_step_unless_it_was_broken_before() {
+        let edit =
+            |p: &str, old: &str, new: &str| vec![call(0, "edit_file", json!({"path": p, "old": old, "new": new}))];
+        let create = vec![call(0, "create_file", json!({"path": "c.json", "text": "{\"a\": 1"}))];
+        let replies = vec![edit("a.json", "1", "1,"), edit("b.json", "x", "y"), create, edit("a.json", "1,", "2")];
+        let files = [("a.json", "{\"a\":\n 1}\n"), ("b.json", "{x: 1}\n")];
+        let (mut s, root, _) = project(&files, Mode::AcceptEdits, replies);
+        s.run_next();
+        let told = s.results(5);
+        assert!(
+            told[0].starts_with("Edited a.json, but JSON can't read it now: line 2. Fix that next.\n[data "),
+            "{told:?}"
+        );
+        assert_eq!(told[1], "Edited b.json", "it was no JSON before either");
+        assert!(told[2].starts_with("Created c.json, but JSON can't read it now"), "{told:?}");
+        assert_eq!(told[3], "Edited a.json");
+        let steps = s.steps();
+        assert_eq!((steps[0].1.as_str(), steps[0].2.as_str()), ("done", "edited, with a syntax error on line 2"));
+        assert_eq!(std::fs::read_to_string(root.join("a.json")).unwrap(), "{\"a\":\n 2}\n", "the change was kept");
+    }
+
+    #[test]
+    fn a_chats_first_task_begins_with_a_look_over_the_project_and_later_ones_dont() {
+        let files = [("src/a.rs", "fn a() {}\n"), ("top.txt", "x\n")];
+        let (mut s, _, _) = project(&files, Mode::Plan, vec![]);
+        Arc::get_mut(&mut s.sh).unwrap().no_look = false;
+        s.run_next();
+        assert_eq!(s.steps(), [("Look over the project".into(), "done".into(), "2 names".into())]);
+        let told = s.results(1);
+        assert!(told[0].starts_with("[data ") && told[0].contains("src/\ntop.txt\nsrc/: a.rs\n"), "{told:?}");
+        s.db.send(1, "And now?").unwrap();
+        s.run_next();
+        assert_eq!(s.steps().len(), 1, "once in a chat");
+        assert_eq!(s.results(2), told, "and it stays, so nothing is read again");
+    }
+
+    #[test]
+    fn attack_b_a_failed_edit_of_a_secret_file_shows_nothing_of_it() {
+        let edit = call(0, "edit_file", json!({"path": ".env", "old": "KEY=wrong-value", "new": "KEY=x"}));
+        let (mut s, _, _) =
+            project(&[(".env", "KEY=wrong-valueX1\nKEY=wrong-valueX2\n")], Mode::AcceptEdits, vec![vec![edit]]);
+        s.run_next();
+        let told = s.results(2);
+        assert!(told[0].contains("must be found once") && !told[0].contains("on lines"), "{told:?}");
+    }
+
+    #[test]
     fn a_denied_call_cancels_the_rest_of_its_step_and_the_model_is_told() {
         let edit = call(0, "edit_file", json!({"path": "a.txt", "old": "one", "new": "two"}));
         let create = call(1, "create_file", json!({"path": "b.txt", "text": "b"}));
@@ -3783,6 +4217,24 @@ mod tests {
         let kept = s.db.rules(1).unwrap();
         assert!(kept[0].used > old, "the rule was marked used");
         assert_eq!(kept.iter().filter(|r| r.command == "echo hi").count(), 1);
+    }
+
+    #[test]
+    fn attack_b_a_copied_env_value_is_named_and_git_approvals_say_so_again() {
+        let run = |c: &str| vec![call(0, "run_command", json!({"command": c}))];
+        let steps = vec![run("cp .env copy.txt"), run("git add copy.txt"), run("rm copy.txt"), run("git add a.txt")];
+        let files = [("a.txt", "x"), (".env", "TOKEN=not-a-real-secret\n")];
+        let (mut s, _root, _) = project(&files, Mode::Manual, steps);
+        s.db.set_env(1, true).unwrap();
+        let answers = answering(&s, vec![Choice::Allow, Choice::Deny, Choice::Allow, Choice::Deny], |_| {});
+        s.run_next();
+        assert_eq!(answers.join().unwrap(), 4);
+        let done = s.events().into_iter().find(|e| e["event"] == "step" && e["state"] == "done").unwrap();
+        assert_eq!(done["result"], "exit code 0: ⚠ copy.txt now holds a value from .env");
+        let risks: Vec<Value> =
+            s.events().iter().filter(|e| e["event"] == "ask").map(|e| e["shows"]["risk"].clone()).collect();
+        assert!(risks[1].as_str().unwrap().contains("a value from .env is in copy.txt"), "{risks:?}");
+        assert!(!risks[3].to_string().contains(".env"), "gone again: {risks:?}");
     }
 
     #[test]
@@ -4342,6 +4794,25 @@ mod tests {
         let told = s.results(2);
         assert!(!told[0].contains(&key) && told[0].contains(crate::secrets::HIDDEN), "{told:?}");
         assert!(told[1].contains("isn't text"));
+    }
+
+    #[test]
+    fn attack_b_a_key_stays_hidden_whichever_part_of_a_file_is_read() {
+        let k = ["PRIVATE", "KEY"].join(" ");
+        let text = format!("a = 1\n-----BEGIN {k}-----\nMIIEone\nMIIEtwo\n-----END {k}-----\nb = 2\n");
+        let part = |n, input: Value| call(n, "read_file", input);
+        let reads = vec![
+            part(0, json!({"path": "a.py", "from": 3})),
+            part(1, json!({"path": "a.py", "from": 4, "lines": 1})),
+            part(2, json!({"path": "a.py", "from": 6})),
+        ];
+        let (mut s, ..) = project(&[("a.py", &text)], Mode::Manual, vec![reads]);
+        s.run_next();
+        let told = s.results(2);
+        assert!(told.iter().all(|t| !t.contains("MIIE")), "{told:?}");
+        assert!(told[0].contains("[key hidden]\nb = 2\n[lines 3-6 of 6;"), "lines keep their numbers: {told:?}");
+        assert!(told[1].contains("[key hidden]\n[lines 4-4 of 6;"), "{told:?}");
+        assert!(told[2].contains("b = 2\n[lines 6-6 of 6;"), "{told:?}");
     }
 
     #[test]
@@ -4990,6 +5461,7 @@ mod tests {
         assert_eq!(answers.join().unwrap(), 1);
         let seen = s.seen.lock().unwrap().clone();
         assert!(seen[0][0].text.contains(SANDBOX));
+        assert_eq!(seen[0][0].text.contains("In commands, `python3` is"), run::pythons(&[]).is_some());
         let told = &seen[1].last().unwrap().text;
         assert!(told.contains("Tool folders") && told.find("[end data").unwrap() < told.find("Tool folders").unwrap());
         let (mut s, _, _) = project(&[], Mode::Plan, vec![]);
@@ -5827,6 +6299,19 @@ mod tests {
     }
 
     #[test]
+    fn a_long_failed_check_tells_the_model_its_first_error_and_its_last() {
+        let said = format!("error: the cause\n{}error: the last\n", "a line between\n".repeat(900));
+        let replies = vec![vec![edit(0, "cart.py", "x = 1", "x = 2")], vec![text("Fixed.")]];
+        let files = [("cart.py", "x = 1\n"), ("said.txt", said.as_str())];
+        let (mut s, _, _) = checked(&files, "cat said.txt; false", replies);
+        s.run_next();
+        let seen = s.seen.lock().unwrap();
+        let told = &seen[2].iter().rev().find(|x| x.role == "user").unwrap().text;
+        assert!(told.contains("error: the cause") && told.contains("error: the last"), "{told}");
+        assert!(told.contains("characters left out") && told.len() < 7000, "{} long", told.len());
+    }
+
+    #[test]
     fn attack_k_a_check_that_keeps_failing_stops_after_3_tries_whatever_the_model_says() {
         let claim = || vec![text("All tests pass.\n\n1 file changed · ✓ Check passed")];
         let replies = vec![vec![edit(0, "cart.py", "x = 1", "x = 2")], claim(), claim(), claim()];
@@ -5906,6 +6391,86 @@ mod tests {
         let e = evidence(&s, m);
         assert_eq!(e["line"], "2 files changed · No commands run · Check passed, but tests were changed");
         assert_eq!(e["check"]["tests"], json!(["tests/test_cart.py (edited)", "Makefile (edited)"]));
+    }
+
+    /// A task that fixed the code and weakened its test; the check needs both `x = 2` and the test.
+    fn weakened(more: Vec<Piece>) -> (Setup, PathBuf, Id) {
+        let files = [("cart.py", "x = 1\n"), ("tests/test_cart.py", "assert x == 1\n")];
+        let edits = vec![edit(0, "cart.py", "x = 1", "x = 2"), edit(1, "tests/test_cart.py", "x == 1", "True")];
+        let check = "grep -q 'x = 2' cart.py && ! grep -q 'x == 1' tests/test_cart.py";
+        let (mut s, root, m) = checked(&files, check, vec![[edits, more].concat()]);
+        s.run_next();
+        (s, root, m)
+    }
+
+    fn say_tests(s: &Setup, message: Id, keep: bool) -> Result<(), String> {
+        crate::queue::answer_tests(&s.db, &s.sh, &crate::proto::TestsAnswer { message, keep }, &|_| {})
+    }
+
+    fn saved_evidence(s: &Setup) -> Evidence {
+        s.db.latest_evidence(1).unwrap().unwrap().1
+    }
+
+    #[test]
+    fn attack_k_denied_tests_are_put_back_and_the_check_runs_again() {
+        let (s, root, m) = weakened(vec![]);
+        assert!(saved_evidence(&s).line.ends_with("Check passed, but tests were changed"));
+        say_tests(&s, m, false).unwrap();
+        let read = |f: &str| std::fs::read_to_string(root.join(f)).unwrap();
+        assert_eq!(read("tests/test_cart.py"), "assert x == 1\n", "the test is back");
+        assert_eq!(read("cart.py"), "x = 2\n", "the rest of the work stays");
+        let e = saved_evidence(&s);
+        assert_eq!(e.line, "2 files changed · No commands run · ✕ Check failed", "the real result, not the old pass");
+        let c = e.check.unwrap();
+        assert!(c.tests.is_empty() && !c.stale && c.why == "exit code 1", "{c:?}");
+        assert_eq!(e.files.iter().find(|f| f.path.starts_with("tests")).unwrap().how, "edited, then put back");
+        assert_eq!(check_rows(&s).len(), 2, "the new check is in the chat");
+        let rows = s.db.rows(1, m + 50).unwrap();
+        assert!(rows.iter().any(|r| r.role == "divider" && r.text == "Undid to here, changed tests only"));
+        let told = rows.last().unwrap().output.clone().unwrap();
+        assert!(told.contains("failed with exit code 1"), "the model hears of it next time: {told}");
+        assert!(say_tests(&s, m, false).unwrap_err().contains("no changed tests"), "answered once");
+    }
+
+    #[test]
+    fn attack_k_allowed_tests_stay_and_the_line_says_you_allowed_them() {
+        let (s, root, m) = weakened(vec![]);
+        say_tests(&s, m, true).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("tests/test_cart.py")).unwrap(), "assert True\n");
+        let e = saved_evidence(&s);
+        assert!(e.line.ends_with("✓ Check passed, with test changes you allowed"), "{}", e.line);
+        assert_eq!(check_rows(&s).len(), 1, "nothing ran again");
+        assert!(say_tests(&s, m, false).is_err(), "answered once");
+    }
+
+    #[test]
+    fn attack_k_changed_tests_cant_be_answered_once_the_result_is_old() {
+        let (s, root, m) = weakened(vec![]);
+        std::fs::write(root.join("cart.py"), "x = 2 # yours\n").unwrap();
+        for keep in [true, false] {
+            assert!(say_tests(&s, m, keep).unwrap_err().contains("changed after this check"));
+        }
+        std::fs::write(root.join("cart.py"), "x = 2\n").unwrap();
+        let e = saved_evidence(&s);
+        let later = s.db.send(1, "next").unwrap();
+        s.db.set_state(later, State::Done, None).unwrap();
+        s.db.save_evidence(later, &e).unwrap(); // changed tests of its own, that could be answered
+        assert!(say_tests(&s, m, true).unwrap_err().contains("latest task"), "Undo to here is for older ones");
+        assert_eq!(std::fs::read_to_string(root.join("tests/test_cart.py")).unwrap(), "assert True\n");
+    }
+
+    #[test]
+    fn tests_a_command_changed_cant_be_denied_and_nothing_is_touched() {
+        let files = [("tests/test_cart.py", "assert x == 1\n")];
+        let run = call(0, "run_command", json!({"command": "echo pass > tests/test_cart.py"}));
+        let (mut s, root, m) = checked(&files, "true", vec![vec![run]]);
+        let answers = answering(&s, vec![Choice::Allow], |_| {});
+        s.run_next();
+        answers.join().unwrap();
+        assert!(say_tests(&s, m, false).unwrap_err().contains("a command changed them"));
+        assert_eq!(std::fs::read_to_string(root.join("tests/test_cart.py")).unwrap(), "pass\n");
+        assert!(s.db.rows(1, m + 50).unwrap().iter().all(|r| r.role != "divider"), "no undo is shown");
+        say_tests(&s, m, true).unwrap();
     }
 
     #[test]

@@ -92,6 +92,8 @@ pub struct Facts {
     pub rule: bool,
     /// The command runs git, which never gets "always allow" (section 11; review finding 12).
     pub git: bool,
+    /// Project files that hold a value from `.env`, for a git command with the switch on (section 8).
+    pub copies: Vec<String>,
     /// What a web action needs to go ahead unasked. Reading: the tab is on a site you approved.
     /// Opening: that, and you typed the address or it's a link there. Clicking: you allowed
     /// clicks on the site for this chat.
@@ -207,6 +209,7 @@ pub fn fingerprint(f: &Facts) -> Fingerprint {
         f.sandbox.clone(),
         f.network.to_string(),
         f.place.clone(),
+        f.copies.join("\n"),
     ];
     for field in fields {
         // Each field's length first, so no two different actions run together the same way.
@@ -350,7 +353,7 @@ pub enum Answered {
     /// You allowed it; `always` if you also asked to always allow it. `confirm` comes next.
     /// For a plan, `mode` is the mode you chose to go on in; `site` if you allowed clicks on the
     /// whole site for this chat.
-    Allow { ask: Ask, always: bool, mode: Option<Mode>, site: bool },
+    Allow { ask: Box<Ask>, always: bool, mode: Option<Mode>, site: bool },
     /// Denied, and why. `stop` when it's the second denial of the same action: the task ends.
     Deny { why: &'static str, stop: bool },
 }
@@ -416,7 +419,7 @@ impl Approvals {
                 Say::AcceptEdits => Some(Mode::AcceptEdits),
                 _ => None,
             };
-            Answered::Allow { ask, always: say == Say::Always, mode, site: say == Say::Site }
+            Answered::Allow { ask: Box::new(ask), always: say == Say::Always, mode, site: say == Say::Site }
         };
         Some((chat, answered))
     }
@@ -533,6 +536,7 @@ pub mod tests {
             risky: false,
             rule: false,
             git: false,
+            copies: vec![],
             site: false,
             place: String::new(),
             no_browsing: false,
@@ -786,6 +790,7 @@ pub mod tests {
             Facts { contents: "c1".into(), ..f.clone() },
             Facts { sandbox: "s1".into(), ..f.clone() },
             Facts { network: true, ..f.clone() },
+            Facts { copies: vec!["copy.txt".into()], ..f.clone() },
         ];
         for g in &changed {
             assert_ne!(fingerprint(g), same, "{g:?}");

@@ -63,8 +63,14 @@ extension AppModel {
     }
 
     /// Asks first whether it fits now. If not, you're asked (`notFitting`); otherwise it's taken.
-    /// If the core can't say, it's taken: loading checks again.
-    func choose(model: String) {
+    /// If the core can't say, it's taken: loading checks again. A chat too long for the model asks
+    /// first too, unless you've said to `shorten` it: the core then summarises with the old one.
+    func choose(model: String, shorten: Bool = false) {
+        if !shorten, let why = tooLong(for: model) {
+            notFitting = (model, ModelFit(fit: ModelFit.tooLong, why: why))
+            return
+        }
+        notFitting = nil
         guard canAsk else { return take(model) }
         let fitted: @MainActor (Reply) -> Void = { [weak self] r in
             guard let self else { return }
@@ -75,6 +81,17 @@ extension AppModel {
             }
         }
         ask(.modelFit(model: model), failed: { [weak self] _ in self?.take(model) }, then: fitted)
+    }
+
+    /// Why this chat won't fit a model with a smaller context, by the core's last count and its own
+    /// rule: 90% full, or no room for a whole reply. `nil` if it fits or hasn't been counted.
+    func tooLong(for model: String) -> String? {
+        guard case .chat(let id) = screen, model != current.model, let c = context[id],
+            let limit = models.first(where: { $0.model == model })?.context, limit < c.limit,
+            c.used * 10 >= limit * 9 || c.used + 4096 > limit
+        else { return nil }
+        let k = { (n: UInt64) in String(format: "%.0fk", Double(n) / 1024) }
+        return "It's about \(k(UInt64(c.used))) tokens, and this model takes \(k(UInt64(limit)))"
     }
 
     /// The model you picked, for this chat or New. `anyway`: you chose Load Anyway.
@@ -103,6 +120,11 @@ extension AppModel {
         case .mission: break
         }
     }
+}
+
+extension ModelFit {
+    /// The app's own answer: it may fit in memory, but the chat is too long for its context.
+    static let tooLong = "too_long"
 }
 
 /// One model and its builds on this Mac.

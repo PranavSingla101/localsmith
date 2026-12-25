@@ -120,7 +120,7 @@ enum ChatRow: Hashable, Identifiable {
                 "Check \(c.command) · \(c.end.rawValue.replacingOccurrences(of: "_", with: " ")), \(c.why) · \(tries)")
             check += c.tests.map { "Test or control file changed: \($0)" }
         }
-        let checkProblem = e.check.map { $0.end != .passed || !$0.tests.isEmpty } ?? false
+        let checkProblem = e.check.map { $0.end != .passed || !$0.tests.isEmpty && $0.kept != true } ?? false
         // The ones not found first; a page can write anything, so odd letters show as codes.
         let quotes = (e.quotes ?? []).sorted { $0.page == nil && $1.page != nil }.map { q in
             let text = "“\(Approval.codes(q.text, strict: false))”"

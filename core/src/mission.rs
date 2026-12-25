@@ -878,6 +878,7 @@ mod tests {
             why: String::new(),
             tries: 1,
             tests: vec![],
+            kept: None,
             stale,
             files: "f".into(),
         };

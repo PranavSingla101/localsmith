@@ -4,10 +4,11 @@ import Testing
 
 func info(
     _ model: String, _ name: String, engine: EngineKind = .llama, efforts: [Effort] = [], loaded: Bool = false,
-    checked: (UInt32, UInt32)? = nil, fits: Bool = true, recommended: Bool = false
+    checked: (UInt32, UInt32)? = nil, fits: Bool = true, recommended: Bool = false, context: UInt32 = 1
 ) -> ModelInfo {
     ModelInfo(
-        model: model, name: name, build: "", engine: engine, size: 1, context: 1, efforts: efforts, loaded: loaded,
+        model: model, name: name, build: "", engine: engine, size: 1, context: context, efforts: efforts,
+        loaded: loaded,
         checked: checked.map { Checked(passed: $0.0, of: $0.1) }, fits: fits, recommended: recommended)
 }
 
@@ -163,4 +164,43 @@ func buildsOfOneModelShareARowAndReadyModelsComeFirstBestProvenFirst() {
     #expect(ModelMenu.detail(info("c", "C", checked: (5, 30))).hasPrefix("Passed 5 of 30 test tasks · not recommended"))
     #expect(ModelMenu.detail(info("n", "N")).hasPrefix("Not checked yet"))
     #expect(ModelMenu.detail(info("b", "B", fits: false)).hasPrefix("Too big"))
+}
+
+/// A chat on "ink", 32k, that has used `used` tokens; "small" takes 8k and "big" 64k.
+@MainActor private func longChat(_ used: UInt32) -> (AppModel, Core) {
+    let (m, core) = ready()
+    core.chats = [ChatSummary(chat: 1, title: "t", model: "ink", effort: nil, state: .done, updated: 1)]
+    m.refresh()
+    m.open(.chat(1))
+    m.models = [
+        info("ink", "Inkling", context: 32_768), info("small", "Small", context: 8192),
+        info("big", "Big", context: 65_536),
+    ]
+    let parts = ContextParts(app: 1000, notes: 0, messages: used - 1000, files: 0, output: 0)
+    m.apply(.context(ContextEvent(chat: 1, used: used, limit: 32_768, estimated: false, parts: parts)))
+    core.asked = []
+    return (m, core)
+}
+
+@MainActor @Test func aChatTooLongForASmallerModelAsksBeforeSwitching() {
+    let (m, core) = longChat(20_000)
+    m.choose(model: "small")
+    #expect(m.notFitting?.fit.fit == ModelFit.tooLong && core.asked.isEmpty, "asked first, nothing changed")
+    #expect(ModelMenu.notFittingText(m.notFitting!.fit).contains("about 20k tokens, and this model takes 8k"))
+    m.notFitting = nil  // Cancel
+    #expect(core.asked.isEmpty)
+    m.choose(model: "small", shorten: true)  // Summarise and Switch
+    #expect(core.asked.contains(.modelFit(model: "small")), "memory is still checked")
+    #expect(core.asked.contains(.chatSet(chat: 1, model: "small")) && m.notFitting == nil)
+}
+
+@MainActor @Test func aChatThatFitsOrABiggerModelSwitchesAtOnce() {
+    for (used, to) in [(UInt32(3000), "small"), (30_000, "big")] {
+        let (m, core) = longChat(used)
+        m.choose(model: to)
+        #expect(m.notFitting == nil && core.asked.contains(.chatSet(chat: 1, model: to)), "\(used) to \(to)")
+    }
+    let (m, _) = longChat(4097)
+    m.choose(model: "small")
+    #expect(m.notFitting != nil, "no room for a whole reply")
 }

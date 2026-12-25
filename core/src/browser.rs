@@ -784,8 +784,10 @@ fn pattern(words: &str) -> String {
     words.chars().flat_map(|c| special(c).then_some('\\').into_iter().chain([c])).collect()
 }
 
-/// `most` letters of a page from letter `from`, saying what's left out.
+/// `most` letters of a page from letter `from`, saying what's left out. Keys are hidden first, as
+/// part of one no longer looks like a key.
 fn cut(text: &str, from: usize, most: usize) -> String {
+    let text = secrets::hide_keys(text);
     let all = text.chars().count();
     let part: String = text.chars().skip(from).take(most).collect();
     let end = from + part.chars().count();
@@ -2329,6 +2331,15 @@ pub mod tests {
             allowed(&mut b, &Web::Read { tab, from: 0 }, &y).unwrap();
         }
         assert!(refused(facts(&mut b, &Web::Read { tab, from: 0 }, &y)).contains("40 times"));
+    }
+
+    #[test]
+    fn attack_b_a_key_across_the_end_of_a_pages_part_is_hidden() {
+        let page = format!("key AKIA{} end", "Z".repeat(16)); // made up here
+        for (from, most) in [(0, 14), (0, 100), (10, 100), (10, 4)] {
+            assert!(!cut(&page, from, most).contains("ZZ"), "{from}: {}", cut(&page, from, most));
+        }
+        assert!(cut(&page, 0, 100).starts_with("key [key hidden] end"));
     }
 
     #[test]
