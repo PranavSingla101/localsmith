@@ -86,7 +86,7 @@ The app is Swift (`app/`) and the core is one Rust program (`core/`). They talk 
 | `make lint` | Formatting and code rules |
 | `make attack` | The attack suite |
 
-None of these needs a model. [AGENTS.md](AGENTS.md) has the rest, and the working rules.
+None of these needs a model. **Want to help?** Start with [CONTRIBUTING.md](CONTRIBUTING.md). [AGENTS.md](AGENTS.md) has the working rules for coding agents.
 
 | Read | For |
 |---|---|

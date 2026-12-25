@@ -8,7 +8,7 @@ Where the work stands. The plan and its ticks are in [PLAN.md](PLAN.md); decisio
 
 **Stage 7, daily use**, started 17 Dec. The table below has what's been built. Left: your two weeks of use on real projects in git.
 
-**Stage 8, open source**, has begun early, at your request. Done on 23 Dec: README with screenshots, MIT licence, security policy, a secret check of every commit, other projects' names taken out of the files, and a build from a fresh copy on this Mac. Left before Stage 8 is done: a contribution guide, setup and model downloads for others, a try on someone else's Mac, and an outside review of the Guard. The repo has been public since 23 Dec.
+**Stage 8, open source**, has begun early, at your request. Done on 23 Dec: README with screenshots, MIT licence, security policy, a secret check of every commit, other projects' names taken out of the files, and a build from a fresh copy on this Mac. On 25 Dec: the [contribution guide](../CONTRIBUTING.md). Left before Stage 8 is done: setup and model downloads for others, a try on someone else's Mac, and an outside review of the Guard. The repo has been public since 23 Dec.
 
 **Checks by hand still open from earlier stages**
 
