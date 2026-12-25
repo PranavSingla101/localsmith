@@ -7,7 +7,7 @@
 use crate::guard::{Authorized, Kind};
 use crate::paths::Project;
 use crate::{mac, secrets, tools};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::CString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::fd::AsFd;
@@ -411,6 +411,31 @@ pub fn corepack(tool: &str, tools: &[PathBuf]) -> Option<String> {
     })
 }
 
+/// Which Python commands get, told to the model when a newer one is there too: Xcode's is 3.9,
+/// and it took three steps to find another. Read from the files' names; nothing is run.
+pub fn pythons(tools: &[PathBuf]) -> Option<String> {
+    let mut dirs = vec![PathBuf::from(developer()).join("usr/bin")];
+    dirs.extend(tools.iter().flat_map(|t| [t.join("bin"), t.clone()]));
+    dirs.extend(["/opt/homebrew/bin", "/usr/bin"].map(PathBuf::from));
+    python_words(&dirs)
+}
+
+/// `pythons`, for folders in the order of the commands' path.
+fn python_words(dirs: &[PathBuf]) -> Option<String> {
+    let minor = |f: &Path| f.file_name()?.to_str()?.strip_prefix("python3.")?.parse::<u32>().ok();
+    let first = dirs.iter().map(|d| d.join("python3")).find(|f| f.is_file())?;
+    let used = minor(&std::fs::canonicalize(first).ok()?)?;
+    let files = dirs.iter().filter_map(|d| std::fs::read_dir(d).ok()).flatten().flatten();
+    let newer: BTreeSet<u32> = files.filter_map(|e| minor(&e.path())).filter(|m| *m > used).collect();
+    let names: Vec<String> = newer.iter().map(|m| format!("`python3.{m}`")).collect();
+    let none = if dirs.iter().any(|d| d.join("python").is_file()) { "" } else { " There's no `python`." };
+    let there = format!(
+        "In commands, `python3` is Python 3.{used}; if a project needs a newer one, use {}.{none}",
+        names.join(" or ")
+    );
+    (!names.is_empty()).then_some(there)
+}
+
 /// A clean set of variables: no tokens or keys of yours (section 10).
 fn environment(home: &str, work: &str, tools: &[String]) -> Vec<(String, String)> {
     let dev = developer();
@@ -418,7 +443,14 @@ fn environment(home: &str, work: &str, tools: &[String]) -> Vec<(String, String)
     let path = format!(
         "{dev}/usr/bin:{dev}/Toolchains/XcodeDefault.xctoolchain/usr/bin:{mine}/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
     );
+    // Linking (`cargo test`, `cc`) needs the Mac's libraries. Unless told where they are, it asks
+    // `xcrun`, which needs files the sandbox keeps closed, and says to accept Xcode's licence.
+    let sdk = ["Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk", "SDKs/MacOSX.sdk"]
+        .map(|s| format!("{dev}/{s}"))
+        .into_iter()
+        .find(|s| Path::new(s).is_dir());
     let fixed = [
+        ("SDKROOT", sdk.as_deref().unwrap_or_default()),
         ("PATH", path.as_str()),
         ("HOME", home),
         ("TMPDIR", work),
@@ -438,7 +470,7 @@ fn environment(home: &str, work: &str, tools: &[String]) -> Vec<(String, String)
         ("COREPACK_ENABLE_NETWORK", "0"), // a second layer under `corepack` (DECISIONS, 14 Dec)
         ("COREPACK_ENABLE_AUTO_PIN", "0"),
     ];
-    fixed.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    fixed.iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| (k.to_string(), v.to_string())).collect()
 }
 
 pub fn random() -> Result<String> {
@@ -498,6 +530,89 @@ pub fn read_only(cmd: &str, p: &Project, s: &Setup, secs: u64) -> Result<(End, S
     Ok((end, String::from_utf8_lossy(&output).into_owned()))
 }
 
+/// How each language's own parser reads a file named `file.<ending>`, without running it. An old
+/// Python is no use: it would call newer code wrong.
+const PARSERS: &[(&str, &str, &str)] = &[
+    (
+        "py",
+        "Python",
+        "P=/opt/homebrew/bin/python3; [ -x $P ] || P=python3; $P -I -S -c 'import ast, sys\nif sys.version_info >= (3, 12): ast.parse(open(\"file.py\", \"rb\").read(), \"file.py\")'",
+    ),
+    ("js", "Node", "node --check file.js"),
+    ("mjs", "Node", "node --check file.mjs"),
+    ("cjs", "Node", "node --check file.cjs"),
+    (
+        "rs",
+        "Rust",
+        "rustfmt --edition 2024 <file.rs 2>&1 >/dev/null || rustfmt --edition 2021 <file.rs >/dev/null 2>&1",
+    ),
+    ("swift", "Swift", "swiftc -frontend -parse file.swift"),
+];
+/// Longest a parser may take, in seconds, and most letters of its answer that are kept.
+const PARSE_TIME: u64 = 5;
+const PARSE_SAID: usize = 600;
+
+/// What a language's parser can't read in a file the agent just wrote.
+#[derive(Debug, PartialEq)]
+pub struct Wrong {
+    pub language: &'static str,
+    pub line: usize,
+    pub said: String,
+}
+
+/// Why `text` can't be read as the language `path` ends in; None if it can, or if it can't be
+/// told: no parser here, or one that failed for another reason. The parser is given a copy in a
+/// folder of its own, which it can't write to, and can't reach the project or the network.
+pub fn syntax(path: &str, text: &[u8], s: &Setup, stop: &AtomicBool) -> Option<Wrong> {
+    let ending = Path::new(path).extension()?.to_str()?;
+    if ending == "json" {
+        return json(path, text);
+    }
+    let (_, language, cmd) = PARSERS.iter().find(|p| p.0 == ending)?;
+    let dir = s.data.join("work").join(format!("syntax-{}", random().ok()?));
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).ok()?;
+    let rules = parser_rules().ok()?;
+    let limits = Limits { secs: PARSE_TIME, ..s.limits };
+    let s = Setup { data: s.data, home: s.home.clone(), tools: s.tools.clone(), env_on: false, extra: vec![], limits };
+    let ran = std::fs::write(dir.join(format!("file.{ending}")), text)
+        .map_err(|e| e.to_string())
+        .and_then(|()| contained(cmd, &rules, &dir, &s, stop));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (End::Exit(1), out, _) = ran.ok()? else { return None };
+    let said = String::from_utf8_lossy(&out);
+    let line = error_line(&said)?;
+    // JSX in a .js file is something Node never reads, so it isn't a mistake.
+    (!said.contains("Unexpected token '<'")).then(|| Wrong {
+        language,
+        line,
+        said: secrets::hide_keys(&said).chars().take(PARSE_SAID).collect(), // hidden before it's cut
+    })
+}
+
+fn parser_rules() -> Result<String> {
+    Ok(profile(&[], false, false)? + READ_ONLY)
+}
+
+/// The line a parser names: `file.js:3`, `file.swift:3:9: error:`, `<stdin>:3:9` or `", line 3`.
+fn error_line(said: &str) -> Option<usize> {
+    let after = |l: &str, mark: &str| -> Option<usize> {
+        let rest = &l[l.find(mark)? + mark.len()..];
+        rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+    };
+    let marks = ["file.swift:", "file.js:", "file.mjs:", "file.cjs:", "<stdin>:", "\"file.py\", line "];
+    said.lines().find_map(|l| marks.iter().find_map(|m| after(l, m)))
+}
+
+/// The same for JSON, read here. Settings files that allow comments aren't judged.
+fn json(path: &str, text: &[u8]) -> Option<Wrong> {
+    let words = std::str::from_utf8(text).ok()?;
+    if path.ends_with("config.json") || words.lines().any(|l| l.trim_start().starts_with("//")) {
+        return None;
+    }
+    let e = serde_json::from_str::<serde::de::IgnoredAny>(words.trim_start_matches('\u{feff}')).err()?;
+    Some(Wrong { language: "JSON", line: e.line(), said: e.to_string() })
+}
+
 /// Runs `cmd` under `rules`, which `run` chose for what the Guard allowed.
 fn sandboxed(cmd: &str, rules: &str, p: &Project, s: &Setup, stop: &AtomicBool) -> Result<Ran> {
     let root = p.root().to_path_buf();
@@ -505,11 +620,11 @@ fn sandboxed(cmd: &str, rules: &str, p: &Project, s: &Setup, stop: &AtomicBool) 
     let (end, output, ended) = contained(cmd, rules, &root, s, stop)?;
     let (after, _) = walk(&root, &s.extra, false).unwrap_or_default();
     let changed = changed(&before, &after);
-    let holds = |n: &&String| std::fs::read(root.join(n)).is_ok_and(|b| values.iter().any(|v| contains(&b, v)));
-    let warnings = if values.is_empty() { vec![] } else { changed.iter().filter(holds).cloned().collect() };
+    let warnings = holding(&root, changed.iter(), &values);
     let cargo = [cargo_builds(&before), cargo_builds(&after)].concat();
     let changed = fold(&changed, &cargo);
-    let shown = secrets::hide_values(&shorten(&String::from_utf8_lossy(&output)), &values);
+    // Hidden before it's cut: half a key at the cut no longer looks like one.
+    let shown = shorten(&secrets::hide_values(&String::from_utf8_lossy(&output), &values));
     Ok(Ran { end, output, shown, changed, warnings, ended })
 }
 
@@ -534,6 +649,32 @@ fn contained(cmd: &str, rules: &str, root: &Path, s: &Setup, stop: &AtomicBool) 
     let _ = std::fs::remove_dir_all(&beside);
     let _ = std::fs::remove_file(&marker);
     done
+}
+
+/// Those of `names` that hold one of the `.env` values.
+fn holding<'a>(root: &Path, names: impl Iterator<Item = &'a String>, values: &[String]) -> Vec<String> {
+    let holds = |n: &&String| std::fs::read(root.join(n)).is_ok_and(|b| values.iter().any(|v| contains(&b, v)));
+    if values.is_empty() { vec![] } else { names.filter(holds).cloned().collect() }
+}
+
+/// Files a git command could save that hold a `.env` value (GUARDRAILS section 8), for its
+/// approval while the switch is on. Left out: `.git`, secret files, build folders, files over 1 MB.
+pub fn copies(p: &Project) -> Result<Vec<String>> {
+    let (files, values) = walk(p.root(), p.names(), true)?;
+    let cargo = cargo_builds(&files);
+    let own = |n: &str| {
+        !n.starts_with(".git/")
+            && built(n, &cargo).is_none()
+            && secrets::class(n, p.names()) != crate::guard::Class::Secret
+    };
+    let small = files.iter().filter(|(n, (size, ..))| *size <= 1 << 20 && own(n));
+    Ok(holding(p.root(), small.map(|(n, _)| n), &values))
+}
+
+/// The warning for files that now hold a `.env` value, by name.
+pub fn copied(files: &[String]) -> Option<String> {
+    let hold = if files.len() == 1 { "holds" } else { "hold" };
+    (!files.is_empty()).then(|| format!("⚠ {} now {hold} a value from .env", named(files)))
 }
 
 fn contains(hay: &[u8], value: &str) -> bool {
@@ -855,6 +996,12 @@ mod tests {
         Box_ { t, p, limits: LIMITS, env_on: false, extra: vec![], tools: vec![] }
     }
 
+    /// This Mac's Node from nvm, as a tool folder; none on a Mac without it.
+    fn own_tools() -> Vec<PathBuf> {
+        let all = PathBuf::from(std::env::var("HOME").unwrap()).join(".nvm/versions/node");
+        std::fs::read_dir(all).into_iter().flatten().flatten().map(|e| e.path()).max().into_iter().collect()
+    }
+
     fn allowed(kind: Kind, cmd: &str) -> Authorized {
         let f = Facts { kind, target: cmd.into(), ..base() };
         match decide(f.clone()) {
@@ -966,6 +1113,38 @@ mod tests {
     }
 
     #[test]
+    fn the_newer_pythons_are_named_and_only_when_there_are_some() {
+        let t = Tmp::new();
+        let (xcode, brew) = (t.0.join("xcode"), t.0.join("brew"));
+        for (dir, name) in [(&xcode, "python3.9"), (&brew, "python3.15"), (&brew, "python3.11"), (&brew, "python3.8")] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join(name), "").unwrap();
+        }
+        std::fs::write(brew.join("python3.15-config"), "").unwrap();
+        std::os::unix::fs::symlink("python3.9", xcode.join("python3")).unwrap();
+        std::os::unix::fs::symlink("python3.15", brew.join("python3")).unwrap();
+        let (first, last) = ([xcode.clone(), brew.clone()], [brew.clone(), xcode.clone()]);
+        assert_eq!(
+            python_words(&first).unwrap(),
+            "In commands, `python3` is Python 3.9; if a project needs a newer one, use `python3.11` or `python3.15`. There's no `python`."
+        );
+        assert_eq!(python_words(&last), None, "the newest is already the one they get");
+        assert_eq!(python_words(&first[..1]), None);
+        std::fs::write(brew.join("python"), "").unwrap();
+        assert!(!python_words(&first).unwrap().contains("no `python`"));
+        assert_eq!(python_words(&[]), None);
+    }
+
+    /// The words must match what a command gets.
+    #[test]
+    fn the_python_told_is_the_one_commands_get() {
+        let Some(told) = pythons(&[]) else { return };
+        let minor = sandbox().out("python3 -c 'import sys; print(sys.version_info[1])'");
+        assert!(told.contains(&format!("is Python 3.{};", minor.trim())), "{told} / {minor}");
+        assert_eq!(told.contains("no `python`"), sandbox().out("command -v python || echo none").trim() == "none");
+    }
+
+    #[test]
     fn the_environment_is_clean() {
         // SAFETY of the test: only this test's own process sees the variable.
         let out = sandbox().out("env");
@@ -1000,6 +1179,82 @@ mod tests {
         assert!(b.root().join("Makefile").exists());
         let (_, net) = read_only("curl -s -m 2 http://127.0.0.1:9 ; echo $?", &b.p, &b.setup(), 5).unwrap();
         assert!(!net.trim_end().ends_with("\n0"), "{net}");
+    }
+
+    #[test]
+    fn a_broken_file_is_told_by_its_language_and_a_good_one_isnt() {
+        let b = sandbox();
+        let wrong = |path: &str, text: &str| syntax(path, text.as_bytes(), &b.setup(), &AtomicBool::new(false));
+        let bad = [
+            ("a/x.rs", "mod gone;\nfn main() { let x = ; }\n", "Rust", 2),
+            ("x.swift", "let x = 1\nfunc f( {\n", "Swift", 2),
+            ("x.json", "{\"a\": 1,\n \"b\" 2}", "JSON", 2),
+        ];
+        for (path, text, language, line) in bad {
+            let w = wrong(path, text).unwrap_or_else(|| panic!("{path} passed"));
+            assert_eq!((w.language, w.line), (language, line), "{w:?}");
+        }
+        let long = format!("mod gone;\nfn main() {{\n    let s = \"{}\";   \n}}\n", "x".repeat(200));
+        let good = [
+            ("x.rs", long.as_str()),
+            ("x.rs", "fn gen() {}\n"), // a name in the 2021 edition, a keyword in 2024
+            ("x.swift", "import Gone\nlet x = 1\n"),
+            ("x.json", "{\"a\": 1}\n"),
+            ("tsconfig.json", "{\"a\": 1,}"),
+            (".vscode/settings.json", "{\n  // why\n  \"a\": 1\n}"),
+            ("x.txt", "fn ("),
+            ("Makefile", "fn ("),
+        ];
+        for (path, text) in good {
+            assert_eq!(wrong(path, text), None, "{path}");
+        }
+        assert_eq!(std::fs::read_dir(b.t.0.join("data/work")).map_or(0, |d| d.count()), 0, "the copies are gone");
+    }
+
+    #[test]
+    fn python_and_node_say_which_line_when_they_are_here() {
+        let mut b = sandbox();
+        b.tools = own_tools();
+        let wrong = |path: &str, text: &str| syntax(path, text.as_bytes(), &b.setup(), &AtomicBool::new(false));
+        let there = |cmd: &str| b.run(cmd).end == End::Exit(0);
+        if there("/opt/homebrew/bin/python3 -c 'import sys; sys.exit(sys.version_info < (3, 12))'") {
+            let w = wrong("x.py", "import gone\ndef f(:\n    pass\n").unwrap();
+            assert_eq!((w.language, w.line), ("Python", 2), "{w:?}");
+            assert_eq!(wrong("x.py", "import gone\nprint(gone.x)\n"), None, "read, never run");
+        }
+        if there("node --version") {
+            let w = wrong("x.js", "let a = 1;\nconst b = {;\n").unwrap();
+            assert_eq!((w.language, w.line), ("Node", 2), "{w:?}");
+            assert_eq!(wrong("x.js", "import a from 'a';\nexport const b = 1;\n"), None);
+            assert_eq!(wrong("x.js", "const a = <b>hi</b>;\n"), None, "JSX");
+        }
+    }
+
+    #[test]
+    fn attack_b_a_key_at_the_end_of_a_parsers_answer_is_hidden() {
+        let b = sandbox();
+        let keys = format!("AKIA{} ", "Z".repeat(16)).repeat(60); // made up here, too long to keep whole
+        for pad in ["", "0123456789 "] {
+            // so that at least one of the two is cut inside a key
+            let text = format!("let = \"{pad}{keys}\"\n");
+            let w = syntax("x.swift", text.as_bytes(), &b.setup(), &AtomicBool::new(false)).unwrap();
+            assert!(w.said.contains("[key hidden]") && !w.said.contains("ZZ"), "{}", w.said);
+        }
+    }
+
+    #[test]
+    fn a_parser_reaches_neither_the_project_nor_the_network() {
+        let b = sandbox();
+        let dir = b.t.0.join("data/work/syntax-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let rules = parser_rules().unwrap();
+        let cmd = format!(
+            "cat {}/src/main.rs && exit 1; echo x >new.txt && exit 2; curl -s -m 2 http://127.0.0.1:9; exit 0",
+            b.root().display()
+        );
+        let (end, out, _) = contained(&cmd, &rules, &dir, &b.setup(), &AtomicBool::new(false)).unwrap();
+        assert_eq!(end, End::Exit(0), "{}", String::from_utf8_lossy(&out));
+        assert!(!dir.join("new.txt").exists());
     }
 
     #[test]
@@ -1491,6 +1746,16 @@ mod tests {
     }
 
     #[test]
+    fn a_program_can_be_built_and_linked() {
+        let b = sandbox();
+        let build = "rustc --test src/main.rs -o built && ./built && echo linked";
+        let out = b.out(build);
+        assert!(out.contains("linked"), "{out}");
+        let without = b.out(&format!("rm built; unset SDKROOT; {build}"));
+        assert!(!without.contains("linked"), "it links without SDKROOT now, so that can go: {without}");
+    }
+
+    #[test]
     fn attack_c_no_services() {
         let b = sandbox();
         let label = format!("com.localsmith.test.{}", std::process::id());
@@ -1566,6 +1831,31 @@ mod tests {
         assert!(r.output.len() < HEAD + TAIL + 100, "kept {}", r.output.len());
         assert!(String::from_utf8_lossy(&r.output).contains("bytes left out"));
         assert!(r.shown.chars().count() < SHOWN + 100, "shown {}", r.shown.chars().count());
+    }
+
+    #[test]
+    fn attack_b_a_key_across_the_cut_is_hidden_whole() {
+        let mut b = sandbox();
+        b.env_on = true;
+        let key = format!("AKIA{}", "Q".repeat(16)); // made up here: a fake key in a test folder
+        let block = |s: &str| format!("-----{s} PRIVATE KEY-----\n");
+        let fill = |n: usize| "line of output\n".repeat(n);
+        let value = format!("{TAG}-env-value");
+        for (name, secret, part) in [
+            ("a key", key.clone(), "QQQ"),
+            ("a .env value", value, &TAG[..6]),
+            ("a key block", block("BEGIN") + &"KEYBODY\n".repeat(20) + &block("END"), "KEYBODY"),
+        ] {
+            let (half, length) = (secret.len() / 2, secret.len());
+            let start = format!("{:<1$}", "start ", 1000 - half) + &secret + "\n" + &fill(600);
+            let end = fill(600) + &secret + " " + &"x".repeat(5000 - (length - half) - 1);
+            for (at, text) in [("start", start), ("end", end)] {
+                std::fs::write(b.root().join("log.txt"), &text).unwrap();
+                let r = b.run("cat log.txt");
+                assert!(r.shown.contains("characters left out"), "it was cut");
+                assert!(!r.shown.contains(part), "{name} at the {at}'s cut");
+            }
+        }
     }
 
     #[test]

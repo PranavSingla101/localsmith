@@ -2,7 +2,7 @@
 
 [The test](../../switching/README.md): a stand-in core loaded a model, was killed with SIGKILL while idle or mid-reply, and a "next start" clean-up ran. That's 12 crashes over both models. It ran under the memory rule at your OK. Raw files: [output.txt](output.txt), [results.json](results.json), [memory.csv](memory.csv).
 
-| | Inkling (6 crashes) | Qwen (6 crashes) |
+| | Unsloth Inkling-2-Mini UD-IQ3_XXS (llama.cpp) (6 crashes) | Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama) (6 crashes) |
 |---|---|---|
 | Killed mid-reply | 3 times, mid-reply each time | 3 times, mid-reply each time |
 | Engine gone after the crash | **by itself, in 0.7–0.8 s** (the keeper) | stays loaded, as designed |

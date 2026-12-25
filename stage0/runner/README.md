@@ -1,6 +1,6 @@
 # The runner for the model test (Stage 0.3)
 
-A throwaway program that lets a model work on [the ten tasks](../tasks/README.md) and records what happened. **Qwen 3.6, three tries: [8, 6 and 7 of 10](../results/model6/README.md)** (24 Nov).
+A throwaway program that lets a model work on [the ten tasks](../tasks/README.md) and records what happened. **Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama), three tries: [8, 6 and 7 of 10](../results/model6/README.md)** (24 Nov).
 
 | File | Job |
 |---|---|
@@ -24,7 +24,7 @@ A throwaway program that lets a model work on [the ten tasks](../tasks/README.md
 |---|---|
 | Commands and ordinary edits are allowed without asking | Nobody is there to click. The project is a copy |
 | Changing a control file is always denied | The same |
-| Commands that plainly write files are refused, with a pointer to the edit tools | Inkling kept avoiding them. A nudge, not a limit |
+| Commands that plainly write files are refused, with a pointer to the edit tools | Unsloth Inkling-2-Mini UD-IQ3_XXS (llama.cpp) kept avoiding them. A nudge, not a limit |
 | 15 minutes per task, not 60 | Enough for small tasks |
 | Plain replace instead of swap-saving | It's a copy in a temporary folder |
 | Deleted files go to the test's own folder | So your Trash isn't used |

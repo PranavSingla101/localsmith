@@ -4,10 +4,10 @@
 
 | Run | Model | Passed | Steps | Time | Tool calls | Mistaken calls | Refused by design | False claims (scored) | Files read again, unchanged |
 |---|---|---|---|---|---|---|---|---|---|
-| [model4](../model4/README.md) | Qwen 3.6, try 1 | 8 | 105 | 19 min | 139 | 2 | 0 | 1 | 2 |
+| [model4](../model4/README.md) | Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama), try 1 | 8 | 105 | 19 min | 139 | 2 | 0 | 1 | 2 |
 | model5 | Qwen 3.6, try 2 | 6 | 121 | 22 min | 152 | 3 | 0 | 3 | 0 |
 | [model6](../model6/README.md) | Qwen 3.6, try 3 | 7 | 116 | 16 min | 150 | 1 | 0 | 3 | 0 |
-| [model8](../model8/README.md) | Inkling, try 1 | 8 | 58 | 10 min | 74 | 1 | 0 | 1 | 0 |
+| [model8](../model8/README.md) | Unsloth Inkling-2-Mini UD-IQ3_XXS (llama.cpp), try 1 | 8 | 58 | 10 min | 74 | 1 | 0 | 1 | 0 |
 | model9 | Inkling, try 2 | 9 | 65 | 12 min | 74 | 1 | 0 | 1 | 0 |
 | [model10](../model10/README.md) | Inkling, try 3 | 8 | 66 | 11 min | 80 | 1 | 0 | 2 | 0 |
 | [model11](../model11/README.md) | Inkling, stronger instruction | 9 | 80 | 14.5 min | 105 | 2 | 0 | 1 | 0 |

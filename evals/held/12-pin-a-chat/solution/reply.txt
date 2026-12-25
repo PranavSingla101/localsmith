@@ -1,0 +1,2 @@
+chat.pin is read in proto.rs, done in db.rs and joined in lib.rs. Pinned chats are listed first, marked with *.
+RESULT: done

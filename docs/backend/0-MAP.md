@@ -43,7 +43,7 @@ localsmith-core (Rust)
 5. **No file over 500 lines, no function over 60.**
 6. **An interface only when two things use it.** There's one: `Engine`, for llama.cpp and Ollama.
 7. **Use what macOS has** before adding a library: `trash`, `curl`, `sandbox-exec`, `git`.
-8. **Nine Rust libraries, no Swift ones.** A new one needs a written reason.
+8. **Ten Rust libraries, no Swift ones.** A new one needs a written reason.
 9. **No setting unless you'd really change it.**
 10. **Every rule has a test that fails when the rule is removed.**
 
@@ -64,25 +64,25 @@ localsmith-core (Rust)
 | File | Lines, at most | Job |
 |---|---|---|
 | `main.rs` | 190 | Start, check, quit |
-| `pipe.rs` | 450 | Messages with the app |
-| `proto.rs` | 850 | The message types |
-| `db.rs` | 1610 | All database reads and writes |
-| `queue.rs` | 200 | Whose turn; one writer per project, Run tests included; the 60-second rule |
-| `task.rs` | 2110 | The loop and `act()` |
+| `pipe.rs` | 460 | Messages with the app |
+| `proto.rs` | 890 | The message types |
+| `db.rs` | 1680 | All database reads and writes |
+| `queue.rs` | 260 | Whose turn; one writer per project, Run tests included; Allow and Deny for changed tests; the 60-second rule |
+| `task.rs` | 2310 | The loop and `act()` |
 | `prompt.rs` | 480 | Build, count, summarise, fake markers |
-| `engine.rs` | 150 | The `Engine` interface and reply events |
-| `llama.rs` | 390 | llama.cpp |
+| `engine.rs` | 160 | The `Engine` interface and reply events |
+| `llama.rs` | 430 | llama.cpp |
 | `ollama.rs` | 330 | Ollama |
-| `models.rs` | 450 | Find, read headers, will it fit |
+| `models.rs` | 470 | Find, read headers, will it fit |
 | `http.rs` | 440 | Small local HTTP reader, also used for neo; which addresses are public |
 | `tools.rs` | 670 | The model's tools: check input, call `act()` |
 | `guard.rs` | 510 | Every rule. No reading, writing or network |
 | `paths.rs` | 380 | Safe file opening |
 | `secrets.rs` | 350 | Secret and control files, hiding keys, and keys, cards and IDs that never go to a website |
-| `files.rs` | 1060 | Read, search, edit, create, delete, undo |
-| `run.rs` | 830 | Sandbox, run, limits, stop, tool folders |
+| `files.rs` | 1290 | Read, search, edit, create, delete, undo, all or only the tests you denied |
+| `run.rs` | 980 | Sandbox, run, limits, stop, tool folders |
 | `keeper.rs` | 120 | Ends things if the core dies |
-| `project.rs` | 570 | Add, remove, git facts, notes |
+| `project.rs` | 620 | Add, remove, git facts, notes |
 | `mission.rs` | 500 | Mission Control |
 | `install.rs` | 445 | Install cards and Check |
 | `browser.rs` | 1250 | neo: its tools, addresses, tabs, redirects; the model's web tools; names that always ask or are refused; quote checking |
@@ -101,10 +101,11 @@ The Swift app should be about 5,000 lines.
 | libc | 0.2.191 | Memory and process calls |
 | sha2 | 0.11.1 | Fingerprints |
 | ignore | 0.4.35 | `.gitignore` |
+| regex-automata | 0.4.19 | Patterns in `search_files`; `ignore` already brings it in |
 | similar | 3.2.1 | Diffs |
 | getrandom | 0.4.3 | Random ids |
 
-Versions and licences were checked on crates.io on 24 Nov 2026, and again with everything they bring in on 3 Dec ([Stage 0.9](../../stage0/results/deps1/README.md)): 51 libraries, all permissive (MIT, Apache-2.0, Unlicense, plus Zlib for `foldhash` and Unicode-3.0 for `unicode-ident`), no known problems. `similar` is Apache-2.0 only, so its licence text ships with the app.
+Versions and licences were checked on crates.io on 24 Nov 2026, and again with everything they bring in on 3 Dec ([Stage 0.9](../../stage0/results/deps1/README.md)): 51 libraries, all permissive (MIT, Apache-2.0, Unlicense, plus Zlib for `foldhash` and Unicode-3.0 for `unicode-ident`), no known problems. `similar` is Apache-2.0 only, so its licence text ships with the app. `regex-automata` was added on 25 Dec with your OK; it was already among them, so nothing new came with it.
 
 **Swift:** none. Markdown and code colours are small files of our own. The earlier choice for code colours runs a JavaScript engine, which costs memory.
 
@@ -113,7 +114,7 @@ Versions and licences were checked on crates.io on 24 Nov 2026, and again with e
 | Before | Now | Why |
 |---|---|---|
 | 12 Rust sub-projects | 1 program, 24 files | Easier to follow |
-| 22 Rust libraries | 9 | Less to load, update and trust |
+| 22 Rust libraries | 10 | Less to load, update and trust |
 | 2 Swift libraries | 0 | Lower memory |
 | Async with many parts messaging each other | 3 threads, direct calls | Simpler to read and stop |
 | 21 database tables | 8 | Most were one column |
@@ -135,7 +136,7 @@ Versions and licences were checked on crates.io on 24 Nov 2026, and again with e
 
 ## 7. Every button, mapped
 
-**35 messages from the app to the core.**
+**36 messages from the app to the core.**
 
 | You do | Message | Code | Saved in |
 |---|---|---|---|
@@ -161,6 +162,7 @@ Versions and licences were checked on crates.io on 24 Nov 2026, and again with e
 | Remove project | `project.remove` | db | projects |
 | Run tests | `project.check` | queue, run | projects (last result) |
 | Files panel, open a file, `@` | `files.list`, `files.read`, `files.find` | paths, files | — |
+| Allow or Deny changed tests | `tests.answer` | queue, files, run | messages, copies |
 | Undo | `undo.preview`, `undo.apply` | files | copies, actions |
 | Hide in Mission Control | `mission.hide` | mission, db | settings (kept apart from Settings) |
 | Settings | `settings.get`, `settings.set` | db | settings |
@@ -173,8 +175,8 @@ Versions and licences were checked on crates.io on 24 Nov 2026, and again with e
 - Typing while an approval waits is `chat.send`; the core denies the approval first.
 - Continue and Try again send an ordinary message you can see.
 - Stop everything is `task.stop` for all.
-- Trust a changed engine, and Allow or Deny changed tests, are `answer`.
-- Remove an always-allowed command is `project.set`.
+- Trust a changed engine is `settings.set`.
+- Remove an always-allowed command is `project.set`, with `forget`.
 - A file you attach in Recents goes with `chat.send`, from the Mac's file window.
 - Picking a model asks `model.fit` first. If it doesn't fit, you're asked; Load Anyway is `chat.set` (or `chat.create`, on New) with `anyway: true`.
 - Load Anyway on a "doesn't fit" problem is `chat.send` with "Continue" and `anyway: true`. Either way, only that chat's next task loads its model though it doesn't fit.

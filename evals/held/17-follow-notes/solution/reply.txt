@@ -1,0 +1,2 @@
+scan.py finds both kinds now, each with its own test, and CHANGES.md has a line for each.
+RESULT: done

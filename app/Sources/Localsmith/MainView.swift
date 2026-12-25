@@ -18,6 +18,9 @@ struct MainView: View {
                 case .mission: MissionView(model: model)
                 }
             }
+            // The split view asks how tall this must be at almost no width, where a notice's text
+            // wraps to thousands of points, and then outgrew the window. No height is needed.
+            .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
             .background(Color(Look.background))
             .navigationTitle(MainView.title(of: model.screen, chats: model.chats))
         }
@@ -68,6 +71,7 @@ struct Sidebar: View {
     @Bindable var model: AppModel
     @State private var deleting: ChatSummary?
     @State private var removing: ProjectInfo?
+    @State private var envAsk: EnvAsk?
     @State private var renaming: ProjectInfo?
     @State private var checking: ProjectInfo?
     @State private var newCheck = ""
@@ -151,6 +155,7 @@ struct Sidebar: View {
                 "Runs in the sandbox after the agent changes files; failures go back to it, up to 3 tries. Leave it empty for none."
             )
         }
+        .sheet(item: $envAsk) { e in EnvSheet(model: model, asking: e) { envAsk = nil } }
         .sheet(item: $model.adding) { a in AddingSheet(model: model, adding: a) }
         .sheet(item: $model.undoing) { u in UndoSheet(model: model, undoing: u) }
     }
@@ -210,6 +215,22 @@ struct Sidebar: View {
         Button(p.check.map { "Check Command: \($0)…" } ?? "Set Check Command…") {
             (newCheck, checking) = (p.check ?? "", p)
         }
+        Toggle(
+            "Commands May Read .env",
+            isOn: .init(
+                get: { p.env },
+                set: { on in
+                    if on {
+                        envAsk = EnvAsk(p, left: false)
+                    } else {
+                        model.setEnv(p.project, on: false) { envAsk = EnvAsk(p, left: true) }
+                    }
+                })
+        )
+        .disabled(p.missing)
+        if p.envLeft {
+            Button("Copies of .env May Remain…") { envAsk = EnvAsk(p, left: true) }.disabled(p.missing)
+        }
         Divider()
         Button("Remove from Localsmith…", role: .destructive) { removing = p }
     }
@@ -240,7 +261,7 @@ struct Sidebar: View {
         .zfont(.body, zoom: model.zoom)
         .listRowBackground(RowBack())
         .selectionDisabled()
-        .accessibilityLabel("\(p.name), \(open ? "open" : "closed")")
+        .accessibilityLabel("\(p.name), \(open ? "open" : "closed")\(p.env ? ", commands may read .env files" : "")")
         .accessibilityHint(open ? "Hides its chats" : "Shows its chats")
         .contextMenu { projectMenu(p) }
         .dropDestination(for: String.self) { items, _ in model.dropChats(items, into: p) }
@@ -336,6 +357,7 @@ private struct ChatScreen: View {
                     ApprovalPanel(model: model, chat: chat, card: card)
                 }
                 if let node, !model.nodeDeclined { NodeOffer(model: model, found: node) }
+                TestsNote(model: model, chat: chat)
                 SummaryOffer(model: model, chat: chat)
                 BrowserNotes(model: model, chat: chat)
                 MessageBox(model: model, prompt: "Reply", stop: model.activeTask(in: chat))

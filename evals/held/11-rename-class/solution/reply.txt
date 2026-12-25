@@ -1,0 +1,2 @@
+Renamed in the code, tests and README. The saved word "protected" and the message in why() are as they were.
+RESULT: done

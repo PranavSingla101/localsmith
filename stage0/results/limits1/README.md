@@ -1,6 +1,6 @@
 # Ollama's long prompts and Qwen's stop words (3 Dec 2026): what Localsmith needs holds; control void
 
-[The test](../../ollama/README.md), on Qwen 3.6 in Ollama 0.40.18, with the context at 32,768. It ran under the memory rule at your OK. Raw files: [output.txt](output.txt), [results.json](results.json), [memory.csv](memory.csv).
+[The test](../../ollama/README.md), on Unsloth Qwen3.6-35B-A3B UD-IQ3_S in Ollama 0.40.18, with the context at 32,768. It ran under the memory rule at your OK. Raw files: [output.txt](output.txt), [results.json](results.json), [memory.csv](memory.csv).
 
 | Check | Result |
 |---|---|

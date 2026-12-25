@@ -10,13 +10,13 @@ Start with [0-MAP.md](0-MAP.md).
 
 | Model | Engine | Size on disk | Built-in context | Effort |
 |---|---|---|---|---|
-| Inkling 2 Mini IQ3 | llama.cpp | 11.66 GB | 1,048,576 | 0.0–0.99; default 0.9 |
-| Inkling's draft (DSpark) | llama.cpp | 0.40 GB | — | — |
-| Qwen 3.6 35B | Ollama | 14.58 GB | 262,144; **its file asks for 65,536** | Off, On |
-| Qwen 3.8 27B | Ollama | 15.18 GB | Read in Stage 1 | Off, On |
+| Unsloth Inkling-2-Mini UD-IQ3_XXS | llama.cpp | 11.66 GB | 1,048,576 | 0.0–0.99; default 0.9 |
+| Its draft, dspark-Inkling-2-Mini Q8_0 | llama.cpp | 0.40 GB | — | — |
+| Unsloth Qwen3.6-35B-A3B UD-IQ3_S | Ollama | 14.58 GB | 262,144; **its file asks for 65,536** | Off, On |
+| Unsloth Qwen3.8-27B IQ4_XS | Ollama | 15.18 GB | Read in Stage 1 | Off, On |
 | Gemma 4 12B | Ollama | 7.71 GB | 262,144 | Off, On |
-| Gemma 4 26B | Ollama | 14.79 GB | 262,144 | None |
-| Muse Glimmer q3, q2 | Ollama | 14.76, 12.15 GB | Read in Stage 1 | None |
+| Unsloth gemma-4-26B-A4B-it UD-IQ4_XS | Ollama | 14.79 GB | 262,144 | None |
+| Unsloth Muse-Glimmer-30B UD-Q3_K_XL, UD-IQ2_XXS | Ollama | 14.76, 12.15 GB | Read in Stage 1 | None |
 | `gpt-oss:20b-cloud` | Remote | 0 | — | **Hidden** |
 
 **Seven findings that shape the design**
@@ -42,7 +42,7 @@ Start with [0-MAP.md](0-MAP.md).
 1. Look in the Hugging Face cache and folders you add.
 2. Read only the header: a few MB of facts such as layers, context and chat template. The model isn't loaded.
 3. Sort each file: model, draft, vision part, or a piece of a split model.
-4. Attach drafts and vision parts to their model by name and matching facts.
+4. Attach drafts and vision parts to their model by name and matching facts. *(25 Dec: also a helper in the model's own download whose header says it was made for that model, such as Qwen 4's.)*
 5. A model split into parts (`-00001-of-00003` and so on) is listed once, sized with every part, as the memory check needs the whole. If a part is missing it isn't listed, as it couldn't load. A part holding only Qwen 4's n-gram table (`per_layer_token_embd`) isn't counted: llama.cpp reads it from the disk a row at a time.
 6. Two files from different Hugging Face accounts with the same model name are both listed, each with its account in front, such as "ISTA-DASLab-Qwen4-35B-A3B" and "unsloth-Qwen4-35B-A3B". A name nobody shares keeps no account.
 7. A header with no name, or named only by its number format ("Bf16", "F16", "F32"), is named by its file instead, without `.gguf` and the part number.
@@ -61,7 +61,7 @@ Each model has one saved record:
 | Temperature and sampling | From its file: 1.0, no cuts | From its file |
 | Effort | The words `low`, `medium`, `high` (Inkling's template makes them 0.2, 0.7, 0.9). Only those the template names are offered: Qwen 4's has no `medium` | `think` off or on |
 | Thinking limit | 2,048 tokens | Counted by Localsmith |
-| Draft | DSpark, when it fits | — |
+| Draft | DSpark, when it fits. If the model won't load with it, it's tried without | — |
 | Stop words | From its template | Localsmith's list |
 | Keeps thinking between steps | Yes (Stage 0: 9 of 10 tasks kept, 6 of 10 dropped) | Per model |
 
@@ -82,7 +82,7 @@ need = file size + context memory + checkpoints + helper + 1 GB
 | 40 short layers, 8-bit | 0.13 GB |
 | Checkpoints, up to 2 | 0.34 GB |
 | Prompt cache | Off |
-| Helper (draft), if 3 GB to spare | 0.5 GB |
+| Helper (draft), if it all fits | 0.5 GB; up to 1.4 GB for Qwen 4's |
 | Other | 1 GB |
 | **Most it should need** | **about 14.2 GB** |
 
@@ -177,7 +177,7 @@ llama-server
 ## 6. One reply
 
 1. The context builder makes the prompt (section 8).
-2. It's counted. llama.cpp counts exactly. Ollama's is estimated, with 10% spare.
+2. It's counted. llama.cpp lays out the whole prompt with the model's own template, tools and tool calls included (`/apply-template`), then counts it. If it can't, the parts are counted one by one. Ollama's is estimated, with 10% spare.
 3. If prompt + reply doesn't fit, summarising is offered. It's never sent too long.
 4. It's sent, and text streams back.
 5. The stream is split into **thinking**, **text** and **tool calls**.
@@ -188,7 +188,7 @@ llama-server
 |---|---|---|
 | No first word | 3 minutes, or 3× the expected reading time | Offers Stop |
 | Silence mid-reply | 60 seconds | Stops the step |
-| Thinking | 2,048 tokens or 2 minutes | Ends thinking |
+| Thinking | 2,048 tokens or 2 minutes | llama.cpp ends thinking at 2,048 tokens; Ollama has no such limit. Past either, the task stops |
 | Reply | 4,096 tokens | Cut. In a tool call, none is made and the model is told to use smaller parts; an answer in words ends the task |
 | The same line over and over | 12 times | Stops the step |
 | Prompt read is smaller than sent | Any | Stops: something was cut |

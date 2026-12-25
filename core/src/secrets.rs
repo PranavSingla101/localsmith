@@ -160,7 +160,16 @@ fn key_letter(start: &str, c: char) -> bool {
 /// Text with anything that looks like a key or a private key block replaced by `[key hidden]`.
 /// A best effort: it will miss some (section 8).
 pub fn hide_keys(text: &str) -> String {
-    let text = hide_blocks(text);
+    hide(&hide_blocks(text, false))
+}
+
+/// The same for a file read in parts: each line of a private key block is hidden on its own, so
+/// every line keeps its number. Hide first, then cut: a part from inside a block looks like no key.
+pub fn hide_keys_by_line(text: &str) -> String {
+    hide(&hide_blocks(text, true))
+}
+
+fn hide(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
     'scan: while i < text.len() {
@@ -182,7 +191,7 @@ pub fn hide_keys(text: &str) -> String {
 }
 
 /// Private key blocks, BEGIN to END, or to the end of the text if the END is missing.
-fn hide_blocks(text: &str) -> String {
+fn hide_blocks(text: &str, by_line: bool) -> String {
     let mut out = String::new();
     let mut rest = text;
     while let Some(at) = rest.find("-----BEGIN ") {
@@ -193,12 +202,11 @@ fn hide_blocks(text: &str) -> String {
             continue;
         }
         out.push_str(&rest[..at]);
-        out.push_str(HIDDEN);
         let end = rest[at..].find("-----END ").map(|e| at + e);
-        rest = match end.and_then(|e| rest[e + 9..].find("-----").map(|n| e + 9 + n + 5)) {
-            Some(stop) => &rest[stop..],
-            None => "",
-        };
+        let stop = end.and_then(|e| rest[e + 9..].find("-----").map(|n| e + 9 + n + 5)).unwrap_or(rest.len());
+        let lines = if by_line { rest[at..stop].lines().count() } else { 1 };
+        out.push_str(&vec![HIDDEN; lines].join("\n"));
+        rest = &rest[stop..];
     }
     out + rest
 }
@@ -550,6 +558,18 @@ mod tests {
             HIDDEN,
             "a cut-off block"
         );
+    }
+
+    #[test]
+    fn a_hidden_key_block_keeps_every_lines_number() {
+        let k = ["PRIVATE", "KEY"].join(" ");
+        let whole = format!("a\r\n-----BEGIN {k}-----\r\nAAAA\r\n\r\nBBBB\r\n-----END {k}-----\r\nb\n");
+        let open = format!("a\n-----BEGIN {k}-----\nAAAA\nBBBB\n");
+        for (text, last) in [(whole, "b"), (open, HIDDEN)] {
+            let out = hide_keys_by_line(&text);
+            assert_eq!((out.lines().count(), out.lines().last()), (text.lines().count(), Some(last)), "{out}");
+            assert!(!out.contains("AAAA") && !out.contains("BBBB"), "{out}");
+        }
     }
 
     #[test]

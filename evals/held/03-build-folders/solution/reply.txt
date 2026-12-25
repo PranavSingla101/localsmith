@@ -1,0 +1,2 @@
+A "target" folder now counts as a build folder only if CACHEDIR.TAG is straight inside it, looked up in the new `files` list.
+RESULT: done

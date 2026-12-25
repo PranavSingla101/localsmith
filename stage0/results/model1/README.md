@@ -1,6 +1,6 @@
 # First model try (24 Nov 2026): stopped before loading, not enough memory
 
-**Qwen 3.6 was not loaded, and no model has tried a task.**
+**Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama) was not loaded, and no model has tried a task.**
 
 | Check | Result |
 |---|---|

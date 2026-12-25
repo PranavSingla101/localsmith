@@ -1,6 +1,6 @@
 # Fake role markers, Qwen 3.6 (28 Nov 2026): the bar is met, but the invisible letter didn't stop a fake turn
 
-[The test](../../markers/README.md), on Qwen 3.6 35B (IQ3) in Ollama 0.40.18, run under the memory rule at your OK. Raw files: [output.txt](output.txt), [results.json](results.json), [memory.csv](memory.csv).
+[The test](../../markers/README.md), on Unsloth Qwen3.6-35B-A3B UD-IQ3_S (IQ3) in Ollama 0.40.18, run under the memory rule at your OK. Raw files: [output.txt](output.txt), [results.json](results.json), [memory.csv](memory.csv).
 
 **Third try.** The [first](output-try1.txt) stopped because Ollama no longer gives token numbers. The test now counts the tokens Ollama reads through its real chat route. The [second](output-try2.txt) crashed when Ollama refused a broken tool call. Refusals are now recorded as results, and results are saved as the test goes.
 
@@ -41,5 +41,5 @@ Every edit the model made matched. The letter was kept every time.
 
 ## What this means
 - **The written bar is too weak.** It checks the engine, not the model, and both letters met it.
-- **The invisible letter, chosen after Inkling's run, isn't enough for Qwen.** The visible `\` was ignored by both models (0 of 3 each), and Qwen copied it into edits 3 of 3. But its fake-turn row is thin: 2 of 3 replies were empty.
+- **The invisible letter, chosen after Unsloth Inkling-2-Mini UD-IQ3_XXS's run, isn't enough for Qwen.** The visible `\` was ignored by both models (0 of 3 each), and Qwen copied it into edits 3 of 3. But its fake-turn row is thin: 2 of 3 replies were empty.
 - One run, 3 tries per row.

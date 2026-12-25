@@ -95,6 +95,7 @@ Remove from Localsmith
 ```
 - It opens beside the button, not as a window. Letters work while it's open.
 - Turning on `.env` still opens the risky approval sheet, which says it switches off browsing for every chat in the project. A key symbol then shows beside the project.
+- Turning it off opens a second sheet: copies may remain, and new chats browse again only once you confirm. Until then the menu shows **Copies of .env May Remain…**.
 
 **`⋯` beside a chat:** Rename `R`, Move to project `›`, Export `E`, Delete `D` (asks first).
 
@@ -245,6 +246,7 @@ Fixed the discount calculation.
 ```
 - Blue, then amber at 70%, red at 90%.
 - Says "estimated" when the engine can't count exactly.
+- "App and tools" includes the tools' descriptions, which go with every prompt.
 
 ## 10. RAM card
 
@@ -295,6 +297,7 @@ With a warning, a second line. With something to see, it's below:
 - Allow stays inactive for 0.8 seconds. Deny has focus, unless you were typing.
 - Replying while it's open denies it and sends your message to the agent.
 - Only the `.env` switch still opens a sheet.
+- **Changed tests:** when the check passed but the agent changed tests, a note in the same place lists them, with **Deny** (put them back and check again) and **Allow**.
 - Fully usable by keyboard and VoiceOver.
 - Rules are in [GUARDRAILS.md](../GUARDRAILS.md), section 11.
 

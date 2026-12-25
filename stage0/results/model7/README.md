@@ -1,8 +1,8 @@
 # First Inkling run (24 Nov 2026): passed task 1
 
-One task, one try, low effort, in the engine sandbox, under the keeper. It shows the setup works, **not** how good Inkling is. [Output](output.txt).
+One task, one try, low effort, in the engine sandbox, under the keeper. It shows the setup works, **not** how good Unsloth Inkling-2-Mini UD-IQ3_XXS (llama.cpp) is. [Output](output.txt).
 
-| | Inkling | Qwen, same task, four tries |
+| | Inkling | Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama), same task, four tries |
 |---|---|---|
 | Result | Passed | Passed 4 of 4 |
 | Time | 48 s | 67, 73, 128, 119 s |

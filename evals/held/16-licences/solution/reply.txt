@@ -1,0 +1,2 @@
+ok() now reads the expression properly: AND before OR, parentheses kept, and anything it can't read is False.
+RESULT: done

@@ -44,7 +44,7 @@ Scores are as the scorer gave them. I changed nothing afterwards.
 - It still invents folders (`cd /Users/hung/…`) and looks for `python` and `pytest`.
 
 ## Memory
-Pressure never went above "warning". Swap grew by up to 5.2, 4.8 and 6.3 GB; other apps were open, so how much was Qwen isn't known. Unloaded after each try; nothing left behind.
+Pressure never went above "warning". Swap grew by up to 5.2, 4.8 and 6.3 GB; other apps were open, so how much was Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama) isn't known. Unloaded after each try; nothing left behind.
 
 ## Read with care
-Three tries of ten small tasks that I wrote, with one task whose prompt is unclear. A pass of 7 is close enough to the bar that luck matters. The real measure is your own tasks. Inkling hasn't run.
+Three tries of ten small tasks that I wrote, with one task whose prompt is unclear. A pass of 7 is close enough to the bar that luck matters. The real measure is your own tasks. Unsloth Inkling-2-Mini UD-IQ3_XXS (llama.cpp) hasn't run.

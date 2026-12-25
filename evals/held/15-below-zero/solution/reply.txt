@@ -1,0 +1,2 @@
+Missing tests are now added up group by group, never below zero, and a group that prints no test fails the run.
+RESULT: done

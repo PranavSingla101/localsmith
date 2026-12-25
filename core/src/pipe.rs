@@ -123,6 +123,10 @@ fn read_asks<R: BufRead>(db: &Db, dir: &Path, input: &mut R, out: &Out, sh: &Arc
                     Ok(()) => continue, // answered from its own thread when the check ends
                     Err(e) => answer(id, Err(e)),
                 },
+                Ok(Request { id, ask: Ask::TestsAnswer(a) }) => match answer_tests(db, id, a, sh, out) {
+                    Ok(()) => continue, // answered from its own thread: Deny runs the check again
+                    Err(e) => answer(id, Err(e)),
+                },
                 Ok(Request { id, ask: Ask::InstallCheck(a) }) => match install_check(id, a, out) {
                     Ok(()) => continue, // answered from its own thread, when the fetches end
                     Err(e) => answer(id, Err(e)),
@@ -187,6 +191,18 @@ fn run_tests(db: &Db, id: u64, project: proto::Id, sh: &Arc<Shared>, out: &Out) 
         let said = |state: &str| say(&out, Event::Testing { project, state: state.into() });
         let ran = crate::queue::run_tests(&own, &sh, project, &said);
         let _ = send(&out, &answer(id, ran.map(|tests| Reply::Tests { project, tests })));
+    });
+    Ok(())
+}
+
+/// Allow or Deny for changed tests, on a thread of its own like Run tests.
+fn answer_tests(db: &Db, id: u64, a: proto::TestsAnswer, sh: &Arc<Shared>, out: &Out) -> Result<(), String> {
+    let project = db.chat_project(db.chat_of(a.message)?)?.map_or(0, |p| p.0);
+    let (own, sh, out) = (db.another()?, sh.clone(), out.clone());
+    std::thread::spawn(move || {
+        let said = |state: &str| say(&out, Event::Testing { project, state: state.into() });
+        let done = crate::queue::answer_tests(&own, &sh, &a, &said);
+        let _ = send(&out, &answer(id, done.map(|_| Reply::Done {})));
     });
     Ok(())
 }
@@ -355,7 +371,9 @@ fn handle(db: &Db, ask: Ask, sh: &Shared, out: &Out) -> Result<Reply, String> {
         a @ (Ask::FilesFind(_) | Ask::FilesList(_) | Ask::FilesRead(_)) => crate::files::browse(db, a)?,
         Ask::MissionHide(a) => done(crate::mission::hide(db, &a.key, a.until, crate::db::now()))?,
         Ask::DataDelete(_) | Ask::ModelList(_) | Ask::ModelUnload(_) => return Err("in serve".into()),
-        Ask::ModelFit(_) | Ask::MissionGet(_) | Ask::ProjectCheck(_) => return Err("in serve".into()),
+        Ask::ModelFit(_) | Ask::MissionGet(_) | Ask::ProjectCheck(_) | Ask::TestsAnswer(_) => {
+            return Err("in serve".into());
+        }
     })
 }
 

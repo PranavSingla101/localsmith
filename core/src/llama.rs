@@ -94,8 +94,18 @@ fn link_parts(first: &Path, real: &[PathBuf], work: &Path) -> Result<PathBuf, St
     Ok(dir.join(first.file_name().ok_or("the model has no name")?))
 }
 
+/// The options for a kind of helper. Inkling's is asked for by its own, as Stage 0 tested it. With
+/// `draft-dflash`, llama.cpp reads the kind from the file, so it takes the rest of the family; at
+/// most 7 guesses at a time was the fastest tried (25 Dec).
+fn kind(helper: &Path) -> &'static str {
+    match helper.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().contains("dspark")) {
+        true => "--spec-type draft-dspark",
+        false => "--spec-type draft-dflash --spec-draft-n-max 7",
+    }
+}
+
 /// The engine's options, in order. Every one is in this build's own help text (Stage 0).
-pub fn arguments(model: &Path, draft: Option<&Path>, sock: &Path, key: &Path, ctx: u32) -> Vec<String> {
+pub fn arguments(model: &Path, helper: Option<(&str, &Path)>, sock: &Path, key: &Path, ctx: u32) -> Vec<String> {
     let mut a = vec!["--model".into(), model.display().to_string(), "--alias".into(), "localsmith".into()];
     a.extend(["--host".into(), sock.display().to_string(), "--api-key-file".into(), key.display().to_string()]);
     let rest = format!(
@@ -104,8 +114,9 @@ pub fn arguments(model: &Path, draft: Option<&Path>, sock: &Path, key: &Path, ct
          --reasoning-budget {THINKING}"
     );
     a.extend(rest.split_whitespace().map(String::from));
-    if let Some(d) = draft {
-        a.extend(["--spec-type".into(), "draft-dspark".into(), "--spec-draft-model".into(), d.display().to_string()]);
+    if let Some((kind, file)) = helper {
+        a.extend(kind.split(' ').map(String::from));
+        a.extend(["--spec-draft-model".into(), file.display().to_string()]);
     }
     a.extend("--offline --no-ui --no-slots --sse-ping-interval 10 --log-verbosity 1".split(' ').map(String::from));
     a
@@ -145,6 +156,19 @@ impl Llama {
         Llama { program, trusted, model, draft: draft.map(Into::into), context, run: None }
     }
 
+    /// What a reply is asked for with.
+    fn body(&self, ask: &ChatAsk) -> Value {
+        let mut body = prompt(&ask.messages, &ask.tools);
+        body["model"] = json!("localsmith");
+        (body["stream"], body["stream_options"]) = (json!(true), json!({"include_usage": true}));
+        (body["max_tokens"], body["cache_prompt"]) = (json!(ask.limit), json!(true));
+        body["chat_template_kwargs"] = json!({"reasoning_effort": effort(ask.effort)});
+        if let Some(t) = temperature(&self.model) {
+            body["temperature"] = json!(t);
+        }
+        body
+    }
+
     /// A private folder in /private/tmp (socket paths must be short), with a random key file.
     fn prepare(&self) -> Result<(PathBuf, String), String> {
         let mut r = [0u8; 32];
@@ -182,7 +206,8 @@ impl Llama {
         let (root, key) = self.prepare()?;
         let (work, sock) = (root.join("work"), root.join("work/e.sock"));
         let model = link_parts(&self.model, &parts, &work).inspect_err(|_| drop(fs::remove_dir_all(&root)))?;
-        let args = arguments(&model, draft.as_deref(), &sock, &work.join("key"), self.context);
+        let helped = draft.as_deref().zip(self.draft.as_deref()).map(|(file, name)| (kind(name), file));
+        let args = arguments(&model, helped, &sock, &work.join("key"), self.context);
         let param = |k: &str, v: &Path| ["-D".to_string(), format!("{k}={}", v.display())];
         let mut boxed: Vec<String> = [("PROGRAM", &program), ("ENGINE", &folder), ("MODEL", &parts[0])]
             .iter()
@@ -247,6 +272,13 @@ pub fn effort(e: Option<Effort>) -> &'static str {
     }
 }
 
+/// A temperature other than the file's own, only for the exact build it was measured on (25 Dec):
+/// the same score as at its own 1.0, in about a fifth less time.
+fn temperature(model: &Path) -> Option<f64> {
+    let name = model.file_name()?.to_str()?;
+    name.starts_with("Qwen4-35B-A3B-UD-Q2_K_XL").then_some(0.6)
+}
+
 /// One server-sent event's pieces, and the counts when it carries them.
 fn read_event(d: &Value, out: &mut dyn FnMut(Piece), end: &mut Ended) {
     if let Some(u) = d.get("usage").filter(|u| u.is_object()) {
@@ -290,6 +322,15 @@ fn wire(m: &Said) -> Value {
     v
 }
 
+/// The part of a request that makes the prompt: a reply and a count of it are asked with the same.
+fn prompt(said: &[Said], tools: &[Value]) -> Value {
+    let mut body = json!({"messages": said.iter().map(wire).collect::<Vec<_>>()});
+    if !tools.is_empty() {
+        body["tools"] = json!(tools);
+    }
+    body
+}
+
 impl Engine for Llama {
     fn load(&mut self) -> Result<Loaded, String> {
         self.start()?;
@@ -304,11 +345,11 @@ impl Engine for Llama {
 
     fn chat(&mut self, ask: &ChatAsk, stop: &Stop, out: &mut dyn FnMut(Piece)) -> Result<Ended, String> {
         let r = self.run.as_ref().ok_or("the engine isn't running")?;
-        let mut body = json!({"model": "localsmith", "messages": ask.messages.iter().map(wire).collect::<Vec<_>>(),
-            "stream": true, "stream_options": {"include_usage": true}, "max_tokens": ask.limit, "cache_prompt": true,
-            "chat_template_kwargs": {"reasoning_effort": effort(ask.effort)}});
-        if !ask.tools.is_empty() {
-            body["tools"] = json!(ask.tools);
+        #[allow(unused_mut)]
+        let mut body = self.body(ask);
+        #[cfg(test)] // `LOCALSMITH_TEMPERATURE`: real-model tests, to compare temperatures
+        if let Ok(t) = std::env::var("LOCALSMITH_TEMPERATURE") {
+            body["temperature"] = json!(t.parse::<f64>().unwrap());
         }
         let (reply, stopper) = http::request(&r.addr, "/v1/chat/completions", Some(&r.key), Some(&body), READY_WITHIN)?;
         stop.watch(stopper);
@@ -339,6 +380,12 @@ impl Engine for Llama {
     fn count(&mut self, text: &str) -> Result<u32, String> {
         let t = self.ask("/tokenize", Some(&json!({"content": text})), QUICK)?;
         Ok(t["tokens"].as_array().map_or(0, Vec::len) as u32)
+    }
+
+    /// llama.cpp lays the prompt out with the model's own template, then counts it.
+    fn whole(&mut self, said: &[Said], tools: &[Value]) -> Option<u32> {
+        let laid = self.ask("/apply-template", Some(&prompt(said, tools)), QUICK).ok()?;
+        self.count(laid["prompt"].as_str()?).ok().filter(|n| *n > 0)
     }
 
     /// The engine's footprint plus the part of its model files in memory (F4, Backend 3 section 11).
@@ -431,8 +478,27 @@ mod tests {
     }
 
     #[test]
+    fn only_the_build_it_was_measured_on_gets_its_own_temperature() {
+        let sent = |file: &str| {
+            Llama::new(Path::new("/e/s"), "", &Path::new("/m").join(file), None, CONTEXT).body(&hi("x"))["temperature"]
+                .as_f64()
+        };
+        assert_eq!(sent("Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf"), Some(0.6));
+        for other in ["Qwen4-35B-A3B-UD-Q4_K_XL.gguf", "Qwen4-35B-A3B-Unbound-RCO-IQ3_XXS.gguf", "Inkling-2-Mini.gguf"]
+        {
+            assert_eq!(sent(other), None, "{other} keeps its file's own");
+        }
+    }
+
+    #[test]
     fn the_options_are_the_stage_0_ones_and_never_the_risky_ones() {
-        let a = arguments(Path::new("/m.gguf"), Some(Path::new("/d.gguf")), Path::new("/s"), Path::new("/k"), CONTEXT);
+        let a = arguments(
+            Path::new("/m.gguf"),
+            Some((kind(Path::new("/d.gguf")), Path::new("/d.gguf"))),
+            Path::new("/s"),
+            Path::new("/k"),
+            CONTEXT,
+        );
         let a = a.join(" ");
         for want in [
             "--ctx-size 32768",
@@ -483,6 +549,87 @@ mod tests {
     }
 
     #[test]
+    fn each_kind_of_helper_gets_its_own_options_by_the_name_it_was_found_under() {
+        let s = Setup::new("helper", json!({}));
+        fs::write(s.dir.join("blob"), b"GGUF").unwrap(); // the cache's names are links to files named by a number
+        for (name, want) in [
+            ("dspark-Inkling-2-Mini-Q8_0.gguf", "--spec-type draft-dspark --spec-draft-model"),
+            ("dflash-Qwen4-Q8_0.gguf", "--spec-type draft-dflash --spec-draft-n-max 7 --spec-draft-model"),
+        ] {
+            let link = s.dir.join(name);
+            std::os::unix::fs::symlink("blob", &link).unwrap();
+            let mut e = s.engine();
+            e.draft = Some(link);
+            e.load().unwrap();
+            let args = fs::read(e.run.as_ref().unwrap().root.join("work/args.json")).unwrap();
+            let args = serde_json::from_slice::<Vec<String>>(&args).unwrap().join(" ");
+            assert!(args.contains(&format!("{want} {}", s.dir.join("blob").display())), "{args}");
+            e.unload().unwrap();
+        }
+    }
+
+    /// By hand, with your go-ahead: how fast a model writes alone and with a helper, and whether
+    /// its words stay the same. `LOCALSMITH_FILE` and `LOCALSMITH_DRAFT` are the two files. At the
+    /// temperature the app uses for speed, then at 0, where the words should match. About a minute
+    /// for each way, and a load.
+    #[test]
+    #[ignore = "real models; run by hand with your go-ahead"]
+    fn real_speed_with_and_without_a_helper() {
+        let var = |n: &str| std::env::var(n).unwrap_or_else(|_| panic!("{n} isn't set"));
+        let (file, draft, busy) =
+            (PathBuf::from(var("LOCALSMITH_FILE")), PathBuf::from(var("LOCALSMITH_DRAFT")), var("LOCALSMITH_BUSY"));
+        let program = PathBuf::from(var("HOME") + "/.unsloth/llama.cpp/build/bin/llama-server");
+        let trusted = fingerprint(program.parent().unwrap()).unwrap();
+        let found = crate::models::find(&[file.parent().unwrap().into()], &|_, _, _| None);
+        let m = found.iter().find(|m| m.file == file).expect("LOCALSMITH_FILE is a model");
+        let need = crate::models::need(m.size, &m.facts, fs::metadata(&draft).unwrap().len(), 1.0625);
+        let asks = [
+            "Write a Python function that parses a duration such as 1h30m into seconds, with tests.",
+            "Write a JavaScript class for a to-do list that can add, finish, sort and save its items.",
+            "Explain step by step how binary search works, then write it in Rust.",
+        ];
+        let mut plain = String::new();
+        for helped in [false, true] {
+            assert_eq!(crate::models::busy(&busy), None, "another project is using the models");
+            let fits = crate::mac::fit(need, &crate::mac::memory().unwrap(), 0);
+            // As the other real-model tests load: never at red pressure or over the graphics limit.
+            assert!(!matches!(fits, crate::mac::Fit::Red | crate::mac::Fit::OverGpu(_)), "{fits:?}");
+            let mut e = Llama::new(&program, &trusted, &file, helped.then_some(draft.as_path()), CONTEXT);
+            let memory = e.load().expect("it loads").memory as f64 / 1e9;
+            let write = |text: &str, cold: bool| {
+                let mut body = e.body(&ChatAsk { limit: 300, ..hi(text) });
+                body["stream"] = json!(false);
+                body.as_object_mut().unwrap().remove("stream_options");
+                if cold {
+                    body["temperature"] = json!(0);
+                }
+                e.ask("/v1/chat/completions", Some(&body), READY_WITHIN).expect("it answers")
+            };
+            let n = |r: &Value, k: &str| r["timings"][k].as_f64().unwrap_or(0.0);
+            let all: Vec<Value> = asks.iter().map(|a| write(a, false)).collect();
+            let sum = |k: &str| all.iter().map(|r| n(r, k)).sum::<f64>();
+            let speed = sum("predicted_n") / (sum("predicted_ms") / 1000.0);
+            let said = write(asks[0], true)["choices"][0]["message"].to_string();
+            let same = said.chars().zip(plain.chars()).take_while(|(a, b)| a == b).count();
+            println!(
+                "helper {helped}: {speed:.1} tokens/s over {}, {} of {} guesses used, {memory:.1} GB; at 0, {}",
+                sum("predicted_n"),
+                sum("draft_n_accepted"),
+                sum("draft_n"),
+                if plain.is_empty() {
+                    "the words to match".into()
+                } else {
+                    format!("{same} of {} letters the same", plain.chars().count())
+                }
+            );
+            if !helped {
+                plain = said;
+            }
+            e.unload().unwrap();
+        }
+    }
+
+    #[test]
     fn loads_tests_counts_and_unloads_in_the_sandbox() {
         let s = Setup::new("ok", json!({}));
         let mut e = s.engine();
@@ -510,6 +657,22 @@ mod tests {
         println!("unloaded in {:?}", t.elapsed());
         assert!(crate::mac::footprint(pid).is_none() && !root.exists(), "engine gone, socket and folder removed");
         assert_eq!(e.memory(), 0);
+    }
+
+    #[test]
+    fn a_whole_prompt_is_counted_as_the_engine_lays_it_out() {
+        let s = Setup::new("whole", json!({}));
+        let mut e = s.engine();
+        e.load().unwrap();
+        let said = hi("a").messages;
+        assert_eq!(e.whole(&said, &[]), Some(13));
+        assert_eq!(e.whole(&said, &[json!({}), json!({})]), Some(213), "the tools are in it");
+        e.unload().unwrap();
+        let s = Setup::new("no-template", json!({"no_template": true}));
+        let mut e = s.engine();
+        e.load().unwrap();
+        assert_eq!(e.whole(&said, &[]), None, "an engine that can't say is no error");
+        e.unload().unwrap();
     }
 
     #[test]

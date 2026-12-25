@@ -436,9 +436,15 @@ fn tool(out: &mut Vec<Said>, group: &mut Option<(usize, u64)>, r: &Row, thinking
     out.push(Said { role: "tool", text: w.hide(&s("result")), calls: vec![called], ..Default::default() });
 }
 
-/// Tokens in a prompt: llama.cpp counts exactly; Ollama's is an estimate with 10% spare.
+/// Tokens in some messages, near enough: their text, thinking, and the tool calls the model made
+/// (an edit's whole new text is in its call). The template's own words are a guess.
 pub fn count(e: &mut dyn Engine, said: &[Said]) -> Result<u32, String> {
-    let all: Vec<&str> = said.iter().flat_map(|s| [s.text.as_str(), s.thinking.as_deref().unwrap_or("")]).collect();
+    let mut all: Vec<&str> = vec![];
+    for s in said {
+        all.extend([s.text.as_str(), s.thinking.as_deref().unwrap_or("")]);
+        // A tool's answer holds its call only to say which it answers.
+        s.calls.iter().filter(|_| s.role != "tool").for_each(|c| all.extend([c.name.as_str(), c.args.as_str()]));
+    }
     Ok(e.count(&all.join("\n"))? + PER_MESSAGE * said.len() as u32)
 }
 
@@ -749,6 +755,16 @@ pub mod tests {
         assert!(fits(32_768 - REPLY, 32_768));
         assert!(!fits(32_768 - REPLY + 1, 32_768));
         assert!(!fits(u32::MAX, 32_768));
+    }
+
+    #[test]
+    fn a_tool_calls_own_words_are_counted_once() {
+        let call = Called { id: "c".into(), name: "edit".into(), args: "x".repeat(4000) };
+        let said = |role, calls| [Said { role, calls, ..Default::default() }];
+        let n = |s: &[Said]| count(&mut says(&[]), s).unwrap();
+        let (none, made) = (n(&said("assistant", vec![])), n(&said("assistant", vec![call.clone()])));
+        assert!(made >= none + 1000, "an edit's new text is in its call: {none} {made}");
+        assert_eq!(n(&said("tool", vec![call])), none, "its answer doesn't send it again");
     }
 
     /// Reads every model on this Mac, headers and token lists only, and checks its markers can be

@@ -1,0 +1,2 @@
+private() now joins groups of letters and digits and runs the IBAN check on each run, after the card check.
+RESULT: done

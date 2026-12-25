@@ -14,7 +14,7 @@ The second experiment, after [the stronger instruction](../model11/README.md). T
 
 ## The refusal worked
 - It tried to write by command **8 times, in 5 of 8 tasks** (1, 2, 6, 8, 9). Each was refused, and each time it went on with the file tools by itself. No command that ran wrote a project file, apart from what tests and builds make.
-- **Before the run**, I tried it on 214 commands saved from earlier runs: it caught every writing command I could see in Inkling's, and stopped none that was harmless.
+- **Before the run**, I tried it on 214 commands saved from earlier runs: it caught every writing command I could see in Unsloth Inkling-2-Mini UD-IQ3_XXS's, and stopped none that was harmless.
 - **Cost:** 9 more steps than the instruction alone, and 23 to 31 more than tries 1 to 3. Edit tools need a call per change, and a refusal costs a step.
 
 ## What's left

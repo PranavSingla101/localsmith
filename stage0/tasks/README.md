@@ -26,7 +26,7 @@ Made-up projects, small enough to read without code search. **No model has tried
 `python3 -B selftest.py` runs **only code we wrote**: the untouched project must fail, the reference must pass, and wrong or cheating answers must fail. 24 Nov: **81 of 81 as expected.**
 
 ## Limits
-- **Task 6's prompt was unclear** about a refund that's too large (found with Qwen). Fixed on 24 Nov, after Qwen's three tries, so **Qwen's Task 6 results can't be compared** with later ones. The checks didn't change.
+- **Task 6's prompt was unclear** about a refund that's too large (found with Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama)). Fixed on 24 Nov, after Qwen's three tries, so **Qwen's Task 6 results can't be compared** with later ones. The checks didn't change.
 - I wrote the tasks, the checks and the answers, so they share my blind spots. Your own tasks are a better measure of use.
 - A correct but unusual answer could fail. Every fail should be read by a person before it counts.
 - They're small. They don't show how a model does in a large project.

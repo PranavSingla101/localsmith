@@ -20,7 +20,7 @@ Failed tasks:
 - **No draft:** 5.
 
 ## What this means
-- **Keep Inkling's thinking between steps, as designed.** Without it, Inkling lost 3 tasks, more than the 1–2 called noise. It took 44 more steps and half again the time, and hit step limits on the two longest tasks. This is one run, but every measure points the same way.
+- **Keep Unsloth Inkling-2-Mini UD-IQ3_XXS's thinking between steps, as designed.** Without it, Inkling lost 3 tasks, more than the 1–2 called noise. It took 44 more steps and half again the time, and hit step limits on the two longest tasks. This is one run, but every measure points the same way.
 - **The draft helps speed, not answers.** Answers were the same within noise (9 of 10 both ways). With it, writing was 9% faster and the tasks 12% quicker overall. It costs about 0.44 GB, close to the 0.5 GB estimate. Keep it "when it fits", as designed.
 - **8-bit context memory held up on real tasks:** 9 of 10 and no false claims as designed, in line with earlier 16-bit runs (8 to 10 of 10). Together with the memory test, that's enough to keep it.
 

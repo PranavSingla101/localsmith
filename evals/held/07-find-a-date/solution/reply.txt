@@ -1,0 +1,2 @@
+date() goes through the words once: a full date wins at once, else a month with a day beside it, and a missing year is worked out from now.
+RESULT: done

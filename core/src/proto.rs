@@ -129,10 +129,26 @@ record!(
 record!(
     /// Rename, or approve notes by fingerprint ("" turns them off). With neither, it looks again.
     /// `secrets` replaces the secret names you added. `check` is the check command's exact text
-    /// ("" turns it off).
-    ProjectSet { project: Id, name: Opt<String>, notes: Opt<String>, secrets: Opt<Vec<String>>, check: Opt<String> }
+    /// ("" turns it off). `env` is the switch "Commands may read .env files"; after turning it off,
+    /// `env_confirm` says you know copies may remain, so new chats may browse again. `forget`
+    /// removes the "always allow" rule for that exact command (GUARDRAILS sections 8 and 11).
+    ProjectSet {
+        project: Id,
+        name: Opt<String>,
+        notes: Opt<String>,
+        secrets: Opt<Vec<String>>,
+        check: Opt<String>,
+        env: Opt<bool>,
+        env_confirm: Opt<bool>,
+        forget: Opt<String>,
+    }
 );
 record!(ProjectRef { project: Id });
+record!(
+    /// Allow (`keep`) or Deny for tests a chat's latest task changed, on your message that began
+    /// it. Deny puts them back and runs the check again (GUARDRAILS section 16).
+    TestsAnswer { message: Id, keep: bool }
+);
 record!(
     /// Mission Control's facts. `saved`: only those, without reading git again.
     MissionGet { saved: Option<bool> }
@@ -357,6 +373,7 @@ asks! {
     "project.add" => ProjectAdd(ProjectAdd),
     "project.set" => ProjectSet(ProjectSet),
     "project.remove" => ProjectRemove(ProjectRef),
+    "tests.answer" => TestsAnswer(TestsAnswer),
     "undo.preview" => UndoPreview(UndoPreview),
     "undo.apply" => UndoApply(UndoApply),
     "files.find" => FilesFind(FilesFind),
@@ -497,16 +514,26 @@ words!(
     /// A project's notes: none found, found but not approved, in use, or changed since you approved them.
     NotesState: Absent, Off, On, Changed
 );
-record!(ProjectInfo {
-    project: Id,
-    name: String,
-    path: String,
-    missing: bool,
-    env: bool,
-    notes: NotesState,
-    secrets: Vec<String>,
-    check: Option<String>
-});
+record!(
+    /// A command you always allow in a project, and when it was last used.
+    SavedRule { command: String, used: u64 }
+);
+record!(
+    /// `env`: commands may read `.env` files. `env_left`: that was turned off, but you haven't
+    /// confirmed that copies may remain (GUARDRAILS section 8).
+    ProjectInfo {
+        project: Id,
+        name: String,
+        path: String,
+        missing: bool,
+        env: bool,
+        env_left: bool,
+        notes: NotesState,
+        secrets: Vec<String>,
+        check: Option<String>,
+        rules: Vec<SavedRule>,
+    }
+);
 record!(NotesFile { file: String, text: String, tokens: u32, hash: String });
 /// What a folder holds (GUARDRAILS section 7): at most 20 names in each list.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -568,7 +595,17 @@ record!(
     /// The last check of a task, from its real exit code. `why`: the exit code or what stopped
     /// it. `tests`: test and control files the task changed. `stale`: files changed since, so
     /// it no longer counts. `files`: a fingerprint of the project's files just after it ran.
-    CheckResult { command: String, end: CheckEnd, why: String, tries: u32, tests: Vec<String>, stale: bool, files: String }
+    /// `kept`: you allowed the changed tests.
+    CheckResult {
+        command: String,
+        end: CheckEnd,
+        why: String,
+        tries: u32,
+        tests: Vec<String>,
+        stale: bool,
+        files: String,
+        kept: Option<bool>,
+    }
 );
 record!(
     /// `how`: created, edited, deleted, or "by a command"; more than one joined by ", then ".
@@ -930,8 +967,8 @@ pub mod tests {
     }
 
     #[test]
-    fn the_35_asks_are_the_maps_35() {
-        let table = MAP.split("**35 messages from the app to the core.**").nth(1).unwrap();
+    fn the_36_asks_are_the_maps_36() {
+        let table = MAP.split("**36 messages from the app to the core.**").nth(1).unwrap();
         let table = table.split("**Buttons that reuse").next().unwrap();
         let mut in_map: Vec<&str> = table
             .split('`')
@@ -943,7 +980,7 @@ pub mod tests {
         in_map.dedup();
         let mut ours: Vec<&str> = NOW.to_vec();
         ours.sort();
-        assert_eq!(ours.len(), 35, "an ask is listed twice");
+        assert_eq!(ours.len(), 36, "an ask is listed twice");
         assert_eq!(in_map, ours);
     }
 

@@ -6,7 +6,7 @@ and what it becomes. For each, this changes a copy of the repository, runs that 
 (the core's or the app's), and puts the text back. A test that fails means the removal was caught;
 so do tests still running after 300 seconds, or three times what they took untouched in these
 same copies if that's longer, so a slow Mac never counts as a catch. Copies are cloned (APFS), so the real folders
-are never changed, and four run at a time.
+are never changed, and four run at a time (REMOVALS_AT_ONCE changes that).
 
     attack-suite/removals.py            all of them
     attack-suite/removals.py 2.6        only those from stages starting "2.6"
@@ -17,6 +17,7 @@ few rules are second layers, marked "layer" with the reason: the first layer ref
 thing (the sandbox refuses all it doesn't allow), so removing them changes nothing a test can
 see. They're still tried, and reported as "layer" when nothing notices, as expected.
 Prints one line each, then "caught N of M", and exits non-zero if any wasn't caught."""
+import atexit
 import json
 import os
 import re
@@ -32,17 +33,20 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TIMEOUT = 300  # at least; see baseline
-WORKERS = 4
+WORKERS = int(os.environ.get('REMOVALS_AT_ONCE', 4))  # fewer if a copy fails before any removal
+CORE = ['cargo', 'test', '-q', '--', '--test-threads', '4',
+        '--skip', 'f15_find_in_10000_files']  # a speed limit, which other copies' work can break
 
 
 def copy(dest: Path) -> None:
-    """The repository without git, cloned so the builds are reused."""
-    dest.mkdir()
-    for src in ROOT.iterdir():
-        if src.name != '.git':
-            subprocess.run(['cp', '-cR', str(src), str(dest / src.name)], check=True)
-    for built in ['app/.build', 'core/target']:  # both point back to the real folders
-        shutil.rmtree(dest / built, ignore_errors=True)
+    """The repository, cloned without git and the built programs: those point back to the real
+    folders, and with them the copying alone took minutes."""
+    skip = {ROOT / p for p in ('.git', 'build', 'app/.build', 'core/target')}
+    for folder in (ROOT, ROOT / 'app', ROOT / 'core'):
+        (dest / folder.relative_to(ROOT)).mkdir()
+        for src in folder.iterdir():
+            if src not in skip and src not in (ROOT / 'app', ROOT / 'core'):
+                subprocess.run(['cp', '-cR', str(src), str(dest / src.relative_to(ROOT))], check=True)
     missing = [f for f in subprocess.run(['git', 'ls-files'], cwd=ROOT, capture_output=True, text=True).stdout.split()
                if not (dest / f).exists() and (ROOT / f).exists()]
     if missing:
@@ -69,12 +73,12 @@ def baseline(where: Path) -> float:
     """Each copy builds and passes as it is first, so a test failing later is the removal's.
     Returns how long its slower side took, with the other copies running too."""
     slowest = 0.0
-    for side, cmd in [('core', ['cargo', 'test', '-q', '--', '--test-threads', '4']), ('app', ['swift', 'test'])]:
+    for side, cmd in [('core', CORE), ('app', ['swift', 'test'])]:
         start = time.monotonic()
         r = tests(cmd, where / side, 900, where)
         slowest = max(slowest, time.monotonic() - start)
         if r.returncode != 0:
-            raise SystemExit(f'{where / side} fails before any removal:\n{(r.stdout + r.stderr)[-3000:]}')
+            raise SystemExit(f'{where / side} fails before any removal:\n{(r.stderr + r.stdout)[-3000:]}')
     return slowest
 
 
@@ -85,7 +89,7 @@ def run(where: Path, e: dict, timeout: int) -> tuple[str, str]:
         return 'missing', f'the text is in {e["file"]} {before.count(e["old"])} times, not once'
     p.write_text(before.replace(e['old'], e['new']))
     app = e['file'].startswith('app/')
-    cmd = ['swift', 'test'] if app else ['cargo', 'test', '-q', '--', '--test-threads', '4']
+    cmd = ['swift', 'test'] if app else CORE
     try:
         r = tests(cmd, where / ('app' if app else 'core'), timeout, where)
         if r.returncode == 0:
@@ -107,6 +111,7 @@ def main() -> int:
     listed = Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT / 'attack-suite/removals.json'
     todo = [e for e in json.loads(listed.read_text()) if e['stage'].startswith(only)]
     tmp = Path(tempfile.mkdtemp(prefix='removals-'))
+    atexit.register(shutil.rmtree, tmp, ignore_errors=True)
     free, lock, results = [], threading.Lock(), {}
     for i in range(WORKERS):
         copy(tmp / str(i))
@@ -132,11 +137,8 @@ def main() -> int:
             print(f'{state:8} {e["stage"]:5} {e["file"]}: {e.get("what") or e["old"].strip()[:60]!r}'
                   + (f' -> {why}' if why else ''), flush=True)
 
-    try:
-        with ThreadPoolExecutor(WORKERS) as pool:
-            list(pool.map(one, range(len(todo))))
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+    with ThreadPoolExecutor(WORKERS) as pool:
+        list(pool.map(one, range(len(todo))))
     caught = sum(s == 'caught' for s in results.values())
     layers = sum(s == 'layer' for s in results.values())
     print(f'caught {caught} of {len(todo)}; {layers} known second layers changed nothing, as expected')

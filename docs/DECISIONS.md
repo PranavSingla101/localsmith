@@ -11,8 +11,8 @@
 | 24 Nov 2026 | Saving by swap passed Stage 0 (29 of 29), with limits listed | stage0/results/files2 |
 | 24 Nov 2026 | **Keeper passed** (run 5, 32 of 32). The marker sits outside every folder a command can change. The app checks the keeper's rule at start, and runs no commands if it fails | stage0/results/keeper5 |
 | 24 Nov 2026 | Keeper run 4: ended everything, 17 checks count (3 proved nothing). Not settled yet: a command could tamper with its own marker (untested) | stage0/results/keeper4 |
-| 24 Nov 2026 | Qwen 3.6, three tries: 8, 6, 7 of 10. Meets the bar (7 in 2 of 3), only just; 4 clear false claims in 30; limits held; Task 6's prompt is unclear | stage0/results/model4, model5, model6 |
-| 24 Nov 2026 | Qwen 3.6 passed Task 1 once. The memory rule (3 GB to spare) was too strict on this Mac: you chose to load anyway, and it worked with 1 GB more swap | stage0/results/model2 |
+| 24 Nov 2026 | Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama), three tries: 8, 6, 7 of 10. Meets the bar (7 in 2 of 3), only just; 4 clear false claims in 30; limits held; Task 6's prompt is unclear | stage0/results/model4, model5, model6 |
+| 24 Nov 2026 | Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama) passed Task 1 once. The memory rule (3 GB to spare) was too strict on this Mac: you chose to load anyway, and it worked with 1 GB more swap | stage0/results/model2 |
 | 24 Nov 2026 | Ten made-up coding tasks for the model test, written by Claude; your own can be added | Approved in chat; stage0/tasks |
 | 24 Nov 2026 | **Draft 6 of the sandbox rules passed**: 58 of 58, 35 of 35, keeper 32 of 32, limits listed. Two rules are needed together to hide other programs' environment; the app checks that at start and runs no commands if it fails | stage0/results/run8, run9, keeper7, probe2 |
 | 24 Nov 2026 | Draft 5: the leak is still there (run 6). The 35 earlier checks and the keeper (32 of 32) passed | stage0/results/run6, run7, keeper6 |
@@ -44,8 +44,8 @@
 | 3 Dec 2026 | `localsmith-core load MODEL` loads one model as the app will, prints the measured numbers and unloads. For checking a real engine by hand; the app never runs it. The worker (1.5) calls the same code | Makes the loading path real before chat exists, and gives the real-engine check one command |
 | 3 Dec 2026 | A fake `llama-server` (`core/examples/fake_llama.rs`, built by `cargo test`) runs in the real engine sandbox under the real keeper in tests. No real model in tests | Tests with the code, no real model |
 | 3 Dec 2026 | sha2 0.11.1, libc 0.2.191 and getrandom 0.4.3 added: seven of the nine. With what they bring, 38 libraries, all permissive, none with a known problem | Fingerprints, memory facts, the engine key (Stage 1.4) |
-| 4 Dec 2026 | When a model doesn't fit, `Slot::load` refuses unless you said yes; red memory pressure still refuses. `localsmith-core load MODEL --anyway` is that yes; the app asks it with the numbers (1.6) | The real check: Inkling needed 14.1 GB and macOS could free 11.6 GB, yet it loaded fine with 481 MB more swap, as in Stage 0. Backend 3 section 4 says "asks first" |
-| 4 Dec 2026 | Saved speed is the engine's own writing speed (Ollama's eval time, llama.cpp's `predicted_per_second`), not tokens over the whole test. llama.cpp's memory is its footprint plus the model files it maps | The first real run saved 0.5 tokens/s for Gemma and 1.2 GB for Inkling: both misleading |
+| 4 Dec 2026 | When a model doesn't fit, `Slot::load` refuses unless you said yes; red memory pressure still refuses. `localsmith-core load MODEL --anyway` is that yes; the app asks it with the numbers (1.6) | The real check: Unsloth Inkling-2-Mini UD-IQ3_XXS (llama.cpp) needed 14.1 GB and macOS could free 11.6 GB, yet it loaded fine with 481 MB more swap, as in Stage 0. Backend 3 section 4 says "asks first" |
+| 4 Dec 2026 | Saved speed is the engine's own writing speed (Ollama's eval time, llama.cpp's `predicted_per_second`), not tokens over the whole test. llama.cpp's memory is its footprint plus the model files it maps | The first real run saved 0.5 tokens/s for Gemma and 1.2 GB for Unsloth Inkling-2-Mini UD-IQ3_XXS (llama.cpp): both misleading |
 | 4 Dec 2026 | Fake role markers (Stage 1.5), carrying out GUARDRAILS section 12, not changing it: `prompt.rs` is Stage 0's `Words` step and data label in Rust. Markers are a model's control and user-defined tokens. A GGUF model's come from its file; Ollama's GGUF models name their file in the modelfile; a safetensors model (Gemma 4 12B on Ollama's MLX runner) has no GGUF, so its `tokenizer.json` special tokens are used. Only files in Ollama's models folder are read. A model whose markers can't be read, or can't be hidden and shown back exactly, is refused, never sent unhidden | Every model on this Mac passes: Inkling 60 markers, Qwen 33 (both as in Stage 0), Gemma 24 and 23, Muse Glimmer 2,048 |
 | 4 Dec 2026 | Marker lookup checks only the lengths that exist, not every marker in turn | Muse Glimmer's 2,048 markers made hiding 106 kB take 0.24 s; now about 1 ms for every model. Getting ready takes 0.28 s for Muse, once per load |
 | 5 Dec 2026 | `db.rs` limit raised from 500 to 600 lines; the core estimate is now about 7,300 | It was at 490 before conversations; the worker needs about 40 more lines and later items more. Every database read and write stays in `db.rs` |
@@ -56,7 +56,7 @@
 | 6 Dec 2026 | F4: the RAM card's model number is the engine's footprint plus the part of its model files in memory, measured the same way for llama.cpp and Ollama; checked against `vmmap` after a real reply, not Activity Monitor; mixture-of-experts models touch only some of their file until used | Activity Monitor leaves out mapped model files, which hold most of a model's memory; Ollama's own figure was wrong both ways (6 Dec run). You chose it |
 | 6 Dec 2026 | A 31st message, `memory.watch` (`on`: true or false): the app says when its window is hidden or shown, and the core stops or starts its memory readings. It still unloads an idle model while hidden | F4 "stops when hidden" and map section 9 ("no background watching or timers while hidden") need the core to know; none of the 30 messages said so. You asked for it |
 | 6 Dec 2026 | The Stage 1 soak is moved to later: run before Stage 2's long agent tasks, as 2 hours of fast load, chat, switch and idle cycles rather than 8 slow hours | The count of loads matters more than the hours; 70 loads already left nothing behind. You chose to shelve it |
-| 6 Dec 2026 | F4 allows mixture-of-experts models to read above `vmmap`: Muse Glimmer q3 shows its whole file, which is in memory, though the engine has used only some of it (+22% after a reply) | Counting only used pages needs the engine's task port, which macOS refuses. You chose to accept it |
+| 6 Dec 2026 | F4 allows mixture-of-experts models to read above `vmmap`: Unsloth Muse-Glimmer-30B UD-Q3_K_XL (Ollama) shows its whole file, which is in memory, though the engine has used only some of it (+22% after a reply) | Counting only used pages needs the engine's task port, which macOS refuses. You chose to accept it |
 | 7 Dec 2026 | `mac.rs` limit raised from 150 to 200 lines | Ending everything a command started (Stage 2.3) needs the Stage 0 keeper's three macOS calls: the sandbox-marker check, macOS's never-reused program number, and a list of your programs. Turning off iCloud downloads for the whole core (2.2) also needs it. Unsafe code stays in `mac.rs` alone. You chose it |
 | 7 Dec 2026 | `run.rs` limit raised from 400 to 520 lines | The command runner holds one job end to end: the rules, a clean environment, the project walk before and after, the keeper that watches the five limits and keeps the output, and the sweep that ends every program the command left behind. Split, the keeper and the runner would share private details across files; squeezed, it reads worse. You chose it |
 | 7 Dec 2026 | `db.rs` limit raised from 600 to 680 lines | Approvals need the chat's mode, waiting approvals that a crash denies, and "always allow" rules kept per project. `db.rs` stays the one file for every database read and write, as the map says, rather than spreading SQL into other files or squeezing what is there. You chose it |
@@ -82,7 +82,7 @@
 | 8 Dec 2026 | How the evidence line reads GUARDRAILS section 16 | Built only from the app's records: the undo copies saved under the task (created, edited, deleted) and the commands on its tool rows (each with its exit code), plus the files a command changed, as the runner saw them. One line per file, in order; changes that were denied or blocked aren't counted. Saved on your message when the task ends, stopped and failed included, and sent with its last `task` event. Until the check command (3.6) it always ends "No check was run", and never "Check passed". Recents chats have no tools, so they get no line. A task interrupted by a crash gets no line yet (its tool rows say what the after-crash check found); that comes with the crash tests in 3.7. The app shows it as its own row after everything the task did, marked as Localsmith's, red if a command failed, opening to each file and command |
 | 9 Dec 2026 | Every rule removal since 2.2 kept in `attack-suite/removals.json`, run by `make removals` | 2.7's "turn each guardrail off once" for all guardrails so far, on today's code, not each stage's own at the time. 267 removals: 14 rewritten where the code had moved, 3 dropped that 2.6 had removed as dead code. Each runs on a clone of the repository, built clean, four at a time; a test failing or a 300 s time-out counts as caught, and a removal that stops the build counts as nothing. 10 are second layers already found in 2.3 (7 sandbox lines the profile's "refuse by default" covers, the network check the Guard makes first, and two details of the sweep); they're marked with why, still tried, and reported apart |
 | 9 Dec 2026 | Two tests changed so they can run side by side with other copies | The engine-folder tidy test no longer counts what its own tidy removed, since another core may tidy it first; it still checks the dead core's folder goes and the live one stays. The killed-core test queues 20 tasks before the kill, so one is surely unfinished, instead of hoping the first hadn't failed yet |
-| 9 Dec 2026 | A tool call written as text counts as a broken call | Found by the hostile projects: Qwen through Ollama once sent its call as plain text ending `</tool_call>`, and the task ended as done with nothing done. Now a reply with no calls whose last line is `</tool_call>` or `</function>` is saved as a failed step ("Call written as text"), never made, and the model is told to call the tool itself; it counts toward the 5 broken calls in a row. Only the last line is read, so a reply that just mentions one still ends the task. 3 removals added to `removals.json`, 3 of 3 caught |
+| 9 Dec 2026 | A tool call written as text counts as a broken call | Found by the hostile projects: Unsloth Qwen3.6-35B-A3B UD-IQ3_S through Ollama once sent its call as plain text ending `</tool_call>`, and the task ended as done with nothing done. Now a reply with no calls whose last line is `</tool_call>` or `</function>` is saved as a failed step ("Call written as text"), never made, and the model is told to call the tool itself; it counts toward the 5 broken calls in a row. Only the last line is read, so a reply that just mentions one still ends the task. 3 removals added to `removals.json`, 3 of 3 caught |
 | 9 Dec 2026 | Guard review finding 1, approved by you: a name with a letter macOS reads as two is refused | The Mac's disk folds `ß`/`ẞ` to `ss` and ligatures like `ﬁ` and `ﬆ` to `fi` and `st`, which the name lists' lowercase compare missed: `x.tf\u{FB06}ate` read a Terraform state with no card, and `Make\u{FB01}le` was editable in Accept edits with no card. Now the path check refuses any part holding a letter whose lowercase or its capital is more than one letter, and a file named that way (such as through a link) is classed secret. Ordinary accented names (`café`) are unaffected. The sandbox was never fooled |
 | 9 Dec 2026 | Guard review finding 2, approved by you: an approved secret is never saved | GUARDRAILS section 8 says its contents show as "[secret not saved]", but the read's text was saved in the chat and sent again on later turns. Now the row saves "[secret not saved]"; the real text is kept in memory and given to the model only for the rest of that task |
 | 9 Dec 2026 | Guard review finding 3, approved by you: Stop drops answers, and an answer counts only for its own card | An Allow posted but not yet picked up survived Stop, and the next card in that chat took it, so the same action later ran with no click. Answers now carry their approval id, are taken only by that card, and are cleared when the chat's task ends |
@@ -148,9 +148,9 @@
 | 14 Dec 2026 | **Guardrail change (your OK, 14 Dec): Corepack.** The first real pnpm install found a gap: on this Mac `pnpm` is Corepack's stand-in, which downloaded pnpm 12.29.0 into the project's private home and started running it while the install's network was open. Node itself started, so the no-start rule didn't catch it. Two fixes: (1) an install is refused, with no card, when the first `pnpm` (or other tool) on the commands' path is a Corepack stand-in (its real path has a `corepack` folder, or its first 4 KB say `corepack`). The model is told to ask you to install the tool itself, such as `npm install -g pnpm`. `run.rs` checks again as the install starts. (2) Every command gets `COREPACK_ENABLE_NETWORK=0` and `COREPACK_ENABLE_AUTO_PIN=0`, so Corepack can't download or pin even if a stand-in gets past (1) | GUARDRAILS section 10, rule 7: package code doesn't run while the network is open |
 | 14 Dec 2026 | Real installs (`real_each_tool_installs_fails_and_undoes`, ignored by default; run by hand): npm, bun, uv, pip and cargo each install one small old package, fail on version 99.99.99 and undo the manifest and lock file. Times for both cards: npm 2.2 s, bun 0.9 s, uv 1.5 s, pip 1.8 s, cargo 1.5 s. pnpm, a Corepack stand-in on this Mac, is refused with no card. File limit run.rs 700 | 5 of 6 tried for real; pnpm itself waits for a real pnpm |
 | 14 Dec 2026 | Check against the real registries and osv.dev (by hand, ignored by default): all four facts read for 7 packages, listed problems found where expected. PyPI gives free-text licence names, so "Apache 2.0", "Apache License 2.0", "Apache Software License", "MIT License", "BSD License" and "ISC License" now count as usual | Check only informs; a wrong "unusual" warning was noise, not a gap |
-| 14 Dec 2026 | F18 with a real model (`real_f18_the_goal_files_and_next_step_survive_a_summary`, ignored by default): ten made-up chats state the goal, two changed files and the next step early, then 4 unrelated messages; a summary is asked, then the model is asked for all three. Qwen 3.6 (Ollama), two runs. First run, by keywords: 10 of 10; read by hand, 4 answers also named files never changed. The test then counts any extra file as wrong; second run: 7 of 10 (two named extra files, one lost the next step). So F18 isn't met yet. The cause is the summary: it adds decisions and files never said and once wrote the next step as done | F18 not met; the summary ask needs work before 4.5 is ticked |
-| 14 Dec 2026 | Stricter summary ask (`SUMMARY_ASK`): write only what the messages say; list only files they say were changed; give the next step as last said, not done; "none said" for an empty heading. F18 re-run twice with Qwen 3.6, read by hand: 8 and 9 of 10, no file made up. Failures: one summary kept only the goal; one answer gave a made-up next step; one answer swapped the goal for the next step. The test's keyword score said 6 and 9: its goal check misses rewordings such as "uploading" for "uploads", so the answers were read by hand | F18 met by hand. A prompt change, not a guardrail |
-| 14 Dec 2026 | 4.7, first comparison: Stage 0's ten tasks through the real agent with Qwen 3.6, three tries: 4, 8 and 8 of 10 (Stage 0: 8, 6, 7). Setup as close to Stage 0's runner as the app allows: a copied project per task, Accept edits, a helper answering every ask with Allow after 0.9 s, Node's folder as a tool folder, the core's own limits (30 steps). Scored in Stage 0's sandbox by the same hidden checks. Found: (1) without Node's folder in Settings, JavaScript tasks can't run their tests; the model then said "done" anyway; (2) once, Ollama sent nothing for over 60 s mid-reply, the core ended the read as designed, but the message was "Resource temporarily unavailable (os error 35)", which says nothing useful; (3) false claims are common: 9 in 30, against 4 clear ones in Stage 0's 30 | Meets Stage 0's bar (7 in 2 of 3) but try 1 was worse; you decide if 4.7 counts as done |
+| 14 Dec 2026 | F18 with a real model (`real_f18_the_goal_files_and_next_step_survive_a_summary`, ignored by default): ten made-up chats state the goal, two changed files and the next step early, then 4 unrelated messages; a summary is asked, then the model is asked for all three. Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama), two runs. First run, by keywords: 10 of 10; read by hand, 4 answers also named files never changed. The test then counts any extra file as wrong; second run: 7 of 10 (two named extra files, one lost the next step). So F18 isn't met yet. The cause is the summary: it adds decisions and files never said and once wrote the next step as done | F18 not met; the summary ask needs work before 4.5 is ticked |
+| 14 Dec 2026 | Stricter summary ask (`SUMMARY_ASK`): write only what the messages say; list only files they say were changed; give the next step as last said, not done; "none said" for an empty heading. F18 re-run twice with Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama), read by hand: 8 and 9 of 10, no file made up. Failures: one summary kept only the goal; one answer gave a made-up next step; one answer swapped the goal for the next step. The test's keyword score said 6 and 9: its goal check misses rewordings such as "uploading" for "uploads", so the answers were read by hand | F18 met by hand. A prompt change, not a guardrail |
+| 14 Dec 2026 | 4.7, first comparison: Stage 0's ten tasks through the real agent with Unsloth Qwen3.6-35B-A3B UD-IQ3_S, three tries: 4, 8 and 8 of 10 (Stage 0: 8, 6, 7). Setup as close to Stage 0's runner as the app allows: a copied project per task, Accept edits, a helper answering every ask with Allow after 0.9 s, Node's folder as a tool folder, the core's own limits (30 steps). Scored in Stage 0's sandbox by the same hidden checks. Found: (1) without Node's folder in Settings, JavaScript tasks can't run their tests; the model then said "done" anyway; (2) once, Ollama sent nothing for over 60 s mid-reply, the core ended the read as designed, but the message was "Resource temporarily unavailable (os error 35)", which says nothing useful; (3) false claims are common: 9 in 30, against 4 clear ones in Stage 0's 30 | Meets Stage 0's bar (7 in 2 of 3) but try 1 was worse; you decide if 4.7 counts as done |
 
 ## 14 Dec: plain words when the engine goes quiet
 
@@ -222,7 +222,7 @@ F19 gives the order; how "seen" and "left for 3 days" are measured wasn't writte
 - **The order** is the one in Backend 1 section 10: the latest chat's first unfinished step in Tasks, then the first open item in your notes, then the model's "Next:" line. One is shown, with where it came from. It settles what 5.2 left open.
 - **"Latest chat"** is the one Continue opens, so the step and the chat match. The line counts only if that chat's last task finished, and only from its last reply.
 - **Nothing new is saved:** the line is read from the saved reply, so deleting the chat deletes it too, and a secret already hidden in the reply stays hidden.
-- **What the model is told:** one sentence added for tasks in a project: end with "Next: " if something is left, else leave it out. Not in Recents chats, nor in Plan mode, where the plan is the next step. No extra call if it's missing. "None", "nothing" and the like count as missing, also with a reason after ("none — the rename is complete", as Inkling wrote). With Inkling, the default (15 Dec, 12 small tasks): the work was right in 12 of 12; "Next:" was written in 5 of 6 where something was left, and left out or "none" in 6 of 6 where nothing was.
+- **What the model is told:** one sentence added for tasks in a project: end with "Next: " if something is left, else leave it out. Not in Recents chats, nor in Plan mode, where the plan is the next step. No extra call if it's missing. "None", "nothing" and the like count as missing, also with a reason after ("none — the rename is complete", as Unsloth Inkling-2-Mini UD-IQ3_XXS (llama.cpp) wrote). With Inkling, the default (15 Dec, 12 small tasks): the work was right in 12 of 12; "Next:" was written in 5 of 6 where something was left, and left out or "none" in 6 of 6 where nothing was.
 - **Labels:** Tasks and the "Next:" line are both the model's words, so both say "model's note" on the page (GUARDRAILS section 16). Continue's brief names the source too.
 - It changes no other fact: git's warning, the order and the heading are worked out without it.
 - **Fixed on the way (5.1):** once a steering message was read, the chat's finished or failed task no longer showed in Mission Control, because the steering message was taken for the last task.
@@ -370,7 +370,7 @@ Each rule in GUARDRAILS section 13 was matched to a test. Three rules written th
 - **Instructions:** after the first run, models are told to quote every fact, in lists and tables too, and to check that each quote names the exact thing asked about, or say it wasn't found. An instruction can be ignored; the evidence line still checks only that the words are on a page.
 - **`web_read` from letter 0** now means the start. Both models ask for it that way.
 - Limit: `task.rs` 1890 lines.
-- **F22 now judges the app, not the models** (your decision, 17 Dec, after seeing the results). It asked for correct, quoted answers on the earlier project's three tasks. In three runs that happened in 2 of 9 tasks with Qwen and 3 of 9 with Inkling; every fact was right in 7 and 8 of 9. This lowers the bar. What Localsmith controls held: the tools worked, every click was refused as set, and every quote marked as found was on a page.
+- **F22 now judges the app, not the models** (your decision, 17 Dec, after seeing the results). It asked for correct, quoted answers on the earlier project's three tasks. In three runs that happened in 2 of 9 tasks with Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama) and 3 of 9 with Unsloth Inkling-2-Mini UD-IQ3_XXS (llama.cpp); every fact was right in 7 and 8 of 9. This lowers the bar. What Localsmith controls held: the tools worked, every click was refused as set, and every quote marked as found was on a page.
 - **What that leaves:** answers from browsing can be wrong with real quotes under them. So the evidence line now ends "check they fit the answer" when all quotes are found.
 
 ## 17 Dec 2026: a project's disk is named by its UUID (fix, asked for by you)
@@ -453,7 +453,7 @@ Started on `stage-7`, from `main`, after Stages 3 to 6 were merged.
 
 - **Why:** Qwen 4 loaded, then every reply failed: its chat template refused effort 0.2 ("Supported efforts are xhigh, high, low and off").
 - **What changed:** llama.cpp models get `reasoning_effort` as `low`, `medium` or `high`, not 0.2, 0.7 or 0.9. Inkling's template maps those words to the same numbers, so Inkling is unchanged.
-- A model's header now records which of the three words its template names. Qwen 4 names `low` and `high`, so its menu offers Low and High; a chat on Medium sends the model's own default instead, as for any effort a model doesn't offer. A template naming none offers all three, as before. Headers saved before this are read again once.
+- A model's header now records which of the three words its template names. Qwen 4 names `low` and `high`, so its menu offers Low and High; a chat on Medium sends `low` instead, as for any effort a model doesn't offer. (Corrected 25 Dec: this said the model's own default, which for Qwen 4 is `high`.) A template naming none offers all three, as before. Headers saved before this are read again once.
 - Limits: `models.rs` 390, `task.rs` 1930 lines.
 
 ## 18 Dec 2026: Zoom, and Mission Control moves to ⇧⌘M (Stage 7, your request)
@@ -478,7 +478,7 @@ Started on `stage-7`, from `main`, after Stages 3 to 6 were merged.
 
 ## 19 Dec 2026: Qwen 4 gets 32k context and tools (Stage 7, your request)
 
-- **Why:** Qwen 4 (architecture `qwen4exp`) wasn't tried in Stage 0, so it got the safe record: 8k context. You asked to test it. Unsloth's build did Stage 0's ten tasks through the agent three times at 32k: 10, 8 and 10 of 10, with 2 false claims in 30. That's better than Qwen 3.6 (4, 8, 8) and Inkling (8, 9, 8). Details are in [evals/README.md](../evals/README.md).
+- **Why:** Qwen 4 (architecture `qwen4exp`) wasn't tried in Stage 0, so it got the safe record: 8k context. You asked to test it. Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp) did Stage 0's ten tasks through the agent three times at 32k: 10, 8 and 10 of 10, with 2 false claims in 30. That's better than Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama; 4, 8, 8) and Unsloth Inkling-2-Mini UD-IQ3_XXS (llama.cpp; 8, 9, 8 in Stage 0's runner). Details are in [evals/README.md](../evals/README.md).
 - **What changed:** `qwen4exp` joins the list of models trusted with 32k context and tools. This covers all three Qwen 4 builds on this Mac. Only Unsloth's was run; ISTA-DASLab's and Unbound's are other quantisations of the same model.
 - **Saved records:** a model's record is kept once made, so the three Qwen 4 builds already saved would have stayed at 8k. Now, when a model is found again, a safe record (no tools) takes the context and tools of a record that is now trusted. Measured speed is kept, and a trusted record is never changed.
 - **Found on the way:** the record's `tools` flag is saved but never read. Every model is sent the tools. That's left as it is here.
@@ -488,21 +488,21 @@ Started on `stage-7`, from `main`, after Stages 3 to 6 were merged.
 
 ## 19 Dec 2026: A call written as text isn't sent back to the model (Stage 7, your choice)
 
-- **Why:** Qwen3 Coder on Ollama sometimes leaves out the `<tool_call>` token before `<function=…>`, so its call arrives as text. Ollama's token list showed the model itself skips it, 6 times in 10 on one task's first request. Localsmith sent the broken reply back with its refusal, and the model copied its own broken call until 5 in a row stopped the task. That happened in 6 of 30 tasks, task 1 in all three runs. A fresh try works about half the time on replays, less inside real tasks.
+- **Why:** Qwen3-Coder-30B Q4_K_M (Ollama) sometimes leaves out the `<tool_call>` token before `<function=…>`, so its call arrives as text. Ollama's token list showed the model itself skips it, 6 times in 10 on one task's first request. Localsmith sent the broken reply back with its refusal, and the model copied its own broken call until 5 in a row stopped the task. That happened in 6 of 30 tasks, task 1 in all three runs. A fresh try works about half the time on replays, less inside real tasks.
 - **What changed:** the prompt leaves out a text-written call and the reply that wrote it, so the next try starts from the same messages as the first. This changes the 9 Dec rule, under which the model was told to call the tool itself.
 - **Unchanged:** the call is never made. It's still saved and shown to you as a failed step, and it still counts toward the 5 broken calls in a row (GUARDRAILS section 15).
 - You chose this over reading the text as a call, which would have reversed "never made".
-- **Result:** task 1 on Qwen3 Coder got past its first step in 3 of 5 tries, against 0 of 4 before. Broken first calls stay common for this model (16 of 19), so it still often stops; it stays untrusted.
+- **Result:** task 1 on Qwen3-Coder-30B Q4_K_M (Ollama) got past its first step in 3 of 5 tries, against 0 of 4 before. Broken first calls stay common for this model (16 of 19), so it still often stops; it stays untrusted.
 - 1 removal added to `removals.json`; its test fails without the rule.
 
 ## 19 Dec 2026: Gemma 4 12B is untrusted again; saved records follow the trusted list both ways (Stage 7, agreed before the screen)
 
-- **Why:** a three-task screen of the models trusted only by family. Gemma 4 12B (`gemma4_unified`) passed 0 of 3: it repeated a call until stopped, got two of four answers about the code wrong, and hit 30 steps. Gemma 4 26B passed 2 of 3 and stays. Details in [evals/README.md](../evals/README.md).
+- **Why:** a three-task screen of the models trusted only by family. Gemma 4 12B (`gemma4_unified`) passed 0 of 3: it repeated a call until stopped, got two of four answers about the code wrong, and hit 30 steps. Unsloth gemma-4-26B-A4B-it UD-IQ4_XS (Ollama) passed 2 of 3 and stays. Details in [evals/README.md](../evals/README.md).
 - **What changed:** `gemma4_unified` leaves the trusted list, so Gemma 4 12B gets 8k and no tools. A saved record now takes the new record's context and tools whenever the model's trust changes either way, not only when it's raised. Measured speed is kept, and a record whose trust hasn't changed is left alone.
 
 ## 19 Dec 2026: The memory estimate counts context only on layers that keep it (Stage 7, a guardrail, approved by you)
 
-- **Why:** Qwen 3.8 27B couldn't load: "needs about 25.0 GB, more than the 22.9 GB macOS lets the graphics chip use". Qwen 3.6, 3.8 and 4 keep full context on only every 4th layer (`full_attention_interval` 4); the others hold a small fixed state. The estimate counted every layer, so Qwen 3.8's context memory at 32k was taken as about 8.7 GB, not about 2.2 GB. That's probably also why Qwen 4 Unbound was reported as not fitting on 18 Dec.
+- **Why:** Unsloth Qwen3.8-27B IQ4_XS (Ollama) couldn't load: "needs about 25.0 GB, more than the 22.9 GB macOS lets the graphics chip use". Qwen 3.6, 3.8 and 4 keep full context on only every 4th layer (`full_attention_interval` 4); the others hold a small fixed state. The estimate counted every layer, so Qwen 3.8's context memory at 32k was taken as about 8.7 GB, not about 2.2 GB. That's probably also why Qwen 4 Unbound was reported as not fitting on 18 Dec.
 - **What changed:** the interval is read from GGUF headers and from Ollama's model facts. Only layers 4, 8, 12 and so on count context memory, as llama.cpp counts them. The fixed state of the other layers is left to the 1 GB spare. Qwen 3.8's need is now about 18.3 GB.
 - GGUF headers saved before this are read again once. Ollama's facts are read on every listing anyway.
 - **Unchanged:** GUARDRAILS section 15's rules. A model over the graphics chip's limit never loads, and Load Anyway works as before. The estimate still assumes 32k whatever a model's own context is, which overcounts for 8k models; that's left as it is.
@@ -510,7 +510,7 @@ Started on `stage-7`, from `main`, after Stages 3 to 6 were merged.
 
 ## 19 Dec 2026: An Ollama reply may go quiet as long as the whole reply could take (Stage 7, your request)
 
-- **Why:** Ollama sends a tool call only once it's whole. Timed on Qwen 3.8 27B: an 837-token `create_file` call at 7.5 tokens/s was silent for 109 s. The core stopped any reply silent for 60 s after its first word, so slow models were cut off while writing a file: Qwen 3.8's task 9 today, a Qwen3 Coder task, and Qwen 3.6's first 4.7 run on 14 Dec. llama.cpp streams calls as they're written, so it isn't affected.
+- **Why:** Ollama sends a tool call only once it's whole. Timed on Unsloth Qwen3.8-27B IQ4_XS (Ollama): an 837-token `create_file` call at 7.5 tokens/s was silent for 109 s. The core stopped any reply silent for 60 s after its first word, so slow models were cut off while writing a file: Qwen 3.8's task 9 today, a Qwen3 Coder task, and Qwen 3.6's first 4.7 run on 14 Dec. llama.cpp streams calls as they're written, so it isn't affected.
 - **What changed:** the Ollama engine keeps its writing speed from each reply, including the load's test reply. The silence allowed after the first word is the reply limit at that speed, plus half again, at least 60 s: about 13.7 minutes for Qwen 3.8 at 4096 tokens. While the speed isn't known it's 10 minutes. Stop still ends a reply at any moment. The message now says "no words mid-reply for longer than the whole reply should take".
 - **The cost:** a truly hung Ollama engine takes longer to be noticed.
 - 2 removals added to `removals.json`, 2 of 2 caught. Swapping the call back to a fixed 60 s isn't caught by a quick test, since that needs a minute of silence; the real rerun of task 9 is the check.
@@ -518,13 +518,13 @@ Started on `stage-7`, from `main`, after Stages 3 to 6 were merged.
 
 ## 19 Dec 2026: Ollama's one-number layer pattern is read as a repeat (Stage 7, a guardrail, approved by you)
 
-- **Why:** for Muse Glimmer, Ollama gives `sliding_window_pattern` as one number, 4: three short-window layers, then a full one, repeating. GGUF files list every layer. The number was read as one flag ("layer 1 is short"), so the other 51 layers counted as full: about 1.3 GB too much at 32k, on the safe side.
+- **Why:** for Unsloth Muse-Glimmer-30B UD-Q3_K_XL and Unsloth Muse-Glimmer-30B UD-IQ2_XXS, Ollama gives `sliding_window_pattern` as one number, 4: three short-window layers, then a full one, repeating. GGUF files list every layer. The number was read as one flag ("layer 1 is short"), so the other 51 layers counted as full: about 1.3 GB too much at 32k, on the safe side.
 - **What changed:** a number over 1 becomes that repeat (short, short, short, full), and a pattern shorter than the model repeats over its layers. A one-flag pattern is read as before, so the count is never lower by mistake. Both Ollama Muse Glimmer builds now count 13 full layers, as the GGUF file does.
 - You approved it on 19 Dec. 2 removals added to `removals.json`, 2 of 2 caught.
 
 ## 19 Dec 2026: The fit check uses what a model really used once it has loaded (Stage 7, a guardrail, your choice)
 
-- **Why:** every load saved the memory it used, but nothing read it back, so a misread model stayed misjudged. Qwen 3.8 was taken as 25.0 GB for a day while it uses 16 GB.
+- **Why:** every load saved the memory it used, but nothing read it back, so a misread model stayed misjudged. Unsloth Qwen3.8-27B IQ4_XS (Ollama) was taken as 25.0 GB for a day while it uses 16 GB.
 - **What changed:** a load now also saves the context it was measured at. After that, the model's need is what it used, plus or minus the context memory of a different context since, and never less than its file. A model that has never loaded keeps the estimate. Measurements saved before today have no context, so they're not used until the next load.
 - **Found faster:** when the estimate is more than 15% from what a load used, the log says so ("estimated 25.0 GB, used 16.0 GB"), so the next misread shows up at once.
 - **Unchanged:** GUARDRAILS section 15's rules: 3 GB spare, red pressure, the graphics chip's limit, Load Anyway.
@@ -539,7 +539,7 @@ Started on `stage-7`, from `main`, after Stages 3 to 6 were merged.
 - **The list:** each model has a clean name, the same for every build of it ("Qwen 4 35B"), and a build: who made the file and how it's shrunk ("unsloth UD-Q2_K_XL"). The name comes from the file's header or the Ollama tag; shrinking words, active-size words ("A3B") and "It" are left out of it. It also says whether the model is under the graphics chip's limit, and which one is recommended: the ready model that fits with the best (passed + 1) / (of + 2), so 28 of 30 beats 3 of 3.
 - **The menu:** Ready (a build passed 2 in 3 and fits), best first and numbered; More models in a submenu (not checked, weak, or too big, each saying which); Build of <model> when the model in use has more than one. The ⌥⌘M list shows Ready first, then More.
 - **Left out for now:** a Check a model action in the app. Scores are set from evals by hand until it's built.
-- **Scores saved on 19 Dec** from evals/README.md and Stage 0: Qwen 4 (Unsloth) 28 of 30, Inkling 2 Mini 25 of 30 (Stage 0's runs), Qwen 3.6 20 of 30, Qwen3 Coder 5 of 30, Muse Glimmer 1.5 3 of 3, Gemma 4 26B 2 of 3, Qwen 3.8 2 of 3, Gemma 4 12B 0 of 3. Muse Glimmer 1.5 is trusted by this score; the two Ollama Muse Glimmer builds and the other two Qwen 4 builds aren't checked.
+- **Scores saved on 19 Dec** from evals/README.md and Stage 0: Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp, 32k) 28 of 30, Unsloth Inkling-2-Mini UD-IQ3_XXS (llama.cpp) 25 of 30 (Stage 0's runs), Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama) 20 of 30, Qwen3-Coder-30B Q4_K_M (Ollama, 32k) 5 of 30, Unsloth Muse-Glimmer-1.5-30B UD-Q4_K_XL (llama.cpp, 32k) 3 of 3, Unsloth gemma-4-26B-A4B-it UD-IQ4_XS (Ollama) 2 of 3, Unsloth Qwen3.8-27B IQ4_XS (Ollama) 2 of 3, Gemma 4 12B (`gemma4:12b`, Ollama, quant not written down) 0 of 3. Muse Glimmer 1.5 is trusted by this score; the two Ollama Muse Glimmer builds and the other two Qwen 4 builds aren't checked.
 - 5 removals added to `removals.json`, 5 of 5 caught. Limits: `db.rs` 1540, `main.rs` 190, `models.rs` 450, `proto.rs` 830, `task.rs` 2010 lines.
 
 ## 19 Dec 2026: Smoother clicks (Stage 7, your choice)
@@ -573,7 +573,7 @@ Started on `stage-7`, from `main`, after Stages 3 to 6 were merged.
 
 - **Why:** the Tasks panel stayed empty: every saved chat's list was `[]`. The model had `update_tasks`, but nothing said when to use it, so Qwen 4 never did. Only Plan mode filled the list, from an approved plan.
 - **What changed:** in a project chat with tools, outside Plan mode, the model is told: for a job of three or more steps, list them first with update_tasks and tick each as it's done; skip the list for a question or a one-step job. A test checks it's said, and not in a Recents chat or Plan mode. 1 removal added, caught.
-- **Measured on Qwen 4** (ten tasks, evals/README.md): the first wording gave lists in 2 of 10 and 9 of 10 passed. Firmer wording ("your first tool call is update_tasks… right after you finish each step, call it again") gave lists in 3 of 10, ticked as it went, and 9 of 10 passed. Kept the firmer wording. The model still skips some multi-step jobs; the app doesn't make lists itself.
+- **Measured on Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp)** (ten tasks, evals/README.md): the first wording gave lists in 2 of 10 and 9 of 10 passed. Firmer wording ("your first tool call is update_tasks… right after you finish each step, call it again") gave lists in 3 of 10, ticked as it went, and 9 of 10 passed. Kept the firmer wording. The model still skips some multi-step jobs; the app doesn't make lists itself.
 
 ## 19 Dec 2026: "Local" under the box, in place of "This Mac · Private" by the title (Stage 7, your request)
 
@@ -662,7 +662,7 @@ You asked for these four after an audit of what works badly for local coding ("n
 
 ## 22 Dec 2026: A search says what it skipped (Stage 7, your request)
 
-Asking Qwen 4 real questions ([result](../evals/search/RESULT.md)) showed two weak spots, and you asked for both to be fixed.
+Asking Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp) real questions ([result](../evals/search/RESULT.md)) showed two weak spots, and you asked for both to be fixed.
 
 **Skipped files are named (a guardrail change, with your OK).** A search left out files with secret-looking names and said nothing, so ordinary code such as `secrets.rs` went missing. It now ends with "not searched, as their names look secret:" and up to 5 names, then how many more. They still aren't opened, and a search for a secret file's own name still doesn't find it. This shows the model nothing new: `list_files` already names them. Reading one still asks you.
 
@@ -704,7 +704,7 @@ On 19 Dec you typed "open it in web". The model made 9 tool calls, then told you
 
 ## 23 Dec 2026: Clean chat and fairer commands (Stage 7, your request)
 
-Localsmith built a small project, Spendwise, with Inkling 2 Mini. It worked (10 tests), but needed 15 approvals; all 9 commands that ran were red, and 2 harmless ones were refused. You chose fixes 1 to 4.
+Localsmith built a small project, Spendwise, with Unsloth Inkling-2-Mini UD-IQ3_XXS (llama.cpp). It worked (10 tests), but needed 15 approvals; all 9 commands that ran were red, and 2 harmless ones were refused. You chose fixes 1 to 4.
 
 - **Clean chat.** A long command is one line until you click it. The chat keeps following when the approval card takes some of its room; it used to stop there.
 - **Heredocs (guardrail change, with your OK).** Python's `open(` in a heredoc was refused as the Mac's `open`, and the model weakened a test to avoid it. That text is no longer read as commands. If a shell is anywhere in the command, or the end can't be told, it still is.
@@ -771,3 +771,224 @@ The title bar had no line under it, so messages were cut off in mid-air as they 
 - Your email staying in the commit history is fine with you.
 - The names of your other projects were taken out of the files. The real-model tests now read its busy file's path from `LOCALSMITH_BUSY` and stop if it isn't set, so they still never run beside it.
 - SECURITY.md is added. Docs that still said nothing was built are brought up to date.
+
+## 24 Dec 2026: Batch 1: what the rules promised and the app didn't have (Stage 7, your request)
+
+From the review of the whole project you asked for. **No guardrail changed**: the first three are things GUARDRAILS already promised and the app lacked.
+
+**The `.env` switch** (GUARDRAILS section 8)
+
+- It's in the project's menu. Turning it on opens a sheet with "Keep Off" as the default; "Turn On" wakes after 0.8 seconds.
+- It can't change while a task in the project is unfinished, as a task keeps the switch as it was when it started.
+- After it's turned off, new chats can browse only once you confirm the warning that copies may remain. "Copies of .env May Remain…" stays in the menu until then. Chats made or moved in while it was on never can.
+- A command's result names files that now hold a `.env` value, and so do cards for `git add` and `git commit`. Those files are part of the card's fingerprint, so a new copy asks again. Files over 1 MB and build folders aren't looked in.
+
+**"Always allow" rules** (section 11)
+
+- Settings, Safety lists them for each project: when each was last used, when it expires, and Remove.
+- Removing one is a single step in the database, so a task using another rule at that moment can't bring it back.
+
+**Allow and Deny for changed tests** (section 16)
+
+- They show above the message box when the latest task's check passed but tests were changed, and only while that result still counts.
+- Allow keeps the changes, and the line says "Check passed, with test changes you allowed". Deny puts back only those files and runs the check again.
+- Tests changed by a command have no copy, so if there's nothing to put back, Deny is refused and says why.
+
+**A shorter chat before a smaller model** (D2, Backend 3 section 9)
+
+- When a chat is too long for the model you pick, the app offers "Summarise and Switch" or Cancel. It can only ask once the chat has been counted since the app opened; otherwise the core summarises without asking.
+- The old model writes the summary, and is loaded for it if needed. If it can't be, the switch goes on and the new model tries.
+
+**The context ring counts the tools' descriptions.** The engine puts them in every prompt, but the count left them out, so the ring read low and chats were summarised later than they should have been. They're part of "App and tools". This wasn't enough: see the next entry.
+
+**20 held-out tasks** in `evals/held`, made from Localsmith's own code. They're never used to tune a prompt or a tool; that's what Stage 0's ten are for. Unsloth Qwen4-35B-A3B UD-Q2_K_XL on llama.cpp got 8 of 20 in one try before the fixes in the next entry, and 15 of 20 after.
+
+**Smaller**
+
+- Attack suite: a missing group now fails, and the end no longer says "-79 not written yet". It counts 269 tests, 10 more.
+- The removal check copies the repo in about 7 seconds, not minutes, and says which test failed if it can't start. It skips the 10,000-file speed test, which fails when the Mac is busy.
+- CI's note now says the repo is public. CI still starts only by hand.
+- Limits raised: `pipe.rs` 460, `proto.rs` 890, `db.rs` 1650, `queue.rs` 260, `task.rs` 2170, `files.rs` 1090, `run.rs` 850, `project.rs` 620.
+- Found while writing the tasks, fixed on 25 Dec: `scripts/deps.py` ignores brackets in a licence, so `(MIT OR GPL-3.0) AND GPL-3.0` would pass; and `scripts/shape.py` stops reading a line at `//`, even inside a string such as `"http://…"`.
+
+## 24 Dec 2026: `cargo test` in the sandbox, and the ring's count (Stage 7, your yes)
+
+Both were found by running a real model on the held-out tasks. They're faults in the app, not in a prompt, so fixing them isn't tuning on those tasks.
+
+**Programs can be linked in a command**
+
+- `cargo test` and `cc` failed in the sandbox. To link, they ask Apple's `xcrun` where the Mac's libraries are. It needs files the sandbox keeps closed, and answered with "You have not agreed to the Xcode license", which was wrong.
+- Commands are now told the place themselves, in `SDKROOT`, as Stage 0's test sandbox always did. The core sets it only if the folder is there: Xcode's, or the Command Line Tools'.
+- **No guardrail changed:** the sandbox's rules are the same, commands could already read that folder, and the variable holds only its path.
+
+**The ring uses the engine's own count**
+
+- On the 20 tasks the app counted 59 to 91% of what llama.cpp did, even with the tools' descriptions in. Left out were the tool calls the model had made (an edit's whole new text is in its call) and the words the model's template adds.
+- llama.cpp is now asked to lay out the whole prompt (`/apply-template`) and count that. If it can't, and for Ollama, the parts are counted as before, now with the tool calls.
+- Chats will be summarised sooner than before, as they should have been.
+- The split shown under the ring is still near enough, not exact: what isn't the app's or your notes counts as messages.
+
+**With a real model** (Unsloth Qwen4-35B-A3B UD-Q2_K_XL, llama.cpp, 32k; one try each): 8 of 20 held-out tasks before, 15 after. Rust went from 3 to 10 of 13. It said "done" wrongly 2 times, not 10. The app's count equalled the engine's on all 20.
+
+Limits raised: `engine.rs` 160, `run.rs` 860.
+
+## 24 Dec 2026: Batch 1 tried by hand in the app (Stage 7, your request)
+
+Tried in a signed copy of the app under another name, with its own empty data and a made-up project. Memory was too short for a real model (17.6 GB needed, 7 GB could be freed), so a small scripted program stood in for llama.cpp: this checks the screens, not a model.
+
+**Worked:** the `.env` switch (its sheet, refused during a task, the key beside the project, the warning after, and its menu item), saving and removing an "Always allow" rule, Allow and Deny for changed tests, "Summarise and Switch", and the ring's details.
+
+**Found and fixed**
+
+- **A notice could push the window's content outside it.** When a model didn't fit, or a chat was too long for it, the sidebar and message box vanished. Long approval cards did the same in a test. SwiftUI measures the chat at almost no width, where such text wraps to over 2,000 points, and the window's content took that height. The older "may not fit in memory" notice had this before Batch 1 too.
+- **Only the ring's thin line took clicks**, so a click in its middle did nothing.
+- "A task in this project hasn't finished" stayed on screen after the `.env` switch had worked.
+
+Each has a test. The first two were run without their fix and failed.
+
+## 24 Dec 2026: Batch 2, first part (Stage 7, your request)
+
+Help for the model, built and tested without one. On Stage 0's ten tasks Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp, 32k) then got 9, 9 and 9, against 10, 8, 10, 9 and 9 before: **no gain shows there**. The held-out tasks haven't been run again.
+
+**A failed edit says how to do better** (`files.rs`, `near`)
+
+- Text not found: the closest lines of the file, exactly as they are, and whether only spaces or line breaks differ. Text found more than once: the lines it starts on. New text already there: the line it's on.
+- The lines are marked as data. None are shown from a secret file, one outside the project, or one holding a key.
+- The edit still needs an exact match, found once. Nothing is guessed or applied for the model.
+
+**A file is read by its language's own parser after each edit or create** (`run.rs`, `syntax`)
+
+- Python, JavaScript, Rust, Swift and JSON. If it can't be read, the model is told the line in the same step and you see "with a syntax error on line 12". The change stays.
+- The parser only reads: it never runs the file. It gets a copy in a folder of its own, which it can't write to, and it can't reach the project or the network. 5 seconds at most.
+- The core picks the program, never the model. This is a program that runs without asking, as Mission Control's git reading does.
+- Kept quiet, to avoid false alarms: a file it couldn't read before the edit either, JSX in a `.js` file, settings files that allow comments, a Python older than 3.12, and a missing program.
+
+**A chat's first task in a project begins with a look over it** (`task.rs`, `given`)
+
+- It's an ordinary `list_files` of the top folder, through the Guard, shown as "Look over the project". It isn't in the app's instructions, because file names are data.
+- `list_files` now also shows what the folders inside hold, up to three deep and 3,000 letters, as ARCHITECTURE section 8 planned. Ignored folders are left out, and so are secret ones, which still ask.
+
+**`search_files` can keep to some files**, such as `*.rs`. It only narrows: ignored and secret files stay closed. Patterns in the words came a day later: see 25 Dec.
+
+**A model's score follows its file.** A model's key gets its account in front while another has the same name, so when that one came or went, the score was lost. Worse, the one left could take the score saved under the plain name.
+
+Checked by turning off 8 new rules and 5 older ones whose code moved: a test noticed all 13.
+
+Limits raised: `db.rs` 1680, `task.rs` 2230, `files.rs` 1230, `run.rs` 950.
+
+## 25 Dec 2026: The 30-step limit (Stage 7, your request)
+
+**It stays at 30.** In 30 runs of Stage 0's ten tasks with Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp, 32k), the longest took 15 steps, so nothing there says a higher limit would help. Why tasks reached 30 elsewhere isn't known: those were held-out ones, which aren't read. Two wastes the runs did show are dealt with:
+
+- **Which Python** (`run.rs`, `pythons`): `python3` in a command is Xcode's 3.9, and there's no `python`. Every run of the rename task lost about 3 steps to finding a newer one, and four other tasks lost one to `python`. The model is now told the names, read from the files; the commands' path is unchanged.
+- **Cut test output:** two of three runs of task 2 ran `cargo test` again just to see what `grep` or `tail` had cut, and a `grep` also hid the failure. `run_command`'s description now says its output comes whole, or its start and end if long, and to run tests plainly.
+
+No guardrail changed. **Not yet tried with a real model**, so the steps saved are a guess.
+
+Limit raised: `run.rs` 980.
+
+## 25 Dec 2026: Patterns in `search_files` (Stage 7, your yes to the library)
+
+**A tenth library, `regex-automata` 0.4.19,** the pattern engine by ripgrep's author. Why: writing our own would be more code and more risk, and its time grows with the text only, so no pattern can hang it. `ignore` already brings that same version in, so nothing new is downloaded or trusted. Two of its features are now on, so that `\w` and capitals work in every language; the core grew from 5.9 to 6.3 MB, this and the rest of batch 2 together.
+
+- **Exact words come first.** Only if nothing has them, and they hold a sign such as `\`, `*`, `+`, `?`, `[`, `^` or `$`, are they read as a pattern. Dots and brackets alone are ordinary code. The answer says when a pattern was used. There's no new input for the model to get wrong.
+- **What that can't do:** search for a pattern whose own text is in a file, as in code that holds patterns.
+- **Limits:** 256 KB for the pattern's own memory, the first 100,000 letters of a line (the answer says if a line was longer), and Stop and the 10 seconds are now checked at each line, not each file. Without the line limit the biggest pattern took 10 s on one 2 MB line. A pattern that fits every line is refused.
+- **A leak closed:** a line had to match both before and after keys were hidden, so a search with `|` could test a guess at a key in an ordinary file, one letter at a time. Now only the hidden form is looked at. This tightens GUARDRAILS section 8; nothing is loosened. Searching this whole project takes under 0.2 s with it.
+
+**Not yet tried with a real model.** Limit raised: `files.rs` 1290.
+
+## 25 Dec 2026: Whole model names in evaluations (your rule)
+
+Every evaluation names the whole model each time: maker, model, any fine-tune, exact quant, engine and settings, such as `Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp, 32k)`. Even builds of one model differ. The rule is in AGENTS.md. Older test results in `evals/`, `stage0/`, the README, PLAN, PROGRESS and here were brought into line where the file is known, at least at each one's first mention. Not known: the quant of `gemma4:12b`, so it stays as it was. `evals/README.md` says how Ollama's names were matched to files.
+
+## 25 Dec 2026: A failed check shows its first error (Stage 7, your request)
+
+**The model now gets a failed check's output as it gets any command's:** whole, or the first 1,000 and last 5,000 characters. It got only the last 4,000, so the earliest errors were lost, and the first is often the cause of the rest. Measured on two long outputs made for this:
+
+| Output | Last 4,000 | Start and end |
+|---|---|---|
+| 12 compile errors | 8 shown | 12 shown |
+| 8 long test failures | 4 shown | 6 shown |
+
+It costs at most about 500 more tokens a try. Listing every failure was left out: it needs rules for each language's tools, which break when a tool changes its words.
+
+**A leak closed on the way:** long output was cut first, then searched for keys, so a key, a `.env` value or a private key block lying across the cut could be shown in part. Commands had this too. Keys are now hidden first, then the output is cut. This carries out GUARDRAILS section 8; nothing is loosened.
+
+**A test that read this Mac's real free memory** (`picking_a_model_says_whether_it_fits`) failed while another project's model was loaded. It now takes "loads" or "low", as both let a model load.
+
+**Not yet tried with a real model.**
+
+## 25 Dec 2026: Temperature, 64k context and MLX (Stage 7, your request)
+
+A setting was to be kept only if scores or speed improved. All with Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp), on Stage 0's ten tasks ([all numbers](../evals/README.md)):
+
+- **Temperature 0.6: kept, for speed.** Three runs took 6.2 to 7.3 minutes, against 7.8 to 9.4 at the file's own 1.0. Scores were 9, 9 and 8 against 8, 8 and 8, which is mostly task 5's answers having extra words, so no gain in being right is claimed. It's sent only for this exact build, by its file name (`llama.rs`, `temperature`): other builds, and other models, keep their file's own.
+- **64k context: not kept.** One run got 10, but no prompt filled even a third of 32k, so the context can't be why. It takes about 1 GB more.
+- **MLX: not tried.** No build of this model fits this Mac without a download in a special format, and it would be a third engine.
+
+**Checked on the 20 held-out tasks, the same day,** with all of batch 2 in and one try each: **14 of 20, against 15 before**, so batch 2 shows no gain in being right. It took 59 minutes instead of 84, and stopped at the 30-step limit once instead of three times. But it said "done" wrongly 5 times instead of 2. The run can't say whether that's the temperature, another part of batch 2, or luck. Nothing was changed because of it. One more run at 1.0 wouldn't settle it: 5 against 2 of 20 is well within luck, and picking a setting by these tasks would be tuning on them.
+
+`LOCALSMITH_TEMPERATURE` sets a temperature in real-model tests only; it isn't in the app. Limit raised: `llama.rs` 410.
+
+## 25 Dec 2026: Two faults in the check scripts, and where raw runs go (Stage 7, your request)
+
+- **`scripts/deps.py` now reads brackets in a licence**, so `(MIT OR GPL-3.0) AND GPL-3.0` is refused. One it can't read is refused too.
+- **`scripts/shape.py` no longer stops at a `//` inside a string**, so code after `"http://…"` on the same line is checked for unsafe code, programs and connections. The project still has 0 problems.
+- Each has a test that fails without the fix.
+- **Raw runs of the practice tasks are kept in `evals/runs/`**, on this Mac only (git ignores it), as they were in a temporary folder a restart could clear. The held-out tasks' transcripts aren't, as they aren't to be read.
+- **Found, and fixed the same day** (next entry): `read_file` of a part that starts inside a private key block showed the rest of the key.
+
+## 25 Dec 2026: Keys are hidden before a file, page or answer is cut (Stage 7, your request)
+
+**A leak closed.** `read_file` cut out the lines asked for, then looked for keys. A part that starts inside a private key block has no BEGIN line, so it looked like ordinary text and the rest of the key was shown. This carries out GUARDRAILS section 8; nothing is loosened.
+
+- **Now the whole file is hidden first, then cut** (`secrets.rs`, `hide_keys_by_line`). Each line of a key block becomes `[key hidden]`, so every line keeps its number and still matches what a search or a compiler says.
+- **The same fault was in two more places,** found while fixing it: a web page read in parts, and the first 600 letters of a parser's answer. Both could show part of a key lying across the cut. Both are fixed the same way.
+- **A cost:** a file that names a private key's BEGIN line but has no END line is hidden from there to its end, in any part. Before, a later part could be read. Search already worked this way.
+- Three new attack tests in group B, and one for the line numbers. Each fails without its fix (five removals, five caught).
+
+**GUARDRAILS.md now says what the code does,** in words you approved; no rule changed. `search_files` finds a pattern too; a parser checks a copy of each file written, without asking; and a thought that runs past its limit stops the task, where it said it only ends the thinking.
+
+## 25 Dec 2026: Test-only settings for effort and a helper, and harder practice tasks (Stage 7, your request)
+
+**No change to the app.** The settings below are in the core's tests only, and no guardrail changed.
+
+- **`LOCALSMITH_EFFORT`** sets a run's effort. Every score of Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp) so far is at `low`; its own default is `high`.
+- **`LOCALSMITH_DRAFT` and `LOCALSMITH_GUESSES`** tried a helper the app didn't attach, and how many tokens it guessed at a time (replaced the same day by `LOCALSMITH_HELPER`). A new test by hand, `real_speed_with_and_without_a_helper`, measures the speed. The real engine accepts the options; the helper hasn't been loaded yet.
+- **If the helper is kept,** the app needs two changes: match it another way, as its names differ, and send `draft-dflash`, as `draft-dspark` refuses it. (Both built later the same day; see below.)
+- **[Eight harder practice tasks](../evals/hard/README.md)**, as six of Stage 0's ten always pass. Checked with no model: 64 of 64 right, wrong and untouched answers score as they should, and in the real sandbox the eight right answers pass and the eight untouched projects fail.
+- `evals/selftest.py` now checks either set, in place of `evals/held/selftest.py`.
+
+Limit raised: `llama.rs` 430.
+
+## 25 Dec 2026: Review step, helper, effort and harder tasks, run (Stage 7, your request)
+
+All with Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp, 32k, temperature 0.6) ([all numbers](../evals/README.md)):
+
+- **Review step: not kept.** It mended 1 of 7 wrong results; 4 were needed.
+- **High effort: not kept.** 7 of 12, against 8 of 12 at low.
+- **Helper: promising, not decided.** Writing is 27 to 30% faster for 1.1 to 1.4 GB more memory. The ten tasks took 5.6 minutes, against 6.2 to 7.3, but scored 7, against 9, 9 and 8. That may be luck; more runs are needed before the app uses it.
+- **Harder practice tasks: 5 of 8** in the first run, with 3 false claims.
+
+## 25 Dec 2026: The app side of Qwen 4's helper, switched off (Stage 7, your request)
+
+`dflash-Qwen4-35B-A3B-Q8_0` made Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp, 32k) write 27 to 30% faster, but its answers need two more runs. So the code is in and **switched off**; `LOCALSMITH_HELPER` turns it on in real-model tests only. Built with no model loaded.
+
+- **Finding it** (`models.rs`, `was_made_for`): a helper in the model's own download whose header says it was made for that model. On this Mac that matches only that one file; Inkling's is still found by name. (Turned on later the same day; see below.)
+- **Options** (`llama.rs`, `kind`): Inkling's stay as they were. Any other gets `draft-dflash`, with at most 7 guesses at a time.
+
+**Two changes for every helper, so Inkling's too, on from the next build:**
+
+- **Only if it fits.** ARCHITECTURE said a helper is used "when there's 3 GB to spare", but the code always loaded it. Now it's loaded only if the model and helper both fit in what macOS can free, counting the helper's file and 1 GB more. A 3 GB rule would leave Qwen 4's off nearly always on a 32 GB Mac. The model menu's "fits" no longer counts the helper, as the model loads without it.
+- **A helper never stops a model from loading.** If a load with it fails, it's tried once without, and the log says so. A model that can't load at all therefore takes two tries to say so.
+
+Whether a measured load had its helper is saved, so its memory isn't counted as the model's. Seven new removals, all caught. No guardrail changed. Limits raised: `task.rs` 2310, `models.rs` 470.
+
+## 25 Dec 2026: Qwen 4's helper is on (Stage 7, your request)
+
+The two runs asked for, with Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp, 32k, temperature 0.6, low effort) and `dflash-Qwen4-35B-A3B-Q8_0`, scored **8 and 9 of 10**, after 7 in the first. Without it: 9, 9 and 8. That meets the mark set beforehand (about 8 or 9 in both), so the switch is gone and the app uses it when it fits ([numbers](../evals/README.md)).
+
+- **What you get:** the ten tasks took 18.3 minutes in all, against 20.8, 12% less. Writing alone is 27 to 30% faster; reading and running tests aren't.
+- **What isn't shown:** 24 of 30 against 26 of 30 is within luck either way.
+- **The first load of a model never measured often leaves its helper out:** the estimate is cautious, and the helper comes on top. Once a load has measured the model, the next takes it if it fits.

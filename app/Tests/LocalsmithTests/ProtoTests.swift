@@ -72,10 +72,15 @@ private func ask(_ f: [String: Any]) -> Ask? {
     case "log.clear": return .logClear
     case "project.add":
         return .projectAdd(path: s("path")!, save: f["save"] as? Bool, notes: s("notes"), again: n("again"))
+    case "project.set" where f["env"] is Bool:
+        return .projectEnv(project: n("project")!, on: f["env"] as! Bool)
+    case "project.set" where f["env_confirm"] != nil: return .projectEnvConfirm(project: n("project")!)
+    case "project.set" where f["forget"] != nil: return .projectForget(project: n("project")!, command: s("forget")!)
     case "project.set":
         return .projectSet(
             project: n("project")!, name: s("name"), notes: s("notes"), secrets: f["secrets"] as? [String],
             check: s("check"))
+    case "tests.answer": return (f["keep"] as? Bool).map { .testsAnswer(message: n("message")!, keep: $0) }
     case "project.remove": return .projectRemove(project: n("project")!)
     case "undo.preview": return .undoPreview(message: n("message")!)
     case "undo.apply": return .undoApply(message: n("message")!, take: f["take"] as! [String])
@@ -102,6 +107,7 @@ private func anyAsk(_ name: String) -> Ask {
         .memoryWatch(on: true),
         .settingsGet, .settingsSet(key: "", value: ""), .logGet(), .logClear, .dataDelete, .dataGet,
         .answer(approval: "", fingerprint: "", say: .deny), .projectAdd(path: ""), .projectSet(project: 0),
+        .testsAnswer(message: 0, keep: true),
         .projectRemove(project: 0), .undoPreview(message: 0), .undoApply(message: 0, take: []),
         .taskSteer(chat: 0, text: ""), .taskUnsteer(steer: 0), .filesFind(project: 0, text: ""),
         .filesList(project: 0, path: ""), .filesRead(project: 0, path: ""), .installCheck(tool: "", packages: []),
@@ -172,7 +178,7 @@ private func eventJSON(_ e: Event) -> Any {
         #expect(same(back, line), "\(line)")
         names.insert(request.ask.name)
     }
-    #expect(names.count == 35, "every ask so far has a sample")
+    #expect(names.count == 36, "every ask so far has a sample")
 }
 
 @Test func sampleAnswersReadAsTheirAsk() throws {

@@ -1,0 +1,2 @@
+Only the lines above #[cfg(test)] directly followed by a module count now; other uses of #[cfg(test)] change nothing.
+RESULT: done

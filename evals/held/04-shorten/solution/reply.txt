@@ -1,0 +1,2 @@
+It now counts and cuts by characters, and the note says how many were left out.
+RESULT: done

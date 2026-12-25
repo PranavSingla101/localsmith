@@ -20,7 +20,7 @@
 | llama.cpp (`llama-server`, built by Unsloth) | build 12588 | MIT | Every advisory with a fix was fixed by b8146 or earlier. One critical one has no fix (GHSA-j8rj-fmpv-wcxw): it's in llama.cpp's separate **RPC server**, which Localsmith never starts |
 | Ollama | 0.40.19 (it updated itself from 0.40.18 this week) | MIT | osv.dev lists 9, all marked "every version" because no fix was recorded. GitHub's own advisories limit the serious ones to old versions (≤ 0.13.5 and ≤ 0.20.2). The rest are crashes from bad input. **Ollama has no login by design** |
 | BrowserOS neo | app 0.51.2.3, MCP 0.0.104 | AGPL-3.0 | None published. Localsmith only talks to it over MCP and doesn't ship it, so AGPL doesn't reach Localsmith's code |
-| Inkling 2 Mini (and its draft) | Unsloth GGUF | Apache-2.0 (Thinking Machines) | — |
+| Unsloth Inkling-2-Mini UD-IQ3_XXS (llama.cpp) (and its draft) | Unsloth GGUF | Apache-2.0 (Thinking Machines) | — |
 | Qwen 3.6 35B-A3B | Ollama copy | Apache-2.0 (Qwen) | — |
 
 ## Found on this Mac

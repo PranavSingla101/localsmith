@@ -1,0 +1,2 @@
+Plain line breaks in the old text now match Windows ones, and the new text gets the line endings of the place it goes.
+RESULT: done

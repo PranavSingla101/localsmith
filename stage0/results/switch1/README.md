@@ -1,6 +1,6 @@
 # Model switching, Inkling and Qwen, 10 times each way (3 Dec 2026): passed
 
-[The test](../../switching/README.md): 21 loads, alternating Inkling (llama.cpp, in its sandbox) and Qwen 3.6 (Ollama 0.40.18). It ran under the memory rule at your OK; 16.1 GB could be freed at the start. Raw files: [output.txt](output.txt), [results.json](results.json), [memory.csv](memory.csv).
+[The test](../../switching/README.md): 21 loads, alternating Unsloth Inkling-2-Mini UD-IQ3_XXS (llama.cpp, in its sandbox) and Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama 0.40.18). It ran under the memory rule at your OK; 16.1 GB could be freed at the start. Raw files: [output.txt](output.txt), [results.json](results.json), [memory.csv](memory.csv).
 
 | | Inkling (11 loads) | Qwen (10 loads) |
 |---|---|---|

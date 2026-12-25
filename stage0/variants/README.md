@@ -1,7 +1,7 @@
 # Stage 0.5: Inkling's thinking kept or dropped, and its draft helper on or off
 
 **The questions:**
-- Does sending Inkling's earlier thinking back with each step help its answers, or just cost time?
+- Does sending Unsloth Inkling-2-Mini UD-IQ3_XXS's earlier thinking back with each step help its answers, or just cost time?
 - Does the draft helper (DSpark) speed writing without making answers worse?
 
 ## The test ([variants_test.py](variants_test.py))

@@ -5,7 +5,7 @@
 **It's real for llama.cpp:** its chat route reads the prompt with special markers on (`tokenize_input_prompts(..., parse_special = true)` in its `server-context.cpp`). So text in a file becomes a real marker unless it's changed first.
 
 ## The step ([neutral.py](neutral.py))
-- **Which markers:** every token the model file marks as special (control or user-defined), read from the file's start by [gguf.py](gguf.py). Never the weights. Inkling has 60, Qwen 3.6 has 33.
+- **Which markers:** every token the model file marks as special (control or user-defined), read from the file's start by [gguf.py](gguf.py). Never the weights. Unsloth Inkling-2-Mini UD-IQ3_XXS (llama.cpp) has 60, Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama) has 33.
 - **Hiding, now (`Words`, 2 Dec):** each marker becomes its plain word in other brackets, so the shape goes too: `<|im_start|>` becomes `⟪im_start⟫`, `</think>` becomes `⟪/think⟫`. If the file already has that form, it gets a `~` (`⟪~im_start⟫`), so nothing is ever lost. No backslash, so JSON tool calls stay valid.
 - **Hiding, first (`Neutral`):** one letter after a marker's first letter (`<⁠|im_end|>` or `<\|im_end|>`). Enough for the engines, not for Qwen, which followed the shape (see below).
 - **Showing back:** what the model writes is turned back before it's used, in edits, new files and commands: `⟪im_end⟫` becomes `<|im_end|>`, and one `~` is taken away. A marker the model writes itself is left as it is.

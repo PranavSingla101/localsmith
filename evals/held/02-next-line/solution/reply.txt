@@ -1,0 +1,2 @@
+The line is now read by its own rules: marks before it are skipped, only the listed words may follow "Next", and "nothing" is judged by the words before the first stop.
+RESULT: done

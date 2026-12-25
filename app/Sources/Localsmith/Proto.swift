@@ -100,7 +100,14 @@ enum Ask: Equatable, Sendable {
     /// Rename, or approve notes ("" turns them off). With neither, the core looks again.
     case projectSet(
         project: UInt64, name: String? = nil, notes: String? = nil, secrets: [String]? = nil, check: String? = nil)
+    /// The `.env` switch, the warning after turning it off, and removing an "always allow"
+    /// command (GUARDRAILS sections 8 and 11): `project.set` too, each on its own.
+    case projectEnv(project: UInt64, on: Bool)
+    case projectEnvConfirm(project: UInt64)
+    case projectForget(project: UInt64, command: String)
     case projectRemove(project: UInt64)
+    /// Allow (`keep`) or Deny for tests the latest task changed; Deny puts them back and checks again.
+    case testsAnswer(message: UInt64, keep: Bool)
     /// "Undo to here" on one of your messages, or on an undo's divider to undo the undo.
     case undoPreview(message: UInt64)
     /// `take`: files you edited since that you chose to restore anyway.
@@ -139,8 +146,9 @@ enum Ask: Equatable, Sendable {
         case .dataGet: "data.get"
         case .answer: "answer"
         case .projectAdd: "project.add"
-        case .projectSet: "project.set"
+        case .projectSet, .projectEnv, .projectEnvConfirm, .projectForget: "project.set"
         case .projectRemove: "project.remove"
+        case .testsAnswer: "tests.answer"
         case .undoPreview: "undo.preview"
         case .undoApply: "undo.apply"
         }
@@ -240,6 +248,18 @@ struct Request: Encodable, Equatable, Sendable {
             try c.encodeIfPresent(name, forKey: "name")
             try c.encodeIfPresent(notes, forKey: "notes")
             try c.encodeIfPresent(secrets, forKey: "secrets")
+        case .projectEnv(let project, let on):
+            try c.encode(project, forKey: "project")
+            try c.encode(on, forKey: "env")
+        case .projectEnvConfirm(let project):
+            try c.encode(project, forKey: "project")
+            try c.encode(true, forKey: "env_confirm")
+        case .projectForget(let project, let command):
+            try c.encode(project, forKey: "project")
+            try c.encode(command, forKey: "forget")
+        case .testsAnswer(let message, let keep):
+            try c.encode(message, forKey: "message")
+            try c.encode(keep, forKey: "keep")
         case .projectRemove(let project), .projectCheck(let project):
             try c.encode(project, forKey: "project")
         case .missionHide(let key, let until):
@@ -445,6 +465,12 @@ struct Entry: Codable, Equatable, Sendable {
     var change: String? = nil
 }
 
+/// A command you always allow in a project, and when it was last used.
+struct SavedRule: Codable, Equatable, Sendable {
+    let command: String
+    let used: UInt64
+}
+
 struct ProjectInfo: Codable, Equatable, Sendable {
     let project: UInt64
     let name, path: String
@@ -455,6 +481,9 @@ struct ProjectInfo: Codable, Equatable, Sendable {
     var secrets: [String] = []
     /// The check command you set (ARCHITECTURE section 9), run after a task's edits.
     var check: String? = nil
+    /// The `.env` switch was turned off, but you haven't confirmed that copies may remain.
+    var envLeft = false
+    var rules: [SavedRule] = []
 }
 
 struct NotesFile: Codable, Equatable, Sendable {
@@ -519,6 +548,8 @@ struct Evidence: Codable, Equatable, Sendable {
         let tests: [String]
         let stale: Bool
         let files: String
+        /// You allowed the changed tests.
+        var kept: Bool? = nil
     }
     /// A quote in the answer: `page` is a page read in this chat that has its words, if any
     /// does; `given`, whether the answer gives that address.
@@ -726,7 +757,7 @@ extension Incoming {
         case .chatList:
             let c = try ok(line, Chats.self)
             return .chats(c.chats, projects: c.projects)
-        case .projectAdd, .projectSet:
+        case .projectAdd, .projectSet, .projectEnv, .projectEnvConfirm, .projectForget:
             let p = try ok(line, Project.self)
             return .project(p.project, look: p.look)
         case .chatCreate:
@@ -760,7 +791,8 @@ extension Incoming {
         case .missionGet: return .mission(try ok(line, MissionFacts.self))
         case .projectCheck: return .tests(try ok(line, TestsDone.self))
         case .chatSet, .chatDelete, .chatExport, .taskStop, .taskStopAll, .modelUnload, .memoryWatch, .settingsSet,
-            .dataDelete, .logClear, .answer, .projectRemove, .taskUnsteer, .chatSummarise, .missionHide:
+            .dataDelete, .logClear, .answer, .projectRemove, .taskUnsteer, .chatSummarise, .missionHide,
+            .testsAnswer:
             _ = try ok(line, Nothing.self)
             return .done
         }

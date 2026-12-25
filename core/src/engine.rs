@@ -90,6 +90,10 @@ pub trait Engine: Send {
     fn chat(&mut self, ask: &ChatAsk, stop: &Stop, out: &mut dyn FnMut(Piece)) -> Result<Ended, String>;
     /// Tokens in `text`: exact for llama.cpp, an estimate with 10% spare for Ollama.
     fn count(&mut self, text: &str) -> Result<u32, String>;
+    /// Tokens in a whole prompt, laid out as the engine will: `None` if it can't say.
+    fn whole(&mut self, _said: &[Said], _tools: &[serde_json::Value]) -> Option<u32> {
+        None
+    }
     /// Memory the loaded model holds now, in bytes.
     fn memory(&self) -> u64;
     fn unload(&mut self) -> Result<(), String>;
@@ -183,6 +187,8 @@ pub mod tests {
     thread_local! {
         /// The engine dies after this many pieces of a reply, as a crashed one would.
         pub static DIE_AFTER: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+        /// What the engine says a whole prompt takes, as llama.cpp can; none by default, as Ollama.
+        pub static WHOLE: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
     }
 
     impl Engine for Fake {
@@ -232,6 +238,10 @@ pub mod tests {
 
         fn count(&mut self, text: &str) -> Result<u32, String> {
             Ok(text.len().div_ceil(4) as u32)
+        }
+
+        fn whole(&mut self, _said: &[Said], _tools: &[serde_json::Value]) -> Option<u32> {
+            WHOLE.get()
         }
 
         fn memory(&self) -> u64 {

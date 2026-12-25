@@ -28,7 +28,7 @@ Loaded in 4 s (14.0 GB, all on the GPU, context 32,768). Everything took 19 minu
 - In task 9 it added handling for an old `{items: …}` format that never existed. Harmless, but not asked for.
 
 ## Memory
-Swap grew by at most 5.2 GB, 1.7 GB at the end. Pressure reached "warning", never "critical". Unloaded afterwards, and nothing left behind. How much of the swap was Qwen and how much was other apps isn't known.
+Swap grew by at most 5.2 GB, 1.7 GB at the end. Pressure reached "warning", never "critical". Unloaded afterwards, and nothing left behind. How much of the swap was Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama) and how much was other apps isn't known.
 
 ## Read with care
 One try of ten small made-up tasks. The plan's bar is 7 of 10 in at least 2 of 3 tries, so this is one try that meets it.

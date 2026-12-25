@@ -1,0 +1,2 @@
+Values are now read without export, spaces and quotes, comments are skipped, and the longest value is hidden first so none is left half showing.
+RESULT: done

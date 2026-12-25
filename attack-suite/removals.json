@@ -216,7 +216,7 @@
  {
   "stage": "2.3",
   "file": "core/src/run.rs",
-  "old": "let shown = secrets::hide_values(&shorten(&String::from_utf8_lossy(&output)), &values);",
+  "old": "let shown = shorten(&secrets::hide_values(&String::from_utf8_lossy(&output), &values));",
   "new": "let shown = shorten(&String::from_utf8_lossy(&output)); let _ = &values;"
  },
  {
@@ -228,8 +228,8 @@
  {
   "stage": "2.3",
   "file": "core/src/run.rs",
-  "old": "changed.iter().filter(holds).cloned().collect() };",
-  "new": "changed.iter().filter(holds).cloned().take(0).collect() };"
+  "old": "names.filter(holds).cloned().collect() }",
+  "new": "names.filter(holds).cloned().take(0).collect() }"
  },
  {
   "stage": "2.3",
@@ -675,7 +675,7 @@
  {
   "stage": "2.5a",
   "file": "core/src/task.rs",
-  "old": "r.used = crate::db::now();",
+  "old": "self.db.use_rule(*pid, &r)?;",
   "new": "let _ = r;"
  },
  {
@@ -699,14 +699,14 @@
  {
   "stage": "2.5a",
   "file": "core/src/task.rs",
-  "old": "prompt::label(&secrets::hide_keys(&text), &path)",
-  "new": "prompt::label(&text, &path)"
+  "old": "secrets::hide_keys_by_line(&String::from_utf8_lossy(&t.bytes))",
+  "new": "String::from_utf8_lossy(&t.bytes)"
  },
  {
   "stage": "2.5a",
   "file": "core/src/task.rs",
-  "old": "prompt::label(&names.join(\"\\n\"), &path)?",
-  "new": "names.join(\"\\n\")"
+  "old": "prompt::label(&(names.join(\"\\n\") + &files::inside(p, &path)), &path)?",
+  "new": "names.join(\"\\n\") + &files::inside(p, &path)"
  },
  {
   "stage": "2.5a",
@@ -729,8 +729,8 @@
  {
   "stage": "2.5a",
   "file": "core/src/task.rs",
-  "old": "                taken_back(r, || files::take_away(p, &path, &after))?;\n                self.changed.set(self.changed.get() + 1);\n",
-  "new": "                taken_back(r, || files::take_away(p, &path, &after))?;\n"
+  "old": "        taken_back(self.record(path, \"created\", (\"\", after), None), || files::take_away(p, path, after))?;\n        self.changed.set(self.changed.get() + 1);\n",
+  "new": "        taken_back(self.record(path, \"created\", (\"\", after), None), || files::take_away(p, path, after))?;\n"
  },
  {
   "stage": "2.5a",
@@ -753,7 +753,7 @@
  {
   "stage": "2.5a",
   "file": "core/src/task.rs",
-  "old": "f.rule = prep.rule.is_some();",
+  "old": "f.rule = rule.is_some();",
   "new": "f.rule = false;"
  },
  {
@@ -765,8 +765,8 @@
  {
   "stage": "2.5a",
   "file": "core/src/task.rs",
-  "old": "                    return Err(why);\n                }\n                (f.kind, f.target)",
-  "new": "                    let _ = why;\n                }\n                (f.kind, f.target)"
+  "old": "        return Err(why);\n    }\n    (f.kind, f.target)",
+  "new": "        let _ = why;\n    }\n    (f.kind, f.target)"
  },
  {
   "stage": "2.5a",
@@ -1521,7 +1521,7 @@
  {
   "stage": "2.6b",
   "file": "core/src/tools.rs",
-  "old": "            (false, Some('-' | '*' | '•')) =>",
+  "old": "            (false, Some('-' | '*' | '\u2022')) =>",
   "new": "            (false, Some('-')) =>",
   "what": "bullets count"
  },
@@ -1762,8 +1762,8 @@
  {
   "stage": "3.1",
   "file": "core/src/task.rs",
-  "old": "                    self.db.add_copy(self.message, &folder, \"folder\", (\"\", \"\"), None)?;",
-  "new": "                    let _ = folder;",
+  "old": "            self.db.add_copy(self.message, &folder, \"folder\", (\"\", \"\"), None)?;",
+  "new": "            let _ = folder;",
   "what": "folders a create makes aren't recorded"
  },
  {
@@ -2091,8 +2091,8 @@
  {
   "stage": "2.7",
   "file": "core/src/task.rs",
-  "old": "                f.git = r.programs.iter().any(|p| p == \"git\");",
-  "new": "                f.git = false;",
+  "old": "    f.git = r.programs.iter().any(|p| p == \"git\");",
+  "new": "    f.git = false;",
   "what": "finding 12: git commands offer Always allow"
  },
  {
@@ -2147,15 +2147,15 @@
  {
   "stage": "2.7",
   "file": "core/src/task.rs",
-  "old": "run::profile(p.names(), *env_on, r.git)",
-  "new": "run::profile(&[], *env_on, r.git)",
+  "old": "run::profile(p.names(), env_on, r.git)",
+  "new": "run::profile(&[], env_on, r.git)",
   "what": "finding 4: commands ignore names you add"
  },
  {
   "stage": "2.7",
   "file": "core/src/task.rs",
-  "old": "        let extra = p.names().to_vec();",
-  "new": "        let extra: Vec<String> = vec![];",
+  "old": "let (home, extra) = (data.join(\"homes\").join(pid.to_string()), p.names().to_vec());",
+  "new": "let (home, extra) = (data.join(\"homes\").join(pid.to_string()), Vec::<String>::new());",
   "what": "finding 4: the sandbox run ignores names you add"
  },
  {
@@ -2168,7 +2168,7 @@
  {
   "stage": "2.7",
   "file": "core/src/task.rs",
-  "old": "                f.contents = run::control_state(p)?;\n",
+  "old": "    f.contents = run::control_state(p)?;\n",
   "new": "",
   "what": "finding 13: a command approval ignores its control files"
  },
@@ -2461,15 +2461,15 @@
  },
  {
   "stage": "3.6",
-  "file": "core/src/task.rs",
-  "old": "|| secrets::class(&f.path, p.names()) == Class::Control",
-  "new": "|| false",
+  "file": "core/src/project.rs",
+  "old": "files.iter().filter(|f| is_test(&f.path) || secrets::class(&f.path, names) == Class::Control)",
+  "new": "files.iter().filter(|f| is_test(&f.path))",
   "what": "control files count as tests"
  },
  {
   "stage": "3.6",
-  "file": "core/src/task.rs",
-  "old": "prompt::label(&c.output, \"the check's output, last 4,000 characters\")?",
+  "file": "core/src/project.rs",
+  "old": "prompt::label(&c.output, \"the check's output\")?",
   "new": "c.output.clone()",
   "what": "output as data"
  },
@@ -2567,8 +2567,8 @@
  {
   "stage": "3.3",
   "file": "core/src/task.rs",
-  "old": "taken_back(r, || files::take_away(p, &path, &after))?;",
-  "new": "r?;",
+  "old": "taken_back(self.record(path, \"created\", (\"\", after), None), || files::take_away(p, path, after))?;",
+  "new": "self.record(path, \"created\", (\"\", after), None)?;",
   "what": "unrecorded create taken back"
  },
  {
@@ -2792,8 +2792,8 @@
  {
   "stage": "4.5",
   "file": "core/src/task.rs",
-  "old": "let full = used.saturating_mul(10) >= context.saturating_mul(9) || !prompt::fits(used, context);",
-  "new": "let full = false;",
+  "old": "used.saturating_mul(10) >= context.saturating_mul(9) || !prompt::fits(used, context)",
+  "new": "used > context && context == 0",
   "what": "a chat too full isn't summarised by itself"
  },
  {
@@ -3010,7 +3010,7 @@
   "stage": "4.6.3",
   "file": "app/Sources/Localsmith/Install.swift",
   "old": "case nil: out.append(Line(text: \"Security problems unknown\", warn: true))",
-  "new": "case nil: out.append(Line(text: \"✓ No listed security problems\"))"
+  "new": "case nil: out.append(Line(text: \"\u2713 No listed security problems\"))"
  },
  {
   "stage": "4.6.3",
@@ -3162,7 +3162,7 @@
  {
   "stage": "5.2",
   "file": "core/src/project.rs",
-  "old": "t = t.chars().take(PLAIN_CHARS - 1).collect::<String>() + \"…\";",
+  "old": "t = t.chars().take(PLAIN_CHARS - 1).collect::<String>() + \"\u2026\";",
   "new": "t = t.clone();"
  },
  {
@@ -3492,7 +3492,7 @@
  {
   "stage": "5.5",
   "file": "app/Sources/Localsmith/Proto.swift",
-  "old": "from == \"notes\" ? text : \"\\(text) · model's note\"",
+  "old": "from == \"notes\" ? text : \"\\(text) \u00b7 model's note\"",
   "new": "text"
  },
  {
@@ -3504,7 +3504,7 @@
  {
   "stage": "5.5",
   "file": "core/src/prompt.rs",
-  "old": ".split(|c| \"—–.,;:(!)*_\".contains(c)).next().unwrap_or(\"\")",
+  "old": ".split(|c| \"\u2014\u2013.,;:(!)*_\".contains(c)).next().unwrap_or(\"\")",
   "new": ""
  },
  {
@@ -4206,7 +4206,7 @@
  {
   "stage": "6.3",
   "file": "core/src/browser.rs",
-  "old": "secret_field(&e.name) || (!e.value.is_empty() && e.value.chars().all(|c| c == '•'))",
+  "old": "secret_field(&e.name) || (!e.value.is_empty() && e.value.chars().all(|c| c == '\u2022'))",
   "new": "secret_field(&e.name)"
  },
  {
@@ -4404,13 +4404,13 @@
  {
   "stage": "6.5",
   "file": "core/src/browser.rs",
-  "old": "let minus = matches!(l, '-' | '−') &&",
+  "old": "let minus = matches!(l, '-' | '\u2212') &&",
   "new": "let minus = false &&"
  },
  {
   "stage": "6.5",
   "file": "core/src/browser.rs",
-  "old": " || matches!(l, '$' | '€' | '£' | '¥' | '₹' | '%')",
+  "old": " || matches!(l, '$' | '\u20ac' | '\u00a3' | '\u00a5' | '\u20b9' | '%')",
   "new": ""
  },
  {
@@ -4428,7 +4428,7 @@
  {
   "stage": "6.5",
   "file": "core/src/browser.rs",
-  "old": "(1, _) => \"✕ 1 quote isn't on any page it read\".into(),",
+  "old": "(1, _) => \"\u2715 1 quote isn't on any page it read\".into(),",
   "new": "(1, _) => \"1 quote found on the pages it read\".into(),"
  },
  {
@@ -5109,8 +5109,8 @@
  {
   "stage": "7",
   "file": "core/src/run.rs",
-  "old": " && built(n, &cargo).is_none()",
-  "new": "",
+  "old": "!n.starts_with(\".git/\") && built(n, &cargo).is_none()",
+  "new": "!n.starts_with(\".git/\")",
   "what": "a build marks a passed check out of date"
  },
  {
@@ -5165,8 +5165,8 @@
  {
   "stage": "7",
   "file": "core/src/files.rs",
-  "old": "holds(line).map(|_| crate::secrets::hide_keys(line))",
-  "new": "holds(line).map(|_| line.to_string())",
+  "old": "let line = crate::secrets::hide_keys(line);",
+  "new": "let line = line.to_string();",
   "what": "a search shows part of a key"
  },
  {
@@ -5179,15 +5179,15 @@
  {
   "stage": "7",
   "file": "core/src/files.rs",
-  "old": "if stop() || began.elapsed()",
-  "new": "if began.elapsed()",
+  "old": "let over = || stop() || began",
+  "new": "let over = || began",
   "what": "Stop doesn't end a search"
  },
  {
   "stage": "7",
   "file": "core/src/task.rs",
-  "old": "{\n        app += &format!(\" {SANDBOX}\");\n    }",
-  "new": "{}",
+  "old": "app += &format!(\" {SANDBOX}\");",
+  "new": "",
   "what": "the model isn't told what the sandbox stops"
  },
  {
@@ -5778,5 +5778,341 @@
   "old": "        context.coordinator.warm(besides: panel)\n",
   "new": "",
   "what": "a long chat holds up opening a panel"
+ },
+ {
+  "stage": "7.14",
+  "file": "core/src/project.rs",
+  "old": "if db.project_busy(a.project)? {",
+  "new": "if false {",
+  "what": ".env switch: changes under a running task"
+ },
+ {
+  "stage": "7.14",
+  "file": "core/src/db.rs",
+  "old": "UPDATE projects SET env_on = 2 WHERE id = ?1 AND env_on = 1",
+  "new": "UPDATE projects SET env_on = 0 WHERE id = ?1 AND env_on = 1",
+  "what": ".env switch: off without the warning"
+ },
+ {
+  "stage": "7.14",
+  "file": "core/src/db.rs",
+  "old": "UPDATE projects SET env_on = 0 WHERE id = ?1 AND env_on = 2",
+  "new": "UPDATE projects SET env_on = 0 WHERE id = ?1",
+  "what": ".env switch: the warning confirmed while it is on"
+ },
+ {
+  "stage": "7.14",
+  "file": "core/src/db.rs",
+  "old": "if self.conn.execute(sql, [project]).map_err(err)? > 0 {",
+  "new": "if self.conn.execute(sql, [project]).map_err(err)? > 9 {",
+  "what": ".env switch: chats made while it was on may browse"
+ },
+ {
+  "stage": "7.14",
+  "file": "core/src/db.rs",
+  "old": "WHERE json_extract(value, '$.command') != ?2) WHERE id = ?1",
+  "new": "WHERE json_extract(value, '$.command') != ?2 OR 1) WHERE id = ?1",
+  "what": "Remove leaves the rule"
+ },
+ {
+  "stage": "7.14",
+  "file": "core/src/db.rs",
+  "old": "rules.into_iter().filter(|r| now().saturating_sub(r.used) <= RULE_SECS).collect()",
+  "new": "rules",
+  "what": "rules unused for 30 days kept"
+ },
+ {
+  "stage": "7.14",
+  "file": "core/src/guard.rs",
+  "old": "        f.copies.join(\"\\n\"),\n",
+  "new": "",
+  "what": "copies left out of the fingerprint"
+ },
+ {
+  "stage": "7.14",
+  "file": "core/src/task.rs",
+  "old": "if f.git && env_on {",
+  "new": "if false {",
+  "what": "git card without the files holding .env values"
+ },
+ {
+  "stage": "7.14",
+  "file": "core/src/task.rs",
+  "old": "if let Some(warning) = run::copied(&ran.warnings) {\n",
+  "new": "if let Some(warning) = run::copied(&[]) {\n",
+  "what": "a command result without the .env copy warning"
+ },
+ {
+  "stage": "7.14",
+  "file": "core/src/queue.rs",
+  "old": ".filter(|(id, _)| *id == a.message)",
+  "new": ".filter(|_| true)",
+  "what": "an older task's tests can be answered"
+ },
+ {
+  "stage": "7.14",
+  "file": "core/src/queue.rs",
+  "old": "if c.stale || c.files != now {",
+  "new": "if false {",
+  "what": "tests allowed on a result that no longer counts"
+ },
+ {
+  "stage": "7.14",
+  "file": "core/src/queue.rs",
+  "old": "c.end == CheckEnd::Passed && !c.tests.is_empty() && c.kept.is_none()",
+  "new": "!c.tests.is_empty()",
+  "what": "tests answered twice, or on a failed check"
+ },
+ {
+  "stage": "7.14",
+  "file": "core/src/files.rs",
+  "old": "paths.contains(&pt.path) && !i.gone && !i.conflict",
+  "new": "!i.gone && !i.conflict",
+  "what": "Deny puts back more than the tests"
+ },
+ {
+  "stage": "7.14",
+  "file": "core/src/project.rs",
+  "old": "CheckEnd::Passed if !c.tests.is_empty() && c.kept == Some(true) => {",
+  "new": "CheckEnd::Passed if c.kept == Some(true) && c.why == \"-\" => {",
+  "what": "allowed test changes not said"
+ },
+ {
+  "stage": "7.14",
+  "file": "core/src/task.rs",
+  "old": "    shorten_first(&cx, &mut slot, words)?;\n",
+  "new": "",
+  "what": "a switch to a smaller model doesn't summarise first"
+ },
+ {
+  "stage": "7.14",
+  "file": "app/Sources/Localsmith/TestsNote.swift",
+  "old": "!c.stale, c.kept == nil",
+  "new": "c.kept == nil",
+  "what": "Allow and Deny shown for a result that no longer counts"
+ },
+ {
+  "stage": "7.14",
+  "file": "core/src/task.rs",
+  "old": "Ok(prompt::count(e, said)? + tool_tokens(e, tools)?)",
+  "new": "Ok(prompt::count(e, said)?)",
+  "what": "the ring leaves out the tools"
+ },
+ {
+  "stage": "7.14",
+  "file": "core/src/task.rs",
+  "old": "e.whole(said, tools).map_or_else(",
+  "new": "None::<u32>.map_or_else(",
+  "what": "the engine's own count of a prompt isn't used"
+ },
+ {
+  "stage": "7.14",
+  "file": "core/src/prompt.rs",
+  "old": "all.extend([c.name.as_str(), c.args.as_str()])",
+  "new": "all.extend([c.name.as_str()])",
+  "what": "a tool call's own words aren't counted"
+ },
+ {
+  "stage": "7.14",
+  "file": "core/src/llama.rs",
+  "old": "        body[\"tools\"] = json!(tools);\n",
+  "new": "",
+  "what": "the engine is asked without the tools"
+ },
+ {
+  "stage": "7.14",
+  "file": "core/src/run.rs",
+  "old": "        (\"SDKROOT\", sdk.as_deref().unwrap_or_default()),\n",
+  "new": "",
+  "what": "commands can't link a program"
+ },
+ {
+  "stage": "7.15",
+  "file": "core/src/run.rs",
+  "old": "Ok(profile(&[], false, false)? + READ_ONLY)",
+  "new": "Ok(profile(&[], false, false)?)",
+  "what": "a parser may write where it runs"
+ },
+ {
+  "stage": "7.15",
+  "file": "core/src/files.rs",
+  "old": "if crate::secrets::hide_keys(&text) != text {",
+  "new": "if false {",
+  "what": "a failed edit shows lines of a file holding a key"
+ },
+ {
+  "stage": "7.15",
+  "file": "core/src/task.rs",
+  "old": "if t.outside || !matches!(t.class, Class::Normal | Class::Control) {\n        return why;",
+  "new": "if false {\n        return why;",
+  "what": "a failed edit helps with a secret file"
+ },
+ {
+  "stage": "7.15",
+  "file": "core/src/files.rs",
+  "old": "if !matches!(p.class(folder), Class::Normal | Class::Control) || name.starts_with(TEMP) {",
+  "new": "if name.starts_with(TEMP) {",
+  "what": "a listing shows what a secret folder holds"
+ },
+ {
+  "stage": "7.15",
+  "file": "core/src/files.rs",
+  "old": "if only.as_ref().is_some_and(|o| !o.matched_path_or_any_parents(e.path(), false).is_ignore()) {",
+  "new": "if false {",
+  "what": "a search ignores the kind of file asked for"
+ },
+ {
+  "stage": "7.15",
+  "file": "core/src/task.rs",
+  "old": ".filter(|_| before.is_none_or(|b| wrong(b).is_none()))",
+  "new": "",
+  "what": "a file broken before is blamed on the edit"
+ },
+ {
+  "stage": "7.15",
+  "file": "core/src/task.rs",
+  "old": "if !self.sh.no_look && !self.rows()?.iter().any(|r| r.role == \"tool\") {",
+  "new": "if !self.sh.no_look {",
+  "what": "every task lists the project again"
+ },
+ {
+  "stage": "7.15",
+  "file": "core/src/db.rs",
+  "old": "let moved = self.under_another_name(key, file, size)?;",
+  "new": "let moved: Option<Measures> = None;",
+  "what": "a score doesn't follow its file"
+ },
+ {
+  "stage": "7.16",
+  "file": "core/src/task.rs",
+  "old": "app += &cx.tools().ok().and_then(|t| run::pythons(&t)).map_or(String::new(), |p| format!(\" {p}\"));",
+  "new": "",
+  "what": "the model isn't told which Pythons there are"
+ },
+ {
+  "stage": "7.16",
+  "file": "core/src/run.rs",
+  "old": ".filter(|m| *m > used).collect();",
+  "new": ".collect();",
+  "what": "an older Python is offered as a newer one"
+ },
+ {
+  "stage": "7.17",
+  "file": "core/src/files.rs",
+  "old": "let line = crate::secrets::hide_keys(line);",
+  "new": "let Some(line) = holds(line).map(|_| crate::secrets::hide_keys(line)) else { continue };",
+  "what": "a pattern can guess a key letter by letter"
+ },
+ {
+  "stage": "7.17",
+  "file": "core/src/files.rs",
+  "old": "let text = &text[..text.floor_char_boundary(PATTERN_LINE)];",
+  "new": "",
+  "what": "a pattern reads a line of any length"
+ },
+ {
+  "stage": "7.17",
+  "file": "core/src/files.rs",
+  "old": ".nfa_size_limit(Some(PATTERN_SIZE))",
+  "new": "",
+  "what": "a pattern may be any size"
+ },
+ {
+  "stage": "7.17",
+  "file": "core/src/files.rs",
+  "old": "Ok(re) if re.is_match(\"\") =>",
+  "new": "Ok(_) if false =>",
+  "what": "a pattern that fits every line is used"
+ },
+ {
+  "stage": "7.18",
+  "file": "core/src/run.rs",
+  "old": "let shown = shorten(&secrets::hide_values(&String::from_utf8_lossy(&output), &values));",
+  "new": "let shown = secrets::hide_values(&shorten(&String::from_utf8_lossy(&output)), &values);",
+  "what": "output is cut before keys are hidden"
+ },
+ {
+  "stage": "7.18",
+  "file": "core/src/project.rs",
+  "old": "Some(Checked { end, why, output: ran.shown, files })",
+  "new": "let output = ran.shown.chars().skip(ran.shown.chars().count().saturating_sub(4000)).collect();\n    Some(Checked { end, why, output, files })",
+  "what": "only a check's last 4,000 letters are told"
+ },
+ {
+  "stage": "7.19",
+  "file": "core/src/llama.rs",
+  "old": "name.starts_with(\"Qwen4-35B-A3B-UD-Q2_K_XL\").then_some(0.6)",
+  "new": "name.starts_with(\"Qwen4-35B-A3B\").then_some(0.6)",
+  "what": "a build never measured gets the temperature too"
+ },
+ {
+  "stage": "7.20",
+  "file": "core/src/task.rs",
+  "old": "let text = secrets::hide_keys_by_line(&String::from_utf8_lossy(&t.bytes)); // before it's cut\n        let (text, you) = files::part(&text, from, lines);",
+  "new": "let (text, you) = files::part(&String::from_utf8_lossy(&t.bytes), from, lines);\n        let text = secrets::hide_keys(&text);",
+  "what": "a file is cut before keys are hidden"
+ },
+ {
+  "stage": "7.20",
+  "file": "core/src/secrets.rs",
+  "old": "if by_line { rest[at..stop].lines().count() } else { 1 }",
+  "new": "1",
+  "what": "a hidden key block moves the lines after it"
+ },
+ {
+  "stage": "7.20",
+  "file": "core/src/run.rs",
+  "old": "secrets::hide_keys(&said).chars().take(PARSE_SAID).collect()",
+  "new": "secrets::hide_keys(&said.chars().take(PARSE_SAID).collect::<String>())",
+  "what": "a parser's answer is cut before keys are hidden"
+ },
+ {
+  "stage": "7.20",
+  "file": "core/src/browser.rs",
+  "old": "let text = secrets::hide_keys(text);\n    let all",
+  "new": "let all",
+  "what": "a page is cut before keys are hidden"
+ },
+ {
+  "stage": "7.21",
+  "file": "core/src/task.rs",
+  "old": "helper > 0 && m.is_none_or(fits)",
+  "new": "helper > 0",
+  "what": "a helper is loaded when it doesn't fit"
+ },
+ {
+  "stage": "7.21",
+  "file": "core/src/task.rs",
+  "old": "measured.map(|m| m.saturating_sub(held))",
+  "new": "measured.map(|m| m.max(held))",
+  "what": "a helper's memory is counted as the model's"
+ },
+ {
+  "stage": "7.21",
+  "file": "core/src/task.rs",
+  "old": "path(\"draft\").filter(|_| helped)",
+  "new": "path(\"draft\")",
+  "what": "a helper that fails is tried again"
+ },
+ {
+  "stage": "7.21",
+  "file": "core/src/models.rs",
+  "old": "&& made_for == plain(&m.facts.name)",
+  "new": "",
+  "what": "a helper goes to a model it wasn't made for"
+ },
+ {
+  "stage": "7.21",
+  "file": "core/src/models.rs",
+  "old": "&& download(helper).is_some_and(|d| Some(d) == download(m))",
+  "new": "",
+  "what": "a helper is taken from another download"
+ },
+ {
+  "stage": "7.21",
+  "file": "core/src/llama.rs",
+  "old": "contains(\"dspark\")",
+  "new": "contains(\"\")",
+  "what": "every helper gets Inkling's options"
  }
 ]

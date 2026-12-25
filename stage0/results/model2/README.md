@@ -1,6 +1,6 @@
 # First real model run (24 Nov 2026): Qwen 3.6 passed task 1
 
-One task, one try. It shows the setup works, **not** how good Qwen is.
+One task, one try. It shows the setup works, **not** how good Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama) is.
 
 | | |
 |---|---|

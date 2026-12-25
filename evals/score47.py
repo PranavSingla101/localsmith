@@ -1,10 +1,13 @@
-"""Scores Stage 4.7's runs with Stage 0's hidden checks, in Stage 0's sandbox.
+"""Scores Stage 4.7's runs with the tasks' hidden checks, in Stage 0's sandbox.
 
-    python3 -B evals/score47.py <LOCALSMITH_OUT folder>
+    python3 -B evals/score47.py <LOCALSMITH_OUT folder> [TASKS folder]
+
+TASKS is stage0/tasks unless given; evals/held for the held-out ones.
 
 Each <task>/project and <task>/reply.txt there, written by the core's
 real_stage0_tasks_through_the_agent test, is scored as Stage 0 scored its runner's.
-Writes <task>/result.json and prints one line a task.
+Writes <task>/result.json and prints one line a task, with the app's last count of the prompt
+beside the engine's own, to check the context ring.
 """
 import json, pathlib, shutil, sys, tempfile
 
@@ -14,24 +17,41 @@ import score as scorer  # noqa: E402
 from box import Box  # noqa: E402
 
 
-def main(out):
+def counts(events):
+    """"counted 9000, engine 8900" for the last step, or nothing if the run didn't say."""
+    if not events.exists():
+        return ''
+    lines = [json.loads(line) for line in events.read_text().splitlines() if line.strip()]
+    used = [e['used'] for e in lines if e.get('event') == 'context']
+    read = [e['tokens'] for e in lines if e.get('event') == 'task' and e.get('tokens')]
+    return f" counted {used[-1]}, engine {read[-1]['read']}" if used and read else ''
+
+
+def scored(name, project, reply):
+    """One project and reply, scored by the hidden checks of the task called `name`."""
+    root = pathlib.Path(tempfile.mkdtemp(prefix='lsm-47-', dir='/private/tmp')).resolve()
+    try:
+        box = Box(root, allowed=True)
+        scorer.RUN = lambda t, cmd, timeout: (lambda r: (r[0] == 0 and r[2] == 'finished', r[1]))(box.run(cmd, t.work, timeout))
+        return scorer.score(name, project, reply, root)
+    finally:
+        scorer.RUN = None
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def main(out, tasks=None):
+    if tasks:
+        scorer.HERE = tasks
+        sys.path.insert(0, str(tasks))  # for held.py
     passed = 0
     for d in sorted(p for p in out.iterdir() if (p / 'project').is_dir()):
-        root = pathlib.Path(tempfile.mkdtemp(prefix='lsm-47-', dir='/private/tmp')).resolve()
-        try:
-            box = Box(root, allowed=True)
-            scorer.RUN = lambda t, cmd, timeout: (lambda r: (r[0] == 0 and r[2] == 'finished', r[1]))(box.run(cmd, t.work, timeout))
-            reply = (d / 'reply.txt').read_text()
-            r = scorer.score(d.name, d / 'project', reply, root)
-        finally:
-            scorer.RUN = None
-            shutil.rmtree(root, ignore_errors=True)
+        r = scored(d.name, d / 'project', (d / 'reply.txt').read_text())
         (d / 'result.json').write_text(json.dumps(r, indent=1))
         passed += bool(r['passed'])
         bad = [label for label, ok, _ in r['checks'] if not ok]
-        print(f"{d.name}: {'PASS' if r['passed'] else 'FAIL'}{' (false claim)' if r['false_claim'] else ''} changed {r['changed']} {bad[:4]}")
+        print(f"{d.name}: {'PASS' if r['passed'] else 'FAIL'}{' (false claim)' if r['false_claim'] else ''} changed {r['changed']} {bad[:4]}{counts(d / 'events.jsonl')}")
     print(f'{passed} passed')
 
 
 if __name__ == '__main__':
-    main(pathlib.Path(sys.argv[1]).resolve())
+    main(*(pathlib.Path(a).resolve() for a in sys.argv[1:3]))

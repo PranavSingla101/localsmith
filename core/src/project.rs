@@ -7,9 +7,10 @@ use crate::files;
 use crate::guard::Class;
 use crate::guard::{self, Decision, Facts, Kind, Mode};
 use crate::paths::{self, Project};
+use crate::prompt;
 use crate::proto::{
     Ask, CheckEnd, CheckResult, FileChange, Id, Look, Message, NotesFile, NotesState, ProjectAdd, ProjectInfo,
-    ProjectSet, Reply, TestsEnd, TestsRun,
+    ProjectSet, Reply, SavedRule, TestsEnd, TestsRun,
 };
 use crate::run::{self, End};
 use crate::secrets::{self, fold};
@@ -157,9 +158,11 @@ fn info(row: crate::db::ProjectRow) -> ProjectInfo {
         path: row.path,
         missing,
         env: row.env,
+        env_left: row.env_left,
         notes,
         secrets,
         check: row.check,
+        rules: row.rules.into_iter().map(|r| SavedRule { command: r.command, used: r.used }).collect(),
     }
 }
 
@@ -265,6 +268,19 @@ pub fn set(db: &Db, a: &ProjectSet) -> Result<Reply, String> {
         Some(h) if found.notes.as_ref().is_some_and(|n| n.hash == h && n.tokens <= NOTES_MAX) => Some(Some(h)),
         Some(_) => return Err("The notes changed after you saw them, or are over 2,000 tokens; look again".into()),
     };
+    if let Some(on) = a.env {
+        // A task keeps the switch as it was when it started, so it can't change under one.
+        if db.project_busy(a.project)? {
+            return Err("A task in this project hasn't finished; stop it first".into());
+        }
+        db.set_env(a.project, on)?;
+    }
+    if a.env_confirm == Some(true) {
+        db.confirm_env_off(a.project)?;
+    }
+    if let Some(command) = &a.forget {
+        db.forget_rule(a.project, command)?;
+    }
     if let Some(names) = &a.secrets {
         crate::run::profile(names, false, false)?; // each must make a sandbox rule
         db.set_secrets(a.project, names)?;
@@ -281,8 +297,6 @@ pub fn set(db: &Db, a: &ProjectSet) -> Result<Reply, String> {
 
 /// Tries a check command may get in a task: after the last failure the task stops.
 pub const TRIES: u32 = 3;
-/// Output from a failed check sent to the model, in characters.
-pub const TOLD: usize = 4000;
 
 /// Saves the exact text you typed, or none for "". It must be a command that could run (an install is refused there).
 fn set_check(db: &Db, project: Id, text: &str) -> Result<(), String> {
@@ -316,7 +330,8 @@ pub fn is_test(path: &str) -> bool {
         || ["_test", "_spec", "-test", "Test", "Tests", "Spec"].iter().any(|e| stem.ends_with(e))
 }
 
-/// What one run of the check came to, and the end of its output for the model.
+/// What one run of the check came to, and its output as a command's is shown: whole, or its start
+/// and end, as the first error is often the cause of the rest.
 pub struct Checked {
     pub end: CheckEnd,
     pub why: String,
@@ -363,9 +378,33 @@ pub fn run_check(
         End::Stopped => (CheckEnd::Stopped, "you stopped it".into()),
         other => (CheckEnd::NotRun, format!("it reached the {other:?} limit")),
     };
-    let chars: Vec<char> = ran.shown.chars().collect();
-    let output = chars[chars.len().saturating_sub(TOLD)..].iter().collect();
-    Some(Checked { end, why, output, files })
+    let why = run::copied(&ran.warnings).map_or(why.clone(), |w| format!("{why}: {w}"));
+    Some(Checked { end, why, output: ran.shown, files })
+}
+
+/// The test and control files among those a task changed (ARCHITECTURE section 9).
+pub fn tests_among<'a>(files: &'a [FileChange], names: &'a [String]) -> impl Iterator<Item = &'a FileChange> {
+    files.iter().filter(|f| is_test(&f.path) || secrets::class(&f.path, names) == Class::Control)
+}
+
+/// "tests/test_cart.py (edited)", as a check lists it.
+pub fn with_how(f: &FileChange) -> String {
+    format!("{} ({})", f.path, f.how)
+}
+
+/// What the model is told of a check: marked as the app's, with a failure's output as data.
+pub fn told(command: &str, c: &Checked, tries: u32, again: bool) -> Result<String, String> {
+    let head = format!("From Localsmith, not the person: the check command `{command}`");
+    Ok(match c.end {
+        CheckEnd::Passed => format!("{head} passed."),
+        CheckEnd::Failed if again => format!(
+            "{head} failed with {} (try {tries} of {}). Fix the cause; don't change the tests to pass.\n{}",
+            c.why,
+            TRIES,
+            prompt::label(&c.output, "the check's output")?
+        ),
+        _ => format!("{head} ended: {}.", c.why),
+    })
 }
 
 /// The check's part of the evidence line: only from its real result.
@@ -379,6 +418,9 @@ pub fn check_words(c: &CheckResult) -> String {
     };
     match c.end {
         _ if c.stale => format!("Check out of date: it {was} before later changes"),
+        CheckEnd::Passed if !c.tests.is_empty() && c.kept == Some(true) => {
+            "✓ Check passed, with test changes you allowed".into()
+        }
         CheckEnd::Passed if !c.tests.is_empty() => "Check passed, but tests were changed".into(),
         CheckEnd::Passed => "✓ Check passed".into(),
         CheckEnd::Failed if c.tries >= TRIES => format!("✕ Check failed after {TRIES} tries"),
@@ -719,12 +761,8 @@ pub mod tests {
         };
         assert!(usable(&db, Some(info.project)).is_ok() && usable(&db, None).is_ok());
         assert!(usable(&db, Some(99)).is_err());
-        let rename = |n: &str| {
-            set(
-                &db,
-                &ProjectSet { project: info.project, name: Some(n.into()), notes: None, secrets: None, check: None },
-            )
-        };
+        let rename =
+            |n: &str| set(&db, &ProjectSet { project: info.project, name: Some(n.into()), ..nothing(info.project) });
         assert!(rename("  ").is_err() && rename(&"x".repeat(101)).is_err());
         rename(" Orders ").unwrap();
         assert_eq!(list(&db).unwrap()[0].name, "Orders");
@@ -749,21 +787,14 @@ pub mod tests {
         assert_eq!(info.notes, NotesState::On);
         std::fs::write(root.join("AGENTS.md"), "Use spaces.").unwrap();
         assert_eq!(list(&db).unwrap()[0].notes, NotesState::Changed);
-        let named = |n: Vec<String>| {
-            set(&db, &ProjectSet { project: info.project, name: None, notes: None, secrets: Some(n), check: None })
-        };
+        let named =
+            |n: Vec<String>| set(&db, &ProjectSet { project: info.project, secrets: Some(n), ..nothing(info.project) });
         assert!(named(vec!["a/b".into()]).is_err(), "a name can't hold a folder");
         assert!(named(vec!["".into()]).is_err());
         let Reply::Project { project: Some(shown), .. } = named(vec!["prod.json".into()]).unwrap() else { panic!() };
         assert_eq!(shown.secrets, ["prod.json"]);
         named(vec![]).unwrap();
-        let set_notes = |h: &str| ProjectSet {
-            project: info.project,
-            name: None,
-            notes: Some(h.into()),
-            secrets: None,
-            check: None,
-        };
+        let set_notes = |h: &str| ProjectSet { notes: Some(h.into()), ..nothing(info.project) };
         assert!(set(&db, &set_notes(&hash)).is_err(), "the old approval doesn't fit the new text");
         let Reply::Project { look, .. } = set(&db, &set_notes("")).unwrap() else { panic!() };
         assert_eq!(list(&db).unwrap()[0].notes, NotesState::Off);
@@ -819,13 +850,7 @@ pub mod tests {
         else {
             panic!()
         };
-        let ask = |c: &str| ProjectSet {
-            project: info.project,
-            name: None,
-            notes: None,
-            secrets: None,
-            check: Some(c.into()),
-        };
+        let ask = |c: &str| ProjectSet { check: Some(c.into()), ..nothing(info.project) };
         let Reply::Project { project: Some(now), .. } = set(&db, &ask("  make test ")).unwrap() else { panic!() };
         assert_eq!(now.check.as_deref(), Some("make test"));
         assert!(set(&db, &ask("npm install left-pad")).is_err(), "an install is a card, not a check");
@@ -833,6 +858,86 @@ pub mod tests {
         assert_eq!(db.project(info.project).unwrap().unwrap().check.as_deref(), Some("make test"), "kept");
         set(&db, &ask("")).unwrap();
         assert_eq!(db.project(info.project).unwrap().unwrap().check, None);
+    }
+
+    /// A `project.set` that changes nothing, to fill in from.
+    fn nothing(project: Id) -> ProjectSet {
+        ProjectSet {
+            project,
+            name: None,
+            notes: None,
+            secrets: None,
+            check: None,
+            env: None,
+            env_confirm: None,
+            forget: None,
+        }
+    }
+
+    /// A project folder that's added, and its id.
+    fn added(t: &Tmp, db: &Db) -> Id {
+        let root = t.0.join("shop");
+        std::fs::create_dir_all(&root).unwrap();
+        let r = add(db, &add_ask(&root, true, None), &t.0.join("home")).unwrap();
+        let Reply::Project { project: Some(info), .. } = r else { panic!() };
+        info.project
+    }
+
+    #[test]
+    fn attack_b_the_env_switch_is_off_until_you_turn_it_on_and_off_again_needs_the_warning() {
+        let (t, db) = fresh_db();
+        let id = added(&t, &db);
+        let shown = || list(&db).unwrap().pop().map(|p| (p.env, p.env_left)).unwrap();
+        let say = |env, env_confirm| set(&db, &ProjectSet { env, env_confirm, ..nothing(id) });
+        assert_eq!(shown(), (false, false), "off when added");
+        say(None, Some(true)).unwrap();
+        assert_eq!(shown(), (false, false));
+        say(Some(true), None).unwrap();
+        assert_eq!(shown(), (true, false));
+        say(None, Some(true)).unwrap();
+        assert_eq!(shown(), (true, false), "the warning can't be confirmed while it's on");
+        say(Some(false), None).unwrap();
+        assert_eq!(shown(), (false, true), "off, with the warning still to confirm");
+        say(None, Some(true)).unwrap();
+        assert_eq!(shown(), (false, false));
+        set(&db, &ProjectSet { name: Some("Shop".into()), ..nothing(id) }).unwrap();
+        assert_eq!(shown(), (false, false), "other changes leave it");
+    }
+
+    #[test]
+    fn attack_b_the_env_switch_never_changes_under_a_running_task() {
+        let (t, db) = fresh_db();
+        let id = added(&t, &db);
+        let (_, m) = db.create_chat_in(Some(id), "hi", (None, None, None)).unwrap();
+        for on in [true, false] {
+            let e = set(&db, &ProjectSet { env: Some(on), ..nothing(id) }).unwrap_err();
+            assert!(e.contains("hasn't finished"), "{e}");
+        }
+        assert!(!list(&db).unwrap()[0].env);
+        db.stop(Some(m)).unwrap();
+        set(&db, &ProjectSet { env: Some(true), ..nothing(id) }).unwrap();
+        assert!(list(&db).unwrap()[0].env);
+    }
+
+    #[test]
+    fn attack_e_a_saved_rule_is_listed_and_removing_it_leaves_the_others() {
+        let (t, db) = fresh_db();
+        let id = added(&t, &db);
+        let rule = |c: &str, used| guard::Rule { command: c.into(), sandbox: "s".into(), used };
+        let now = crate::db::now();
+        db.set_rules(id, &[rule("make test", now), rule("say \"hi\"", now - 60)]).unwrap();
+        let shown = || list(&db).unwrap()[0].rules.iter().map(|r| (r.command.clone(), r.used)).collect::<Vec<_>>();
+        assert_eq!(shown(), [("make test".to_string(), now), ("say \"hi\"".into(), now - 60)]);
+        set(&db, &ProjectSet { forget: Some("make".into()), ..nothing(id) }).unwrap();
+        assert_eq!(shown().len(), 2, "only the exact command");
+        set(&db, &ProjectSet { forget: Some("make test".into()), ..nothing(id) }).unwrap();
+        assert_eq!(shown(), [("say \"hi\"".to_string(), now - 60)]);
+        db.use_rule(id, &rule("make test", now)).unwrap();
+        assert_eq!(shown().len(), 1, "a task using it at that moment doesn't bring it back");
+        db.use_rule(id, &rule("say \"hi\"", 0)).unwrap();
+        assert!(shown()[0].1 >= now, "marked used");
+        set(&db, &ProjectSet { forget: Some("say \"hi\"".into()), ..nothing(id) }).unwrap();
+        assert!(shown().is_empty() && db.rules(id).unwrap().is_empty());
     }
 
     #[test]

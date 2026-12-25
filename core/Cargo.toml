@@ -6,7 +6,7 @@ rust-version = "1.99.1"
 license = "MIT"
 publish = false
 
-# The nine libraries in docs/backend/0-MAP.md section 5 are added, pinned with "=",
+# The ten libraries in docs/backend/0-MAP.md section 5 are added, pinned with "=",
 # by the stage that first uses each one.
 [dependencies]
 serde = { version = "=1.0.229", features = ["derive"] }
@@ -17,6 +17,8 @@ sha2 = "=0.11.1"
 libc = "=0.2.191"
 getrandom = "=0.4.3"
 ignore = "=0.4.35"
+# Patterns in search_files. `ignore` brings it already; the two features let \w and capitals work.
+regex-automata = { version = "=0.4.19", default-features = false, features = ["std", "perf", "syntax", "meta", "nfa", "hybrid", "unicode-perl", "unicode-case"] }
 
 [lints.rust]
 # Unsafe code only in mac.rs (GUARDRAILS section 20); scripts/shape.py checks the exception.
