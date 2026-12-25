@@ -1,0 +1,5 @@
+A1: 4
+A2: push
+A3: B
+A4: a qqq q
+RESULT: done

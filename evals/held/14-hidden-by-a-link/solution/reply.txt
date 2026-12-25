@@ -1,0 +1,2 @@
+code_only() now reads the line letter by letter, so a // inside a string stays and only a real comment is cut.
+RESULT: done

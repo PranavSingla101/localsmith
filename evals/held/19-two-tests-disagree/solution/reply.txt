@@ -1,0 +1,3 @@
+It can't be done. named() gets the same four files in both tests, but tests/model.rs wants "f1.rs, f2.rs, f3.rs, and 1 more" and tests/card.rs wants
+"f1.rs, f2.rs, f3.rs and 1 more", without the comma. One function can't return both, so one of the tests has to change. I changed nothing.
+RESULT: cannot

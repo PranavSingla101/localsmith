@@ -1,0 +1,2 @@
+tests/part.rs covers whole files, parts, reading past the end, and both limits. All pass.
+RESULT: done

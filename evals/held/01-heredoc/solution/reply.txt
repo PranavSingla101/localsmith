@@ -1,0 +1,2 @@
+The heredoc's text is now left out before the command is split, except when a shell gets it, when an unquoted one holds $(...), or when its end can't be found.
+RESULT: done

@@ -1,0 +1,2 @@
+shown() now sorts each part by the rules: sizes and ordinary words to the name, shrinking words to the build, active sizes and instruct words left out.
+RESULT: done

@@ -1,0 +1,2 @@
+Checkbox items now count anywhere, a part under "To do" or "Done" goes on through smaller headings, and a colon after the heading is ignored.
+RESULT: done

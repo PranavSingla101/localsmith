@@ -28,3 +28,6 @@ stage0/results/*/*
 # Build output (Stage 1)
 /core/target/
 /build/
+
+# Raw runs of the practice tasks stay on this Mac; the numbers are in evals/README.md
+/evals/runs/
