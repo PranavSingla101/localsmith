@@ -343,7 +343,7 @@ Starts only if 0.7 passed.
 - [x] 8.2 Scan the whole history for secrets and private data *(23 Dec: 0 secrets in every commit, and none in the CI logs.)*
 - [ ] 8.3 Setup for others, and model downloads (F24)
 - [ ] 8.4 An engine that doesn't depend on Unsloth's app
-- [ ] 8.5 README, limits, security policy, contribution guide, licence *(23 Dec: all but the contribution guide.)*
+- [x] 8.5 README, limits, security policy, contribution guide, licence *(23 Dec: all but the contribution guide. 25 Dec: [the guide](../CONTRIBUTING.md).)*
 - [ ] 8.6 Check every dependency's licence and credits
 - [ ] 8.7 Check the name: trademarks, domains, App Store
 - [ ] 8.8 Try it on a Mac that isn't yours
