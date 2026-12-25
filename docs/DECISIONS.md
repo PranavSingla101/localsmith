@@ -992,3 +992,7 @@ The two runs asked for, with Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp, 32k, t
 - **What you get:** the ten tasks took 18.3 minutes in all, against 20.8, 12% less. Writing alone is 27 to 30% faster; reading and running tests aren't.
 - **What isn't shown:** 24 of 30 against 26 of 30 is within luck either way.
 - **The first load of a model never measured often leaves its helper out:** the estimate is cautious, and the helper comes on top. Once a load has measured the model, the next takes it if it fits.
+
+## 25 Dec 2026: Whose thinking limit it is (Stage 7, your yes)
+
+GUARDRAILS section 15 said "The engine ends thinking at 2,048 tokens". Only llama.cpp does, so it now says "llama.cpp". Ollama has no such limit; there, Localsmith stops the task once it passes 2,048 tokens or 2 minutes, as before. Only the wording changed, not the rule or the code.
