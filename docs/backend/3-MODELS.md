@@ -69,6 +69,10 @@ Unknown models get safe settings: 8,192 context, no tools until a short test sho
 
 **Scores that come with the app** *(31 Dec)*: `models.rs` holds the test-task scores in [evals](../../evals/README.md), so a new Mac shows them and sets context by them. Each is for one exact build on one engine: a GGUF file by its Hugging Face account and file name, an Ollama tag by its name and size. Any other build says "Not checked yet". A score saved on this Mac with `localsmith-core checked` wins.
 
+**The model for new chats** *(31 Dec)*: your default, or Inkling 2 Mini if you never chose one. If it isn't on this Mac or can't run, new chats use the best model that can, by score, then context, then size. A model can run if it's under the graphics chip's limit and its engine is there: Ollama is on, or a `llama-server` is chosen.
+- It's worked out each time the models are listed, and shown on New before you send. Your choice in Settings isn't changed.
+- While Ollama is off, a default of its own is kept: it isn't gone.
+
 ## 4. Will it fit?
 
 ```

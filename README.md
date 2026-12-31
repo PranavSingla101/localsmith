@@ -64,7 +64,7 @@ open build/Localsmith.app
 Then:
 
 1. **Ollama:** start it, and your models appear in the model menu. **llama.cpp:** open Settings, Models, and choose your `llama-server` program.
-2. Click New, pick a project folder, and choose a model.
+2. Click New and pick a project folder. A model on your Mac is already chosen, a tested one if you have it. You can change it in the menu under the message box.
 3. Say what you want done.
 
 Localsmith doesn't download models for you yet.

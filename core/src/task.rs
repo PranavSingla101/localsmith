@@ -1116,7 +1116,7 @@ fn read_fully(f: &Facts) -> bool {
 
 /// Models on this Mac: GGUF files in the Hugging Face cache, and Ollama's local models when it
 /// runs. Each is saved with its record; the record's context is what's shown. A score saved on
-/// this Mac wins over one that comes with the app.
+/// this Mac wins over one that comes with the app. Then the model for new chats is picked.
 pub fn model_list(db: &Db, loaded: Option<&str>) -> Result<Vec<ModelInfo>, String> {
     let known =
         |f: &Path, size, modified| db.header(f, size, modified).ok()?.and_then(|h| serde_json::from_str(&h).ok());
@@ -1132,7 +1132,9 @@ pub fn model_list(db: &Db, loaded: Option<&str>) -> Result<Vec<ModelInfo>, Strin
         let file = json!({"file": m.file, "draft": draft, "draft_size": draft_size}).to_string();
         found.push((m.key, name, build, EngineKind::Llama, file, size, efforts, m.facts, score));
     }
-    for l in ollama::list(&Addr::Local(ollama::PORT)).unwrap_or_default() {
+    let listed = ollama::list(&Addr::Local(ollama::PORT));
+    let ollama_on = listed.is_ok();
+    for l in listed.unwrap_or_default() {
         let efforts = efforts("ollama", l.thinking);
         let (name, build) = models::shown(&l.name, "");
         let score = models::shipped(EngineKind::Ollama, &l.name, l.size);
@@ -1152,6 +1154,7 @@ pub fn model_list(db: &Db, loaded: Option<&str>) -> Result<Vec<ModelInfo>, Strin
         list.push(ModelInfo { model, name, build, engine, size, context, efforts, loaded, checked, fits, recommended });
     }
     recommend(&mut list);
+    pick_default(db, &list, ollama_on)?;
     Ok(list)
 }
 
@@ -1160,18 +1163,36 @@ pub fn ready(c: &Checked) -> bool {
     c.of > 0 && c.passed * 3 >= c.of * 2
 }
 
-/// Marks the ready model that fits with the best score, counting how many tasks back it:
-/// (passed + 1) / (of + 2), so 28 of 30 beats 3 of 3.
+/// A model's score, in thousandths, counting how many tasks back it: (passed + 1) / (of + 2), so
+/// 28 of 30 beats 3 of 3. 0 if it isn't checked, and less if it isn't ready.
+fn score(m: &ModelInfo) -> i64 {
+    match &m.checked {
+        Some(c) if ready(c) => (c.passed as i64 + 1) * 1000 / (c.of as i64 + 2),
+        Some(_) => -1,
+        None => 0,
+    }
+}
+
+/// Marks the ready model that fits with the best score.
 fn recommend(list: &mut [ModelInfo]) {
-    let score = |m: &ModelInfo| match &m.checked {
-        Some(c) if m.fits && ready(c) => (c.passed + 1) as f64 / (c.of + 2) as f64,
-        _ => -1.0,
-    };
-    let best =
-        (0..list.len()).filter(|&i| score(&list[i]) > 0.0).max_by(|&a, &b| score(&list[a]).total_cmp(&score(&list[b])));
+    let best = (0..list.len()).filter(|&i| list[i].fits && score(&list[i]) > 0).max_by_key(|&i| score(&list[i]));
     if let Some(i) = best {
         list[i].recommended = true;
     }
+}
+
+/// Saves the model for new chats: your default if it can run here, else the best that can: by
+/// score, then context, then size. A model can run if it's under the graphics chip's limit and
+/// its engine is there. An Ollama default is kept while Ollama is off, as it isn't gone.
+fn pick_default(db: &Db, list: &[ModelInfo], ollama_on: bool) -> Result<(), String> {
+    let yours = db.setting("default_model")?;
+    if !ollama_on && db.model(&yours)?.is_some_and(|m| m.0 == "ollama") {
+        return db.set_default_pick(&yours);
+    }
+    let llama_on = !db.setting("engine_program")?.is_empty();
+    let runs = |m: &ModelInfo| m.fits && (m.engine == EngineKind::Ollama || llama_on);
+    let best = list.iter().max_by_key(|m| (runs(m), m.model == yours, score(m), m.context, m.size));
+    best.map_or(Ok(()), |m| db.set_default_pick(&m.model))
 }
 
 /// A GGUF file's name without ".gguf" and a split file's "-00001-of-00002".
@@ -3363,19 +3384,7 @@ mod tests {
 
     #[test]
     fn the_best_proven_model_that_fits_is_recommended() {
-        let m = |model: &str, checked: Option<(u32, u32)>, fits: bool| ModelInfo {
-            model: model.into(),
-            name: model.into(),
-            build: String::new(),
-            engine: EngineKind::Llama,
-            size: 1,
-            context: 8192,
-            efforts: vec![],
-            loaded: false,
-            checked: checked.map(|(passed, of)| Checked { passed, of }),
-            fits,
-            recommended: false,
-        };
+        let m = |model: &str, checked, fits| listed(model, EngineKind::Llama, checked, fits, 8192);
         let mut list = vec![
             m("three", Some((3, 3)), true),
             m("thirty", Some((28, 30)), true),
@@ -3389,6 +3398,54 @@ mod tests {
         recommend(&mut weak);
         assert!(!weak[0].recommended, "under 2 in 3 is never recommended");
         assert!(ready(&Checked { passed: 20, of: 30 }) && !ready(&Checked { passed: 19, of: 30 }));
+    }
+
+    /// A listed model: name, engine, score, whether it fits, context.
+    fn listed(model: &str, engine: EngineKind, checked: Option<(u32, u32)>, fits: bool, context: u32) -> ModelInfo {
+        ModelInfo {
+            model: model.into(),
+            name: model.into(),
+            build: String::new(),
+            engine,
+            size: 1,
+            context,
+            efforts: vec![],
+            loaded: false,
+            checked: checked.map(|(passed, of)| Checked { passed, of }),
+            fits,
+            recommended: false,
+        }
+    }
+
+    #[test]
+    fn new_chats_get_your_default_or_the_best_model_that_can_run_here() {
+        let t = Tmp::new();
+        let (db, _) = Db::open(&t.0).unwrap();
+        let (llama, ollama) = (EngineKind::Llama, EngineKind::Ollama);
+        let pick = |list: &[ModelInfo], ollama_on| {
+            pick_default(&db, list, ollama_on).unwrap();
+            db.default_model().unwrap()
+        };
+        let mut all = vec![
+            listed("best", llama, Some((26, 30)), true, 32768),
+            listed("huge", ollama, Some((30, 30)), false, 32768),
+            listed("weak", ollama, Some((5, 30)), true, 32768),
+            listed("family", ollama, None, true, 32768),
+            listed("odd", ollama, None, true, 8192),
+        ];
+        assert_eq!(pick(&all, true), "family", "no llama-server is chosen, so only Ollama's can run");
+        let weak = [listed("weak", ollama, Some((5, 30)), true, 32768), listed("odd", ollama, None, true, 8192)];
+        assert_eq!(pick(&weak, true), "odd", "one that failed its tasks comes last");
+        db.set_setting("engine_program", "/llama-server").unwrap();
+        assert_eq!(pick(&all, true), "best", "a score comes first; one too big for the graphics chip can't run");
+        all.push(listed("inkling-2-mini", llama, Some((25, 30)), true, 32768));
+        assert_eq!(pick(&all, true), "inkling-2-mini", "the default is kept if it's here");
+        db.set_setting("default_model", "odd").unwrap();
+        assert_eq!(pick(&all, true), "odd", "your choice, whatever its score");
+        let saved = record("llama", None).to_string();
+        db.found("odd", "ollama", "odd", 1, "{}", &saved).unwrap();
+        assert_eq!(pick(&all[..1], false), "odd", "Ollama is off, so your choice isn't gone");
+        assert_eq!(pick(&all[..1], true), "best", "Ollama is on and no longer has it");
     }
 
     #[test]

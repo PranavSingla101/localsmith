@@ -1006,3 +1006,10 @@ GUARDRAILS section 15 said "The engine ends thinking at 2,048 tokens". Only llam
 - **Only the exact build:** another quant, maker, engine or fine-tune has no score. An Ollama tag must have the same size too, as a tag can be given a new file.
 - **Not a guardrail:** the Guard checks every action the same whichever model asks. A score sets only context, the menu's words and what's recommended.
 - 4 removals added to `removals.json`, all caught. Limit: `models.rs` 490 lines.
+
+## 31 Dec 2026: New chats use a model that's on the Mac (your choice)
+
+- **Why:** the default was always Inkling 2 Mini, so on a Mac without it the first message failed: "inkling-2-mini wasn't found on this Mac".
+- **The rule (D31):** your default, or Inkling 2 Mini, is kept if it's here and can run. If not, new chats use the best model that can ([Backend 3](backend/3-MODELS.md) section 3). Nothing changes on a Mac that has its default.
+- 6 removals added to `removals.json`, all caught. Limits: `pipe.rs` 470, `db.rs` 1690, `task.rs` 2340 lines.
+- **Not built:** the welcome screens and model downloads (F24).

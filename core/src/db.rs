@@ -394,7 +394,7 @@ impl Db {
         let mode = MODES.iter().find(|(_, m)| Some(*m) == mode).map_or("manual", |(w, _)| w);
         let model = match model {
             Some(m) => m.to_string(),
-            None => self.setting("default_model")?,
+            None => self.default_model()?,
         };
         let effort = match effort {
             Some(e) => Some(e),
@@ -1013,7 +1013,23 @@ impl Db {
             return Err(format!("{value:?} isn't allowed for {key}"));
         }
         self.conn.execute("INSERT OR REPLACE INTO settings VALUES (?1, ?2)", params![key, value]).map_err(err)?;
+        if key == "default_model" {
+            self.conn.execute("DELETE FROM settings WHERE key = 'default_pick'", []).map_err(err)?;
+        }
         self.log("setting", &format!("{key} changed"))
+    }
+
+    /// The model new chats use: what the last look at this Mac's models picked for your
+    /// `default_model`. Before a look, your `default_model` itself.
+    pub fn default_model(&self) -> Result<String> {
+        let sql = "SELECT value FROM settings WHERE key = 'default_pick'";
+        let pick = self.conn.query_row(sql, [], |r| r.get(0)).optional().map_err(err)?;
+        pick.map_or_else(|| self.setting("default_model"), Ok)
+    }
+
+    pub fn set_default_pick(&self, model: &str) -> Result<()> {
+        let sql = "INSERT OR REPLACE INTO settings VALUES ('default_pick', ?1)";
+        self.conn.execute(sql, [model]).map(drop).map_err(err)
     }
 }
 
@@ -1580,7 +1596,8 @@ pub type ModelRow = (String, String, u64, String, String);
 /// A model's settings record, load time, memory and when it was measured.
 type Measures = (String, Option<u64>, Option<u64>, Option<u64>);
 
-/// Settings and their defaults: Inkling 2 Mini at low effort (REQUIREMENTS D31). No engine is
+/// Settings and their defaults: Inkling 2 Mini at low effort (REQUIREMENTS D31); if it can't run
+/// here, `default_model()` is what new chats use. No engine is
 /// chosen at first; `engine_trusted` is its folder's fingerprint and `engine_copy` the copy that
 /// runs, saved only when it's chosen; `engine_skipped` a newer version you said Not now to.
 const SETTINGS: &[(&str, &str)] = &[
@@ -1868,6 +1885,21 @@ pub mod tests {
         assert!(db.set_setting("default_model", " ").is_err());
         assert!(db.set_setting("run_without_asking", "yes").is_err());
         assert_eq!(db.settings().unwrap().len(), SETTINGS.len());
+    }
+
+    #[test]
+    fn new_chats_use_the_picked_model_until_you_choose_a_default() {
+        let (_t, db) = fresh();
+        assert_eq!(db.default_model().unwrap(), "inkling-2-mini", "before a look at this Mac's models");
+        db.set_default_pick("here").unwrap();
+        db.create_chat("x", None, None).unwrap();
+        assert_eq!((db.chats().unwrap()[0].model.as_str(), &*db.default_model().unwrap()), ("here", "here"));
+        assert_eq!(db.setting("default_model").unwrap(), "inkling-2-mini", "your default isn't changed");
+        db.set_setting("default_effort", "high").unwrap();
+        assert_eq!(db.default_model().unwrap(), "here", "another setting leaves it");
+        db.set_setting("default_model", "mine").unwrap();
+        assert_eq!(db.default_model().unwrap(), "mine", "your choice counts at once");
+        assert!(db.set_setting("default_pick", "x").is_err(), "only a look at the models sets it");
     }
 
     #[test]
