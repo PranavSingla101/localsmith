@@ -1065,3 +1065,10 @@ UI.md section 3 says a chat that needs your approval has an amber mark. It staye
 - **`make removals-new`** tries only the rules `main` doesn't have yet.
 - **A rule can name the test that notices it** (`by`), which is run first: ten rules took 76 seconds instead of 126.
 - **`make check`** runs lint, all tests and the attack suite side by side, each test once, with one line each. A failed test is named with the command to run it again. `make ci` uses it.
+
+## 31 Dec 2026: Which tests notice nothing (Stage 7, your request)
+
+- **How it was looked for:** in clones, nearly every rule in `removals.json` was turned off, several at a time, and 641 of the 947 tests judged noticed (18 slow, plainly needed ones were left out). Then 536 small random faults, only in code that can't delete files or start programs: 88 more objected. The 218 left were gone through by name, and the 26 most doubtful read.
+- **Five removed, with your OK:** `version_line_names_the_core` (`prints_its_version` checks the same text from the built program), `aFailedTaskSaysWhy` (covered by `aFailureIsSaidOnceWithItsFixBesideIt`), `textStylesHaveMacOSSizes` (repeated four numbers from the code), `reads_the_real_inkling_header_if_this_mac_has_it` (checked nothing on a Mac without Inkling; made-up headers are tested) and `a_real_test_can_try_an_effort_and_a_context_the_app_doesnt_have` (tested the settings of real-model runs, not the app).
+- **Not proof the rest are needed:** a random fault may simply have missed what a test covers.
+- **Found on the way:** 50 of the core's attack tests noticed no rule turned off, and one of the app's. The list began at Stage 2.2, so most of the rules they guard were never on it. See the next entry.

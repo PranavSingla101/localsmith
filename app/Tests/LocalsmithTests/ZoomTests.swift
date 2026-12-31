@@ -26,13 +26,6 @@ import Testing
     #expect(Zoom.saved(d) == 1, "a saved zoom that isn't a step is ignored")
 }
 
-@Test func textStylesHaveMacOSSizes() {
-    #expect(Font.TextStyle.body.points == 13)
-    #expect(Font.TextStyle.callout.points == 12)
-    #expect(Font.TextStyle.caption.points == 10)
-    #expect(Font.TextStyle.title2.points == 17)
-}
-
 /// Zoom scales text only through `zfont`, so a plain `.font(` would stay small when zoomed.
 @Test func everyFontInTheAppIsZoomed() throws {
     let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent()

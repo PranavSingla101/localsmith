@@ -3593,17 +3593,6 @@ mod tests {
     }
 
     #[test]
-    fn a_real_test_can_try_an_effort_and_a_context_the_app_doesnt_have() {
-        let t = Tmp::new();
-        let (db, _) = Db::open(&t.0).unwrap();
-        db.found("m", "llama", "{}", 100, "{}", r#"{"context":8192}"#).unwrap();
-        let context = || context_of(&db.model("m").unwrap().unwrap()).unwrap();
-        assert_eq!((tuned(&t.0.join("localsmith.db"), "m", |_| None), context()), (None, 8192));
-        let set = |name: &str| Some(if name == "LOCALSMITH_CONTEXT" { "65536" } else { "high" }.to_string());
-        assert_eq!((tuned(&t.0.join("localsmith.db"), "m", set), context()), (Some(Effort::High), 65536));
-    }
-
-    #[test]
     fn a_helper_is_loaded_only_if_it_fits_too_and_its_memory_isnt_counted_as_the_models() {
         const GB: u64 = models::GB;
         let free = |gb: u64| crate::mac::Memory {

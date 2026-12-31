@@ -199,9 +199,4 @@ mod tests {
         assert!(delete_everything(&dir).unwrap_err().contains("isn't Localsmith's"));
         assert!(dir.join("notes.txt").exists() && dir.join("undo").exists(), "nothing deleted");
     }
-
-    #[test]
-    fn version_line_names_the_core() {
-        assert_eq!(version_line(), "localsmith-core 0.1.0");
-    }
 }
