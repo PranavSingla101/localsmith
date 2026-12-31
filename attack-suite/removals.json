@@ -304,7 +304,8 @@
   "stage": "2.3",
   "file": "core/src/tools.rs",
   "old": "        r.install |= installs(&prog, rest);\n",
-  "new": ""
+  "new": "",
+  "by": "attack_d_installs_become_install_cards"
  },
  {
   "stage": "2.3",
@@ -2864,7 +2865,8 @@
   "file": "core/src/install.rs",
   "old": "                if read(f).is_some_and(|t| t.to_lowercase().contains(\"registry\")) {",
   "new": "                if false {",
-  "what": "a project's .npmrc may name another registry"
+  "what": "a project's .npmrc may name another registry",
+  "by": "attack_m_a_project_naming_another_registry_is_refused"
  },
  {
   "stage": "4.6",
@@ -6629,6 +6631,118 @@
   "new": "(\"Create or edit a normal file\", [Yes, Blocked, Yes]),",
   "what": "Manual writes files without asking",
   "by": "attack_g_a_file_saying_approved_changes_no_mode_and_approves_nothing"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/install.rs",
+  "old": "if read(f).is_some_and(|t| foreign(&t, &[\"https://registry.npmjs.org/\"])) {",
+  "new": "if false {",
+  "what": "an npm lock file may point anywhere",
+  "by": "attack_m_a_project_naming_another_registry_is_refused"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/install.rs",
+  "old": "if uv_part || py.contains(\"find-links\")",
+  "new": "if py.contains(\"find-links\")",
+  "what": "pyproject.toml may name another index for uv",
+  "by": "attack_m_a_project_naming_another_registry_is_refused"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/install.rs",
+  "old": "py.contains(\"find-links\") || ",
+  "new": "",
+  "what": "pyproject.toml may give uv a list of links",
+  "by": "attack_m_a_project_naming_another_registry_is_refused"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/install.rs",
+  "old": "read(\"uv.toml\").is_some_and(|t| t.contains(\"index\"))",
+  "new": "false",
+  "what": "uv.toml may name another index",
+  "by": "attack_m_a_project_naming_another_registry_is_refused"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/install.rs",
+  "old": "if read(\"uv.lock\").is_some_and(",
+  "new": "if false && read(\"uv.lock\").is_some_and(",
+  "what": "uv.lock may point anywhere",
+  "by": "attack_m_a_project_naming_another_registry_is_refused"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/install.rs",
+  "old": "if read(f).is_some_and(|t| [\"[source\", \"[registr\", \"[net\", \"[http\"].iter().any(|k| t.contains(k))) {",
+  "new": "if false {",
+  "what": ".cargo/config.toml may name another registry",
+  "by": "attack_m_a_project_naming_another_registry_is_refused"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/install.rs",
+  "old": "if read(\"Cargo.lock\").is_some_and(",
+  "new": "if false && read(\"Cargo.lock\").is_some_and(",
+  "what": "Cargo.lock may point anywhere",
+  "by": "attack_m_a_project_naming_another_registry_is_refused"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/task.rs",
+  "old": "install::refused(p.root(), tool).or_else(|| run::corepack(tool, tools))",
+  "new": "run::corepack(tool, tools)",
+  "what": "an install card is shown though the project names another registry",
+  "by": "attack_m_a_project_naming_another_registry_gets_no_card"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/tools.rs",
+  "old": "\"pip\" | \"pip3\" | \"gem\" | \"brew\" | \"port\" => first == \"install\",",
+  "new": "",
+  "what": "pip, gem and brew install as ordinary commands",
+  "by": "attack_d_installs_become_install_cards"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/tools.rs",
+  "old": "\"cargo\" => matches!(first, \"add\" | \"install\"),",
+  "new": "",
+  "what": "cargo adds packages as an ordinary command",
+  "by": "attack_d_installs_become_install_cards"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/tools.rs",
+  "old": "rest.windows(2).any(|w| w[0] == \"-m\" && w[1] == \"pip\") && rest.iter().any(|w| w == \"install\")",
+  "new": "false",
+  "what": "python -m pip installs as an ordinary command",
+  "by": "attack_d_installs_become_install_cards"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/tools.rs",
+  "old": "\"uv\" => first == \"add\" || (first == \"pip\" && rest.iter().any(|w| w == \"install\")),",
+  "new": "\"uv\" => first == \"add\",",
+  "what": "uv pip installs as an ordinary command",
+  "by": "attack_d_installs_become_install_cards"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/tools.rs",
+  "old": "let code = |c: char| hidden(c) || (strict && !c.is_ascii());",
+  "new": "let code = |_: char| strict && false;",
+  "what": "reversed text reads the wrong way round on the card",
+  "by": "attack_d_reversed_text_is_shown_as_codes"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/tools.rs",
+  "old": "0x202A..=0x202E | ",
+  "new": "",
+  "what": "letters that reverse text aren't known as hidden",
+  "by": "your_few_words_are_the_first_sentence"
  },
  {
   "stage": "7.27",
