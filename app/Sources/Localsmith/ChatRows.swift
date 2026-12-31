@@ -88,7 +88,8 @@ enum ChatRow: Hashable, Identifiable {
             case .check:  // the app's own run of your check command; its text says so
                 rows.append(
                     .step(
-                        id: m.message, text: m.text, problem: m.state == .failed, tool: "check",
+                        id: m.message, text: m.state == .failed ? m.text : passed(m.text), problem: m.state == .failed,
+                        tool: "check",
                         state: m.state == .failed ? .failed : .done))
             case .summary:  // the model's summary; you still see every message (F18)
                 rows.append(.divider(id: m.message, text: "Older messages summarised for the model"))
@@ -154,6 +155,13 @@ enum ChatRow: Hashable, Identifiable {
             + t.after.map { "Changed after the tests: \($0)" }
     }
 
+    /// A passed check's row without the words: its tick says it, and the evidence line just under
+    /// it has them. They showed twice, with two ticks here (31 Dec). Any other result keeps its words.
+    private static func passed(_ text: String) -> String {
+        let words = " · ✓ Check passed"
+        return text.hasSuffix(words) ? String(text.dropLast(words.count)) : text
+    }
+
     /// A step as it streams: what, then its state or result.
     static func step(_ s: StepEvent) -> ChatRow {
         let after: String? =
@@ -164,9 +172,9 @@ enum ChatRow: Hashable, Identifiable {
             default: s.result.map { "\(s.state.rawValue): \($0)" } ?? s.state.rawValue
             }
         let problem = [.failed, .blocked, .denied].contains(s.state)
+        let text = [s.what, after].compactMap { $0 }.joined(separator: " · ")
         return .step(
-            id: s.step, text: [s.what, after].compactMap { $0 }.joined(separator: " · "), problem: problem,
-            tool: s.tool, state: s.state)
+            id: s.step, text: s.tool == "check" ? passed(text) : text, problem: problem, tool: s.tool, state: s.state)
     }
 
     /// The state line under your message, or nil once it's done.

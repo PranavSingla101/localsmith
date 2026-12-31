@@ -996,3 +996,40 @@ The two runs asked for, with Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp, 32k, t
 ## 25 Dec 2026: Whose thinking limit it is (Stage 7, your yes)
 
 GUARDRAILS section 15 said "The engine ends thinking at 2,048 tokens". Only llama.cpp does, so it now says "llama.cpp". Ollama has no such limit; there, Localsmith stops the task once it passes 2,048 tokens or 2 minutes, as before. Only the wording changed, not the rule or the code.
+
+## 31 Dec 2026: Test scores come with the app (your choice)
+
+- **Why:** scores were saved only on the Mac that ran the tests. On another Mac every model said "Not checked yet" and none was recommended.
+- **The scores** (`SCORES` in `models.rs`): Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp, 32k, temperature 0.6, low effort) 26 of 30, Unsloth Inkling-2-Mini UD-IQ3_XXS (llama.cpp) 25 of 30 (Stage 0's runs), Unsloth Muse-Glimmer-1.5-30B UD-Q4_K_XL (llama.cpp, 32k) 3 of 3, Qwen3-Coder-30B Q4_K_M (`qwen3-coder:30b`, Ollama, 32k) 5 of 30, Gemma 4 12B (`gemma4:12b`, Ollama, quant not written down) 0 of 3.
+- **26, not 28, for Qwen 4:** 28 of 30 was the first run, on 19 Dec. 26 (9, 9 and 8) is with today's temperature, and is what the README says. With its helper on it got 24 of 30, within luck of 26. A score saved on this Mac wins, so yours still says 28.
+- **Left out:** Unsloth Qwen3.6-35B-A3B UD-IQ3_S, Unsloth Qwen3.8-27B IQ4_XS and Unsloth gemma-4-26B-A4B-it UD-IQ4_XS (all Ollama). They were tested under names made on this Mac. Another Mac would have them under other names, perhaps with another template, so the score might not hold. They still get 32k by family.
+- **Only the exact build:** another quant, maker, engine or fine-tune has no score. An Ollama tag must have the same size too, as a tag can be given a new file.
+- **Not a guardrail:** the Guard checks every action the same whichever model asks. A score sets only context, the menu's words and what's recommended.
+- 4 removals added to `removals.json`, all caught. Limit: `models.rs` 490 lines.
+
+## 31 Dec 2026: New chats use a model that's on the Mac (your choice)
+
+- **Why:** the default was always Inkling 2 Mini, so on a Mac without it the first message failed: "inkling-2-mini wasn't found on this Mac".
+- **The rule (D31):** your default, or Inkling 2 Mini, is kept if it's here and can run. If not, new chats use the best model that can ([Backend 3](backend/3-MODELS.md) section 3). Nothing changes on a Mac that has its default.
+- 6 removals added to `removals.json`, all caught. Limits: `pipe.rs` 470, `db.rs` 1690, `task.rs` 2340 lines.
+- **With no model at all**, the chat isn't made: your message stays in the box and the app says how to get one. Sending again looks again first. 1 removal added, caught.
+- **Not built:** the welcome screens and model downloads (F24).
+
+## 31 Dec 2026: Untested models get 32k when the Mac has the memory (your yes)
+
+- **Why:** they got 8k, and 4k of that is kept for the reply. Of 157 saved tasks, 63 needed more than the 4k left.
+- **The rule:** 32k if the model's file says it can hold it and, at 32k, it would leave 3 GB under what macOS lets the graphics chip use; else 8k ([Backend 3](backend/3-MODELS.md) section 3). It goes by the Mac, not by what's free right now, so a chat's room doesn't change from day to day.
+- **Unchanged:** a model that failed its test tasks stays at 8k (Qwen3-Coder-30B Q4_K_M (Ollama, 32k) got 5 of 30, so more room didn't make it good). The memory check at each load, and Load Anyway, are as before (GUARDRAILS section 15).
+- **On this Mac** (32 GB) all three untested models left at 8k now get 32k: AtomicChat Muse-Glimmer-1.5-30B-Uncensored IQ3_S (llama.cpp), and Unsloth Muse-Glimmer-30B UD-Q3_K_XL and Unsloth Muse-Glimmer-30B UD-IQ2_XXS (Ollama). None has been loaded at 32k yet.
+- **A wrong line put right:** Backend 3 said unknown models get no tools until tested. The code has always given every model the same tools, and the Guard checks each action whichever model asks. Only the words changed.
+- 6 removals added to `removals.json`, all caught. Limit: `task.rs` 2370 lines.
+
+## 31 Dec 2026: Tidier screens (your request)
+
+These are the screens people will take pictures of, and the README's own pictures show the faults. They still show the old look, so they need taking again. No guardrail changed.
+
+- **The approval card fits its text:** two lines left most of it empty. It's now as tall as its text, up to the same 180 points. Under GUARDRAILS section 11, a long one must still be scrolled to its end before Allow works. 2 removals added, both caught.
+- **An edit's lines are red and green:** they were all grey. They keep their `-` and `+`. Only an edit's are coloured: a plan's list, or a new file, can start its lines with `-` too. 2 removals added, both caught.
+- **"Check passed" once:** a pass was said three times. The check's own row keeps its tick, and the evidence line keeps the words. A failed check, or a pass with changed tests, is still said in both. 2 removals added, both caught.
+- **Copy** on a reply (as Markdown) and on a code block (the code), shown under the pointer. There was none. 1 removal added, caught.
+- **Mission Control lists a waiting task once:** it was under both Needs you and Running. Its Stop button is in its chat, which Review opens. 1 removal added, caught.

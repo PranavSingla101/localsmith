@@ -1804,8 +1804,8 @@
  {
   "stage": "3.1",
   "file": "core/src/pipe.rs",
-  "old": "    let how = (a.model.as_deref(), a.effort, a.mode.map(mode_of));",
-  "new": "    let how = (a.model.as_deref(), a.effort, None);",
+  "old": "    let how = (Some(&*model), a.effort, a.mode.map(mode_of));",
+  "new": "    let how = (Some(&*model), a.effort, None);",
   "what": "chat.create ignores the mode you chose"
  },
  {
@@ -4843,8 +4843,8 @@
  {
   "stage": "7",
   "file": "core/src/task.rs",
-  "old": "Some(c) if m.fits && ready(c) =>",
-  "new": "Some(c) if ready(c) =>",
+  "old": "filter(|&i| list[i].fits && score(&list[i]) > 0)",
+  "new": "filter(|&i| score(&list[i]) > 0)",
   "what": "a model too big for the graphics chip is recommended"
  },
  {
@@ -6114,5 +6114,180 @@
   "old": "contains(\"dspark\")",
   "new": "contains(\"\")",
   "what": "every helper gets Inkling's options"
+ },
+ {
+  "stage": "7.22",
+  "file": "core/src/models.rs",
+  "old": "s.0 == engine && s.1 == build",
+  "new": "s.1 == build",
+  "what": "a score from one engine is shown for another"
+ },
+ {
+  "stage": "7.22",
+  "file": "core/src/models.rs",
+  "old": "&& (s.2 == 0 || s.2 == size)",
+  "new": "",
+  "what": "a score is shown for another file under the same Ollama tag"
+ },
+ {
+  "stage": "7.22",
+  "file": "core/src/task.rs",
+  "old": "shipped.map_or(family, ready)",
+  "new": "family",
+  "what": "a shipped score doesn't decide trust"
+ },
+ {
+  "stage": "7.22",
+  "file": "core/src/task.rs",
+  "old": "saved[\"checked\"].clone()).ok().or(score)",
+  "new": "saved[\"checked\"].clone()).ok()",
+  "what": "the app's own scores aren't shown on a new Mac"
+ },
+ {
+  "stage": "7.22",
+  "file": "core/src/task.rs",
+  "old": "if !ollama_on && db.model(&yours)?",
+  "new": "if false && db.model(&yours)?",
+  "what": "your Ollama default is replaced while Ollama is off"
+ },
+ {
+  "stage": "7.22",
+  "file": "core/src/task.rs",
+  "old": "m.fits && (m.engine == EngineKind::Ollama || llama_on)",
+  "new": "m.engine == EngineKind::Ollama || llama_on",
+  "what": "new chats get a model too big for the graphics chip"
+ },
+ {
+  "stage": "7.22",
+  "file": "core/src/task.rs",
+  "old": "m.fits && (m.engine == EngineKind::Ollama || llama_on);",
+  "new": "m.fits;",
+  "what": "new chats get a llama.cpp model with no llama-server chosen"
+ },
+ {
+  "stage": "7.22",
+  "file": "core/src/task.rs",
+  "old": "(runs(m), m.model == yours, score(m), tried, m.size)",
+  "new": "(runs(m), score(m), tried, m.size)",
+  "what": "the default you chose is ignored"
+ },
+ {
+  "stage": "7.22",
+  "file": "core/src/task.rs",
+  "old": "filter(|m| !m.is_empty()).ok_or_else(|| NO_MODEL.into())",
+  "new": "ok_or_else(|| NO_MODEL.into())",
+  "what": "a chat is made with no model to answer it"
+ },
+ {
+  "stage": "7.22",
+  "file": "core/src/db.rs",
+  "old": "if key == \"default_model\" {",
+  "new": "if false {",
+  "what": "a default you choose doesn't count until the next look"
+ },
+ {
+  "stage": "7.22",
+  "file": "core/src/pipe.rs",
+  "old": "all.insert(\"default_model\".into(), db.default_model()?);",
+  "new": "",
+  "what": "the app shows a model that won't answer"
+ },
+ {
+  "stage": "7.22",
+  "file": "core/src/task.rs",
+  "old": "m.model == yours, score(m), tried, m.size)",
+  "new": "m.model == yours, score(m), m.size)",
+  "what": "new chats prefer a family never tried"
+ },
+ {
+  "stage": "7.22",
+  "file": "core/src/task.rs",
+  "old": "if checked.is_some() || loaded || saved[\"tools\"] == true {",
+  "new": "if loaded || saved[\"tools\"] == true {",
+  "what": "a model that failed its test tasks gets 32k"
+ },
+ {
+  "stage": "7.22",
+  "file": "core/src/task.rs",
+  "old": "if checked.is_some() || loaded || saved[\"tools\"] == true {",
+  "new": "if checked.is_some() || saved[\"tools\"] == true {",
+  "what": "a loaded model's context is changed under it"
+ },
+ {
+  "stage": "7.22",
+  "file": "core/src/task.rs",
+  "old": "facts.trained >= CONTEXT as u64 && roomy",
+  "new": "roomy",
+  "what": "a model gets more context than it was made for"
+ },
+ {
+  "stage": "7.22",
+  "file": "core/src/task.rs",
+  "old": "facts.trained >= CONTEXT as u64 && roomy",
+  "new": "facts.trained >= CONTEXT as u64",
+  "what": "an untested model gets 32k without the memory for it"
+ },
+ {
+  "stage": "7.22",
+  "file": "core/src/task.rs",
+  "old": "needs(&(row.0, row.1, row.2, row.3, saved.to_string()), db.memory_of(key)?)?",
+  "new": "needs(&(row.0, row.1, row.2, row.3, saved.to_string()), None)?",
+  "what": "what a model really used is ignored when 32k is given"
+ },
+ {
+  "stage": "7.23",
+  "file": "app/Sources/Localsmith/Approval.swift",
+  "old": "var isDiff: Bool { ask.kind == \"edit\" }",
+  "new": "var isDiff: Bool { true }",
+  "what": "a plan's list is coloured as lines taken out"
+ },
+ {
+  "stage": "7.23",
+  "file": "app/Sources/Localsmith/ApprovalPanel.swift",
+  "old": "line.hasPrefix(\"+\") ? Look.green : line.hasPrefix(\"-\") ? Look.red : nil",
+  "new": "nil",
+  "what": "an edit's lines aren't coloured"
+ },
+ {
+  "stage": "7.23",
+  "file": "app/Sources/Localsmith/ApprovalPanel.swift",
+  "old": "return subviews.first?.sizeThatFits(room) ?? .zero",
+  "new": "return CGSize(width: room.width ?? 0, height: height)",
+  "what": "a short card is mostly empty"
+ },
+ {
+  "stage": "7.23",
+  "file": "app/Sources/Localsmith/ApprovalPanel.swift",
+  "old": "height: min(proposal.height ?? height, height))",
+  "new": "height: proposal.height)",
+  "what": "a card grows past its greatest height"
+ },
+ {
+  "stage": "7.23",
+  "file": "app/Sources/Localsmith/ChatRows.swift",
+  "old": "text.hasSuffix(words) ? String(text.dropLast(words.count)) : text",
+  "new": "text",
+  "what": "\"Check passed\" is said twice"
+ },
+ {
+  "stage": "7.23",
+  "file": "app/Sources/Localsmith/ChatRows.swift",
+  "old": "s.tool == \"check\" ? passed(text) : text",
+  "new": "passed(text)",
+  "what": "a command's own words are cut"
+ },
+ {
+  "stage": "7.23",
+  "file": "app/Sources/Localsmith/Copying.swift",
+  "old": ".opacity(showing || done ? 1 : 0)",
+  "new": "",
+  "what": "Copy shows on every reply all the time"
+ },
+ {
+  "stage": "7.23",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "f.running.filter { !asking.contains($0.message) }",
+  "new": "f.running",
+  "what": "a task waiting for you is listed twice"
  }
 ]

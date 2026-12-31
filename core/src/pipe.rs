@@ -273,7 +273,9 @@ fn set_chat(db: &Db, a: proto::ChatSet, sh: &Shared) -> Result<Reply, String> {
 fn create_chat(db: &Db, a: proto::ChatCreate, sh: &Shared) -> Result<Reply, String> {
     project::usable(db, a.project)?;
     let files = attached(a.files.as_deref(), a.project.is_some())?;
-    let how = (a.model.as_deref(), a.effort, a.mode.map(mode_of));
+    let look = || task::model_list(db, None).map(drop);
+    let model = a.model.map_or_else(|| task::default_model(db, look), Ok)?;
+    let how = (Some(&*model), a.effort, a.mode.map(mode_of));
     let (chat, message) = db.create_chat_with(a.project, (&a.text, files.as_deref()), how)?;
     if a.anyway == Some(true) {
         sh.allow_anyway(chat);
@@ -389,12 +391,14 @@ fn set_engine(db: &Db, value: &str) -> Result<(), String> {
 }
 
 /// Every setting, and `engine_newer`: the chosen folder's fingerprint when it's been updated
-/// since you trusted it (llama::newer), so the app offers Update.
+/// since you trusted it (llama::newer), so the app offers Update. `default_model` is the one new
+/// chats use now (task::pick_default).
 fn settings(db: &Db) -> Result<std::collections::BTreeMap<String, String>, String> {
     let mut all: std::collections::BTreeMap<_, _> = db.settings()?.into_iter().collect();
     let s = |k: &str| all.get(k).cloned().unwrap_or_default();
     let newer = llama::newer(&s("engine_program"), &s("engine_trusted"), &s("engine_skipped"));
     all.insert("engine_newer".into(), newer);
+    all.insert("default_model".into(), db.default_model()?);
     Ok(all)
 }
 
@@ -834,6 +838,21 @@ mod tests {
             panic!("not created")
         };
         assert!(sh.take_anyway(new), "a new chat's first task loads it anyway");
+    }
+
+    #[test]
+    fn a_new_chat_that_names_no_model_gets_the_one_picked_for_this_mac() {
+        let t = crate::db::tests::Tmp::new();
+        let (db, _) = Db::open(&t.0).unwrap();
+        let (sh, out): (_, Out) = (Shared::default(), Arc::new(Mutex::new(Vec::<u8>::new())));
+        db.set_default_pick("here").unwrap();
+        let line = br#"{"id": 1, "ask": "chat.create", "text": "hi"}"#;
+        handle(&db, proto::decode(line).unwrap().ask, &sh, &out).unwrap();
+        assert_eq!(db.chats().unwrap()[0].model, "here");
+        let Reply::Settings { settings } = handle(&db, Ask::SettingsGet(proto::NoFields {}), &sh, &out).unwrap() else {
+            panic!("no settings")
+        };
+        assert_eq!(settings["default_model"], "here", "the app shows the model that will answer");
     }
 
     #[test]

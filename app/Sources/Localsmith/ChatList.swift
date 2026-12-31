@@ -338,7 +338,8 @@ struct RowView: View {
     var openPage: (String) -> Void = { _ in }
     /// Opens or closes the row's thinking or evidence.
     var toggle: () -> Void = {}
-    /// The pointer is over your message: Undo shows only then, like Claude's message actions.
+    /// The pointer is over your message or a reply: Undo and Copy show only then, like Claude's
+    /// message actions.
     @State private var hovering = false
 
     var body: some View {
@@ -385,7 +386,11 @@ struct RowView: View {
         case .thinking(_, let text):
             ThinkingView(text: text, open: thinkingOpen, toggle: toggle)
         case .agent(_, let text):
-            MarkdownText(text: text)
+            HStack(alignment: .top, spacing: 8) {
+                MarkdownText(text: text).frame(maxWidth: .infinity, alignment: .leading)
+                CopyButton(text: text, name: "Copy reply", showing: hovering)
+            }
+            .contentShape(.rect).onHover { hovering = $0 }
         case .divider(let id, let text, let canUndo):
             HStack {
                 line

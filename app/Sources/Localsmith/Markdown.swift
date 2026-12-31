@@ -193,9 +193,7 @@ struct MarkdownText: View {
             line(text).foregroundStyle(Color(Look.quiet)).padding(.leading, 12)
                 .overlay(alignment: .leading) { Rectangle().fill(Color(Look.lines)).frame(width: 3) }
         case .code(let text):
-            Text(text).reading(size - 2, design: .monospaced).fixedSize(horizontal: false, vertical: true)
-                .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color(Look.card), in: .rect(cornerRadius: 8))
+            CodeBlock(text: text, size: size - 2)
         case .table(let rows):
             table(rows)
         case .rule:
@@ -235,6 +233,22 @@ struct MarkdownText: View {
                 }
             }
         }
+    }
+}
+
+/// A code block, with Copy while the pointer is over it.
+private struct CodeBlock: View {
+    let text: String
+    let size: CGFloat
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text(text).reading(size, design: .monospaced).fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            CopyButton(text: text, name: "Copy code", showing: hovering)
+        }
+        .padding(12).background(Color(Look.card), in: .rect(cornerRadius: 8)).onHover { hovering = $0 }
     }
 }
 

@@ -81,6 +81,17 @@ private func sampleFacts() -> MissionFacts {
     #expect(AppModel.ago(100, now: Date(timeIntervalSince1970: 100 + 2 * 86400)) == "2 days")
 }
 
+/// 31 Dec: a task waiting for you was under Needs you and under Running.
+@MainActor @Test func aTaskWaitingForYouIsListedOnce() {
+    var facts = sampleFacts()
+    facts.running = [task(1, "waiting"), task(5, "working"), task(6, "queued")]
+    let page = AppModel.page(facts)
+    #expect(page.needs.contains { $0.kind == "approval" && $0.chat == 1 })
+    #expect(page.running.map(\.chat) == [5, 6], "it's under Needs you already")
+    facts.order.removeAll { $0.kind == "approval" }
+    #expect(AppModel.page(facts).running.map(\.chat) == [1, 5, 6], "never listed nowhere")
+}
+
 @MainActor @Test func aBurstOfTaskEventsAsksForThePageTwiceAtMost() {
     let core = Core()
     let m = AppModel(link: core)

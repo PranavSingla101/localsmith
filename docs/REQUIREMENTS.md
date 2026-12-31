@@ -107,7 +107,7 @@ Answer with a number, such as "D5 no".
 | D28 | Supported Macs | Apple Silicon, macOS 26 or later; only 27.2 can be tested here |
 | D29 | Public install | Build from source first; signed download later |
 | D30 | Repo | Private until the privacy check passes (passed 23 Dec; making it public waits for your OK) |
-| D31 | Default model | Inkling 2 Mini, low effort |
+| D31 | Default model | Inkling 2 Mini, low effort. If it isn't on the Mac or can't run, the best model that can *(31 Dec)* |
 | D32 | Default context size | 32k tokens |
 
 ## 4. Stricter rules, all confirmed on 23 Nov 2026

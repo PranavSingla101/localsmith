@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import Localsmith
@@ -205,4 +207,37 @@ private func planCard(_ plan: String = "1. Fix the rounding\n2. Run the tests") 
     #expect(short.what == "Run a\nb\nc\nd" && short.detail == nil && short.readToEnd, "four lines fit at the top")
     let both = Approval(event("Edit " + String(repeating: "a/", count: 300), detail: "+ x"), shown: start)
     #expect(both.detail?.hasSuffix("a/\n\n+ x") == true, "its diff follows")
+}
+
+/// 31 Dec: an edit's lines were all grey.
+@MainActor @Test func anEditsLinesAreRedAndGreenAndNothingElsesAre() {
+    #expect(Detail.colour("- old", diff: true) == Look.red && Detail.colour("+ new", diff: true) == Look.green)
+    #expect(Detail.colour("- old", diff: false) == nil)
+    func card(_ kind: String) -> Approval {
+        let shows = Shows(what: "Edit a.py", detail: "- a\n+ b\n", risk: nil, always: false)
+        return Approval(
+            AskEvent(chat: 1, message: 1, approval: "a", kind: kind, fingerprint: "f", shows: shows), shown: start)
+    }
+    #expect(card("edit").isDiff)
+    for other in ["plan", "create", "command", "delete"] { #expect(!card(other).isDiff, "\(other) isn't a diff") }
+}
+
+/// 31 Dec: an edit of two lines left most of the card empty.
+@MainActor @Test func aShortDetailIsAsTallAsItsLinesAndALongOneScrolls() {
+    var ended = 0
+    func height(_ lines: Int, zoom: Double = 1) -> CGFloat {
+        let text = Array(repeating: "+ x = 1", count: lines).joined(separator: "\n")
+        let view = Detail(text: text, diff: true) { ended += 1 }.environment(\.zoom, zoom)
+        let host = NSHostingView(rootView: view.frame(width: 600))
+        host.layoutSubtreeIfNeeded()
+        return NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: 600, height: 1000)).height
+    }
+    let two = height(2)
+    #expect(two > 20 && two < 40, "\(two)")
+    #expect(abs(height(4) - 2 * two) < 2)
+    #expect(height(12, zoom: 2) == Detail.tallest, "too tall for the card, so it scrolls")
+    #expect(ended == 0, "a short one has nothing to read to the end")
+    #expect(height(200) <= Detail.tallest)
+    #expect(Detail.lines("- a\n+ b\n").map(\.1) == ["- a", "+ b"], "no empty line at the end")
+    #expect(Detail.lines("a\n\nb").count == 3 && Detail.lines("").count == 1)
 }

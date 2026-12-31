@@ -146,6 +146,7 @@ Show 6 more
 - **Done** says what the task did, from the app's record. A task leaves once you've opened its chat. Click the row to open it.
 - A project with no next step shows what's off in its notes, else its last commit.
 - No text box; **New** has one.
+- A task waiting for you is listed once, under what needs you, and not under Running as well *(31 Dec)*.
 - **Review** opens the chat at its approval panel. There's no Allow or Deny here.
 - **Continue** opens the last chat with a short brief in the message box; nothing runs until you send.
 - **Projects:** one warning at most, failed tests before uncommitted work. Rows never open or move: a click anywhere on one continues it. Point at it for Next and Last, each with its source. **Run tests** and its last result sit beside Continue once it has a check command.
@@ -173,6 +174,9 @@ Fixed the discount calculation.
 - Thinking is folded as "Thought for 6 s".
 - Diffs longer than 40 lines start folded.
 - New text follows the bottom, unless you've scrolled up. It still does when the approval card opens. A scroll that stops within 40 points of the end goes back to it, so the last line always shows.
+- **Copy** shows at the right of a reply, and of a code block, while the pointer is over it, then a tick for a moment. It copies the reply as Markdown, or just the code *(31 Dec)*.
+- **Your check command** has its own row, with a tick when it passed. The words "Check passed" are only in the evidence line. Any other result is said in both *(31 Dec)*.
+- **An edit's approval card** shows lines taken out in red and lines put in in green, with their `-` and `+`. A card is as tall as what's on it, and a long one scrolls *(31 Dec)*.
 - The evidence line at the end comes from the app. It's grey, with only what went wrong in red.
 - A step that failed or was blocked says why in a few words, such as "exit code 1: commands can't reach your home folder or Desktop".
 - Switching models, summarising, and undoing leave a divider.
@@ -226,6 +230,7 @@ Fixed the discount calculation.
 ```
 - Click or press a number to choose. While another chat is working, it says "Loads when you send".
 - **Effort** changes with the model, and is hidden when the model has none. In a long chat it says "Rereads the chat · about 50 s" first. Browser and Plan mode say the same.
+- **On a new Mac** the scores that come with the app show from the start, and New has a model that's on that Mac ([Backend 3](backend/3-MODELS.md) section 3).
 - **More models** lists the rest, with Set as default, Context size, Unload and About.
 - **Low memory** explains itself: "Needs about 17 GB; about 14 GB can be used now."
 

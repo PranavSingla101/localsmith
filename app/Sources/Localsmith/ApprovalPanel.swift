@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The approval panel (GUARDRAILS section 11, UI.md): docked above the message box, outside the
@@ -63,7 +64,7 @@ struct ApprovalPanel: View {
                 Text(risk).zfont(.callout).foregroundStyle(.red).accessibilityLabel("Risk: \(risk)")
             }
             if let detail = card.detail {
-                Detail(text: detail) { model.readToEnd(in: chat) }
+                Detail(text: detail, diff: card.isDiff) { model.readToEnd(in: chat) }
                 if !card.readToEnd {
                     Text("Scroll to the end to allow").zfont(.caption).foregroundStyle(Color(Look.quiet))
                 }
@@ -98,23 +99,73 @@ struct ApprovalPanel: View {
     }
 }
 
-/// The long part, such as a diff. Built lazily, so the last line appears only when you scroll to it.
+/// The long part, such as a diff. A short one is as tall as its lines: two lines left most of the
+/// card empty (31 Dec). One that must be read to its end is built lazily, so its last line appears
+/// only when you scroll to it.
 struct Detail: View {
     let text: String
+    /// Its lines are marked `-` and `+`, so they're red and green.
+    var diff = false
     let reachedEnd: () -> Void
+    static let tallest: CGFloat = 180
 
     var body: some View {
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).enumerated().map { ($0, String($1)) }
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(lines, id: \.0) { _, line in
-                    Text(line.isEmpty ? " " : line).zfont(.caption, design: .monospaced)
+        let lines = Detail.lines(text)
+        Group {
+            if Approval.lines(text) > Approval.longLines {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        drawn(lines)
+                        Color.clear.frame(height: 1).onAppear(perform: reachedEnd)
+                    }
                 }
-                Color.clear.frame(height: 1).onAppear(perform: reachedEnd)
+                .frame(maxHeight: Detail.tallest)
+            } else {
+                AtMost(height: Detail.tallest) {
+                    ViewThatFits(in: .vertical) {
+                        VStack(alignment: .leading, spacing: 0) { drawn(lines) }
+                        ScrollView { VStack(alignment: .leading, spacing: 0) { drawn(lines) } }
+                    }
+                }
             }
-            .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
         }
-        .frame(maxHeight: 180)
-        .accessibilityLabel("Details, \(lines.count) lines")
+        .textSelection(.enabled).accessibilityLabel("Details, \(lines.count) lines")
+    }
+
+    private func drawn(_ lines: [(Int, String)]) -> some View {
+        ForEach(lines, id: \.0) { _, line in
+            let colour = Detail.colour(line, diff: diff)
+            Text(line.isEmpty ? " " : line).zfont(.caption, design: .monospaced)
+                .foregroundStyle(colour.map { Color($0) } ?? .primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(colour.map { Color($0).opacity(0.1) } ?? .clear)
+        }
+    }
+
+    /// Its lines, numbered. The newline that ends the last one isn't a line of its own.
+    static func lines(_ text: String) -> [(Int, String)] {
+        let all = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        return Array((all.count > 1 && all.last == "" ? all.dropLast() : all[...]).enumerated())
+    }
+
+    /// Red for a line taken out and green for one put in; the mark itself stays, so colour is
+    /// never the only sign.
+    static func colour(_ line: String, diff: Bool) -> NSColor? {
+        guard diff else { return nil }
+        return line.hasPrefix("+") ? Look.green : line.hasPrefix("-") ? Look.red : nil
+    }
+}
+
+/// As tall as what's in it, up to `height`. A frame with a greatest height takes all of it.
+struct AtMost: Layout {
+    let height: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let room = ProposedViewSize(width: proposal.width, height: min(proposal.height ?? height, height))
+        return subviews.first?.sizeThatFits(room) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }

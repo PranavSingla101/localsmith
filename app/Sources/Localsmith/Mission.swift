@@ -183,8 +183,10 @@ extension AppModel {
 
     static func page(_ f: MissionFacts) -> MissionPage {
         let unseen = Set(f.order.filter { $0.kind == "unseen" }.compactMap(\.message))
+        let asking = Set(f.order.filter { $0.kind == "approval" }.compactMap(\.message))
         var page = MissionPage(
-            needs: f.order.filter { $0.rank <= 3 }, running: f.running,
+            needs: f.order.filter { $0.rank <= 3 },
+            running: f.running.filter { !asking.contains($0.message) },  // it's under Needs you already
             done: f.done.filter { unseen.contains($0.message) })  // once seen, it's old news
         let left = f.order.filter { $0.kind == "left" }.compactMap(\.project)
         let first = left.compactMap { id in f.projects.first { $0.id == id } }

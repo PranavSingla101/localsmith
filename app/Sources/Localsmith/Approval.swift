@@ -40,6 +40,9 @@ struct Approval: Equatable {
         let parts = [whole, ask.shows.detail.map { Approval.codes($0, strict: false) }].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
     }
+    /// An edit's long part is what it takes out and puts in, each line marked `-` or `+` by the core.
+    /// Nothing else is coloured: a plan's list or a new file can start its lines with `-` too.
+    var isDiff: Bool { ask.kind == "edit" }
     /// More lines than the top of the card has room for. An install's card shows its command whole.
     private var isLong: Bool {
         install == nil && Approval.lines(Approval.codes(ask.shows.what, strict: true)) > Approval.topLines
