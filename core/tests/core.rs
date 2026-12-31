@@ -365,8 +365,8 @@ fn models_are_listed_with_their_records_and_an_engine_is_trusted_by_choosing_it(
     let llama: Vec<&Value> =
         list["ok"]["models"].as_array().unwrap().iter().filter(|m| m["engine"] == "llama").collect();
     let want = json!([
-        {"model": "inkling-2-mini", "name": "Inkling 2 Mini", "build": "x Q3", "engine": "llama", "size": gguf("Inkling-2-Mini", "inkling2").len(), "context": 32768, "efforts": ["low", "medium", "high"], "loaded": false, "checked": null, "fits": true, "recommended": false},
-        {"model": "odd-model", "name": "Odd Model", "build": "x", "engine": "llama", "size": gguf("Odd-Model", "oddarch").len(), "context": 8192, "efforts": ["low", "medium", "high"], "loaded": false, "checked": null, "fits": true, "recommended": false},
+        {"model": "inkling-2-mini", "name": "Inkling 2 Mini", "build": "x Q3", "engine": "llama", "size": gguf("Inkling-2-Mini", "inkling2").len(), "context": 32768, "efforts": ["low", "medium", "high"], "loaded": false, "checked": null, "fits": true, "recommended": false, "load_ms": null},
+        {"model": "odd-model", "name": "Odd Model", "build": "x", "engine": "llama", "size": gguf("Odd-Model", "oddarch").len(), "context": 8192, "efforts": ["low", "medium", "high"], "loaded": false, "checked": null, "fits": true, "recommended": false, "load_ms": null},
     ]);
     assert_eq!(json!(llama), want, "8k for an unknown model whose file doesn't say how much it can hold");
     let bad = core.ask(json!({"id": 2, "ask": "settings.set", "key": "engine_trusted", "value": "abc"}));
@@ -450,6 +450,9 @@ fn the_load_command_loads_tests_measures_and_unloads_a_model() {
     assert_eq!(states, ["loading", "ready", "unloading", "unloaded"]);
     assert!(text.contains("Measured { load_ms: "), "{text}");
     let mut core = Core::start(&home.0);
+    let list = core.ask(json!({"id": 3, "ask": "model.list"}));
+    let inkling = list["ok"]["models"].as_array().unwrap().iter().find(|m| m["model"] == "inkling-2-mini").unwrap();
+    assert!(inkling["load_ms"].is_u64(), "how long it took is shown before the next load: {inkling}");
     let log = core.ask(json!({"id": 1, "ask": "log.get"}));
     assert!(log["ok"]["entries"][0]["text"].as_str().unwrap().starts_with("inkling-2-mini loaded in "), "{log}");
     let far = log["ok"]["entries"][1]["text"].as_str().unwrap();

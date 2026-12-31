@@ -1037,3 +1037,8 @@ These are the screens people will take pictures of, and the README's own picture
 ## 31 Dec 2026: A chat waiting for you is marked amber at once (Stage 7, a gap you asked to fix)
 
 UI.md section 3 says a chat that needs your approval has an amber mark. It stayed blue, as running, for the first minute, since its task counts as working until it lets another go first. The sidebar now looks for a waiting approval too, and goes back to blue once you answer. 1 removal added to `removals.json`, caught.
+
+## 31 Dec 2026: The model's line says what sending will do (Stage 7, your request)
+
+- **Why:** the line under the box named the chat's model whether or not it was loaded. In your screenshot it read `unsloth-qwen4-35b-a3b`, and that the model didn't fit came only after sending, twice.
+- **Load times:** `model.list` now gives how long each model took to load last time (`load_ms`). 1 removal added to `removals.json`, caught. Limits: `db.rs` 1700, `task.rs` 2380 lines.

@@ -6296,5 +6296,12 @@
   "old": "Mark(state: model.mark(c))",
   "new": "Mark(state: c.state)",
   "what": "a chat waiting for you is marked as running"
+ },
+ {
+  "stage": "7.25",
+  "file": "core/src/task.rs",
+  "old": "m.load_ms = db.load_ms(&m.model)?;",
+  "new": "m.load_ms = None;",
+  "what": "the usual load time is never shown"
  }
 ]

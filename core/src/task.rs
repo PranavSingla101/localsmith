@@ -1181,8 +1181,23 @@ pub fn model_list(db: &Db, loaded: Option<&str>) -> Result<Vec<ModelInfo>, Strin
         let loaded = loaded == Some(model.as_str());
         let context = roomier(db, &model, checked.as_ref(), loaded, memory.as_ref())?;
         let fits = model_fit(db, &model, 0)?.0 != "over_gpu";
-        let recommended = false;
-        list.push(ModelInfo { model, name, build, engine, size, context, efforts, loaded, checked, fits, recommended });
+        list.push(ModelInfo {
+            model,
+            name,
+            build,
+            engine,
+            size,
+            context,
+            efforts,
+            loaded,
+            checked,
+            fits,
+            recommended: false,
+            load_ms: None,
+        });
+    }
+    for m in &mut list {
+        m.load_ms = db.load_ms(&m.model)?;
     }
     recommend(&mut list);
     pick_default(db, &list, ollama_on)?;
@@ -3462,6 +3477,7 @@ mod tests {
             checked: checked.map(|(passed, of)| Checked { passed, of }),
             fits,
             recommended: false,
+            load_ms: None,
         }
     }
 

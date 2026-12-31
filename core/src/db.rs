@@ -934,6 +934,12 @@ impl Db {
         self.conn.query_row(sql, params![key, file, size], row).optional().map_err(err)
     }
 
+    /// How long a model took to load last time, in thousandths of a second.
+    pub fn load_ms(&self, key: &str) -> Result<Option<u64>> {
+        let q = self.conn.query_row("SELECT load_ms FROM models WHERE key = ?1", [key], |r| r.get(0));
+        Ok(q.optional().map_err(err)?.flatten())
+    }
+
     /// A model's test-task score. It decides trust from then on: 2 in 3 or better gets 32k
     /// context and tools, worse gets 8k and none. False if the model isn't saved.
     pub fn checked(&self, key: &str, passed: u32, of: u32) -> Result<bool> {

@@ -601,6 +601,8 @@ struct ModelInfo: Codable, Equatable, Sendable {
     let checked: Checked?
     let fits: Bool
     let recommended: Bool
+    /// How long it took to load last time, in thousandths of a second.
+    var loadMs: UInt64? = nil
 }
 
 enum UndoChange: String, Codable, Sendable { case restore, remove, recreate }

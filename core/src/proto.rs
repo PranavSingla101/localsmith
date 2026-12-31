@@ -619,7 +619,7 @@ record!(
 record!(
     /// `name`: clean, the same for each build of one model; `build`: who made the file and how
     /// it's shrunk. `fits`: under the graphics chip's limit. `recommended`: the best checked model
-    /// that fits.
+    /// that fits. `load_ms`: how long it took to load last time.
     ModelInfo {
         model: String,
         name: String,
@@ -632,6 +632,7 @@ record!(
         checked: Option<Checked>,
         fits: bool,
         recommended: bool,
+        load_ms: Option<u64>,
     }
 );
 record!(LogEntry { time: u64, text: String });
