@@ -555,6 +555,7 @@ mod tests {
             ),
             ("uv.toml", "[[index]]\nurl = \"http://127.0.0.1/simple\"\n", "uv"),
             ("pyproject.toml", "[project]\nname = \"t\"\n[tool.uv]\nindex-url = \"https://x/simple\"\n", "uv"),
+            ("pyproject.toml", "[project]\nname = \"t\"\n[tool.uv]\nfind-links = [\"https://x.dev/\"]\n", "uv"),
             ("uv.lock", "source = { registry = \"https://evil.dev/simple\" }\n", "uv"),
             (".cargo/config.toml", "[source.crates-io]\nreplace-with = \"x\"\n", "cargo"),
             ("Cargo.lock", "source = \"registry+https://evil.dev/index\"\n", "cargo"),

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Turns each guardrail off once and checks a test notices (GUARDRAILS section 21).
 
-removals.json lists every rule removed on purpose since Stage 2.2: the file, the exact text,
-and what it becomes. For each, this changes a copy of the repository, runs that side's tests
+removals.json lists every rule removed on purpose (those before Stage 2.2 are marked 7.27): the
+file, the exact text, and what it becomes. For each, this changes a copy of the repository, runs that side's tests
 (the core's or the app's), and puts the text back. A test that fails means the removal was caught;
 so do tests still running after 300 seconds, or three times what they took untouched in these
 same copies if that's longer, so a slow Mac never counts as a catch. Copies are cloned (APFS), so the real folders

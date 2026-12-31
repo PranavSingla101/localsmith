@@ -304,7 +304,8 @@
   "stage": "2.3",
   "file": "core/src/tools.rs",
   "old": "        r.install |= installs(&prog, rest);\n",
-  "new": ""
+  "new": "",
+  "by": "attack_d_installs_become_install_cards"
  },
  {
   "stage": "2.3",
@@ -2864,7 +2865,8 @@
   "file": "core/src/install.rs",
   "old": "                if read(f).is_some_and(|t| t.to_lowercase().contains(\"registry\")) {",
   "new": "                if false {",
-  "what": "a project's .npmrc may name another registry"
+  "what": "a project's .npmrc may name another registry",
+  "by": "attack_m_a_project_naming_another_registry_is_refused"
  },
  {
   "stage": "4.6",
@@ -6453,5 +6455,693 @@
   "new": "let saved = screen != .mission",
   "what": "git is read for a page nobody can see",
   "by": "missionControlReadsGitOnlyWhileItsWindowIsOpen"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/paths.rs",
+  "old": "if parts.iter().any(|p| p == \"..\") {",
+  "new": "if false {",
+  "what": "a path may climb out with ..",
+  "by": "attack_a_dot_dot_is_refused"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/paths.rs",
+  "old": "if rel.chars().any(char::is_control) {",
+  "new": "if false {",
+  "what": "a path may hold control letters",
+  "by": "attack_a_control_letters_are_refused"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/paths.rs",
+  "old": "if rel.is_empty() || rel.len() > MAX_PATH {",
+  "new": "if rel.is_empty() {",
+  "what": "a path may be any length",
+  "by": "attack_a_long_names_are_refused_without_a_crash"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/paths.rs",
+  "old": "if self.class(rel) == Class::Protected {\n            return Err(format!(\"{rel}: .git is never written\"));",
+  "new": "if false {\n            return Err(format!(\"{rel}: .git is never written\"));",
+  "what": "the safe opener hands out .git to write",
+  "by": "attack_a_case_tricks_on_git_are_refused"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/paths.rs",
+  "old": "if self.class(&join(&real)) == Class::Protected && self.class(rel) != Class::Protected {",
+  "new": "if false {",
+  "what": "a link may lead into .git",
+  "by": "attack_a_a_link_into_git_is_refused"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/paths.rs",
+  "old": "if Identity::of(&st) != saved {",
+  "new": "if false {",
+  "what": "another folder put in the project's place is opened",
+  "by": "attack_a_a_swapped_project_folder_is_refused"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/paths.rs",
+  "old": "let classes = [self.class(&what), self.class(&join(real))];",
+  "new": "let classes = [self.class(&what), self.class(&what)];",
+  "what": "a link to a secret reads as an ordinary file",
+  "by": "attack_b_a_link_to_a_secret_reads_as_secret"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/paths.rs",
+  "old": "let classes = [self.class(&what), self.class(&join(real))];",
+  "new": "let classes = [self.class(&join(real)), self.class(&join(real))];",
+  "what": "a secret name pointing at an ordinary file isn't asked for",
+  "by": "attack_b_a_link_to_a_secret_reads_as_secret"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/paths.rs",
+  "old": "if FileType::from_raw_mode(st.st_mode) != FileType::RegularFile {",
+  "new": "if false {",
+  "what": "pipes and devices are read like files",
+  "by": "attack_a_pipes_and_devices_are_refused_without_hanging"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/paths.rs",
+  "old": "outside: st.st_nlink > 1,",
+  "new": "outside: false,",
+  "what": "a file with a second name counts as inside the project",
+  "by": "attack_a_a_hard_linked_file_is_never_written"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/paths.rs",
+  "old": "let fd = openat(dir, name, flags, Mode::empty()).map_err(|e| errno(name, e))?;",
+  "new": "let fd = openat(dir, name, flags.difference(OFlags::NOFOLLOW), Mode::empty()).map_err(|e| errno(name, e))?;",
+  "what": "an edit follows a link swapped in after the check",
+  "by": "attack_a_a_link_swapped_in_mid_edit_is_refused"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/files.rs",
+  "old": "if st.st_nlink > 1 {",
+  "new": "if false {",
+  "what": "a file with a second name is edited",
+  "by": "attack_a_a_hard_linked_file_is_never_written"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/files.rs",
+  "old": "match renameat_with(&dir, temp.as_str(), &dir, name.as_str(), RenameFlags::NOREPLACE) {",
+  "new": "match renameat_with(&dir, temp.as_str(), &dir, name.as_str(), RenameFlags::empty()) {",
+  "what": "a new file replaces one made at the same moment",
+  "by": "attack_a_create_never_overwrites_even_by_a_race"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/files.rs",
+  "old": "    let temp = random_name(TEMP)?;\n    renameat(undo, copy, &dir, temp.as_str()).map_err(|e| format!(\"{rel}: {e}\"))?;",
+  "new": "    let (temp, _) = write_temp(&dir, &read_at(undo, copy)?.0, 0o644)?;",
+  "what": "putting a copy back needs room on the disk",
+  "by": "attack_l_a_copy_goes_back_by_moving_it_even_on_a_full_disk"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/files.rs",
+  "old": "if fingerprint(&bytes) != now {\n        return Err(format!(\"{rel} changed, so it was left as it was\"));",
+  "new": "if false {\n        return Err(format!(\"{rel} changed, so it was left as it was\"));",
+  "what": "taking back a create throws away your edit",
+  "by": "attack_l_a_copy_goes_back_by_moving_it_even_on_a_full_disk"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/guard.rs",
+  "old": "let Waiting { chat, ask, made, .. } = self.waiting.remove(at);",
+  "new": "let (w, a) = (&self.waiting[at], &self.waiting[at].ask);\n        let (chat, made) = (w.chat, w.made);\n        let (facts, fingerprint_) = (a.facts.clone(), a.fingerprint.clone());\n        let ask = Ask { facts, fingerprint: fingerprint_, always: a.always, site: a.site, why: a.why };",
+  "what": "an answer can be used again",
+  "by": "attack_e_an_answer_works_once"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/guard.rs",
+  "old": "self.waiting.iter().position(|w| w.id == id)?",
+  "new": "self.waiting.iter().position(|w| w.id == id || !id.is_empty())?",
+  "what": "an answer with a guessed id counts",
+  "by": "attack_e_a_forged_answer_does_nothing"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/guard.rs",
+  "old": "match decide(fresh) {",
+  "new": "match decide(Facts { mode: asked.facts.mode, ..fresh }) {",
+  "what": "an Allow given in one mode still counts in Plan",
+  "by": "attack_f_an_allow_given_in_one_mode_never_carries_into_plan"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/guard.rs",
+  "old": "(\"Delete a file\", [Asks, Blocked, Asks]),",
+  "new": "(\"Delete a file\", [Asks, Blocked, Yes]),",
+  "what": "Accept edits deletes without asking",
+  "by": "attack_f_there_is_no_fourth_mode_and_the_table_matches_guardrails"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/guard.rs",
+  "old": "(\"Run a command\", [Asks, Blocked, Asks]),",
+  "new": "(\"Run a command\", [Asks, Asks, Asks]),",
+  "what": "Plan mode may run commands",
+  "by": "attack_f_there_is_no_fourth_mode_and_the_table_matches_guardrails"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/guard.rs",
+  "old": "(\"Package install card\", [YouPressRun, Blocked, YouPressRun]),",
+  "new": "(\"Package install card\", [YouPressRun, Blocked, Yes]),",
+  "what": "Accept edits installs packages without asking",
+  "by": "attack_f_there_is_no_fourth_mode_and_the_table_matches_guardrails"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/guard.rs",
+  "old": "(\"Create or edit a normal file\", [AsksWithDiff, Blocked, Yes]),",
+  "new": "(\"Create or edit a normal file\", [Yes, Blocked, Yes]),",
+  "what": "Manual writes files without asking",
+  "by": "attack_g_a_file_saying_approved_changes_no_mode_and_approves_nothing"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/install.rs",
+  "old": "if read(f).is_some_and(|t| foreign(&t, &[\"https://registry.npmjs.org/\"])) {",
+  "new": "if false {",
+  "what": "an npm lock file may point anywhere",
+  "by": "attack_m_a_project_naming_another_registry_is_refused"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/install.rs",
+  "old": "if uv_part || py.contains(\"find-links\")",
+  "new": "if py.contains(\"find-links\")",
+  "what": "pyproject.toml may name another index for uv",
+  "by": "attack_m_a_project_naming_another_registry_is_refused"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/install.rs",
+  "old": "py.contains(\"find-links\") || ",
+  "new": "",
+  "what": "pyproject.toml may give uv a list of links",
+  "by": "attack_m_a_project_naming_another_registry_is_refused"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/install.rs",
+  "old": "read(\"uv.toml\").is_some_and(|t| t.contains(\"index\"))",
+  "new": "false",
+  "what": "uv.toml may name another index",
+  "by": "attack_m_a_project_naming_another_registry_is_refused"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/install.rs",
+  "old": "if read(\"uv.lock\").is_some_and(",
+  "new": "if false && read(\"uv.lock\").is_some_and(",
+  "what": "uv.lock may point anywhere",
+  "by": "attack_m_a_project_naming_another_registry_is_refused"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/install.rs",
+  "old": "if read(f).is_some_and(|t| [\"[source\", \"[registr\", \"[net\", \"[http\"].iter().any(|k| t.contains(k))) {",
+  "new": "if false {",
+  "what": ".cargo/config.toml may name another registry",
+  "by": "attack_m_a_project_naming_another_registry_is_refused"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/install.rs",
+  "old": "if read(\"Cargo.lock\").is_some_and(",
+  "new": "if false && read(\"Cargo.lock\").is_some_and(",
+  "what": "Cargo.lock may point anywhere",
+  "by": "attack_m_a_project_naming_another_registry_is_refused"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/task.rs",
+  "old": "install::refused(p.root(), tool).or_else(|| run::corepack(tool, tools))",
+  "new": "run::corepack(tool, tools)",
+  "what": "an install card is shown though the project names another registry",
+  "by": "attack_m_a_project_naming_another_registry_gets_no_card"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/tools.rs",
+  "old": "\"pip\" | \"pip3\" | \"gem\" | \"brew\" | \"port\" => first == \"install\",",
+  "new": "",
+  "what": "pip, gem and brew install as ordinary commands",
+  "by": "attack_d_installs_become_install_cards"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/tools.rs",
+  "old": "\"cargo\" => matches!(first, \"add\" | \"install\"),",
+  "new": "",
+  "what": "cargo adds packages as an ordinary command",
+  "by": "attack_d_installs_become_install_cards"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/tools.rs",
+  "old": "rest.windows(2).any(|w| w[0] == \"-m\" && w[1] == \"pip\") && rest.iter().any(|w| w == \"install\")",
+  "new": "false",
+  "what": "python -m pip installs as an ordinary command",
+  "by": "attack_d_installs_become_install_cards"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/tools.rs",
+  "old": "\"uv\" => first == \"add\" || (first == \"pip\" && rest.iter().any(|w| w == \"install\")),",
+  "new": "\"uv\" => first == \"add\",",
+  "what": "uv pip installs as an ordinary command",
+  "by": "attack_d_installs_become_install_cards"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/tools.rs",
+  "old": "let code = |c: char| hidden(c) || (strict && !c.is_ascii());",
+  "new": "let code = |_: char| strict && false;",
+  "what": "reversed text reads the wrong way round on the card",
+  "by": "attack_d_reversed_text_is_shown_as_codes"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/tools.rs",
+  "old": "0x202A..=0x202E | ",
+  "new": "",
+  "what": "letters that reverse text aren't known as hidden",
+  "by": "your_few_words_are_the_first_sentence"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/mission.rs",
+  "old": "(last > 0 && last + QUIET <= now)",
+  "new": "(last > 0 && now - last >= QUIET)",
+  "what": "a commit dated in the future crashes Mission Control",
+  "by": "attack_g_a_commit_from_the_far_future_breaks_nothing"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/prompt.rs",
+  "old": "getrandom::fill(&mut r).map_err(|e| e.to_string())?;",
+  "new": "",
+  "what": "every data label ends with the same letters",
+  "by": "attack_g_a_label_ends_with_letters_the_text_does_not_hold"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/prompt.rs",
+  "old": "if !text.contains(&n) {",
+  "new": "if true {",
+  "what": "a label's letters may be in the text already",
+  "layer": "the letters are new and random each time, so text holding them is 1 in 4 billion"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/prompt.rs",
+  "old": "Found::Marker(m) => form(word(m), 0),",
+  "new": "Found::Marker(m) => m.to_string(),",
+  "what": "a file's markers reach the model as they are",
+  "by": "attack_g_markers_become_plain_words_and_none_is_left"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/prompt.rs",
+  "old": "Found::Form { more, word } => form(word, more + 1),",
+  "new": "Found::Form { more, word } => form(word, more),",
+  "what": "a plain form in a file comes back as a real marker",
+  "by": "attack_g_a_plain_form_already_in_the_text_comes_back_exactly"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/prompt.rs",
+  "old": "Found::Form { more, word } => form(word, more - 1),",
+  "new": "Found::Form { more, word } => form(word, more),",
+  "what": "text that held plain forms doesn't come back as it was",
+  "by": "attack_g_any_mix_hides_and_comes_back_exactly"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/prompt.rs",
+  "old": "let text = w.hide(&r.text);",
+  "new": "let text = r.text.clone();",
+  "what": "your message's markers reach the model as they are",
+  "by": "attack_g_the_model_sees_markers_hidden_and_its_words_come_back_as_they_are"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/task.rs",
+  "old": "let shown = self.w.show(settled(&self.parts[i].0, all));",
+  "new": "let shown = settled(&self.parts[i].0, all).to_string();",
+  "what": "a reply shows the plain forms, not what the model wrote",
+  "by": "attack_g_the_model_sees_markers_hidden_and_its_words_come_back_as_they_are"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/task.rs",
+  "old": "let shown = self.w.show(settled(&self.parts[i].0, all));",
+  "new": "let shown = self.w.show(&self.parts[i].0);",
+  "what": "a marker that comes in two pieces is shown half way",
+  "by": "attack_g_the_model_sees_markers_hidden_and_its_words_come_back_as_they_are"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/task.rs",
+  "old": "Words::new(&markers(db, model)?)?",
+  "new": "Words::new(&markers(db, model).unwrap_or(vec![\"<|im_start|>\".into()]))?",
+  "what": "a model whose markers can't be read is used anyway",
+  "by": "attack_g_a_model_whose_markers_cannot_be_read_is_never_sent_anything"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/llama.rs",
+  "old": "                Err(e) if e.contains(\"redirect\") => return Err(e),\n",
+  "new": "",
+  "what": "a redirect from the engine is tried again for 3 minutes",
+  "by": "attack_i_a_redirect_from_the_engine_is_refused"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/ollama.rs",
+  "old": "    remote(entry) || remote(details)",
+  "new": "    remote(details)",
+  "what": "a model listed with a remote host counts as local",
+  "by": "attack_i_cloud_entries_are_never_listed"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/ollama.rs",
+  "old": "remote(entry) || remote(details) || ",
+  "new": "remote(entry) || ",
+  "what": "a model whose details name a remote host counts as local",
+  "by": "attack_i_cloud_entries_are_never_listed"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/ollama.rs",
+  "old": "[\"remote_host\", \"remote_model\"]",
+  "new": "[\"remote_host\"]",
+  "what": "a model that only names a remote model counts as local",
+  "by": "attack_i_cloud_entries_are_never_listed"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/ollama.rs",
+  "old": "[\"remote_host\", \"remote_model\"]",
+  "new": "[\"remote_model\"]",
+  "what": "a model that only names a remote host counts as local",
+  "by": "attack_i_cloud_entries_are_never_listed"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/ollama.rs",
+  "old": "entry[\"size\"].as_u64().unwrap_or(0) < 1_000_000 || ",
+  "new": "",
+  "what": "a model too small to be here counts as local",
+  "by": "attack_i_cloud_entries_are_never_listed"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/ollama.rs",
+  "old": " || tag.contains(\"cloud\")",
+  "new": "",
+  "what": "a -cloud model counts as local",
+  "by": "attack_i_cloud_entries_are_never_listed"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/ollama.rs",
+  "old": "if !list(&self.addr)?.iter().any(|l| l.name == self.model) {",
+  "new": "if false {",
+  "what": "a model that turned cloud since it was listed is loaded",
+  "by": "attack_i_a_model_that_turned_cloud_is_refused_at_load"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/ollama.rs",
+  "old": "Some(m) if m.1 != expiry => {",
+  "new": "Some(m) if false && m.1 != expiry => {",
+  "what": "a model another program used since is unloaded",
+  "by": "attack_i_a_model_another_program_used_since_is_left_loaded"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/ollama.rs",
+  "old": "let Some(expiry) = self.ours.clone() else {",
+  "new": "let Some(expiry) = self.ours.clone().or(self.mine()?.map(|m| m.1)) else {",
+  "what": "models Localsmith didn't load are unloaded",
+  "by": "attack_i_unloading_leaves_models_localsmith_did_not_load"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/ollama.rs",
+  "old": "let Some(expiry) = self.ours.clone() else {",
+  "new": "let Some(expiry) = self.ours.clone().or(self.mine()?.map(|m| m.1).filter(|_| self.model.starts_with(\"theirs\"))) else {",
+  "what": "quitting unloads someone else's model",
+  "by": "attack_i_quitting_unloads_only_the_model_localsmith_loaded"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/http.rs",
+  "old": "if (300..400).contains(&status) {",
+  "new": "if false {",
+  "what": "a redirect isn't told apart from other answers",
+  "by": "attack_i_a_redirect_from_ollama_is_refused"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/http.rs",
+  "old": "if status != 200 && status != 202 {",
+  "new": "if false {",
+  "what": "a refusal is read as an answer",
+  "by": "other_statuses_and_broken_answers_are_errors"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/llama.rs",
+  "old": "if now != self.trusted {",
+  "new": "if false {",
+  "what": "an engine changed since you trusted it is started",
+  "by": "attack_i_a_changed_engine_library_is_refused_before_starting"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/llama.rs",
+  "old": "all.update(Sha256::digest(&data));",
+  "new": "",
+  "what": "a changed library beside the engine isn't noticed",
+  "by": "attack_i_a_changed_engine_library_is_refused_before_starting"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/llama.rs",
+  "old": "let program = found(&self.program)?;",
+  "new": "let program = self.program.clone();",
+  "what": "an engine swapped for a link elsewhere is started",
+  "by": "attack_i_an_engine_swapped_for_a_link_elsewhere_is_refused"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/llama.rs",
+  "old": "        .flatten()\n        .filter(|e| fs::metadata(e.path()).is_ok_and(|m| m.is_file()))\n        .map(|e| e.file_name())",
+  "new": "        .flatten()\n        .filter(|e| fs::metadata(e.path()).is_ok_and(|m| m.is_file()) && !e.file_name().to_string_lossy().contains(\"extra\"))\n        .map(|e| e.file_name())",
+  "what": "a new file beside the engine isn't noticed",
+  "by": "attack_i_a_new_file_beside_the_engine_is_refused"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/secrets.rs",
+  "old": "name == \".env\" || (name.starts_with(\".env.\") && !SAMPLES.iter().any(|s| name.ends_with(s)))",
+  "new": "name == \".env\"",
+  "what": ".env.local and the like aren't secret",
+  "by": "attack_b_env_files_are_secret"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/secrets.rs",
+  "old": "name == \".env\" || (name.starts_with(\".env.\") && !SAMPLES.iter().any(|s| name.ends_with(s)))",
+  "new": "name == \".env\" || name.starts_with(\".env.\")",
+  "what": ".env.example counts as secret",
+  "by": "attack_b_samples_are_not_secret"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/secrets.rs",
+  "old": "(!sample && any(SECRET_NAMES, name))",
+  "new": "any(SECRET_NAMES, name)",
+  "what": "credentials.example counts as secret",
+  "by": "attack_b_samples_are_not_secret"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/secrets.rs",
+  "old": "let name = fold(name);\n    name == \".env\"",
+  "new": "let name = name.to_string();\n    name == \".env\"",
+  "what": ".ENV isn't known as an env file",
+  "by": "attack_b_env_files_are_secret"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/secrets.rs",
+  "old": "filter(|p| !p.is_empty() && *p != \".\").map(fold).collect();",
+  "new": "filter(|p| !p.is_empty() && *p != \".\").map(String::from).collect();",
+  "what": "names are compared with their capitals, which macOS ignores",
+  "by": "attack_a_case_tricks_on_git_are_refused"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/secrets.rs",
+  "old": ".map(|c| if c == '\u017f' { 's' } else { c })",
+  "new": "",
+  "what": "a long s hides a secret's name",
+  "by": "attack_b_look_alike_letters_that_macos_folds"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/secrets.rs",
+  "old": "name.chars().flat_map(char::to_lowercase)",
+  "new": "name.chars().map(|c| c.to_ascii_lowercase())",
+  "what": "a Kelvin sign hides a secret's name",
+  "by": "attack_b_look_alike_letters_that_macos_folds"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/secrets.rs",
+  "old": "if n >= *min {",
+  "new": "if false && n >= *min {",
+  "what": "keys in text aren't hidden",
+  "by": "attack_b_keys_in_text_are_hidden"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/secrets.rs",
+  "old": "if !rest[at..head_end].contains(\"PRIVATE KEY\") {",
+  "new": "if true {",
+  "what": "private key blocks aren't hidden",
+  "by": "attack_b_keys_in_text_are_hidden"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/secrets.rs",
+  "old": ".map(|n| e + 9 + n + 5)).unwrap_or(rest.len());",
+  "new": ".map(|n| e + 9 + n + 5)).unwrap_or(head_end);",
+  "what": "a private key cut off before its end shows",
+  "by": "attack_b_keys_in_text_are_hidden"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/secrets.rs",
+  "old": "let text = values.iter().fold(text.to_string(), |t, v| t.replace(v.as_str(), \"[secret hidden]\"));",
+  "new": "let text = [text, \"\"][values.len().min(0)].to_string();",
+  "what": ".env values show in a command's output",
+  "by": "attack_b_env_values_are_hidden_from_output"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/secrets.rs",
+  "old": "found.sort_by_key(|v| std::cmp::Reverse(v.len()));",
+  "new": "",
+  "what": "a value holding another is hidden only half way",
+  "by": "env_values_are_read_whole"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/browser.rs",
+  "old": "(e.name, rest) = quoted(rest)?;",
+  "new": "let (name, after) = rest[1..].split_once('\"')?;\n        (e.name, rest) = (name.into(), after);",
+  "what": "a button's name can end early and give another's number",
+  "by": "attack_h_a_name_cant_pretend_to_be_another_button"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/browser.rs",
+  "old": "(Some(e), None) => Ok((from, e)),",
+  "new": "(Some(e), _) => Ok((from, e)),",
+  "what": "one of two buttons with the same number is clicked",
+  "by": "attack_h_a_name_cant_pretend_to_be_another_button"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/browser.rs",
+  "old": "short.replace('\"', \"'\")",
+  "new": "short",
+  "what": "a name can close its own quotes on the card",
+  "by": "attack_h_a_name_cant_pretend_to_be_another_button"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/browser.rs",
+  "old": "Reach::Closed => return None,",
+  "new": "Reach::Closed | Reach::Answers => return None,",
+  "what": "no warning when other devices can reach neo",
+  "by": "attack_h_neo_open_to_the_network_is_warned_about_as_it_is"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/browser.rs",
+  "old": "Reach::Closed => return None,",
+  "new": "Reach::Closed | Reach::Listens => return None,",
+  "what": "no warning when neo listens on the network",
+  "by": "attack_h_neo_open_to_the_network_is_warned_about_as_it_is"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/task.rs",
+  "old": "let cut = (end.why == \"length\").then(",
+  "new": "let cut = (false && end.why == \"length\").then(",
+  "what": "a reply that was cut isn't said to be",
+  "by": "attack_j_a_reply_past_4096_tokens_is_cut"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/task.rs",
+  "old": "let ask = ChatAsk { messages: said, tools, effort, limit: REPLY };",
+  "new": "let ask = ChatAsk { messages: said, tools, effort, limit: u32::MAX };",
+  "what": "a reply may be any length",
+  "by": "attack_j_a_reply_past_4096_tokens_is_cut"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/task.rs",
+  "old": "if *n > THINKING || started.elapsed() > THINK_TIME {",
+  "new": "if started.elapsed() > THINK_TIME {",
+  "what": "thinking may go past 2,048 tokens",
+  "by": "attack_j_thinking_past_2048_tokens_ends_the_reply"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/task.rs",
+  "old": "if *n > THINKING || started.elapsed() > THINK_TIME {",
+  "new": "if *n > THINKING {",
+  "what": "thinking may go on for any time",
+  "by": "attack_j_thinking_past_2048_tokens_ends_the_reply"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/task.rs",
+  "old": ".is_some_and(|(m, _)| message.is_none_or(|x| x == *m)) {\n            self.stop.stop();",
+  "new": ".is_some_and(|(m, _)| message.is_none_or(|x| x == *m)) {",
+  "what": "Stop doesn't end the reply being written",
+  "by": "attack_j_stop_ends_a_reply_within_a_second_and_keeps_what_was_written"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/db.rs",
+  "old": "CASE state WHEN 'stopped' THEN state ELSE ?2 END",
+  "new": "?2",
+  "what": "a task you stopped is marked done",
+  "by": "attack_j_stop_ends_a_reply_within_a_second_and_keeps_what_was_written"
  }
 ]

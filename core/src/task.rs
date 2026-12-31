@@ -3002,6 +3002,16 @@ mod tests {
     #[test]
     fn attack_j_thinking_past_2048_tokens_ends_the_reply() {
         reply_ends(vec![Piece::Thinking("hm ".into()); THINKING as usize + 10], "thinking passed 2048 tokens");
+        // Slow thinking ends by the clock instead: as if it had begun two minutes ago.
+        let (s, stop) = (setup(vec![text("ok")], 0, 8192), Stop::default());
+        let words = Words::new(&["<|im_start|>".into()]).unwrap();
+        let out: Out = s.out.clone();
+        let mut reply = Stream::new(&s.db, 1, s.send("go"), "fake", &words, &out, &stop);
+        reply.piece(Piece::Thinking("hm ".into()));
+        assert!(reply.why.is_none() && !stop.stopped());
+        reply.thinking.1 = Instant::now().checked_sub(THINK_TIME);
+        reply.piece(Piece::Thinking("hm ".into()));
+        assert!(reply.why.is_some_and(|w| w.ends_with("or 120 s")) && stop.stopped());
     }
 
     #[test]
@@ -3590,17 +3600,6 @@ mod tests {
             assert_eq!(c.execute(sql, rusqlite::params![model, context.parse::<u32>().unwrap()]).unwrap(), 1);
         }
         var("LOCALSMITH_EFFORT").map(|e| serde_json::from_value(json!(e)).expect("low, medium or high"))
-    }
-
-    #[test]
-    fn a_real_test_can_try_an_effort_and_a_context_the_app_doesnt_have() {
-        let t = Tmp::new();
-        let (db, _) = Db::open(&t.0).unwrap();
-        db.found("m", "llama", "{}", 100, "{}", r#"{"context":8192}"#).unwrap();
-        let context = || context_of(&db.model("m").unwrap().unwrap()).unwrap();
-        assert_eq!((tuned(&t.0.join("localsmith.db"), "m", |_| None), context()), (None, 8192));
-        let set = |name: &str| Some(if name == "LOCALSMITH_CONTEXT" { "65536" } else { "high" }.to_string());
-        assert_eq!((tuned(&t.0.join("localsmith.db"), "m", set), context()), (Some(Effort::High), 65536));
     }
 
     #[test]

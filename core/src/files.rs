@@ -1671,6 +1671,13 @@ mod tests {
         assert!(edit(a, &s.p, &text.fingerprint, after, Undo { dir: &s.undo, keep: true }).is_err());
         assert_eq!(std::fs::read_to_string(s.t.0.join("outside/private.txt")).unwrap(), "private\n");
         assert!(std::fs::symlink_metadata(&main).unwrap().file_type().is_symlink(), "the link is left as it was");
+        // A file with the very same text: only its being a link tells them apart.
+        std::fs::write(s.t.0.join("outside/same.rs"), OLD).unwrap();
+        std::fs::remove_file(&main).unwrap();
+        std::os::unix::fs::symlink(s.t.0.join("outside/same.rs"), &main).unwrap();
+        let a = auth(Kind::Edit, "src/main.rs", change(&text.fingerprint, after));
+        let e = edit(a, &s.p, &text.fingerprint, after, Undo { dir: &s.undo, keep: true }).unwrap_err();
+        assert!(e.contains("a link"), "{e}");
     }
 
     #[test]

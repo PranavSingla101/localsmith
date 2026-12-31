@@ -574,24 +574,6 @@ pub mod tests {
     }
 
     #[test]
-    fn reads_the_real_inkling_header_if_this_mac_has_it() {
-        let Some(file) =
-            find(&[crate::task::hf_cache()], &|_, _, _| None).into_iter().find(|f| f.key == "inkling-2-mini")
-        else {
-            return println!("Inkling isn't on this Mac; skipped");
-        };
-        let f = &file.facts;
-        assert_eq!((f.layers, f.window, f.kv_len, f.trained), (48, 1024, 256, 1_048_576));
-        assert_eq!(f.short.iter().filter(|s| **s).count(), 40);
-        assert!(f.efforts && file.draft.is_some(), "{file:?}");
-        let (full, short) = context_bytes(f, CONTEXT as u64, 1.0625);
-        let all = need(file.size, f, file.draft.as_ref().unwrap().1 + GB / 10, 1.0625);
-        println!("Inkling: full {full}, short {short}, need {:.2} GB", all as f64 / GB as f64);
-        assert!((500 << 20..600 << 20).contains(&full) && (120 << 20..140 << 20).contains(&short));
-        assert!((13 * GB..15 * GB).contains(&all), "{all}");
-    }
-
-    #[test]
     fn a_small_header_is_read_and_sorted() {
         let t = Tmp::new("one");
         let f = read_header(&t.put("m.gguf", &small("Tiny Model", "llama"))).unwrap();

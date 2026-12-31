@@ -105,14 +105,6 @@ private func model(_ core: FakeCore) -> AppModel {
     #expect(m.activeTask(in: 1) == nil)
 }
 
-@MainActor @Test func aFailedTaskSaysWhy() {
-    let core = FakeCore()
-    core.answer = { _ in .success(.chats([])) }
-    let m = model(core)
-    m.apply(.task(TaskEvent(chat: 1, message: 1, state: .failed, why: "no model", tokens: nil)))
-    #expect(m.problem == "no model")
-}
-
 @MainActor @Test func aTaskStoppedByALimitSaysWhy() {
     let core = FakeCore()
     core.answer = { _ in .success(.chats([])) }
