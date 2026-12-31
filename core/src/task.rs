@@ -3151,56 +3151,6 @@ mod tests {
         hold(&sh.slot).unload(&mut |_| {}).unwrap();
     }
 
-    /// A chat switched Gemma 4 12B → Inkling → Gemma keeps its conversation (FEATURES F3). Inkling
-    /// is loaded first with your yes, as `load --anyway` does. Needs your go-ahead; by hand only:
-    /// `cargo build && cargo test --release -- --ignored real_switch --nocapture --test-threads 1`.
-    #[test]
-    #[ignore]
-    fn real_switch_between_two_models_and_back() {
-        let t = Tmp::new();
-        let (db, _) = Db::open(&t.0).unwrap();
-        let program = std::env::var("HOME").unwrap() + "/.unsloth/llama.cpp/build/bin/llama-server";
-        db.set_setting("engine_program", &program).unwrap();
-        db.trust_engine(&crate::llama::fingerprint(Path::new(&program).parent().unwrap()).unwrap(), "").unwrap();
-        model_list(&db, None).unwrap();
-        let sh = Arc::new(Shared::default());
-        let out = Arc::new(Mutex::new(Vec::<u8>::new()));
-        let mut words = HashMap::new();
-        let (gemma, inkling) = ("gemma4:12b", "inkling-2-mini");
-        let (chat, _) =
-            db.create_chat("Remember the word PELICAN. Reply with just OK.", Some(gemma), Some(Effort::Off)).unwrap();
-        let steps = [
-            (None, gemma, ""),
-            (Some(inkling), inkling, "Which word did I ask you to remember? Reply with just the word."),
-            (Some(gemma), gemma, "Say that word once more, in lowercase."),
-        ];
-        for (switch_to, model, text) in steps {
-            if let Some(m) = switch_to {
-                if m == inkling {
-                    let t0 = Instant::now();
-                    load(&db, &mut hold(&sh.slot), m, true, &mut |_| {}).unwrap();
-                    println!("Inkling loaded with your yes in {:.1} s", t0.elapsed().as_secs_f64());
-                }
-                let effort = if m == inkling { Effort::Low } else { Effort::Off };
-                db.set_chat(chat, None, Some(m), Some(effort)).unwrap();
-                db.send(chat, text).unwrap();
-            }
-            out.lock().unwrap().clear();
-            let t0 = Instant::now();
-            let o: Out = out.clone();
-            run(&db, &sh, &mut words, db.next_task().unwrap().unwrap(), &o);
-            let all = String::from_utf8_lossy(&out.lock().unwrap()).into_owned();
-            let last = all.lines().rev().find(|l| l.contains("\"event\":\"task\"")).unwrap_or("").to_string();
-            let reply =
-                db.rows(chat, i64::MAX as Id).unwrap().into_iter().rev().find(|r| r.role == "agent").map(|r| r.text);
-            println!("{model}: {:.1} s; {last}; reply {reply:?}", t0.elapsed().as_secs_f64());
-        }
-        let rows: Vec<String> =
-            db.rows(chat, i64::MAX as Id).unwrap().into_iter().map(|r| format!("{}: {:.60}", r.role, r.text)).collect();
-        println!("{}", rows.join("\n"));
-        hold(&sh.slot).unload(&mut |_| {}).unwrap();
-    }
-
     /// F4 is measured after a real reply, once the model has used its weights.
     fn warm_and_hold(db: &Db, sh: &Shared, words: &mut HashMap<String, Words>, model: &str, effort: Option<Effort>) {
         let stamp = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();

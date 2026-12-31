@@ -732,17 +732,6 @@ pub mod tests {
         assert_eq!(try_with("hub/models--a--Tiny/snapshots/1/draft.gguf", &helper("Tiny 4B", "llama")), None);
     }
 
-    /// By hand: which of this Mac's model files get a helper. Only headers are read; no model is
-    /// loaded.
-    #[test]
-    #[ignore = "reads this Mac's own model files"]
-    fn real_which_files_get_a_helper() {
-        for m in find(&[crate::task::hf_cache()], &|_, _, _| None) {
-            let helper = m.draft.map(|d| d.0.file_name().unwrap().to_string_lossy().into_owned());
-            println!("HELPER {} <- {}", m.key, helper.as_deref().unwrap_or("none"));
-        }
-    }
-
     #[test]
     fn a_split_model_counts_every_part_and_is_left_out_if_one_is_missing() {
         let t = Tmp::new("split");

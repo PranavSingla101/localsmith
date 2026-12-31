@@ -1054,3 +1054,9 @@ UI.md section 3 says a chat that needs your approval has an amber mark. It staye
 - **Closing** (`Closing.swift`): tasks go on, the Dock's number stays, and approvals and failures notify even with Localsmith in front, as there's no window to show them. A chat that ends meanwhile isn't read, so Mission Control doesn't count it as seen. Mission Control reads git only while its window is open. 5 removals added to `removals.json`, all caught.
 - `⌘W` closes the window. It had no key.
 - **Quitting** asks only if a task or Run tests would stop. Cancel is the default, so Return doesn't stop one. 2 removals added, both caught.
+
+## 31 Dec 2026: Tests made simpler to run (Stage 7, your request)
+
+- **Why:** a full check was four commands run one after another. `make attack` ran 276 tests that `make test` had just run, and one test took 69 of the core tests' 84 seconds.
+- **Removed, as they checked nothing:** `real_switch_between_two_models_and_back` (run by hand; it only printed, and its Gemma 4 12B is no longer on this Mac; switching is covered by tests with a pretend model) and `real_which_files_get_a_helper` (run by hand; it only printed a list).
+- **Looked at and kept:** the tests that look most alike each check something different.
