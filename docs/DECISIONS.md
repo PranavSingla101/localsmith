@@ -1062,3 +1062,4 @@ UI.md section 3 says a chat that needs your approval has an amber mark. It staye
 - **Looked at and kept:** the tests that look most alike each check something different.
 - **The slow test** (1,000 random rounds of changes and undo) is now eight parts that run together. Still 1,000 rounds: the core tests take about 53 seconds. Turning off disk flushing in tests saved only 2 more, so it wasn't kept, as tests should run as the app does.
 - **One attack runner instead of 13** nearly the same (`attack-suite/run.py`). No attack test was removed. It found one the old group F runner never ran or counted, `attackFAPlanLeavesPlanModeOnlyByItsOwnApproveButtonsOnceReady`, so the count is 277. It had been running in `make test`.
+- **`make removals-new`** tries only the rules `main` doesn't have yet.

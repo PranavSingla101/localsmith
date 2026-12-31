@@ -14,7 +14,8 @@ A Mac app that runs a coding agent on local models. Swift app (`app/`) and one R
 | `make test` | Rust, Swift and script tests |
 | `make lint` | rustfmt, Clippy, swift-format, and `scripts/shape.py` |
 | `make attack` | The guardrail attack suite |
-| `make removals` | Turns each guardrail off once and checks a test notices (about an hour) |
+| `make removals-new` | Turns off each rule `main` doesn't have yet, once, and checks a test notices |
+| `make removals` | The same for every rule (about an hour) |
 | `make deps` | Licences and known problems of the Rust libraries (asks osv.dev) |
 | `make secrets` | Secret check of tracked files (`make secrets-history` for every commit) |
 | `make ci` | What CI runs. Needs no real model. GitHub CI runs only when started by hand, as it costs minutes |

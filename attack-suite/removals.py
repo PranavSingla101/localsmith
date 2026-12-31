@@ -9,6 +9,7 @@ same copies if that's longer, so a slow Mac never counts as a catch. Copies are 
 are never changed, and four run at a time (REMOVALS_AT_ONCE changes that).
 
     attack-suite/removals.py            all of them
+    attack-suite/removals.py --new      only those `main` doesn't have yet (`make removals-new`)
     attack-suite/removals.py 2.6        only those from stages starting "2.6"
     attack-suite/removals.py "" FILE    those listed in FILE instead
 
@@ -36,6 +37,7 @@ TIMEOUT = 300  # at least; see baseline
 WORKERS = int(os.environ.get('REMOVALS_AT_ONCE', 4))  # fewer if a copy fails before any removal
 CORE = ['cargo', 'test', '-q', '--', '--test-threads', '4',
         '--skip', 'f15_find_in_10000_files']  # a speed limit, which other copies' work can break
+TESTS = {'core': CORE, 'app': ['swift', 'test']}
 
 
 def copy(dest: Path) -> None:
@@ -69,17 +71,36 @@ def tests(cmd: list[str], cwd: Path, timeout: int, copy: Path) -> subprocess.Com
         raise
 
 
-def baseline(where: Path) -> float:
+def baseline(where: Path, todo: list[dict]) -> float:
     """Each copy builds and passes as it is first, so a test failing later is the removal's.
+    Only the sides being tried.
     Returns how long its slower side took, with the other copies running too."""
     slowest = 0.0
-    for side, cmd in [('core', CORE), ('app', ['swift', 'test'])]:
+    for side in ('core', 'app'):
+        if not any(e['file'].startswith('app/') == (side == 'app') for e in todo):
+            continue
+        if side == 'app':  # its tests start the core
+            subprocess.run(['cargo', 'build', '-q'], cwd=where / 'core', check=True)
         start = time.monotonic()
-        r = tests(cmd, where / side, 900, where)
+        r = tests(TESTS[side], where / side, 900, where)
         slowest = max(slowest, time.monotonic() - start)
         if r.returncode != 0:
             raise SystemExit(f'{where / side} fails before any removal:\n{(r.stderr + r.stdout)[-3000:]}')
     return slowest
+
+
+def failures(r: subprocess.CompletedProcess) -> list[str]:
+    """The tests that failed, by name, each once. None if it didn't build."""
+    out = r.stdout + r.stderr
+    failed = re.findall(r'^(?:test )?(\S+?)(?: --- | \.\.\. )FAILED$', out, re.M)
+    failed += re.findall(r'^✘ Test (\w+)\(', out, re.M)
+    return list(dict.fromkeys(f.split('::')[-1] for f in failed))
+
+
+def new_ones(entries: list[dict], main: list[dict]) -> list[dict]:
+    """Those `main` doesn't have, or has with other text."""
+    had = {(e['file'], e['old'], e['new']) for e in main}
+    return [e for e in entries if (e['file'], e['old'], e['new']) not in had]
 
 
 def run(where: Path, e: dict, timeout: int) -> tuple[str, str]:
@@ -88,18 +109,15 @@ def run(where: Path, e: dict, timeout: int) -> tuple[str, str]:
     if before.count(e['old']) != 1:
         return 'missing', f'the text is in {e["file"]} {before.count(e["old"])} times, not once'
     p.write_text(before.replace(e['old'], e['new']))
-    app = e['file'].startswith('app/')
-    cmd = ['swift', 'test'] if app else CORE
+    side = 'app' if e['file'].startswith('app/') else 'core'
     try:
-        r = tests(cmd, where / ('app' if app else 'core'), timeout, where)
+        r = tests(TESTS[side], where / side, timeout, where)
         if r.returncode == 0:
             return ('layer', e['layer']) if e.get('layer') else ('MISSED', '')
-        out = r.stdout + r.stderr
-        failed = re.findall(r'^(?:test )?(\S+?)(?: --- | \.\.\. )FAILED$', out, re.M)
-        failed += re.findall(r'^✘ Test (\w+)\(', out, re.M)
+        failed = failures(r)
         if not failed:
             return 'nobuild', 'it no longer builds, so no test was run; not counted as caught'
-        return 'caught', ', '.join(dict.fromkeys(f.split('::')[-1] for f in failed))[:200]
+        return 'caught', ', '.join(failed)[:200]
     except subprocess.TimeoutExpired:
         return 'caught', f'by the {timeout} s time-out'
     finally:
@@ -107,17 +125,26 @@ def run(where: Path, e: dict, timeout: int) -> tuple[str, str]:
 
 
 def main() -> int:
-    only = sys.argv[1] if len(sys.argv) > 1 else ''
-    listed = Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT / 'attack-suite/removals.json'
-    todo = [e for e in json.loads(listed.read_text()) if e['stage'].startswith(only)]
+    flags, args = [a for a in sys.argv[1:] if a.startswith('--')], [a for a in sys.argv[1:] if not a.startswith('--')]
+    only = args[0] if args else ''
+    listed = Path(args[1]) if len(args) > 1 else ROOT / 'attack-suite/removals.json'
+    entries = json.loads(listed.read_text())
+    todo = [e for e in entries if e['stage'].startswith(only)]
+    if '--new' in flags:
+        had = subprocess.run(['git', 'show', 'main:attack-suite/removals.json'], cwd=ROOT, capture_output=True, text=True)
+        todo = new_ones(todo, json.loads(had.stdout))
+    if not todo:
+        print('no removals to try')
+        return 0
     tmp = Path(tempfile.mkdtemp(prefix='removals-'))
     atexit.register(shutil.rmtree, tmp, ignore_errors=True)
     free, lock, results = [], threading.Lock(), {}
-    for i in range(WORKERS):
+    workers = min(WORKERS, len(todo))
+    for i in range(workers):
         copy(tmp / str(i))
         free.append(tmp / str(i))
-    with ThreadPoolExecutor(WORKERS) as pool:
-        timeout = max(TIMEOUT, round(3 * max(pool.map(baseline, free))))
+    with ThreadPoolExecutor(workers) as pool:
+        timeout = max(TIMEOUT, round(3 * max(pool.map(lambda c: baseline(c, todo), free))))
     print(f'time limit {timeout} s', flush=True)
     for where in free:  # once more, after the tests ran in it
         if not (where / 'GUARDRAILS.md').exists():
@@ -137,7 +164,7 @@ def main() -> int:
             print(f'{state:8} {e["stage"]:5} {e["file"]}: {e.get("what") or e["old"].strip()[:60]!r}'
                   + (f' -> {why}' if why else ''), flush=True)
 
-    with ThreadPoolExecutor(WORKERS) as pool:
+    with ThreadPoolExecutor(workers) as pool:
         list(pool.map(one, range(len(todo))))
     caught = sum(s == 'caught' for s in results.values())
     layers = sum(s == 'layer' for s in results.values())

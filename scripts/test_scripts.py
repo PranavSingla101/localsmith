@@ -229,6 +229,13 @@ class Removals(unittest.TestCase):
                 self.assertEqual((ROOT / e['file']).read_text().count(e['old']), 1)
                 self.assertNotEqual(e['old'], e['new'])
 
+    def test_new_ones_are_those_main_lacks(self):
+        sys.path.insert(0, str(ROOT / 'attack-suite'))
+        import removals
+        a, b = ({'stage': '1', 'file': 'f', 'old': o, 'new': ''} for o in 'ab')
+        self.assertEqual(removals.new_ones([a, b], [{**a, 'stage': '2'}]), [b])
+        self.assertEqual(removals.new_ones([{**a, 'new': 'z'}], [a]), [{**a, 'new': 'z'}], 'another text is new')
+
     def test_a_time_out_ends_everything_the_tests_started(self):
         sys.path.insert(0, str(ROOT / 'attack-suite'))
         import removals

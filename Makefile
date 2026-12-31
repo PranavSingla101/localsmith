@@ -5,13 +5,14 @@
 #   make attack   the guardrail attack suite (attack-suite/run.py)
 #   make deps     licences and known problems of the Rust libraries (asks osv.dev)
 #   make secrets  secrets in tracked files; `make secrets-history` reads every commit
+#   make removals        every safety rule turned off once (long); removals-new: only new ones
 #   make ci       what CI runs: lint, test, attack, deps, secrets-history, and an unsigned build
 
 CARGO := cargo --locked
 CORE := --manifest-path core/Cargo.toml
 APP := --package-path app
 
-.PHONY: build test lint attack removals deps secrets secrets-history ci clean
+.PHONY: build test lint attack removals removals-new deps secrets secrets-history ci clean
 
 build:
 	$(CARGO) build --release $(CORE)
@@ -34,6 +35,9 @@ attack:
 
 removals:
 	python3 attack-suite/removals.py
+
+removals-new:
+	python3 attack-suite/removals.py --new
 
 deps:
 	python3 scripts/deps.py

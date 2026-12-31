@@ -12,7 +12,10 @@ The guardrail tests in [GUARDRAILS section 21](../GUARDRAILS.md), groups A to M:
 
 `removals.json` lists every rule removed on purpose since Stage 2.2: the file, the exact text, and what it becomes. `removals.py` makes each change in a clone of the repository and checks a test fails.
 
-`make removals` tries them all, in about an hour.
+| Command | Tries |
+|---|---|
+| `make removals-new` | Those `main` doesn't have yet. For everyday work |
+| `make removals` | All of them, about an hour |
 
 - **Add each new rule's removal** with the stage that adds it.
 - **`layer`** marks a second layer: the sandbox or the Guard already covers it, so it's tried but expected to change nothing.
