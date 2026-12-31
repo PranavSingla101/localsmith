@@ -4654,8 +4654,8 @@
  {
   "stage": "7",
   "file": "app/Sources/Localsmith/Projects.swift",
-  "old": "        if tooBig != nil, problem?.hasPrefix(\"it doesn't fit\") == true { return \"Load Anyway\" }",
-  "new": "        if tooBig != nil { return \"Load Anyway\" }",
+  "old": "        if problemChat != nil, problem?.hasPrefix(\"it doesn't fit\") == true { return \"Load Anyway\" }",
+  "new": "        if problemChat != nil { return \"Load Anyway\" }",
   "what": "Load Anyway is offered only when a model doesn't fit"
  },
  {
@@ -6362,9 +6362,37 @@
  },
  {
   "stage": "7.25",
+  "file": "app/Sources/Localsmith/LoadState.swift",
+  "old": "return failedForRoom && r.instead == nil ? nil : r",
+  "new": "return r",
+  "what": "a failure is said under the message and above the box"
+ },
+ {
+  "stage": "7.25",
   "file": "app/Sources/Localsmith/AppModel.swift",
   "old": "        anywayChats.remove(chat)\n",
   "new": "",
   "what": "Load Anyway is shown past the next message"
+ },
+ {
+  "stage": "7.25",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "[.failed, .stopped].contains(t.state), screen != .chat(t.chat) {",
+  "new": "[.failed, .stopped].contains(t.state) {",
+  "what": "a failure is said in the bar and under the message"
+ },
+ {
+  "stage": "7.25",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "if problemChat == chat { clearProblem() }",
+  "new": "",
+  "what": "the bar stays once you open the chat that failed"
+ },
+ {
+  "stage": "7.25",
+  "file": "app/Sources/Localsmith/ChatRows.swift",
+  "old": "i == lastTask && m.state == .failed ? fix(m.why, fitsNow: fitsNow) : nil",
+  "new": "fix(m.why, fitsNow: fitsNow)",
+  "what": "an old failure offers Load Anyway"
  }
 ]

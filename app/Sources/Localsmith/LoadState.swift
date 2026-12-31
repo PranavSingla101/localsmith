@@ -116,11 +116,30 @@ extension AppModel {
         next(ready[...])
     }
 
+    /// The chat's last task failed for want of memory: its row under the message has the button.
+    var failedForRoom: Bool {
+        guard case .chat(let c) = screen, let last = messages[c]?.last(where: { $0.role == .user }) else {
+            return false
+        }
+        return last.state == .failed && ChatRow.fix(last.why, fitsNow: false) == ChatRow.loadAnyway
+    }
+
     /// The warning above the box, before you send. Not while a task runs or you're choosing a model.
     var roomNote: Room? {
         guard case .noRoom = loadState(), notFitting == nil, let r = room else { return nil }
         if case .chat(let c) = screen, activeTask(in: c) != nil { return nil }
-        return r
+        return failedForRoom && r.instead == nil ? nil : r
+    }
+
+    /// The button beside why a task failed.
+    func fixFailure(_ fix: String, in chat: UInt64) {
+        switch fix {
+        case ChatRow.loadAnyway: resume(chat, anyway: true)  // red pressure still refuses
+        case ChatRow.tryAgain: resume(chat)
+        default:
+            settingsTab = .models
+            showSettings?()
+        }
     }
 }
 
@@ -161,7 +180,7 @@ struct RoomNote: View {
             Button("Use \(model.name(other))") { model.choose(model: other) }.fixedSize()
                 .help("The best tested model that fits now")
         }
-        if r.fit.fit == "too_big" {
+        if r.fit.fit == "too_big", !model.failedForRoom {
             Button("Load Anyway") { model.take(r.model, anyway: true) }.fixedSize()
         }
     }

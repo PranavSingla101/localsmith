@@ -16,8 +16,9 @@ enum ChatRow: Hashable, Identifiable {
     /// `page`: a web page it made or edited, to open in your browser.
     case step(
         id: UInt64, text: String, problem: Bool, tool: String = "", state: StepState = .done, page: String? = nil)
-    /// What a task is doing now: "Waiting for the model", "Loading", "Writing", or why it ended.
-    case state(id: UInt64, text: String, problem: Bool)
+    /// What a task is doing now: "Waiting for the model", "Loading", "Writing", or why it ended,
+    /// with a button for what you can do about it, on the chat's last task.
+    case state(id: UInt64, text: String, problem: Bool, fix: String? = nil)
     /// "Continue" under the chat's last task when it stopped or was interrupted (UI.md section 6).
     case resume(id: UInt64)
     /// The evidence line at the end of a task, from the app (GUARDRAILS section 16), with each
@@ -31,7 +32,7 @@ enum ChatRow: Hashable, Identifiable {
         case .thinking(let id, _): "h\(id)"
         case .agent(let id, _): "a\(id)"
         case .divider(let id, _, _): "d\(id)"
-        case .state(let id, _, _): "s\(id)"
+        case .state(let id, _, _, _): "s\(id)"
         case .step(let id, _, _, _, _, _): "t\(id)"
         case .resume(let id): "r\(id)"
         case .evidence(let id, _, _, _): "e\(id)"
@@ -39,7 +40,8 @@ enum ChatRow: Hashable, Identifiable {
     }
 
     static func build(
-        _ messages: [Message], live: [UInt64: AppModel.Live], names: [String: String], steers: [AppModel.Steer] = []
+        _ messages: [Message], live: [UInt64: AppModel.Live], names: [String: String], steers: [AppModel.Steer] = [],
+        fitsNow: Bool = false
     ) -> [ChatRow] {
         var rows: [ChatRow] = []
         var lastModel: String?
@@ -63,7 +65,8 @@ enum ChatRow: Hashable, Identifiable {
                     }
                 }
                 if let s = state(m.state, why: m.why, live: live[m.message]) {
-                    rows.append(.state(id: m.message, text: s.0, problem: s.1))
+                    let fix = i == lastTask && m.state == .failed ? fix(m.why, fitsNow: fitsNow) : nil
+                    rows.append(.state(id: m.message, text: s.0, problem: s.1, fix: fix))
                 }
                 if i == lastTask, [.stopped, .interrupted].contains(m.state) {
                     rows.append(.resume(id: m.message))
@@ -101,6 +104,17 @@ enum ChatRow: Hashable, Identifiable {
         }
         if let e = ending { rows.append(e) }
         return PageOpener.mark(rows) + steers.map { .steer(id: $0.id, text: $0.text, waiting: true) }
+    }
+
+    static let loadAnyway = "Load Anyway", tryAgain = "Try Again"
+
+    /// The button for a failure you can do something about. `fitsNow`: the model has room by now.
+    static func fix(_ why: String?, fitsNow: Bool) -> String? {
+        guard let why else { return nil }
+        if why.contains("llama-server") { return "Choose llama-server…" }
+        let tooBig = why.hasPrefix("it doesn't fit")
+        if fitsNow, tooBig || why.hasPrefix("memory pressure is red") { return tryAgain }
+        return tooBig ? loadAnyway : nil
     }
 
     /// What the model said, under its thinking if it did any. Thinking with no words yet is one row.

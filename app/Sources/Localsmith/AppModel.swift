@@ -79,8 +79,8 @@ final class AppModel {
     var found: [Found] = []
     var choosing: Found?
     var problem: String?
-    /// The chat whose model didn't fit, while its "it doesn't fit" problem shows: Load Anyway.
-    var tooBig: UInt64?
+    /// The chat whose task failed, while its problem shows in the bar.
+    var problemChat: UInt64?
     /// Update… was pressed on the engine notice; asks before the new version is trusted.
     var confirmingEngine = false
     /// Mission Control's facts, once asked for; each project's Run tests while it waits or runs;
@@ -213,6 +213,7 @@ final class AppModel {
         if screen == .mission { loadMission() }  // read again each time it's opened
         checkRoom()
         guard case .chat(let chat) = screen else { return }
+        if problemChat == chat { clearProblem() }  // it's under the message there
         withdraw(chat)  // you're looking at it now
         newProject = chats.first { $0.chat == chat }?.project  // New starts in the project you were in
         if let p = newProject, !openProjects.contains(p) { setOpen(p, true) }  // so its row shows picked
@@ -367,11 +368,9 @@ final class AppModel {
         case .task(let t):
             setState(t.message, in: t.chat, t.state, why: t.why)
             if [.done, .stopped, .failed, .interrupted].contains(t.state) {
-                // An open chat says why under your message; the bar is for others, or to offer a fix.
-                let fixes = t.why.map { $0.hasPrefix("it doesn't fit") || $0.contains("llama-server") } ?? false
-                if let why = t.why, [.failed, .stopped].contains(t.state), fixes || screen != .chat(t.chat) {
-                    problem = why  // a limit says why
-                    tooBig = why.hasPrefix("it doesn't fit") ? t.chat : nil
+                // An open chat says why under your message, with its fix; the bar is for the others.
+                if let why = t.why, [.failed, .stopped].contains(t.state), screen != .chat(t.chat) {
+                    (problem, problemChat) = (why, t.chat)  // a limit says why
                 }
                 announce(ending(t))
                 alert(.failure(t, project: projectName(of: t.chat)))
@@ -457,7 +456,7 @@ final class AppModel {
     }
 
     func clearProblem() {
-        (problem, tooBig) = (nil, nil)
+        (problem, problemChat) = (nil, nil)
     }
 
     // MARK: Helpers

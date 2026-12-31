@@ -349,13 +349,15 @@ private struct ChatScreen: View {
             ChatList(
                 chat: chat,
                 rows: ChatRow.build(
-                    model.messages[chat] ?? [], live: model.live, names: names, steers: model.steers[chat] ?? []),
+                    model.messages[chat] ?? [], live: model.live, names: names, steers: model.steers[chat] ?? [],
+                    fitsNow: model.loadState() == .loaded || model.room?.fit.fits == true),
                 panel: model.filesOpen.contains(chat)
                     ? FilesPanel.usual + 1 : model.tasksOpen.contains(chat) ? TasksPanel.usual + 1 : 0,
                 resume: { model.resume(chat) },
                 editSteer: { model.editSteer($0, in: chat) }, deleteSteer: { model.deleteSteer($0, in: chat) },
                 undo: summary?.project == nil ? nil : { model.previewUndo(chat: chat, message: $0) },
-                openPage: { model.openPage($0, in: model.filesProject(chat)) })
+                openPage: { model.openPage($0, in: model.filesProject(chat)) },
+                fix: { model.fixFailure($0, in: chat) })
             VStack(spacing: 6) {
                 if let card = model.approvals[chat] {
                     ApprovalPanel(model: model, chat: chat, card: card)

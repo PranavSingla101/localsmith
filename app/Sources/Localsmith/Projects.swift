@@ -134,14 +134,14 @@ extension AppModel {
 
     func problemAction() -> String? {
         if problem == Self.engineNotice { return "Update…" }
-        if tooBig != nil, problem?.hasPrefix("it doesn't fit") == true { return "Load Anyway" }
+        if problemChat != nil, problem?.hasPrefix("it doesn't fit") == true { return "Load Anyway" }
         return problem?.contains("llama-server") == true ? "Choose llama-server…" : nil
     }
 
     func fixProblem() {
         switch problemAction() {
         case "Load Anyway":
-            guard let chat = tooBig else { return }
+            guard let chat = problemChat else { return }
             clearProblem()
             resume(chat, anyway: true)  // macOS squeezes other apps; red pressure still refuses
         case "Update…":
