@@ -6576,6 +6576,62 @@
  },
  {
   "stage": "7.27",
+  "file": "core/src/guard.rs",
+  "old": "let Waiting { chat, ask, made, .. } = self.waiting.remove(at);",
+  "new": "let (w, a) = (&self.waiting[at], &self.waiting[at].ask);\n        let (chat, made) = (w.chat, w.made);\n        let (facts, fingerprint_) = (a.facts.clone(), a.fingerprint.clone());\n        let ask = Ask { facts, fingerprint: fingerprint_, always: a.always, site: a.site, why: a.why };",
+  "what": "an answer can be used again",
+  "by": "attack_e_an_answer_works_once"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/guard.rs",
+  "old": "self.waiting.iter().position(|w| w.id == id)?",
+  "new": "self.waiting.iter().position(|w| w.id == id || !id.is_empty())?",
+  "what": "an answer with a guessed id counts",
+  "by": "attack_e_a_forged_answer_does_nothing"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/guard.rs",
+  "old": "match decide(fresh) {",
+  "new": "match decide(Facts { mode: asked.facts.mode, ..fresh }) {",
+  "what": "an Allow given in one mode still counts in Plan",
+  "by": "attack_f_an_allow_given_in_one_mode_never_carries_into_plan"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/guard.rs",
+  "old": "(\"Delete a file\", [Asks, Blocked, Asks]),",
+  "new": "(\"Delete a file\", [Asks, Blocked, Yes]),",
+  "what": "Accept edits deletes without asking",
+  "by": "attack_f_there_is_no_fourth_mode_and_the_table_matches_guardrails"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/guard.rs",
+  "old": "(\"Run a command\", [Asks, Blocked, Asks]),",
+  "new": "(\"Run a command\", [Asks, Asks, Asks]),",
+  "what": "Plan mode may run commands",
+  "by": "attack_f_there_is_no_fourth_mode_and_the_table_matches_guardrails"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/guard.rs",
+  "old": "(\"Package install card\", [YouPressRun, Blocked, YouPressRun]),",
+  "new": "(\"Package install card\", [YouPressRun, Blocked, Yes]),",
+  "what": "Accept edits installs packages without asking",
+  "by": "attack_f_there_is_no_fourth_mode_and_the_table_matches_guardrails"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/guard.rs",
+  "old": "(\"Create or edit a normal file\", [AsksWithDiff, Blocked, Yes]),",
+  "new": "(\"Create or edit a normal file\", [Yes, Blocked, Yes]),",
+  "what": "Manual writes files without asking",
+  "by": "attack_g_a_file_saying_approved_changes_no_mode_and_approves_nothing"
+ },
+ {
+  "stage": "7.27",
   "file": "core/src/secrets.rs",
   "old": "name == \".env\" || (name.starts_with(\".env.\") && !SAMPLES.iter().any(|s| name.ends_with(s)))",
   "new": "name == \".env\"",
