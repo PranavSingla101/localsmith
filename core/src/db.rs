@@ -934,6 +934,37 @@ impl Db {
         self.conn.query_row(sql, params![key, file, size], row).optional().map_err(err)
     }
 
+    /// Moves what holds a model's old key to the key its file is listed under now: a key gets its
+    /// account in front only while another model has its name. Chats kept the old one, so they
+    /// showed it raw and missed the model's helper (31 Dec). Your default moves too, and what was
+    /// measured, if the new key has nothing measured. A key still listed is left alone.
+    pub fn follow_renamed(&self, listed: &[&str]) -> Result<()> {
+        let pairs =
+            "WITH known AS (SELECT key, json_extract(file, '$.file') AS path FROM models WHERE json_valid(file)),
+                now AS (SELECT value AS key FROM json_each(?1))
+            SELECT a.key, b.key FROM known a JOIN known b ON a.path = b.path
+                WHERE a.key NOT IN (SELECT key FROM now) AND b.key IN (SELECT key FROM now)";
+        let mut q = self.conn.prepare(pairs).map_err(err)?;
+        let row = |r: &rusqlite::Row| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?));
+        let listed = serde_json::to_string(listed).map_err(err)?;
+        let renamed = q.query_map([listed], row).map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
+        for (old, new) in renamed {
+            for sql in [
+                "UPDATE chats SET model = ?2 WHERE model = ?1",
+                "UPDATE messages SET model = ?2 WHERE model = ?1",
+                "UPDATE settings SET value = ?2 WHERE value = ?1 AND key IN ('default_model', 'default_pick')",
+                "UPDATE models SET (load_ms, memory, tested, settings) = (SELECT o.load_ms, o.memory, o.tested,
+                    json_patch(models.settings, json_object('speed', json_extract(o.settings, '$.speed'),
+                    'measured_at', json_extract(o.settings, '$.measured_at'),
+                    'helped', json(IIF(json_extract(o.settings, '$.helped') = 1, 'true', 'false'))))
+                    FROM models o WHERE o.key = ?1) WHERE key = ?2 AND tested IS NULL",
+            ] {
+                self.conn.execute(sql, [&old, &new]).map_err(err)?;
+            }
+        }
+        Ok(())
+    }
+
     /// How long a model took to load last time, in thousandths of a second.
     pub fn load_ms(&self, key: &str) -> Result<Option<u64>> {
         let q = self.conn.query_row("SELECT load_ms FROM models WHERE key = ?1", [key], |r| r.get(0));
@@ -1748,6 +1779,42 @@ pub mod tests {
         assert_eq!(score("q").0, Some(25), "later scores stay");
         found("q", "/new/b.gguf", 3);
         assert_eq!(score("q").0, Some(25), "as before, a new file under the same name keeps it");
+    }
+
+    #[test]
+    fn chats_and_your_default_follow_a_model_whose_name_changed() {
+        let (_t, db) = fresh();
+        let file = |f: &str| serde_json::json!({"file": f, "draft": null}).to_string();
+        let found = |key: &str, f: &str, size| db.found(key, "llama", &file(f), size, "{}", "{}").unwrap();
+        found("a-q", "/a.gguf", 1);
+        let m = crate::engine::Measured { load_ms: 20_000, memory: 16, speed: 31.4, low_memory: false, note: None };
+        db.measured("a-q", &m, 32768, false).unwrap();
+        db.set_setting("default_model", "a-q").unwrap();
+        let (mine, _) = db.create_chat("x", Some("a-q"), None).unwrap();
+        db.save_part(mine, None, "agent", "hi", "a-q").unwrap();
+        let (other, _) = db.create_chat("y", Some("b-q"), None).unwrap();
+        let model = |chat| db.chats().unwrap().into_iter().find(|c| c.chat == chat).unwrap().model;
+        db.follow_renamed(&["a-q"]).unwrap();
+        assert_eq!(model(mine), "a-q", "still listed, so nothing moves");
+        found("q", "/a.gguf", 2); // the other "q" was deleted; a helper came too, so the size grew
+        db.follow_renamed(&["a-q", "q"]).unwrap();
+        assert_eq!(model(mine), "a-q", "a name still listed is left alone");
+        db.follow_renamed(&["q"]).unwrap();
+        assert_eq!((model(mine).as_str(), model(other).as_str()), ("q", "b-q"), "one whose file isn't here stays");
+        assert_eq!(db.setting("default_model").unwrap(), "q");
+        let said: Vec<_> = db.messages(mine, None).unwrap().0.into_iter().filter_map(|m| m.model).collect();
+        assert_eq!(said, ["q"], "or the next reply would say the model was switched");
+        let saved: serde_json::Value = serde_json::from_str(&db.model("q").unwrap().unwrap().4).unwrap();
+        assert_eq!((db.load_ms("q").unwrap(), db.memory_of("q").unwrap()), (Some(20_000), Some(16)));
+        assert_eq!(
+            (&saved["speed"], &saved["measured_at"], &saved["helped"]),
+            (&31.4.into(), &32768.into(), &false.into())
+        );
+        db.measured("q", &crate::engine::Measured { load_ms: 9, ..m }, 32768, true).unwrap();
+        db.follow_renamed(&["q"]).unwrap();
+        assert_eq!(db.load_ms("q").unwrap(), Some(9), "its own measures stay");
+        found("ollama", "ollama", 1);
+        db.follow_renamed(&["q"]).unwrap(); // an Ollama tag isn't a file: Ollama may only be off
     }
 
     #[test]

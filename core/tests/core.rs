@@ -421,6 +421,30 @@ fn a_new_mac_starts_with_the_apps_scores_and_a_model_it_has() {
     core.close();
 }
 
+/// Two accounts' files of one name each get their account in front; when one is deleted, the other
+/// loses it. Its chats and your default go with it. No engine is chosen, so nothing loads.
+#[test]
+fn a_chat_keeps_its_model_when_the_models_name_changes() {
+    let home = Tmp::new("renamed");
+    let twin = |who: &str| home.0.join(format!("hf/models--{who}--Twin/snapshots/1"));
+    for who in ["a", "b"] {
+        std::fs::create_dir_all(twin(who)).unwrap();
+        std::fs::write(twin(who).join("Twin-Q4.gguf"), gguf("Twin", "llama")).unwrap();
+    }
+    let mut core = Core::start(&home.0);
+    core.ask(json!({"id": 1, "ask": "model.list"}));
+    core.ask(json!({"id": 2, "ask": "settings.set", "key": "default_model", "value": "a-twin"}));
+    core.ask(json!({"id": 3, "ask": "chat.create", "text": "Hi", "model": "a-twin"}));
+    std::fs::remove_dir_all(twin("b")).unwrap();
+    core.ask(json!({"id": 4, "ask": "model.list"}));
+    assert_eq!(core.ask(json!({"id": 5, "ask": "chat.list"}))["ok"]["chats"][0]["model"], "twin");
+    std::fs::create_dir_all(twin("b")).unwrap();
+    std::fs::write(twin("b").join("Twin-Q4.gguf"), gguf("Twin", "llama")).unwrap();
+    core.ask(json!({"id": 6, "ask": "model.list"}));
+    assert_eq!(core.ask(json!({"id": 7, "ask": "chat.list"}))["ok"]["chats"][0]["model"], "a-twin", "and back");
+    core.close();
+}
+
 #[test]
 fn the_load_command_loads_tests_measures_and_unloads_a_model() {
     let home = Tmp::new("load");

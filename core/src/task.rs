@@ -1196,6 +1196,7 @@ pub fn model_list(db: &Db, loaded: Option<&str>) -> Result<Vec<ModelInfo>, Strin
             load_ms: None,
         });
     }
+    db.follow_renamed(&list.iter().map(|m| &*m.model).collect::<Vec<_>>())?;
     for m in &mut list {
         m.load_ms = db.load_ms(&m.model)?;
     }

@@ -6299,6 +6299,34 @@
  },
  {
   "stage": "7.25",
+  "file": "core/src/db.rs",
+  "old": "a.key NOT IN (SELECT key FROM now) AND b.key",
+  "new": "b.key",
+  "what": "a chat is moved off a model still listed under its name"
+ },
+ {
+  "stage": "7.25",
+  "file": "core/src/db.rs",
+  "old": "                \"UPDATE messages SET model = ?2 WHERE model = ?1\",\n",
+  "new": "",
+  "what": "a renamed model shows as a switch of model"
+ },
+ {
+  "stage": "7.25",
+  "file": "core/src/db.rs",
+  "old": "WHERE o.key = ?1) WHERE key = ?2 AND tested IS NULL",
+  "new": "WHERE o.key = ?1) WHERE key = ?2",
+  "what": "a renamed model's own measures are overwritten"
+ },
+ {
+  "stage": "7.25",
+  "file": "core/src/task.rs",
+  "old": "db.follow_renamed(&list.iter().map(|m| &*m.model).collect::<Vec<_>>())?;",
+  "new": "",
+  "what": "a chat keeps a model's old name"
+ },
+ {
+  "stage": "7.25",
   "file": "core/src/task.rs",
   "old": "m.load_ms = db.load_ms(&m.model)?;",
   "new": "m.load_ms = None;",

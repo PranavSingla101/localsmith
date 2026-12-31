@@ -44,7 +44,7 @@ Start with [0-MAP.md](0-MAP.md).
 3. Sort each file: model, draft, vision part, or a piece of a split model.
 4. Attach drafts and vision parts to their model by name and matching facts. *(25 Dec: also a helper in the model's own download whose header says it was made for that model, such as Qwen 4's.)*
 5. A model split into parts (`-00001-of-00003` and so on) is listed once, sized with every part, as the memory check needs the whole. If a part is missing it isn't listed, as it couldn't load. A part holding only Qwen 4's n-gram table (`per_layer_token_embd`) isn't counted: llama.cpp reads it from the disk a row at a time.
-6. Two files from different Hugging Face accounts with the same model name are both listed, each with its account in front, such as "ISTA-DASLab-Qwen4-35B-A3B" and "unsloth-Qwen4-35B-A3B". A name nobody shares keeps no account.
+6. Two files from different Hugging Face accounts with the same model name are both listed, each with its account in front, such as "ISTA-DASLab-Qwen4-35B-A3B" and "unsloth-Qwen4-35B-A3B". A name nobody shares keeps no account. When a model's name changes this way, its chats and your default follow its file *(31 Dec)*.
 7. A header with no name, or named only by its number format ("Bf16", "F16", "F32"), is named by its file instead, without `.gguf` and the part number.
 8. Refuse damaged headers and impossible sizes.
 
