@@ -945,6 +945,12 @@ impl Db {
         Ok(n == 1)
     }
 
+    /// The context a model loads with from now on.
+    pub fn set_context(&self, key: &str, context: u32) -> Result<()> {
+        let sql = "UPDATE models SET settings = json_set(settings, '$.context', ?2) WHERE key = ?1";
+        self.conn.execute(sql, params![key, context]).map(drop).map_err(err)
+    }
+
     /// A model's engine, file, size, header facts and settings record, as saved.
     pub fn model(&self, key: &str) -> Result<Option<ModelRow>> {
         let sql = "SELECT engine, file, size, header, settings FROM models WHERE key = ?1";

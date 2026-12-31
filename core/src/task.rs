@@ -7,7 +7,7 @@
 
 use crate::browser::{self as web, Browser, Web, Yours};
 use crate::db::{Db, Task};
-use crate::engine::{ChatAsk, Ended, Engine, Measured, Piece, REPLY, Said, Stop, THINKING};
+use crate::engine::{CONTEXT, ChatAsk, Ended, Engine, Measured, Piece, REPLY, Said, Stop, THINKING};
 use crate::files::{self, Form, Saved, Undo};
 use crate::guard::{self, Answered, Approvals, Ask, Authorized, Class, Decision, Kind, Mode, Rule, rule_for};
 use crate::http::Addr;
@@ -1100,13 +1100,44 @@ pub fn model_fit(db: &Db, key: &str, ours: u64) -> Result<(String, Option<String
 }
 
 /// A new model's settings record (Backend 3 section 3). Models tried in Stage 0, and Qwen 4
-/// (19 Dec), get 32k context and tools; others are safe until tested: 8k and no tools.
+/// (19 Dec), get 32k context; others start at 8k (see `roomier`). `tools` marks a trusted one.
 /// Gemma 4 12B (`gemma4_unified`) failed its screen on 19 Dec, so it's safe again. A score that
 /// comes with the app decides instead of the family.
 fn record(arch: &str, shipped: Option<&Checked>) -> Value {
     let family = ["inkling2", "qwen35moe", "qwen35", "gemma4", "qwen4exp"].contains(&arch);
     let known = shipped.map_or(family, ready);
     json!({"context": if known { 32768 } else { 8192 }, "reply": 4096, "thinking": 2048, "tools": known})
+}
+
+/// The context a listed model gets. One never tested (no score, and not a family we've tried)
+/// gets 32k if its header says it can hold that, and at 32k it would leave the usual 3 GB under
+/// the graphics chip's limit; else 8k. What other apps use now doesn't count, so it stays the
+/// same from day to day. One that failed its test tasks stays at 8k. A loaded one keeps the
+/// context it was loaded with.
+fn roomier(
+    db: &Db,
+    key: &str,
+    checked: Option<&Checked>,
+    loaded: bool,
+    m: Option<&crate::mac::Memory>,
+) -> Result<u32, String> {
+    let row = db.model(key)?.ok_or(format!("{key} wasn't found on this Mac"))?;
+    let mut saved: Value = serde_json::from_str(&row.4).map_err(|e| e.to_string())?;
+    if checked.is_some() || loaded || saved["tools"] == true {
+        return context_of(&row);
+    }
+    let facts: Facts = serde_json::from_str(&row.3).map_err(|e| e.to_string())?;
+    saved["context"] = json!(CONTEXT);
+    let (need, _) = needs(&(row.0, row.1, row.2, row.3, saved.to_string()), db.memory_of(key)?)?;
+    let alone = |m: &crate::mac::Memory| crate::mac::Memory {
+        can_free: m.gpu_limit,
+        pressure: crate::proto::Pressure::Normal,
+        ..*m
+    };
+    let roomy = m.is_some_and(|m| crate::mac::fit(need, &alone(m), 0) == Fit::Loads);
+    let context = if facts.trained >= CONTEXT as u64 && roomy { CONTEXT } else { 8192 };
+    db.set_context(key, context)?;
+    Ok(context)
 }
 
 /// Whether a saved header has every fact read today; one saved before a fact was read is read again.
@@ -1140,16 +1171,16 @@ pub fn model_list(db: &Db, loaded: Option<&str>) -> Result<Vec<ModelInfo>, Strin
         let score = models::shipped(EngineKind::Ollama, &l.name, l.size);
         found.push((l.name.clone(), name, build, EngineKind::Ollama, l.name, l.size, efforts, l.facts, score));
     }
-    let mut list = vec![];
+    let (mut list, memory) = (vec![], crate::mac::memory());
     for (model, name, build, engine, file, size, efforts, facts, score) in found {
         let header = serde_json::to_string(&facts).map_err(|e| e.to_string())?;
         let kind = if engine == EngineKind::Llama { "llama" } else { "ollama" };
         db.found(&model, kind, &file, size, &header, &record(&facts.arch, score.as_ref()).to_string())?;
         let saved = db.model(&model)?.and_then(|r| serde_json::from_str::<Value>(&r.4).ok()).unwrap_or_default();
-        let context = saved["context"].as_u64().unwrap_or(8192) as u32;
         let checked = serde_json::from_value(saved["checked"].clone()).ok().or(score);
-        let fits = model_fit(db, &model, 0)?.0 != "over_gpu";
         let loaded = loaded == Some(model.as_str());
+        let context = roomier(db, &model, checked.as_ref(), loaded, memory.as_ref())?;
+        let fits = model_fit(db, &model, 0)?.0 != "over_gpu";
         let recommended = false;
         list.push(ModelInfo { model, name, build, engine, size, context, efforts, loaded, checked, fits, recommended });
     }
@@ -1182,9 +1213,9 @@ fn recommend(list: &mut [ModelInfo]) {
 }
 
 /// Saves the model for new chats: your default if it can run here, else the best that can: by
-/// score, then context, then size. A model can run if it's under the graphics chip's limit and
-/// its engine is there. An Ollama default is kept while Ollama is off, as it isn't gone. "" means
-/// this Mac has no model.
+/// score, then a family we've tried, then size. A model can run if it's under the graphics chip's
+/// limit and its engine is there. An Ollama default is kept while Ollama is off, as it isn't gone.
+/// "" means this Mac has no model.
 fn pick_default(db: &Db, list: &[ModelInfo], ollama_on: bool) -> Result<(), String> {
     let yours = db.setting("default_model")?;
     if !ollama_on && db.model(&yours)?.is_some_and(|m| m.0 == "ollama") {
@@ -1192,8 +1223,13 @@ fn pick_default(db: &Db, list: &[ModelInfo], ollama_on: bool) -> Result<(), Stri
     }
     let llama_on = !db.setting("engine_program")?.is_empty();
     let runs = |m: &ModelInfo| m.fits && (m.engine == EngineKind::Ollama || llama_on);
-    let best = list.iter().max_by_key(|m| (runs(m), m.model == yours, score(m), m.context, m.size));
-    db.set_default_pick(best.map_or("", |m| &m.model))
+    let mut ranked = vec![];
+    for m in list {
+        let row = db.model(&m.model)?;
+        let tried = row.and_then(|r| serde_json::from_str::<Value>(&r.4).ok()).is_some_and(|s| s["tools"] == true);
+        ranked.push(((runs(m), m.model == yours, score(m), tried, m.size), &m.model));
+    }
+    db.set_default_pick(ranked.iter().max().map_or("", |r| r.1))
 }
 
 /// The model for a new chat that names none. If this Mac had none, `look` looks again first, as
@@ -3438,15 +3474,17 @@ mod tests {
             pick_default(&db, list, ollama_on).unwrap();
             db.default_model().unwrap()
         };
+        let tried = json!({"context": 32768, "tools": true}).to_string();
+        db.found("family", "ollama", "family", 1, "{}", &tried).unwrap();
         let mut all = vec![
             listed("best", llama, Some((26, 30)), true, 32768),
             listed("huge", ollama, Some((30, 30)), false, 32768),
             listed("weak", ollama, Some((5, 30)), true, 32768),
             listed("family", ollama, None, true, 32768),
-            listed("odd", ollama, None, true, 8192),
+            listed("odd", ollama, None, true, 32768),
         ];
         assert_eq!(pick(&all, true), "family", "no llama-server is chosen, so only Ollama's can run");
-        let weak = [listed("weak", ollama, Some((5, 30)), true, 32768), listed("odd", ollama, None, true, 8192)];
+        let weak = [listed("weak", ollama, Some((5, 30)), true, 32768), listed("odd", ollama, None, true, 32768)];
         assert_eq!(pick(&weak, true), "odd", "one that failed its tasks comes last");
         db.set_setting("engine_program", "/llama-server").unwrap();
         assert_eq!(pick(&all, true), "best", "a score comes first; one too big for the graphics chip can't run");
@@ -3470,6 +3508,41 @@ mod tests {
         assert!(none.starts_with("No model was found on this Mac. If you use Ollama, start it."), "{none}");
         assert_eq!(default_model(&db, || db.set_default_pick("new")).unwrap(), "new", "it looks again first");
         assert_eq!(default_model(&db, || panic!("no need to look")).unwrap(), "new");
+    }
+
+    #[test]
+    fn an_untested_model_gets_32k_only_if_this_mac_has_the_memory() {
+        let t = Tmp::new();
+        let (db, _) = Db::open(&t.0).unwrap();
+        let facts = Facts { layers: 8, kv_heads: vec![2], kv_len: 256, trained: 131_072, ..Facts::default() };
+        let need = models::need(8 * models::GB, &facts, 0, 2.0);
+        let limit = need + 3 * models::GB;
+        let mac = |gpu_limit| {
+            let pressure = crate::proto::Pressure::Critical; // other apps fill it now, which doesn't count
+            Some(crate::mac::Memory { total: 32 * models::GB, can_free: 0, swap_used: 0, pressure, gpu_limit })
+        };
+        let add = |key: &str, facts: &Facts| {
+            let header = serde_json::to_string(facts).unwrap();
+            db.found(key, "ollama", key, 8 * models::GB, &header, &record("odd", None).to_string()).unwrap()
+        };
+        let context = |key: &str, checked: Option<Checked>, loaded, m: Option<crate::mac::Memory>| {
+            let shown = roomier(&db, key, checked.as_ref(), loaded, m.as_ref()).unwrap();
+            assert_eq!(shown, context_of(&db.model(key).unwrap().unwrap()).unwrap(), "what's shown is what loads");
+            shown
+        };
+        add("odd", &facts);
+        assert_eq!(context("odd", None, false, mac(limit)), 32768);
+        assert_eq!(context("odd", None, true, mac(limit - 1)), 32768, "a loaded one keeps what it was loaded with");
+        assert_eq!(context("odd", None, false, mac(limit - 1)), 8192, "under 3 GB to spare at 32k");
+        assert_eq!(context("odd", None, false, None), 8192, "memory unknown");
+        assert_eq!(context("odd", Some(Checked { passed: 1, of: 3 }), false, mac(limit)), 8192, "it failed its tasks");
+        let m = Measured { load_ms: 1, memory: limit, speed: 1.0, low_memory: false, note: None };
+        db.measured("odd", &m, 32768, false).unwrap();
+        assert_eq!(context("odd", None, false, mac(limit)), 8192, "it used more than was guessed");
+        for trained in [0, 16_384] {
+            add("short", &Facts { trained, ..facts.clone() });
+            assert_eq!(context("short", None, false, mac(limit)), 8192, "made for {trained} tokens");
+        }
     }
 
     #[test]

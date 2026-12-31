@@ -6167,8 +6167,8 @@
  {
   "stage": "7.22",
   "file": "core/src/task.rs",
-  "old": "(runs(m), m.model == yours, score(m), m.context, m.size)",
-  "new": "(runs(m), score(m), m.context, m.size)",
+  "old": "(runs(m), m.model == yours, score(m), tried, m.size)",
+  "new": "(runs(m), score(m), tried, m.size)",
   "what": "the default you chose is ignored"
  },
  {
@@ -6191,5 +6191,47 @@
   "old": "all.insert(\"default_model\".into(), db.default_model()?);",
   "new": "",
   "what": "the app shows a model that won't answer"
+ },
+ {
+  "stage": "7.22",
+  "file": "core/src/task.rs",
+  "old": "m.model == yours, score(m), tried, m.size)",
+  "new": "m.model == yours, score(m), m.size)",
+  "what": "new chats prefer a family never tried"
+ },
+ {
+  "stage": "7.22",
+  "file": "core/src/task.rs",
+  "old": "if checked.is_some() || loaded || saved[\"tools\"] == true {",
+  "new": "if loaded || saved[\"tools\"] == true {",
+  "what": "a model that failed its test tasks gets 32k"
+ },
+ {
+  "stage": "7.22",
+  "file": "core/src/task.rs",
+  "old": "if checked.is_some() || loaded || saved[\"tools\"] == true {",
+  "new": "if checked.is_some() || saved[\"tools\"] == true {",
+  "what": "a loaded model's context is changed under it"
+ },
+ {
+  "stage": "7.22",
+  "file": "core/src/task.rs",
+  "old": "facts.trained >= CONTEXT as u64 && roomy",
+  "new": "roomy",
+  "what": "a model gets more context than it was made for"
+ },
+ {
+  "stage": "7.22",
+  "file": "core/src/task.rs",
+  "old": "facts.trained >= CONTEXT as u64 && roomy",
+  "new": "facts.trained >= CONTEXT as u64",
+  "what": "an untested model gets 32k without the memory for it"
+ },
+ {
+  "stage": "7.22",
+  "file": "core/src/task.rs",
+  "old": "needs(&(row.0, row.1, row.2, row.3, saved.to_string()), db.memory_of(key)?)?",
+  "new": "needs(&(row.0, row.1, row.2, row.3, saved.to_string()), None)?",
+  "what": "what a model really used is ignored when 32k is given"
  }
 ]

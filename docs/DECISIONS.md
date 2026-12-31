@@ -1014,3 +1014,12 @@ GUARDRAILS section 15 said "The engine ends thinking at 2,048 tokens". Only llam
 - 6 removals added to `removals.json`, all caught. Limits: `pipe.rs` 470, `db.rs` 1690, `task.rs` 2340 lines.
 - **With no model at all**, the chat isn't made: your message stays in the box and the app says how to get one. Sending again looks again first. 1 removal added, caught.
 - **Not built:** the welcome screens and model downloads (F24).
+
+## 31 Dec 2026: Untested models get 32k when the Mac has the memory (your yes)
+
+- **Why:** they got 8k, and 4k of that is kept for the reply. Of 157 saved tasks, 63 needed more than the 4k left.
+- **The rule:** 32k if the model's file says it can hold it and, at 32k, it would leave 3 GB under what macOS lets the graphics chip use; else 8k ([Backend 3](backend/3-MODELS.md) section 3). It goes by the Mac, not by what's free right now, so a chat's room doesn't change from day to day.
+- **Unchanged:** a model that failed its test tasks stays at 8k (Qwen3-Coder-30B Q4_K_M (Ollama, 32k) got 5 of 30, so more room didn't make it good). The memory check at each load, and Load Anyway, are as before (GUARDRAILS section 15).
+- **On this Mac** (32 GB) all three untested models left at 8k now get 32k: AtomicChat Muse-Glimmer-1.5-30B-Uncensored IQ3_S (llama.cpp), and Unsloth Muse-Glimmer-30B UD-Q3_K_XL and Unsloth Muse-Glimmer-30B UD-IQ2_XXS (Ollama). None has been loaded at 32k yet.
+- **A wrong line put right:** Backend 3 said unknown models get no tools until tested. The code has always given every model the same tools, and the Guard checks each action whichever model asks. Only the words changed.
+- 6 removals added to `removals.json`, all caught. Limit: `task.rs` 2370 lines.

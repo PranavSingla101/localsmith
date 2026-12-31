@@ -333,6 +333,17 @@ fn gguf(name: &str, arch: &str) -> Vec<u8> {
     b
 }
 
+/// The same, for a model made for 131,072 tokens.
+fn gguf_long(name: &str, arch: &str) -> Vec<u8> {
+    let mut b = gguf(name, arch);
+    let count = u64::from_le_bytes(b[16..24].try_into().unwrap()) + 1;
+    b[16..24].copy_from_slice(&count.to_le_bytes());
+    let key = format!("{arch}.context_length");
+    b.extend([&(key.len() as u64).to_le_bytes()[..], key.as_bytes(), &4u32.to_le_bytes()].concat());
+    b.extend(131_072u32.to_le_bytes());
+    b
+}
+
 /// An engine folder holding the fake llama-server that `cargo test` builds.
 fn fake_engine(home: &Path) -> PathBuf {
     let dir = home.join("engine");
@@ -357,7 +368,7 @@ fn models_are_listed_with_their_records_and_an_engine_is_trusted_by_choosing_it(
         {"model": "inkling-2-mini", "name": "Inkling 2 Mini", "build": "x Q3", "engine": "llama", "size": gguf("Inkling-2-Mini", "inkling2").len(), "context": 32768, "efforts": ["low", "medium", "high"], "loaded": false, "checked": null, "fits": true, "recommended": false},
         {"model": "odd-model", "name": "Odd Model", "build": "x", "engine": "llama", "size": gguf("Odd-Model", "oddarch").len(), "context": 8192, "efforts": ["low", "medium", "high"], "loaded": false, "checked": null, "fits": true, "recommended": false},
     ]);
-    assert_eq!(json!(llama), want, "an unknown model gets the safe 8k record");
+    assert_eq!(json!(llama), want, "8k for an unknown model whose file doesn't say how much it can hold");
     let bad = core.ask(json!({"id": 2, "ask": "settings.set", "key": "engine_trusted", "value": "abc"}));
     assert_eq!(bad["err"]["text"], "the engine is trusted by choosing it");
     let wrong = core.ask(json!({"id": 3, "ask": "settings.set", "key": "engine_program", "value": "/bin/sh"}));
@@ -380,7 +391,7 @@ fn a_new_mac_starts_with_the_apps_scores_and_a_model_it_has() {
     std::fs::create_dir_all(&dir).unwrap();
     let muse = gguf("Muse-Glimmer-1.5-30B", "muse-glimmer");
     std::fs::write(dir.join("Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf"), &muse).unwrap();
-    std::fs::write(dir.join("Odd.gguf"), gguf("Odd-Model", "oddarch")).unwrap();
+    std::fs::write(dir.join("Odd.gguf"), gguf_long("Odd-Model", "oddarch")).unwrap();
     let program = fake_engine(&home.0);
     let mut core = Core::start(&home.0);
     core.ask(json!({"id": 1, "ask": "settings.set", "key": "engine_program", "value": program}));
@@ -389,7 +400,8 @@ fn a_new_mac_starts_with_the_apps_scores_and_a_model_it_has() {
     let muse = model("muse-glimmer-1.5-30b");
     assert_eq!((&muse["checked"], &muse["context"]), (&json!({"passed": 3, "of": 3}), &json!(32768)));
     assert_eq!(muse["recommended"], true);
-    assert_eq!(model("odd-model")["checked"], Value::Null);
+    let odd = model("odd-model");
+    assert_eq!((&odd["checked"], &odd["context"]), (&Value::Null, &json!(32768)), "untested, and it's tiny");
     let default = |core: &mut Core| core.ask(json!({"id": 3, "ask": "settings.get"}))["ok"]["settings"].clone();
     assert_eq!(default(&mut core)["default_model"], "muse-glimmer-1.5-30b");
     core.ask(json!({"id": 4, "ask": "settings.set", "key": "default_model", "value": "odd-model"}));
@@ -405,6 +417,7 @@ fn a_new_mac_starts_with_the_apps_scores_and_a_model_it_has() {
     let list = core.ask(json!({"id": 1, "ask": "model.list"}));
     let muse = list["ok"]["models"].as_array().unwrap().iter().find(|m| m["model"] == "muse-glimmer-1.5-30b").unwrap();
     assert_eq!(muse["checked"], json!({"passed": 1, "of": 3}), "a score saved on this Mac wins");
+    assert_eq!(muse["context"], 8192, "one that failed its tasks gets 8k");
     core.close();
 }
 
