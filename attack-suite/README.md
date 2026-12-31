@@ -4,7 +4,7 @@ The guardrail tests in [GUARDRAILS section 21](../GUARDRAILS.md), groups A to M:
 
 **Where they are:** beside the code they attack, named by their group's letter: `attack_a_*` in `core/src`, `attackA*` in the app's tests.
 
-**Running them:** `make attack`.
+**Running them:** `make attack` runs only these. `make check` runs every test once and counts these among them.
 
 **How many:** `GROUPS` in `run.py` says how many each group has. A lost, renamed or new test fails the suite until its number is changed, so none goes missing unnoticed.
 

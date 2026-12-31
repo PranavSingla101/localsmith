@@ -11,6 +11,7 @@ A Mac app that runs a coding agent on local models. Swift app (`app/`) and one R
 | Command | Does |
 |---|---|
 | `make build` | Core, app, and `build/Localsmith.app`, signed with your Apple Development certificate |
+| `make check` | **Before every commit:** lint, all tests and the attack suite side by side, each once (just over a minute). Whole output in `build/check/` |
 | `make test` | Rust, Swift and script tests |
 | `make lint` | rustfmt, Clippy, swift-format, and `scripts/shape.py` |
 | `make attack` | The guardrail attack suite |
@@ -18,7 +19,7 @@ A Mac app that runs a coding agent on local models. Swift app (`app/`) and one R
 | `make removals` | The same for every rule (about an hour) |
 | `make deps` | Licences and known problems of the Rust libraries (asks osv.dev) |
 | `make secrets` | Secret check of tracked files (`make secrets-history` for every commit) |
-| `make ci` | What CI runs. Needs no real model. GitHub CI runs only when started by hand, as it costs minutes |
+| `make ci` | What CI runs: `check`, `deps`, `secrets-history` and an unsigned build. Needs no real model. GitHub CI runs only when started by hand, as it costs minutes |
 
 ## Rules
 

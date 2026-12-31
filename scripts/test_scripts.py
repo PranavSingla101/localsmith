@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check  # noqa: E402
 import deps  # noqa: E402
 import secrets as scan  # noqa: E402  (our scripts/secrets.py, not Python's)
 import shape  # noqa: E402
@@ -216,6 +217,15 @@ class AttackSuite(unittest.TestCase):
         self.assertEqual(planned.keys(), attacks.GROUPS.keys())
         for letter, n in planned.items():
             self.assertGreaterEqual(attacks.GROUPS[letter][1], n, letter)
+
+
+class Check(unittest.TestCase):
+    def test_a_failed_test_is_named_with_the_command_to_run_it_again(self):
+        said = check.explain('core tests', 'test a::tests::one ... ok\ntest a::tests::two ... FAILED\n')
+        self.assertIn('-- two', said)
+        self.assertNotIn('one', said)
+        self.assertIn('--filter "three"', check.explain('app tests', '✘ Test three() failed after 0.1 seconds'))
+        self.assertIn('it broke', check.explain('clippy', 'it broke'), 'no test failed: the end of the output')
 
 
 class Removals(unittest.TestCase):

@@ -1064,3 +1064,4 @@ UI.md section 3 says a chat that needs your approval has an amber mark. It staye
 - **One attack runner instead of 13** nearly the same (`attack-suite/run.py`). No attack test was removed. It found one the old group F runner never ran or counted, `attackFAPlanLeavesPlanModeOnlyByItsOwnApproveButtonsOnceReady`, so the count is 277. It had been running in `make test`.
 - **`make removals-new`** tries only the rules `main` doesn't have yet.
 - **A rule can name the test that notices it** (`by`), which is run first: ten rules took 76 seconds instead of 126.
+- **`make check`** runs lint, all tests and the attack suite side by side, each test once, with one line each. A failed test is named with the command to run it again. `make ci` uses it.

@@ -35,7 +35,7 @@ You need an Apple Silicon Mac with macOS 26 or later, Xcode 26 or later, and Rus
 ```bash
 git clone https://github.com/PranavSingla101/localsmith.git
 cd localsmith
-make test
+make check
 ```
 
 **You don't need a model or a certificate** to change code and test it. To open the app you built, you need an Apple Development certificate, which is free: the [README](README.md#what-you-need) says how.
@@ -98,6 +98,10 @@ The maintainer has to agree to a change here before you build it. Then it needs:
 
 ## Check it
 
+While you work, `make check` runs lint, every test and the attack suite side by side, in just over a minute on an M5. If a test fails, it prints the command to run that one again.
+
+Before you send it:
+
 ```bash
 make ci
 ```
@@ -106,6 +110,7 @@ This runs everything below except the removals, and builds the app unsigned. The
 
 | Command | Checks |
 |---|---|
+| `make check` | The next three at once |
 | `make lint` | Formatting and code rules |
 | `make test` | Rust, Swift and script tests |
 | `make attack` | The attack suite. One failure blocks the change |

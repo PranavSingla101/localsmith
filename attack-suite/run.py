@@ -6,7 +6,9 @@ core, `attackA*` in the app. Every one uses fake secrets in temporary folders an
 One failure fails the suite, and so does a count that isn't the one below: a test that was
 renamed or lost can't go unnoticed. Adding one? Raise its group's number.
 
-Usage: attack-suite/run.py"""
+    attack-suite/run.py                      runs them
+    attack-suite/run.py --from CORE APP      counts them in saved output of all the tests
+                                             (`make check`), so they don't run twice"""
 import re
 import subprocess
 import sys
@@ -45,7 +47,10 @@ def report(found):
     return ok
 
 
-def main():
+def main(args):
+    if args[:1] == ['--from']:
+        core, app = (Path(p).read_text() for p in args[1:3])
+        return 0 if report(results(core, app)) else 1
     runs = [subprocess.run(cmd, cwd=ROOT / side, capture_output=True, text=True) for side, cmd in (
         ('core', ['cargo', 'test', '--locked', '--', 'attack_']), ('app', ['swift', 'test', '--filter', 'attack']))]
     core, app = (r.stdout + r.stderr for r in runs)
@@ -56,4 +61,4 @@ def main():
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))
