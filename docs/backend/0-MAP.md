@@ -73,7 +73,7 @@ localsmith-core (Rust)
 | `engine.rs` | 160 | The `Engine` interface and reply events |
 | `llama.rs` | 430 | llama.cpp |
 | `ollama.rs` | 330 | Ollama |
-| `models.rs` | 470 | Find, read headers, will it fit |
+| `models.rs` | 490 | Find, read headers, will it fit |
 | `http.rs` | 440 | Small local HTTP reader, also used for neo; which addresses are public |
 | `tools.rs` | 670 | The model's tools: check input, call `act()` |
 | `guard.rs` | 510 | Every rule. No reading, writing or network |

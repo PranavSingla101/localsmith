@@ -6114,5 +6114,33 @@
   "old": "contains(\"dspark\")",
   "new": "contains(\"\")",
   "what": "every helper gets Inkling's options"
+ },
+ {
+  "stage": "7.22",
+  "file": "core/src/models.rs",
+  "old": "s.0 == engine && s.1 == build",
+  "new": "s.1 == build",
+  "what": "a score from one engine is shown for another"
+ },
+ {
+  "stage": "7.22",
+  "file": "core/src/models.rs",
+  "old": "&& (s.2 == 0 || s.2 == size)",
+  "new": "",
+  "what": "a score is shown for another file under the same Ollama tag"
+ },
+ {
+  "stage": "7.22",
+  "file": "core/src/task.rs",
+  "old": "shipped.map_or(family, ready)",
+  "new": "family",
+  "what": "a shipped score doesn't decide trust"
+ },
+ {
+  "stage": "7.22",
+  "file": "core/src/task.rs",
+  "old": "saved[\"checked\"].clone()).ok().or(score)",
+  "new": "saved[\"checked\"].clone()).ok()",
+  "what": "the app's own scores aren't shown on a new Mac"
  }
 ]

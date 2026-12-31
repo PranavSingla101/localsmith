@@ -371,6 +371,35 @@ fn models_are_listed_with_their_records_and_an_engine_is_trusted_by_choosing_it(
     assert_eq!(core.close().0, 0);
 }
 
+/// A Mac with no saved scores: the app's own are shown. Nothing is loaded.
+#[test]
+fn a_new_mac_starts_with_the_apps_scores() {
+    let home = Tmp::new("newmac");
+    let dir = home.0.join("hf/models--unsloth--Muse-Glimmer-1.5-30B-GGUF/snapshots/1");
+    std::fs::create_dir_all(&dir).unwrap();
+    let muse = gguf("Muse-Glimmer-1.5-30B", "muse-glimmer");
+    std::fs::write(dir.join("Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf"), &muse).unwrap();
+    std::fs::write(dir.join("Odd.gguf"), gguf("Odd-Model", "oddarch")).unwrap();
+    let mut core = Core::start(&home.0);
+    let list = core.ask(json!({"id": 1, "ask": "model.list"}));
+    let model = |key: &str| list["ok"]["models"].as_array().unwrap().iter().find(|m| m["model"] == key).unwrap();
+    let muse = model("muse-glimmer-1.5-30b");
+    assert_eq!((&muse["checked"], &muse["context"]), (&json!({"passed": 3, "of": 3}), &json!(32768)));
+    assert_eq!(muse["recommended"], true);
+    assert_eq!(model("odd-model")["checked"], Value::Null);
+    core.close();
+    let scored = Command::new(env!("CARGO_BIN_EXE_localsmith-core"))
+        .args(["checked", "muse-glimmer-1.5-30b", "1", "3"])
+        .env("LOCALSMITH_HOME", &home.0)
+        .status();
+    assert!(scored.unwrap().success());
+    let mut core = Core::start(&home.0);
+    let list = core.ask(json!({"id": 1, "ask": "model.list"}));
+    let muse = list["ok"]["models"].as_array().unwrap().iter().find(|m| m["model"] == "muse-glimmer-1.5-30b").unwrap();
+    assert_eq!(muse["checked"], json!({"passed": 1, "of": 3}), "a score saved on this Mac wins");
+    core.close();
+}
+
 #[test]
 fn the_load_command_loads_tests_measures_and_unloads_a_model() {
     let home = Tmp::new("load");

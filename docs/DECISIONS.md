@@ -996,3 +996,13 @@ The two runs asked for, with Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp, 32k, t
 ## 25 Dec 2026: Whose thinking limit it is (Stage 7, your yes)
 
 GUARDRAILS section 15 said "The engine ends thinking at 2,048 tokens". Only llama.cpp does, so it now says "llama.cpp". Ollama has no such limit; there, Localsmith stops the task once it passes 2,048 tokens or 2 minutes, as before. Only the wording changed, not the rule or the code.
+
+## 31 Dec 2026: Test scores come with the app (your choice)
+
+- **Why:** scores were saved only on the Mac that ran the tests. On another Mac every model said "Not checked yet" and none was recommended.
+- **The scores** (`SCORES` in `models.rs`): Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp, 32k, temperature 0.6, low effort) 26 of 30, Unsloth Inkling-2-Mini UD-IQ3_XXS (llama.cpp) 25 of 30 (Stage 0's runs), Unsloth Muse-Glimmer-1.5-30B UD-Q4_K_XL (llama.cpp, 32k) 3 of 3, Qwen3-Coder-30B Q4_K_M (`qwen3-coder:30b`, Ollama, 32k) 5 of 30, Gemma 4 12B (`gemma4:12b`, Ollama, quant not written down) 0 of 3.
+- **26, not 28, for Qwen 4:** 28 of 30 was the first run, on 19 Dec. 26 (9, 9 and 8) is with today's temperature, and is what the README says. With its helper on it got 24 of 30, within luck of 26. A score saved on this Mac wins, so yours still says 28.
+- **Left out:** Unsloth Qwen3.6-35B-A3B UD-IQ3_S, Unsloth Qwen3.8-27B IQ4_XS and Unsloth gemma-4-26B-A4B-it UD-IQ4_XS (all Ollama). They were tested under names made on this Mac. Another Mac would have them under other names, perhaps with another template, so the score might not hold. They still get 32k by family.
+- **Only the exact build:** another quant, maker, engine or fine-tune has no score. An Ollama tag must have the same size too, as a tag can be given a new file.
+- **Not a guardrail:** the Guard checks every action the same whichever model asks. A score sets only context, the menu's words and what's recommended.
+- 4 removals added to `removals.json`, all caught. Limit: `models.rs` 490 lines.

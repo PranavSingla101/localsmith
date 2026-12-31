@@ -3,7 +3,7 @@
 
 use crate::engine::{self, CONTEXT, Engine, IDLE_SECS, Measured};
 use crate::mac::{Fit, fit};
-use crate::proto::{Event, ModelState};
+use crate::proto::{Checked, EngineKind, Event, ModelState};
 use serde::{Deserialize, Serialize};
 use std::io::{BufReader, Read, Seek};
 use std::path::{Path, PathBuf};
@@ -373,6 +373,24 @@ pub fn need(file: u64, f: &Facts, helper: u64, bytes_per: f64) -> u64 {
     file + full + short * 3 + helper + GB
 }
 
+/// Test-task scores that come with the app, so a new Mac starts with them (evals/README.md):
+/// engine, build, size, passed, of. Each is for one exact build on one engine. A GGUF file is
+/// named by its Hugging Face account and file; an Ollama tag doesn't say how the model was
+/// shrunk, so its size must match too.
+const SCORES: [(EngineKind, &str, u64, u32, u32); 5] = [
+    (EngineKind::Llama, "unsloth/Qwen4-35B-A3B-UD-Q2_K_XL", 0, 26, 30),
+    (EngineKind::Llama, "unsloth/Inkling-2-Mini-UD-IQ3_XXS", 0, 25, 30),
+    (EngineKind::Llama, "unsloth/Muse-Glimmer-1.5-30B-UD-Q4_K_XL", 0, 3, 3),
+    (EngineKind::Ollama, "qwen3-coder:30b", 18_556_700_761, 5, 30),
+    (EngineKind::Ollama, "gemma4:12b", 7_714_091_504, 0, 3),
+];
+
+/// The score that comes with the app for this build, if there's one.
+pub fn shipped(engine: EngineKind, build: &str, size: u64) -> Option<Checked> {
+    let s = SCORES.iter().find(|s| s.0 == engine && s.1 == build && (s.2 == 0 || s.2 == size))?;
+    Some(Checked { passed: s.3, of: s.4 })
+}
+
 /// The first busy file that exists, such as another project's eval lock. `~` is your home.
 pub fn busy(list: &str) -> Option<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
@@ -469,6 +487,20 @@ pub mod tests {
     use crate::engine::tests::{Fake, says};
     use crate::proto::tests::Rng;
     use std::time::Duration;
+
+    #[test]
+    fn a_score_comes_only_with_the_very_build_that_was_tested() {
+        let score = |e, build: &str, size| shipped(e, build, size).map(|c| (c.passed, c.of));
+        let (llama, ollama) = (EngineKind::Llama, EngineKind::Ollama);
+        assert_eq!(score(llama, "unsloth/Qwen4-35B-A3B-UD-Q2_K_XL", 1), Some((26, 30)));
+        for other in ["unsloth/Qwen4-35B-A3B-UD-Q3_K_XL", "someone/Qwen4-35B-A3B-UD-Q2_K_XL", "Qwen4-35B-A3B"] {
+            assert_eq!(score(llama, other, 1), None, "{other}");
+        }
+        assert_eq!(score(ollama, "unsloth/Qwen4-35B-A3B-UD-Q2_K_XL", 1), None, "another engine");
+        assert_eq!(score(ollama, "qwen3-coder:30b", 18_556_700_761), Some((5, 30)), "weak ones are told too");
+        assert_eq!(score(ollama, "qwen3-coder:30b", 18_556_700_762), None, "the tag now holds another file");
+        assert!(SCORES.iter().all(|s| s.3 <= s.4 && s.4 > 0 && (s.0 == llama || s.2 > 0)));
+    }
 
     /// Writes a small GGUF header: (key, type, value bytes).
     pub fn gguf(kvs: &[(&str, u32, Vec<u8>)]) -> Vec<u8> {

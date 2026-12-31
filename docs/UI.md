@@ -226,6 +226,7 @@ Fixed the discount calculation.
 ```
 - Click or press a number to choose. While another chat is working, it says "Loads when you send".
 - **Effort** changes with the model, and is hidden when the model has none. In a long chat it says "Rereads the chat · about 50 s" first. Browser and Plan mode say the same.
+- **On a new Mac** the scores that come with the app show from the start ([Backend 3](backend/3-MODELS.md) section 3).
 - **More models** lists the rest, with Set as default, Context size, Unload and About.
 - **Low memory** explains itself: "Needs about 17 GB; about 14 GB can be used now."
 

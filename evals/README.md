@@ -83,6 +83,8 @@ After a run, save the score so the model menu shows it and trust follows it (2 i
 
     build/Localsmith.app/Contents/MacOS/localsmith-core checked <model> <passed> <of>
 
+That's for this Mac only. The scores other people start with are in `SCORES` in `core/src/models.rs`: change them there when a build is tested again, or a new one is.
+
 ## Held-out tasks
 [held](held/README.md) has 20 tasks made from Localsmith's own code, kept unseen while we tune. The same test runs them with `LOCALSMITH_TASKS=evals/held`, and `score47.py` takes the folder second:
 

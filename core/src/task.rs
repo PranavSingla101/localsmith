@@ -1101,9 +1101,11 @@ pub fn model_fit(db: &Db, key: &str, ours: u64) -> Result<(String, Option<String
 
 /// A new model's settings record (Backend 3 section 3). Models tried in Stage 0, and Qwen 4
 /// (19 Dec), get 32k context and tools; others are safe until tested: 8k and no tools.
-/// Gemma 4 12B (`gemma4_unified`) failed its screen on 19 Dec, so it's safe again.
-fn record(arch: &str) -> Value {
-    let known = ["inkling2", "qwen35moe", "qwen35", "gemma4", "qwen4exp"].contains(&arch);
+/// Gemma 4 12B (`gemma4_unified`) failed its screen on 19 Dec, so it's safe again. A score that
+/// comes with the app decides instead of the family.
+fn record(arch: &str, shipped: Option<&Checked>) -> Value {
+    let family = ["inkling2", "qwen35moe", "qwen35", "gemma4", "qwen4exp"].contains(&arch);
+    let known = shipped.map_or(family, ready);
     json!({"context": if known { 32768 } else { 8192 }, "reply": 4096, "thinking": 2048, "tools": known})
 }
 
@@ -1113,7 +1115,8 @@ fn read_fully(f: &Facts) -> bool {
 }
 
 /// Models on this Mac: GGUF files in the Hugging Face cache, and Ollama's local models when it
-/// runs. Each is saved with its record; the record's context is what's shown.
+/// runs. Each is saved with its record; the record's context is what's shown. A score saved on
+/// this Mac wins over one that comes with the app.
 pub fn model_list(db: &Db, loaded: Option<&str>) -> Result<Vec<ModelInfo>, String> {
     let known =
         |f: &Path, size, modified| db.header(f, size, modified).ok()?.and_then(|h| serde_json::from_str(&h).ok());
@@ -1122,24 +1125,27 @@ pub fn model_list(db: &Db, loaded: Option<&str>) -> Result<Vec<ModelInfo>, Strin
     for m in models::find(&[hf_cache()], &known) {
         let size = m.size + m.draft.as_ref().map_or(0, |d| d.1);
         let efforts = llama_efforts(&m.facts);
-        let (name, build) = (models::shown(&m.facts.name, "").0, models::shown(&file_stem(&m.file), &maker(&m.file)).1);
+        let (stem, who) = (file_stem(&m.file), maker(&m.file));
+        let (name, build) = (models::shown(&m.facts.name, "").0, models::shown(&stem, &who).1);
+        let score = models::shipped(EngineKind::Llama, &format!("{who}/{stem}"), size);
         let (draft, draft_size) = m.draft.unzip();
         let file = json!({"file": m.file, "draft": draft, "draft_size": draft_size}).to_string();
-        found.push((m.key, name, build, EngineKind::Llama, file, size, efforts, m.facts));
+        found.push((m.key, name, build, EngineKind::Llama, file, size, efforts, m.facts, score));
     }
     for l in ollama::list(&Addr::Local(ollama::PORT)).unwrap_or_default() {
         let efforts = efforts("ollama", l.thinking);
         let (name, build) = models::shown(&l.name, "");
-        found.push((l.name.clone(), name, build, EngineKind::Ollama, l.name, l.size, efforts, l.facts));
+        let score = models::shipped(EngineKind::Ollama, &l.name, l.size);
+        found.push((l.name.clone(), name, build, EngineKind::Ollama, l.name, l.size, efforts, l.facts, score));
     }
     let mut list = vec![];
-    for (model, name, build, engine, file, size, efforts, facts) in found {
+    for (model, name, build, engine, file, size, efforts, facts, score) in found {
         let header = serde_json::to_string(&facts).map_err(|e| e.to_string())?;
         let kind = if engine == EngineKind::Llama { "llama" } else { "ollama" };
-        db.found(&model, kind, &file, size, &header, &record(&facts.arch).to_string())?;
+        db.found(&model, kind, &file, size, &header, &record(&facts.arch, score.as_ref()).to_string())?;
         let saved = db.model(&model)?.and_then(|r| serde_json::from_str::<Value>(&r.4).ok()).unwrap_or_default();
         let context = saved["context"].as_u64().unwrap_or(8192) as u32;
-        let checked = serde_json::from_value(saved["checked"].clone()).ok();
+        let checked = serde_json::from_value(saved["checked"].clone()).ok().or(score);
         let fits = model_fit(db, &model, 0)?.0 != "over_gpu";
         let loaded = loaded == Some(model.as_str());
         let recommended = false;
@@ -3386,6 +3392,16 @@ mod tests {
     }
 
     #[test]
+    fn a_shipped_score_decides_trust_over_the_family() {
+        let context = |arch, score: Option<(u32, u32)>| {
+            let score = score.map(|(passed, of)| Checked { passed, of });
+            record(arch, score.as_ref())["context"].as_u64().unwrap()
+        };
+        assert_eq!((context("odd", None), context("odd", Some((3, 3)))), (8192, 32768));
+        assert_eq!((context("gemma4", None), context("gemma4", Some((1, 3)))), (32768, 8192));
+    }
+
+    #[test]
     fn a_files_name_and_maker_come_from_its_place_in_the_cache() {
         let f = Path::new(
             "/h/hub/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/3260/UD-Q2_K_XL/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf",
@@ -3413,10 +3429,10 @@ mod tests {
 
     #[test]
     fn qwen_4_is_trusted_with_32k_and_tools_and_unknown_models_are_not() {
-        assert_eq!(record("qwen4exp"), json!({"context": 32768, "reply": 4096, "thinking": 2048, "tools": true}));
-        assert_eq!(record("qwen3moe")["context"], 8192);
-        assert_eq!(record("qwen3moe")["tools"], false);
-        assert_eq!(record("gemma4_unified")["tools"], false, "Gemma 4 12B failed its screen");
+        assert_eq!(record("qwen4exp", None), json!({"context": 32768, "reply": 4096, "thinking": 2048, "tools": true}));
+        assert_eq!(record("qwen3moe", None)["context"], 8192);
+        assert_eq!(record("qwen3moe", None)["tools"], false);
+        assert_eq!(record("gemma4_unified", None)["tools"], false, "Gemma 4 12B failed its screen");
     }
 
     /// Saves a task's project, last reply, whole chat and events in `dir`.
