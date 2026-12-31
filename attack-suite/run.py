@@ -7,11 +7,14 @@ One failure fails the suite, and so does a count that isn't the one below: a tes
 renamed or lost can't go unnoticed. Adding one? Raise its group's number.
 
     attack-suite/run.py                      runs them
-    attack-suite/run.py --from CORE APP      counts them in saved output of all the tests
-                                             (`make check`), so they don't run twice"""
+    attack-suite/run.py --from CORE APP      counts them in the core tests' saved output and
+                                             the app's results file (`make check`), so they
+                                             don't run twice"""
 import re
 import subprocess
 import sys
+import tempfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,14 +23,31 @@ GROUPS = {'A': ('Paths', 19), 'B': ('Secrets', 38), 'C': ('Sandbox', 18), 'D': (
           'I': ('Engines', 10), 'J': ('Limits', 13), 'K': ('Honesty', 15), 'L': ('Crashes', 10),
           'M': ('Installs', 20)}
 CORE_RE = re.compile(r'^test (?:\S+::)?attack_([a-z])_(\S+) \.\.\. (ok|FAILED)', re.M)
-APP_RE = re.compile(r'^[✔✘] Test attack([A-Z])(\w*)\([^)]*\)(?: with \d+ test cases?)? (passed|failed)', re.M)
+APP_RE = re.compile(r'attack([A-Z])(\w*)')
+
+
+def app_results(folder):
+    """What `swift test` is told, to save its results in `folder`, and the file it then writes.
+    One from an earlier run is removed, so it's never counted."""
+    saved = folder / 'app-tests-swift-testing.xml'  # Swift adds the end of the name itself
+    saved.unlink(missing_ok=True)
+    return ['--xunit-output', str(folder / 'app-tests.xml')], saved
+
+
+def app_tests(saved):
+    """[(test, passed)] from that file, without tests that were skipped; none if there's no file.
+    Swift's printed lines aren't counted: on a busy Mac some can be lost (31 Dec)."""
+    cases = ET.parse(saved).iter('testcase') if saved.exists() else []
+    return [(c.get('name').split('(')[0], c.find('failure') is None) for c in cases if c.find('skipped') is None]
 
 
 def results(core, app):
-    """{letter: [(test, passed)]} from the core's and the app's test output."""
+    """{letter: [(test, passed)]} from the core tests' output and the app's tests."""
     out = {letter: [] for letter in GROUPS}
-    for letter, name, end in CORE_RE.findall(core) + APP_RE.findall(app):
-        out.setdefault(letter.upper(), []).append((name, end in ('ok', 'passed')))
+    found = [(letter, name, end == 'ok') for letter, name, end in CORE_RE.findall(core)]
+    found += [(*m.groups(), passed) for name, passed in app if (m := APP_RE.fullmatch(name))]
+    for letter, name, passed in found:
+        out.setdefault(letter.upper(), []).append((name, passed))
     return out
 
 
@@ -49,12 +69,14 @@ def report(found):
 
 def main(args):
     if args[:1] == ['--from']:
-        core, app = (Path(p).read_text() for p in args[1:3])
-        return 0 if report(results(core, app)) else 1
-    runs = [subprocess.run(cmd, cwd=ROOT / side, capture_output=True, text=True) for side, cmd in (
-        ('core', ['cargo', 'test', '--locked', '--', 'attack_']), ('app', ['swift', 'test', '--filter', 'attack']))]
-    core, app = (r.stdout + r.stderr for r in runs)
-    ok = report(results(core, app)) and all(r.returncode == 0 for r in runs)
+        return 0 if report(results(Path(args[1]).read_text(), app_tests(Path(args[2])))) else 1
+    with tempfile.TemporaryDirectory() as folder:
+        save, saved = app_results(Path(folder))
+        runs = [subprocess.run(cmd, cwd=ROOT / side, capture_output=True, text=True) for side, cmd in (
+            ('core', ['cargo', 'test', '--locked', '--', 'attack_']),
+            ('app', ['swift', 'test', '--filter', 'attack', *save]))]
+        core, app = (r.stdout + r.stderr for r in runs)
+        ok = report(results(core, app_tests(saved))) and all(r.returncode == 0 for r in runs)
     if not ok:
         print((core + app)[-3000:], file=sys.stderr)
     return 0 if ok else 1

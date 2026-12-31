@@ -190,7 +190,7 @@ class Secrets(unittest.TestCase):
 
 class AttackSuite(unittest.TestCase):
     CORE = 'test paths::tests::attack_a_one ... ok\ntest run::tests::attack_a_two ... ok <0.1s>\n'
-    APP = '✔ Test attackAThree(_:) with 2 test cases passed after 0.1 seconds.\n'
+    APP = [('attackAThree', True), ('anotherTest', True)]
 
     def judged(self, core, app, want=3):
         groups, attacks.GROUPS = attacks.GROUPS, {'A': ('Paths', want)}
@@ -204,12 +204,27 @@ class AttackSuite(unittest.TestCase):
 
     def test_one_failure_fails(self):
         self.assertFalse(self.judged(self.CORE.replace('attack_a_two ... ok', 'attack_a_two ... FAILED'), self.APP))
-        self.assertFalse(self.judged(self.CORE, self.APP.replace('✔', '✘').replace('passed', 'failed')))
+        self.assertFalse(self.judged(self.CORE, [('attackAThree', False)]))
 
     def test_a_lost_new_or_unknown_test_fails(self):
-        self.assertFalse(self.judged(self.CORE, ''), 'one is gone')
+        self.assertFalse(self.judged(self.CORE, []), 'one is gone')
         self.assertFalse(self.judged(self.CORE, self.APP, want=2), 'one more than the group says')
         self.assertFalse(self.judged(self.CORE + 'test x::attack_z_new ... ok\n', self.APP), 'a letter with no group')
+
+    def test_the_apps_tests_are_read_from_the_file_swift_saves(self):
+        with tempfile.TemporaryDirectory() as folder:
+            told, saved = attacks.app_results(Path(folder))
+            self.assertEqual(attacks.app_tests(saved), [], 'the app never built, so there is no file')
+            saved.write_text('''<?xml version="1.0" encoding="UTF-8"?>
+<testsuites><testsuite name="TestResults" errors="0" tests="3" failures="1" skipped="1" time="0.1">
+  <testcase classname="T" name="attackAThree(_:)" time="0.1" />
+  <testcase classname="T" name="attackAFour()" time="0.1" ><failure message="1 == 2 (error)" /></testcase>
+  <testcase classname="T" name="attackAFive()" ><skipped>no</skipped></testcase>
+</testsuite></testsuites>''')
+            self.assertEqual(attacks.app_tests(saved), [('attackAThree', True), ('attackAFour', False)])
+            self.assertEqual(told, ['--xunit-output', str(Path(folder) / 'app-tests.xml')])
+            attacks.app_results(Path(folder))
+            self.assertFalse(saved.exists(), "an earlier run's file is never counted")
 
     def test_each_group_has_at_least_what_guardrails_plans(self):
         text = (ROOT / 'GUARDRAILS.md').read_text().split('## 21.', 1)[1].split('\n## ', 1)[0]
@@ -225,6 +240,7 @@ class Check(unittest.TestCase):
         self.assertIn('-- two', said)
         self.assertNotIn('one', said)
         self.assertIn('--filter "three"', check.explain('app tests', '✘ Test three() failed after 0.1 seconds'))
+        self.assertIn('--filter "three"', check.explain('app tests', 'its line was lost', ['three']))
         self.assertIn('it broke', check.explain('clippy', 'it broke'), 'no test failed: the end of the output')
 
 

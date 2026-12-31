@@ -6,7 +6,7 @@ The guardrail tests in [GUARDRAILS section 21](../GUARDRAILS.md), groups A to M:
 
 **Running them:** `make attack` runs only these. `make check` runs every test once and counts these among them.
 
-**How many:** `GROUPS` in `run.py` says how many each group has. A lost, renamed or new test fails the suite until its number is changed, so none goes missing unnoticed.
+**How many:** `GROUPS` in `run.py` says how many each group has. A lost, renamed or new test fails the suite until its number is changed, so none goes missing unnoticed. The app's tests are counted from the results file Swift saves, not its printed lines, as a busy Mac can lose some.
 
 ## Turning each guardrail off
 

@@ -1081,3 +1081,9 @@ UI.md section 3 says a chat that needs your approval has an amber mark. It staye
 - **47 of the 51 attack tests now have a rule that makes them fail.** Three have nothing to turn off, as they check that something is never done: a tool call written in a result, a model claiming its check passed, and random text. The last, Always on an install, is stopped by three rules, each on the list already.
 - **Checked by hand, not listed:** without the flag that keeps a pipe from blocking, the pipes test hangs. Listed, it would add 5 minutes to every run.
 - **Two of the rules were on the list already** (installs as commands, `.npmrc`). The hunt had tried them in groups that ran out of time, so their tests weren't credited.
+
+## 31 Dec 2026: `make check` counts the app's tests from a file (Stage 7, your request)
+
+- **Why:** it failed once though every test had passed. Two copies were being tested at the same time, and 51 of Swift's 256 "passed" lines never arrived, three of them attack tests, so it counted 274 of 277.
+- **Now:** `swift test` saves its results to `build/check/app-tests-swift-testing.xml`, and the attack count reads that. `make attack` does the same. An old file is removed first, so it's never counted, and a failed test is named even if its line is lost.
+- **Tried:** with every printed line gone, it still counts 277. With a test broken on purpose, it fails and names it. The lost lines themselves didn't happen again in two tries.
