@@ -198,6 +198,35 @@ private func checkedTask(_ end: Evidence.Check.End, tests: [String] = [], stale:
                 state: .failed))
 }
 
+/// 31 Dec: a pass was said three times: in this row's words, its tick, and the evidence line.
+@Test func aPassedCheckSaysSoOnceInTheEvidenceLine() {
+    let line = "1 file changed · No commands run · ✓ Check passed"
+    let saved = msg(2, .check, "Localsmith check: make test · ✓ Check passed")
+    let row = ChatRow.step(id: 2, text: "Localsmith check: make test", problem: false, tool: "check", state: .done)
+    let rows = ChatRow.build([checkedTask(.passed, line: line), saved], live: [:], names: [:])
+    #expect(rows.contains(row))
+    guard case .evidence(_, line, _, _) = rows.last else {
+        Issue.record("the words are in the evidence line")
+        return
+    }
+    func live(_ tool: String, _ what: String, _ result: String) -> ChatRow {
+        ChatRow.step(StepEvent(chat: 1, message: 1, step: 2, tool: tool, what: what, state: .done, result: result))
+    }
+    #expect(live("check", "Localsmith check: make test", "✓ Check passed") == row, "as it streams too")
+    let changed = "Localsmith check: make test · Check passed, but tests were changed"
+    guard
+        case .step(_, changed, _, _, _, _) = live(
+            "check", "Localsmith check: make test", "Check passed, but tests were changed")
+    else {
+        Issue.record("any other result keeps its words")
+        return
+    }
+    guard case .step(_, "Run x · ✓ Check passed", _, _, _, _) = live("run_command", "Run x", "✓ Check passed") else {
+        Issue.record("only the app's own check")
+        return
+    }
+}
+
 @Test func aPassedCheckShowsItsTriesAndIsNoProblem() {
     let line = "1 file changed · No commands run · ✓ Check passed"
     let rows = ChatRow.build([checkedTask(.passed, line: line)], live: [:], names: [:])

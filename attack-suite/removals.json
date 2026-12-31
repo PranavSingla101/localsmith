@@ -6261,5 +6261,19 @@
   "old": "height: min(proposal.height ?? height, height))",
   "new": "height: proposal.height)",
   "what": "a card grows past its greatest height"
+ },
+ {
+  "stage": "7.23",
+  "file": "app/Sources/Localsmith/ChatRows.swift",
+  "old": "text.hasSuffix(words) ? String(text.dropLast(words.count)) : text",
+  "new": "text",
+  "what": "\"Check passed\" is said twice"
+ },
+ {
+  "stage": "7.23",
+  "file": "app/Sources/Localsmith/ChatRows.swift",
+  "old": "s.tool == \"check\" ? passed(text) : text",
+  "new": "passed(text)",
+  "what": "a command's own words are cut"
  }
 ]

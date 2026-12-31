@@ -1030,3 +1030,4 @@ These are the screens people will take pictures of, and the README's own picture
 
 - **The approval card fits its text:** two lines left most of it empty. It's now as tall as its text, up to the same 180 points. Under GUARDRAILS section 11, a long one must still be scrolled to its end before Allow works. 2 removals added, both caught.
 - **An edit's lines are red and green:** they were all grey. They keep their `-` and `+`. Only an edit's are coloured: a plan's list, or a new file, can start its lines with `-` too. 2 removals added, both caught.
+- **"Check passed" once:** a pass was said three times. The check's own row keeps its tick, and the evidence line keeps the words. A failed check, or a pass with changed tests, is still said in both. 2 removals added, both caught.
