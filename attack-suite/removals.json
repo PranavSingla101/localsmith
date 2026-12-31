@@ -6282,5 +6282,12 @@
   "old": ".opacity(showing || done ? 1 : 0)",
   "new": "",
   "what": "Copy shows on every reply all the time"
+ },
+ {
+  "stage": "7.23",
+  "file": "app/Sources/Localsmith/Mission.swift",
+  "old": "f.running.filter { !asking.contains($0.message) }",
+  "new": "f.running",
+  "what": "a task waiting for you is listed twice"
  }
 ]

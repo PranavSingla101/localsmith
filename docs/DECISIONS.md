@@ -1032,3 +1032,4 @@ These are the screens people will take pictures of, and the README's own picture
 - **An edit's lines are red and green:** they were all grey. They keep their `-` and `+`. Only an edit's are coloured: a plan's list, or a new file, can start its lines with `-` too. 2 removals added, both caught.
 - **"Check passed" once:** a pass was said three times. The check's own row keeps its tick, and the evidence line keeps the words. A failed check, or a pass with changed tests, is still said in both. 2 removals added, both caught.
 - **Copy** on a reply (as Markdown) and on a code block (the code), shown under the pointer. There was none. 1 removal added, caught.
+- **Mission Control lists a waiting task once:** it was under both Needs you and Running. Its Stop button is in its chat, which Review opens. 1 removal added, caught.

@@ -146,6 +146,7 @@ Show 6 more
 - **Done** says what the task did, from the app's record. A task leaves once you've opened its chat. Click the row to open it.
 - A project with no next step shows what's off in its notes, else its last commit.
 - No text box; **New** has one.
+- A task waiting for you is listed once, under what needs you, and not under Running as well *(31 Dec)*.
 - **Review** opens the chat at its approval panel. There's no Allow or Deny here.
 - **Continue** opens the last chat with a short brief in the message box; nothing runs until you send.
 - **Projects:** one warning at most, failed tests before uncommitted work. Rows never open or move: a click anywhere on one continues it. Point at it for Next and Last, each with its source. **Run tests** and its last result sit beside Continue once it has a check command.
