@@ -25,6 +25,57 @@ private final class NoCore: Asking {
     return (m, window, host)
 }
 
+private final class OneChat: Asking {
+    func ask(_ ask: Ask, done: @escaping CoreLink.Done) {
+        guard case .chatList = ask else { return done(.success(.done)) }
+        let c = ChatSummary(chat: 1, title: "a", model: "m", effort: nil, state: .working, updated: 1)
+        done(.success(.chats([c])))
+    }
+}
+
+/// 31 Dec: a chat waiting for your approval was marked blue, as if it was running.
+@MainActor @Test func aChatWaitingForYouIsMarkedAmberUntilYouAnswer() throws {
+    let core = OneChat()  // the model holds it weakly
+    let m = AppModel(link: core)
+    m.coreStarted()
+    m.refresh()
+    /// Whether the sidebar has a dot of this colour, as drawn in dark mode.
+    func drawn(_ colour: NSColor) throws -> Bool {
+        let host = NSHostingView(rootView: Sidebar(model: m))
+        let window = NSWindow(
+            contentRect: .init(x: 0, y: 0, width: 240, height: 600), styleMask: [], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = host
+        defer { window.close() }
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        let map = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: map)
+        var want: NSColor?
+        window.appearance?.performAsCurrentDrawingAppearance { want = colour.usingColorSpace(map.colorSpace) }
+        let w = try #require(want)
+        // The right-hand edge of the rows, where only a chat's mark is. A dot is over 9 pixels wide.
+        return stride(from: 0, to: map.pixelsHigh, by: 3).contains { y in
+            stride(from: map.pixelsWide * 3 / 4, to: map.pixelsWide, by: 3).contains { x in
+                guard let c = map.colorAt(x: x, y: y), c.alphaComponent > 0.9 else { return false }
+                return abs(c.redComponent - w.redComponent) + abs(c.greenComponent - w.greenComponent)
+                    + abs(c.blueComponent - w.blueComponent) < 0.06
+            }
+        }
+    }
+    try #require(m.chats.count == 1)
+    #expect(try drawn(Look.blue) && !drawn(Look.amber), "working")
+    let shows = Shows(what: "Edit a.py", detail: nil, risk: nil, always: false)
+    let ask = AskEvent(chat: 1, message: 1, approval: "k", kind: "edit", fingerprint: "f", shows: shows)
+    m.apply(.ask(ask))
+    #expect(try drawn(Look.amber) && !drawn(Look.blue), "needs you")
+    let other = ChatSummary(chat: 2, title: "b", model: "m", effort: nil, state: .working, updated: 1)
+    #expect(m.mark(other) == .working, "only the chat that asks")
+    m.answer(.deny, in: 1)
+    #expect(m.mark(m.chats[0]) == .working, "you answered, so it goes on")
+}
+
 /// macOS paints a picked row blue while the sidebar has the keyboard; ours is grey (UI.md section 1).
 @MainActor @Test func macOSDoesntPaintThePickedSidebarRow() throws {
     let (_, window, host) = sidebar()

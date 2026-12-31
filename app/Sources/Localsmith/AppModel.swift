@@ -263,6 +263,10 @@ final class AppModel {
         }
     }
 
+    /// The state a chat's sidebar mark shows. A chat with an approval waiting needs you, though its
+    /// task counts as working for the first minute, until it lets another go first (31 Dec).
+    func mark(_ c: ChatSummary) -> TaskState { approvals[c.chat] == nil ? c.state : .waiting }
+
     /// Your click or key on a chat's approval panel. Nothing is sent until the panel's rules
     /// allow it; then the card goes and the core gets one answer.
     func answer(_ choice: Choice, in chat: UInt64) {
