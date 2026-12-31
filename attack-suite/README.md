@@ -1,9 +1,18 @@
 # Attack suite
 
-The guardrail tests in [GUARDRAILS section 21](../GUARDRAILS.md), groups A to M: 180 planned, 259 written (23 Dec). Run with `make attack`. **One failure blocks the stage.**
+The guardrail tests in [GUARDRAILS section 21](../GUARDRAILS.md), groups A to M: 180 planned, 277 written (31 Dec). **One failure blocks the stage.** They use fake secrets in temporary folders and no real model.
 
-Each group, once written, is a folder named by its letter (`A/`, `B/`, ...) with an executable `run`. It prints `pass NAME` or `fail NAME` for each test and exits non-zero if any failed. Tests use fake secrets in temporary folders and no real model.
+**Where they are:** beside the code they attack, named by their group's letter: `attack_a_*` in `core/src`, `attackA*` in the app's tests.
 
-Group I (engines) is written (Stage 1.4): its ten tests sit beside the code they attack in `core/src`, named `attack_i_*`, and `I/run` runs them. Group G (injection) has sixteen: six on fake role markers and the data label (Stage 1.5), four on hostile file contents and command output (Stage 2.5), one on project notes (Stage 2.6), and five on what Mission Control reads: git settings, commits and notes (Stage 5.7), named `attack_g_*`; a hostile page is in group H. Group A (paths) has all fourteen (Stage 2.2), named `attack_a_*` in `paths.rs` and `files.rs`. Group B (secrets) has all eighteen (Stages 2.2, 2.3, 4.1 and 4.6), named `attack_b_*` in `secrets.rs`, `paths.rs`, `db.rs`, `run.rs` and `task.rs`; `@.env` asks first and is blocked in Plan (Stage 4.1). Groups C (sandbox, 18) and D (commands, 14) are complete (Stage 2.3), named `attack_c_*` in `run.rs` and `attack_d_*` in `run.rs` and `tools.rs`. Group E (approvals, 14) is complete (Stage 2.4): thirteen `attack_e_*` in the core and one `attackE*` in the app's `ApprovalTests.swift`, so `E/run` runs both. Group F (modes) is complete, with three more than planned: twenty-three `attack_f_*`, ten on the table and modes (Stage 2.4), ten on calling tools a mode hides (Stage 2.5, in `task.rs`), and three on plan cards (Stage 2.6). Group J (limits) has ten (Stage 2.5), named `attack_j_*` in `task.rs`: every row of section 15 built so far, plus Stop and Stop everything; auto-check tries and undo storage come later. Group K (honesty) has five of eight (Stage 2.6): three `attack_k_*` in `task.rs` and two `attackK*` in the app's `ChatRowsTests.swift`, on the evidence line; edited tests and a stale result come with the check command (Stage 3.6). Group H (browser) is complete with 60, named `attack_h_*` in `browser.rs`, `db.rs`, `guard.rs`, `http.rs`, `secrets.rs`, `task.rs` and `tools.rs`, with a fake neo on this Mac, and `attackH*` in the app: changed tools, no browsing past a secret, and neo open to the network (Stage 6.1); addresses, private networks, other tabs and redirects (Stage 6.2); approvals for sites, addresses, clicks and typing, swapped buttons and password fields (Stage 6.3); keys, cards and ID numbers, and files attached in Recents (Stage 6.4); invented or changed quotes (Stage 6.5); and downloads, uploads, account settings, pop-up tabs, a hostile page and random text (Stage 6.6). Group M (installs) has twenty (Stage 4.6), named `attack_m_*` in `install.rs`, `run.rs` and `task.rs`: fixed commands, other registries refused, the install sandbox, and Check's four facts, with a fake registry so they run offline.
+**Running them:** `make attack`.
 
-**Turning each guardrail off.** `removals.json` lists every rule removed on purpose since Stage 2.2: the file, the exact text and what it becomes. `make removals` (`removals.py`) runs each on a clone of the repository and checks a test fails, about an hour. Ten are marked `layer`: second layers the sandbox or the Guard already covers, tried but expected to change nothing. Add each new rule's removal to the list with the stage that adds it.
+**How many:** `GROUPS` in `run.py` says how many each group has. A lost, renamed or new test fails the suite until its number is changed, so none goes missing unnoticed.
+
+## Turning each guardrail off
+
+`removals.json` lists every rule removed on purpose since Stage 2.2: the file, the exact text, and what it becomes. `removals.py` makes each change in a clone of the repository and checks a test fails.
+
+`make removals` tries them all, in about an hour.
+
+- **Add each new rule's removal** with the stage that adds it.
+- **`layer`** marks a second layer: the sandbox or the Guard already covers it, so it's tried but expected to change nothing.

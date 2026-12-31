@@ -1,5 +1,6 @@
 """Tests for the check scripts: each check must notice the problem it exists for.
 Fake secrets are built from pieces at run time, so this file holds none."""
+import re
 import shutil
 import subprocess
 import sys
@@ -187,26 +188,34 @@ class Secrets(unittest.TestCase):
 
 
 class AttackSuite(unittest.TestCase):
-    def group(self, script):
-        tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, tmp)
-        (tmp / 'A').mkdir()
-        (tmp / 'A/run').write_text('#!/bin/sh\n' + script)
-        (tmp / 'A/run').chmod(0o755)
-        return attacks.run_group('A', tmp)
+    CORE = 'test paths::tests::attack_a_one ... ok\ntest run::tests::attack_a_two ... ok <0.1s>\n'
+    APP = '✔ Test attackAThree(_:) with 2 test cases passed after 0.1 seconds.\n'
 
-    def test_counts_passes(self):
-        self.assertEqual(self.group('echo pass one; echo pass two\n'), (2, 0, True))
+    def judged(self, core, app, want=3):
+        groups, attacks.GROUPS = attacks.GROUPS, {'A': ('Paths', want)}
+        try:
+            return attacks.report(attacks.results(core, app))
+        finally:
+            attacks.GROUPS = groups
 
-    def test_a_failed_line_fails(self):
-        self.assertEqual(self.group('echo pass one; echo fail two\n'), (1, 1, False))
+    def test_every_test_there_and_passed(self):
+        self.assertTrue(self.judged(self.CORE, self.APP))
 
-    def test_a_crashed_runner_fails(self):
-        self.assertEqual(self.group('echo pass one; exit 3\n'), (1, 0, False))
+    def test_one_failure_fails(self):
+        self.assertFalse(self.judged(self.CORE.replace('attack_a_two ... ok', 'attack_a_two ... FAILED'), self.APP))
+        self.assertFalse(self.judged(self.CORE, self.APP.replace('✔', '✘').replace('passed', 'failed')))
 
-    def test_plan_matches_guardrails(self):
-        self.assertEqual(sum(n for _, n in attacks.PLANNED.values()), 180)
-        self.assertIn('Total: **180 planned tests.**', (ROOT / 'GUARDRAILS.md').read_text())
+    def test_a_lost_new_or_unknown_test_fails(self):
+        self.assertFalse(self.judged(self.CORE, ''), 'one is gone')
+        self.assertFalse(self.judged(self.CORE, self.APP, want=2), 'one more than the group says')
+        self.assertFalse(self.judged(self.CORE + 'test x::attack_z_new ... ok\n', self.APP), 'a letter with no group')
+
+    def test_each_group_has_at_least_what_guardrails_plans(self):
+        text = (ROOT / 'GUARDRAILS.md').read_text().split('## 21.', 1)[1].split('\n## ', 1)[0]
+        planned = {m[1]: int(m[2]) for m in re.finditer(r'^\| ([A-M])\. .* \| (\d+) \|$', text, re.M)}
+        self.assertEqual(planned.keys(), attacks.GROUPS.keys())
+        for letter, n in planned.items():
+            self.assertGreaterEqual(attacks.GROUPS[letter][1], n, letter)
 
 
 class Removals(unittest.TestCase):
