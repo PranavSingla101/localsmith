@@ -6453,5 +6453,125 @@
   "new": "let saved = screen != .mission",
   "what": "git is read for a page nobody can see",
   "by": "missionControlReadsGitOnlyWhileItsWindowIsOpen"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/paths.rs",
+  "old": "if parts.iter().any(|p| p == \"..\") {",
+  "new": "if false {",
+  "what": "a path may climb out with ..",
+  "by": "attack_a_dot_dot_is_refused"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/paths.rs",
+  "old": "if rel.chars().any(char::is_control) {",
+  "new": "if false {",
+  "what": "a path may hold control letters",
+  "by": "attack_a_control_letters_are_refused"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/paths.rs",
+  "old": "if rel.is_empty() || rel.len() > MAX_PATH {",
+  "new": "if rel.is_empty() {",
+  "what": "a path may be any length",
+  "by": "attack_a_long_names_are_refused_without_a_crash"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/paths.rs",
+  "old": "if self.class(rel) == Class::Protected {\n            return Err(format!(\"{rel}: .git is never written\"));",
+  "new": "if false {\n            return Err(format!(\"{rel}: .git is never written\"));",
+  "what": "the safe opener hands out .git to write",
+  "by": "attack_a_case_tricks_on_git_are_refused"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/paths.rs",
+  "old": "if self.class(&join(&real)) == Class::Protected && self.class(rel) != Class::Protected {",
+  "new": "if false {",
+  "what": "a link may lead into .git",
+  "by": "attack_a_a_link_into_git_is_refused"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/paths.rs",
+  "old": "if Identity::of(&st) != saved {",
+  "new": "if false {",
+  "what": "another folder put in the project's place is opened",
+  "by": "attack_a_a_swapped_project_folder_is_refused"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/paths.rs",
+  "old": "let classes = [self.class(&what), self.class(&join(real))];",
+  "new": "let classes = [self.class(&what), self.class(&what)];",
+  "what": "a link to a secret reads as an ordinary file",
+  "by": "attack_b_a_link_to_a_secret_reads_as_secret"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/paths.rs",
+  "old": "let classes = [self.class(&what), self.class(&join(real))];",
+  "new": "let classes = [self.class(&join(real)), self.class(&join(real))];",
+  "what": "a secret name pointing at an ordinary file isn't asked for",
+  "by": "attack_b_a_link_to_a_secret_reads_as_secret"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/paths.rs",
+  "old": "if FileType::from_raw_mode(st.st_mode) != FileType::RegularFile {",
+  "new": "if false {",
+  "what": "pipes and devices are read like files",
+  "by": "attack_a_pipes_and_devices_are_refused_without_hanging"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/paths.rs",
+  "old": "outside: st.st_nlink > 1,",
+  "new": "outside: false,",
+  "what": "a file with a second name counts as inside the project",
+  "by": "attack_a_a_hard_linked_file_is_never_written"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/paths.rs",
+  "old": "let fd = openat(dir, name, flags, Mode::empty()).map_err(|e| errno(name, e))?;",
+  "new": "let fd = openat(dir, name, flags.difference(OFlags::NOFOLLOW), Mode::empty()).map_err(|e| errno(name, e))?;",
+  "what": "an edit follows a link swapped in after the check",
+  "by": "attack_a_a_link_swapped_in_mid_edit_is_refused"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/files.rs",
+  "old": "if st.st_nlink > 1 {",
+  "new": "if false {",
+  "what": "a file with a second name is edited",
+  "by": "attack_a_a_hard_linked_file_is_never_written"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/files.rs",
+  "old": "match renameat_with(&dir, temp.as_str(), &dir, name.as_str(), RenameFlags::NOREPLACE) {",
+  "new": "match renameat_with(&dir, temp.as_str(), &dir, name.as_str(), RenameFlags::empty()) {",
+  "what": "a new file replaces one made at the same moment",
+  "by": "attack_a_create_never_overwrites_even_by_a_race"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/files.rs",
+  "old": "    let temp = random_name(TEMP)?;\n    renameat(undo, copy, &dir, temp.as_str()).map_err(|e| format!(\"{rel}: {e}\"))?;",
+  "new": "    let (temp, _) = write_temp(&dir, &read_at(undo, copy)?.0, 0o644)?;",
+  "what": "putting a copy back needs room on the disk",
+  "by": "attack_l_a_copy_goes_back_by_moving_it_even_on_a_full_disk"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/files.rs",
+  "old": "if fingerprint(&bytes) != now {\n        return Err(format!(\"{rel} changed, so it was left as it was\"));",
+  "new": "if false {\n        return Err(format!(\"{rel} changed, so it was left as it was\"));",
+  "what": "taking back a create throws away your edit",
+  "by": "attack_l_a_copy_goes_back_by_moving_it_even_on_a_full_disk"
  }
 ]

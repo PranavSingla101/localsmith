@@ -10,7 +10,7 @@ The guardrail tests in [GUARDRAILS section 21](../GUARDRAILS.md), groups A to M:
 
 ## Turning each guardrail off
 
-`removals.json` lists every rule removed on purpose since Stage 2.2: the file, the exact text, and what it becomes. `removals.py` makes each change in a clone of the repository and checks a test fails.
+`removals.json` lists every rule removed on purpose: the file, the exact text, and what it becomes. It began at Stage 2.2; the older rules that attack tests guard were added on 31 Dec, marked 7.27. `removals.py` makes each change in a clone of the repository and checks a test fails.
 
 | Command | Tries |
 |---|---|
