@@ -229,12 +229,16 @@ class Removals(unittest.TestCase):
                 self.assertEqual((ROOT / e['file']).read_text().count(e['old']), 1)
                 self.assertNotEqual(e['old'], e['new'])
 
-    def test_new_ones_are_those_main_lacks(self):
+    def test_new_ones_and_the_test_that_notices_each(self):
         sys.path.insert(0, str(ROOT / 'attack-suite'))
         import removals
-        a, b = ({'stage': '1', 'file': 'f', 'old': o, 'new': ''} for o in 'ab')
-        self.assertEqual(removals.new_ones([a, b], [{**a, 'stage': '2'}]), [b])
-        self.assertEqual(removals.new_ones([{**a, 'new': 'z'}], [a]), [{**a, 'new': 'z'}], 'another text is new')
+        a, b, c = ({'stage': '1', 'file': 'f', 'old': o, 'new': ''} for o in 'abc')
+        self.assertEqual(removals.new_ones([a, b], [{**a, 'by': 'x'}]), [b], 'a name noted since is no new rule')
+        self.assertEqual(removals.new_ones([{**a, 'new': 'z'}], [a]), [{**a, 'new': 'z'}], 'another text is')
+        c['layer'] = 'why'
+        self.assertEqual(removals.learn([a, b, c], [(a, 'one, two'), (b, 'by the 300 s time-out'), (c, 'x')]), 1)
+        self.assertEqual((a.get('by'), b.get('by'), c.get('by')), ('one', None, None))
+        self.assertEqual(removals.learn([a], [(a, 'one')]), 0, 'nothing new to note')
 
     def test_a_time_out_ends_everything_the_tests_started(self):
         sys.path.insert(0, str(ROOT / 'attack-suite'))

@@ -3415,7 +3415,8 @@
   "stage": "5.4b",
   "file": "app/Sources/Localsmith/AppModel.swift",
   "old": "guard messages[chat] != nil, screen == .chat(chat), !closed else {",
-  "new": "guard messages[chat] != nil, !closed else {"
+  "new": "guard messages[chat] != nil, !closed else {",
+  "by": "aTaskEndingInAChatNotInFrontDoesntReadItSoItStaysUnseen"
  },
  {
   "stage": "5.4b",
@@ -5356,14 +5357,16 @@
   "file": "app/Sources/Localsmith/Mission.swift",
   "old": "screen == .mission, !closed, now().timeIntervalSince(missionRead) >= 60 else",
   "new": "screen == .mission, !closed else",
-  "what": "every switch to the app reads every project again"
+  "what": "every switch to the app reads every project again",
+  "by": "comingBackToTheAppReadsAnOpenPageAgainOnceAMinuteAtMost"
  },
  {
   "stage": "7",
   "file": "app/Sources/Localsmith/Mission.swift",
   "old": "guard coreRunning, screen == .mission, !closed, now()",
   "new": "guard coreRunning, !closed, now()",
-  "what": "coming back reads git with another screen showing"
+  "what": "coming back reads git with another screen showing",
+  "by": "comingBackToTheAppReadsAnOpenPageAgainOnceAMinuteAtMost"
  },
  {
   "stage": "7",
@@ -6400,48 +6403,55 @@
   "file": "app/Sources/Localsmith/Closing.swift",
   "old": "(_ sender: NSApplication) -> Bool { false }",
   "new": "(_ sender: NSApplication) -> Bool { true }",
-  "what": "closing the window quits and stops the task"
+  "what": "closing the window quits and stops the task",
+  "by": "closingTheWindowKeepsTheAppRunningAndTheDockBringsItBack"
  },
  {
   "stage": "7.26",
   "file": "app/Sources/Localsmith/Closing.swift",
   "old": "guard let window, !window.isVisible, !window.isMiniaturized else { return true }",
   "new": "guard !hasVisibleWindows else { return true }",
-  "what": "with Settings open, the Dock icon brings no window back"
+  "what": "with Settings open, the Dock icon brings no window back",
+  "by": "closingTheWindowKeepsTheAppRunningAndTheDockBringsItBack"
  },
  {
   "stage": "7.26",
   "file": "app/Sources/Localsmith/Closing.swift",
   "old": "if closed { open(screen) }",
   "new": "",
-  "what": "a chat that ended while the window was closed shows empty"
+  "what": "a chat that ended while the window was closed shows empty",
+  "by": "closingTheWindowKeepsTheAppRunningAndTheDockBringsItBack"
  },
  {
   "stage": "7.26",
   "file": "app/Sources/Localsmith/Closing.swift",
   "old": "[.queued, .loading, .working, .waiting].contains($0.state)",
   "new": "[.loading, .working].contains($0.state)",
-  "what": "quitting drops a queued or waiting task without asking"
+  "what": "quitting drops a queued or waiting task without asking",
+  "by": "quittingAsksFirstOnlyIfItWouldStopSomething"
  },
  {
   "stage": "7.26",
   "file": "app/Sources/Localsmith/Closing.swift",
   "old": "guard coreRunning, !live.isEmpty || !testing.isEmpty else { return nil }",
   "new": "guard coreRunning, !live.isEmpty else { return nil }",
-  "what": "quitting stops Run tests without asking"
+  "what": "quitting stops Run tests without asking",
+  "by": "quittingAsksFirstOnlyIfItWouldStopSomething"
  },
  {
   "stage": "7.26",
   "file": "app/Sources/Localsmith/AppModel.swift",
   "old": "screen == .chat(chat), !closed else {",
   "new": "screen == .chat(chat) else {",
-  "what": "a chat that ended with the window closed counts as seen"
+  "what": "a chat that ended with the window closed counts as seen",
+  "by": "aTaskThatEndsWhileTheWindowIsClosedIsReadWhenYouComeBack"
  },
  {
   "stage": "7.26",
   "file": "app/Sources/Localsmith/Mission.swift",
   "old": "let saved = screen != .mission || closed",
   "new": "let saved = screen != .mission",
-  "what": "git is read for a page nobody can see"
+  "what": "git is read for a page nobody can see",
+  "by": "missionControlReadsGitOnlyWhileItsWindowIsOpen"
  }
 ]

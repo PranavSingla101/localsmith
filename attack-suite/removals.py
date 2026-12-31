@@ -17,6 +17,9 @@ A removal that stops the code building proves nothing, so it's reported apart ("
 few rules are second layers, marked "layer" with the reason: the first layer refuses the same
 thing (the sandbox refuses all it doesn't allow), so removing them changes nothing a test can
 see. They're still tried, and reported as "layer" when nothing notices, as expected.
+The test named by an entry's "by" is run first, alone: if it fails, the removal is caught and the
+other thousand needn't run. If it passes, or there's none, the whole side runs as before. With
+`--learn` the names found are saved in removals.json, so the next run is quicker.
 Prints one line each, then "caught N of M", and exits non-zero if any wasn't caught."""
 import atexit
 import json
@@ -37,7 +40,6 @@ TIMEOUT = 300  # at least; see baseline
 WORKERS = int(os.environ.get('REMOVALS_AT_ONCE', 4))  # fewer if a copy fails before any removal
 CORE = ['cargo', 'test', '-q', '--', '--test-threads', '4',
         '--skip', 'f15_find_in_10000_files']  # a speed limit, which other copies' work can break
-TESTS = {'core': CORE, 'app': ['swift', 'test']}
 
 
 def copy(dest: Path) -> None:
@@ -73,20 +75,29 @@ def tests(cmd: list[str], cwd: Path, timeout: int, copy: Path) -> subprocess.Com
 
 def baseline(where: Path, todo: list[dict]) -> float:
     """Each copy builds and passes as it is first, so a test failing later is the removal's.
-    Only the sides being tried.
+    Only the sides being tried, and only the named tests if every entry names one.
     Returns how long its slower side took, with the other copies running too."""
     slowest = 0.0
     for side in ('core', 'app'):
-        if not any(e['file'].startswith('app/') == (side == 'app') for e in todo):
+        mine = [e for e in todo if e['file'].startswith('app/') == (side == 'app')]
+        if not mine:
             continue
+        named = sorted({e['by'] for e in mine if e.get('by')}) if all(e.get('by') for e in mine) else []
         if side == 'app':  # its tests start the core
             subprocess.run(['cargo', 'build', '-q'], cwd=where / 'core', check=True)
         start = time.monotonic()
-        r = tests(TESTS[side], where / side, 900, where)
+        r = tests(command(side, named), where / side, 900, where)
         slowest = max(slowest, time.monotonic() - start)
         if r.returncode != 0:
             raise SystemExit(f'{where / side} fails before any removal:\n{(r.stderr + r.stdout)[-3000:]}')
     return slowest
+
+
+def command(side: str, named: list[str]) -> list[str]:
+    """Runs a side's tests: those named, or all of them."""
+    if side == 'app':
+        return ['swift', 'test', *(['--filter', '|'.join(named)] if named else [])]
+    return ['cargo', 'test', '-q', '--', *named] if named else CORE
 
 
 def failures(r: subprocess.CompletedProcess) -> list[str]:
@@ -103,6 +114,15 @@ def new_ones(entries: list[dict], main: list[dict]) -> list[dict]:
     return [e for e in entries if (e['file'], e['old'], e['new']) not in had]
 
 
+def learn(entries: list[dict], caught: list[tuple[dict, str]]) -> int:
+    """Notes on each caught entry the first test that noticed. How many were noted."""
+    by = {(e['file'], e['old'], e['new']): why.split(', ')[0] for e, why in caught if why[:3] != 'by '}
+    noted = [e for e in entries if 'layer' not in e and by.get((e['file'], e['old'], e['new']), e.get('by')) != e.get('by')]
+    for e in noted:
+        e['by'] = by[(e['file'], e['old'], e['new'])]
+    return len(noted)
+
+
 def run(where: Path, e: dict, timeout: int) -> tuple[str, str]:
     p = where / e['file']
     before = p.read_text()
@@ -111,7 +131,9 @@ def run(where: Path, e: dict, timeout: int) -> tuple[str, str]:
     p.write_text(before.replace(e['old'], e['new']))
     side = 'app' if e['file'].startswith('app/') else 'core'
     try:
-        r = tests(TESTS[side], where / side, timeout, where)
+        if e.get('by') and e['by'] in failures(tests(command(side, [e['by']]), where / side, timeout, where)):
+            return 'caught', e['by']
+        r = tests(command(side, []), where / side, timeout, where)
         if r.returncode == 0:
             return ('layer', e['layer']) if e.get('layer') else ('MISSED', '')
         failed = failures(r)
@@ -138,7 +160,7 @@ def main() -> int:
         return 0
     tmp = Path(tempfile.mkdtemp(prefix='removals-'))
     atexit.register(shutil.rmtree, tmp, ignore_errors=True)
-    free, lock, results = [], threading.Lock(), {}
+    free, lock, results, found = [], threading.Lock(), {}, []
     workers = min(WORKERS, len(todo))
     for i in range(workers):
         copy(tmp / str(i))
@@ -161,6 +183,8 @@ def main() -> int:
         e = todo[i]
         with lock:
             results[i] = state
+            if state == 'caught':
+                found.append((e, why))
             print(f'{state:8} {e["stage"]:5} {e["file"]}: {e.get("what") or e["old"].strip()[:60]!r}'
                   + (f' -> {why}' if why else ''), flush=True)
 
@@ -168,6 +192,9 @@ def main() -> int:
         list(pool.map(one, range(len(todo))))
     caught = sum(s == 'caught' for s in results.values())
     layers = sum(s == 'layer' for s in results.values())
+    if '--learn' in flags:
+        print(f'noted which test notices {learn(entries, found)} of them')
+        listed.write_text(json.dumps(entries, indent=1) + '\n')
     print(f'caught {caught} of {len(todo)}; {layers} known second layers changed nothing, as expected')
     return 0 if caught + layers == len(todo) else 1
 

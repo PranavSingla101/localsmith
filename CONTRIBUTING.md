@@ -85,11 +85,11 @@ Read [the backend map](docs/backend/0-MAP.md) before you change the core. It's o
 The maintainer has to agree to a change here before you build it. Then it needs:
 
 1. **An attack test**, beside the code it attacks and named for its group, such as `attack_b_…` for secrets. Raise that group's number in `attack-suite/run.py`.
-2. **A removal** in `attack-suite/removals.json`: the exact line that makes the rule work, and what it becomes with the rule off. Copy the last entry's shape and give it the next free number.
-3. **Proof that a test notices.** This tries only the removals `main` doesn't have yet:
+2. **A removal** in `attack-suite/removals.json`: the exact line that makes the rule work, and what it becomes with the rule off. Copy the last entry's shape and give it the next free number. `by` can wait.
+3. **Proof that a test notices.** This tries only the removals `main` doesn't have yet, and notes in `by` which test noticed each, so the next run is quicker:
 
    ```bash
-   make removals-new
+   python3 attack-suite/removals.py --new --learn
    ```
 
 4. **The new wording** in [GUARDRAILS.md](GUARDRAILS.md), and a dated line in [docs/DECISIONS.md](docs/DECISIONS.md).

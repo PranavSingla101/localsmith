@@ -18,4 +18,5 @@ The guardrail tests in [GUARDRAILS section 21](../GUARDRAILS.md), groups A to M:
 | `make removals` | All of them, about an hour |
 
 - **Add each new rule's removal** with the stage that adds it.
+- **`by`** names a test that notices. It's run first, alone, so the rest needn't run. If it no longer notices, they all run as before. `removals.py --learn` fills it in.
 - **`layer`** marks a second layer: the sandbox or the Guard already covers it, so it's tried but expected to change nothing.
