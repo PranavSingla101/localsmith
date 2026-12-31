@@ -249,3 +249,99 @@ private func setUp(_ answer: @escaping (Ask) -> Result<Reply, Problem>) -> (Fake
     #expect(core.asked.contains(.projectSet(project: 7, check: "make test")))
     #expect(core.asked.contains(.projectSet(project: 7, check: "")))
 }
+
+// MARK: Dropped folders
+
+/// A real folder in a new temporary place, and its real path, as the core saves it.
+private func folder(_ name: String) throws -> (url: URL, path: String) {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        .appendingPathComponent(name)
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    return (url, try #require(try url.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath))
+}
+
+private func info(at path: String, missing: Bool = false) -> ProjectInfo {
+    ProjectInfo(project: 7, name: "shop", path: path, missing: missing, env: false, notes: .off)
+}
+
+@MainActor private func dropping() -> (FakeCore, AppModel) {
+    setUp { if case .projectAdd = $0 { .success(.project(nil, look: look())) } else { .success(.done) } }
+}
+
+@MainActor @Test func aFolderDroppedOnNewIsLookedAtAndNothingIsSaved() throws {
+    let (core, m) = dropping()
+    let shop = try folder("shop")
+    m.drafts[.new] = "Fix the tests"
+    #expect(m.drop([shop.url]))
+    #expect(core.asked == [.projectAdd(path: shop.path)], "a look, with no save")
+    #expect(m.adding?.path == shop.path && m.problem == nil)
+    #expect(m.drafts[.new] == "Fix the tests" && m.attached.isEmpty)
+}
+
+@MainActor @Test func aFolderDroppedWhileAnotherProjectIsChosenIsLookedAtToo() throws {
+    let (core, m) = dropping()
+    (m.projects, m.newProject) = ([info(7, "orderledger")], 7)
+    let shop = try folder("shop")
+    #expect(m.drop([shop.url]))
+    #expect(core.asked == [.projectAdd(path: shop.path)])
+}
+
+@MainActor @Test func aFolderInsideTheChosenProjectIsStillAttached() throws {
+    let (core, m) = dropping()
+    let shop = try folder("shop")
+    let src = shop.url.appendingPathComponent("src")
+    try FileManager.default.createDirectory(at: src, withIntermediateDirectories: true)
+    (m.projects, m.newProject) = ([info(at: shop.url.standardizedFileURL.path)], 7)
+    #expect(m.drop([src]))
+    #expect(m.attached[.new] == [Attach(path: "src")] && core.asked.isEmpty && m.adding == nil)
+}
+
+@MainActor @Test func aProjectsOwnFolderDroppedOpensNewInIt() throws {
+    let (core, m) = dropping()
+    let shop = try folder("shop")
+    m.projects = [info(at: shop.path)]
+    let link = shop.url.deletingLastPathComponent().appendingPathComponent("link/")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: shop.url)
+    for url in [shop.url, link.appendingPathComponent(".")] {
+        (m.screen, m.newProject) = (.chat(3), nil)
+        #expect(m.dropFolder([url]))
+        #expect(m.screen == .new && m.newProject == 7 && m.adding == nil, "\(url)")
+    }
+    #expect(!core.asked.contains { $0.name == "project.add" })
+    m.projects = [info(at: shop.path, missing: true)]
+    m.dropFolder([shop.url])
+    #expect(core.asked.contains { $0.name == "project.add" }, "a missing one isn't opened; the core answers")
+}
+
+@MainActor @Test func inAChatADroppedFolderOnlySaysWhereToDropIt() throws {
+    let (core, m) = dropping()
+    m.screen = .chat(3)
+    #expect(!m.drop([try folder("shop").url]))
+    #expect(m.problem == "shop is a folder. Drop it on a new chat to add it as a project.")
+    #expect(core.asked.isEmpty && m.adding == nil && m.screen == .chat(3))
+}
+
+@MainActor @Test func twoFoldersFilesAndAppsAreNotAddedAsAProject() throws {
+    let (core, m) = dropping()
+    #expect(!m.dropFolder([try folder("a").url, try folder("b").url]))
+    #expect(m.problem == "Drop one project's folder at a time.")
+    #expect(!m.dropFolder([URL(fileURLWithPath: "/etc/hosts"), try folder("Tool.app").url]))
+    #expect(core.asked.isEmpty && m.adding == nil)
+}
+
+@MainActor @Test func theSidebarTakesAFolderAnywhereAndAChatOnAProject() throws {
+    let row = info(7, "orderledger")
+    let (core, m) = setUp {
+        if case .projectAdd = $0 { return .success(.project(nil, look: look())) }
+        return .success(.chats([chat(4, in: nil)], projects: [row]))
+    }
+    m.refresh()
+    let shop = try folder("shop")
+    #expect(m.drop([.url(shop.url)], on: row))
+    #expect(core.asked.last == .projectAdd(path: shop.path) && m.adding?.path == shop.path)
+    let before = core.asked.count
+    #expect(m.drop([.text("chat:4")], on: row))
+    #expect(core.asked.dropFirst(before).first == .chatSet(chat: 4, project: 7), "the chat moves in")
+    #expect(!m.drop([.text("chat:4")], on: nil), "a chat dropped beside the projects stays")
+    #expect(m.drop([.url(shop.url)], on: nil), "a folder is taken anywhere on the list")
+}

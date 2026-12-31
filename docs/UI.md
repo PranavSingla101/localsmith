@@ -65,7 +65,7 @@ Sketches show layout, and their contents are examples. They began with the [clic
 
 - **+ New** opens a new chat.
 - **Mission Control** shows a number when something needs you.
-- **Projects** lists folders. Click to expand; `+` adds one.
+- **Projects** lists folders. Click to expand; `+` adds one. So does dropping a folder from Finder anywhere on the list *(31 Dec)*: it opens the same sheet, and nothing is saved until **Add Project**. A folder that is already a project opens a new chat in it.
 - **`+` beside a project** (on hover, "New chat in orderledger") opens a new chat there at once: its folder, the default model and effort, Manual mode, browser off. It shows in the project straight away, and disappears if you leave without sending.
 - **Recents** lists chats with no project. Drag one into a project to link it.
 - **RAM card** is always visible.
@@ -220,6 +220,7 @@ Fixed the discount calculation.
 - While the agent works, the button is **■ Stop**. Typing and sending **steers**: "Will be read after this step", with edit and delete.
 - `+` opens files and a **Browser** switch, which lets this chat use websites. The switch needs a chat, so it isn't on New yet. Browser shows in the row only while it's on; click to turn it off.
 - `@` opens the file picker. Dropping a file does the same.
+- Dropping a **project folder** on a new chat's box adds it, as on the sidebar *(31 Dec)*. A folder inside the chosen project is attached instead. In a chat, it says to drop it on a new chat.
 - Under the box, at the left: a laptop and **Local**. It becomes **Browser on** in amber while browsing is on; click it to turn Browser off. (Beside the title as "This Mac · Private" until 19 Dec.)
 
 **Mode menu:** Manual, Plan, Accept edits, each with one line of explanation.

@@ -36,6 +36,26 @@ extension AppModel {
         }
     }
 
+    /// A folder dropped on New or the sidebar is looked at first too; one already added opens in
+    /// New. False if no folder was dropped.
+    @discardableResult
+    func dropFolder(_ urls: [URL]) -> Bool {
+        let folders = urls.filter(Mention.isFolder)
+        guard let folder = folders.first else { return false }
+        guard folders.count == 1 else {
+            problem = "Drop one project's folder at a time."
+            return false
+        }
+        // Projects are saved by their real path, so a link to one is still that project.
+        let path = (try? folder.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath) ?? folder.path
+        if let p = projects.first(where: { $0.path == path && !$0.missing }) {
+            newChat(in: p.project)
+        } else {
+            lookAt(path)
+        }
+        return true
+    }
+
     /// Add: saved, with its notes only if you chose to use the ones you were shown.
     func confirmAdd(useNotes: Bool) {
         guard let a = adding, a.project == nil else { return }

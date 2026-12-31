@@ -1087,3 +1087,9 @@ UI.md section 3 says a chat that needs your approval has an amber mark. It staye
 - **Why:** it failed once though every test had passed. Two copies were being tested at the same time, and 51 of Swift's 256 "passed" lines never arrived, three of them attack tests, so it counted 274 of 277.
 - **Now:** `swift test` saves its results to `build/check/app-tests-swift-testing.xml`, and the attack count reads that. `make attack` does the same. An old file is removed first, so it's never counted, and a failed test is named even if its line is lost.
 - **Tried:** with every printed line gone, it still counts 277. With a test broken on purpose, it fails and names it. The lost lines themselves didn't happen again in two tries.
+
+## 31 Dec 2026: Drop a project's folder to add it (Stage 7, your request)
+
+- **Why:** a folder dropped on New said "couldn't be attached: it's over 200 KB, or couldn't be read", or did nothing.
+- **Now:** dropped on New's box or anywhere on the sidebar, it opens the same sheet as `+`, and nothing is saved until Add Project. A folder that's already a project opens New in it. A folder inside the chosen project is still attached. In a chat, it says to drop it on a new chat. Two folders at once, and apps, aren't added.
+- **The sidebar's list takes every drop itself** and works out which project a chat was dropped on. Drops on rows were tried with real drags from Finder: a row that takes chats swallows folders, and one that takes both keeps them from the empty space. Tests can't see this, so try a real drag after changing it.
