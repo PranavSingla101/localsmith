@@ -6418,6 +6418,20 @@
  },
  {
   "stage": "7.26",
+  "file": "app/Sources/Localsmith/Closing.swift",
+  "old": "[.queued, .loading, .working, .waiting].contains($0.state)",
+  "new": "[.loading, .working].contains($0.state)",
+  "what": "quitting drops a queued or waiting task without asking"
+ },
+ {
+  "stage": "7.26",
+  "file": "app/Sources/Localsmith/Closing.swift",
+  "old": "guard coreRunning, !live.isEmpty || !testing.isEmpty else { return nil }",
+  "new": "guard coreRunning, !live.isEmpty else { return nil }",
+  "what": "quitting stops Run tests without asking"
+ },
+ {
+  "stage": "7.26",
   "file": "app/Sources/Localsmith/AppModel.swift",
   "old": "screen == .chat(chat), !closed else {",
   "new": "screen == .chat(chat) else {",

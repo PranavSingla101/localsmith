@@ -3,7 +3,7 @@ import Testing
 
 @testable import Localsmith
 
-/// D19: until 31 Dec, closing the window quit the app and stopped its task without a word.
+/// D19 and D20: until 31 Dec, closing the window quit the app and stopped its task without a word.
 private final class Core: Asking {
     var asked: [Ask] = []
     var chats: [ChatSummary] = []
@@ -68,4 +68,21 @@ private func chat(_ id: UInt64, _ state: TaskState) -> ChatSummary {
     m.windowClosed()
     m.loadMission()
     #expect(core.asked.last == .missionGet(saved: true), "the Dock's number is enough")
+}
+
+@MainActor @Test func quittingAsksFirstOnlyIfItWouldStopSomething() {
+    #expect(running([.done, .stopped, .failed, .interrupted]).0.quitWarning == nil)
+    for state in [TaskState.queued, .loading, .working, .waiting] {
+        let warning = running([.done, state]).0.quitWarning
+        #expect(
+            warning?.title == "A task is still running" && warning?.text.contains("“Fix cart 2”") == true, "\(state)")
+    }
+    let (m, _) = running([.working, .queued])
+    #expect(m.quitWarning?.title == "2 tasks are still running")
+    #expect(m.quitWarning?.text.contains("close the window instead") == true, "how to let them go on")
+    m.coreStopped()
+    #expect(m.quitWarning == nil, "nothing runs without the core")
+    let (tests, _) = running([])
+    tests.testing[2] = "running"
+    #expect(tests.quitWarning?.title == "Tests are still running")
 }

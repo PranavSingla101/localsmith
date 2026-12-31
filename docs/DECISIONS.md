@@ -1047,9 +1047,10 @@ UI.md section 3 says a chat that needs your approval has an amber mark. It staye
 - **Before you send:** with no room, a note gives the numbers and Load Anyway, and offers the best tested model that fits. No guardrail changed (GUARDRAILS section 15): it's the same check, asked earlier. It's asked again as the model loads, and Load Anyway is still for the chat's next task only. 2 removals added, both caught.
 - **A failure is said once,** under your message, with its button beside it. The bar at the top is for chats you're not in. 4 removals added, all caught.
 
-## 31 Dec 2026: Closing leaves the app running (Stage 7, your request)
+## 31 Dec 2026: Closing leaves the app running, and quitting asks (Stage 7, your request)
 
-- **Why:** REQUIREMENTS D19 says so, but it was never built: since Stage 1 closing the window quit the app and stopped its task without a word. The 15 Dec entry on notifications noted that closing quits, and no one decided it.
+- **Why:** REQUIREMENTS D19 and D20 say so, but neither was built: since Stage 1 closing the window quit the app and stopped its task without a word. The 15 Dec entry on notifications noted that closing quits, and no one decided it.
 - **No guardrail changed:** quitting still closes the pipe, and the core still stops every command and unloads what it loaded.
 - **Closing** (`Closing.swift`): tasks go on, the Dock's number stays, and approvals and failures notify even with Localsmith in front, as there's no window to show them. A chat that ends meanwhile isn't read, so Mission Control doesn't count it as seen. Mission Control reads git only while its window is open. 5 removals added to `removals.json`, all caught.
 - `⌘W` closes the window. It had no key.
+- **Quitting** asks only if a task or Run tests would stop. Cancel is the default, so Return doesn't stop one. 2 removals added, both caught.
