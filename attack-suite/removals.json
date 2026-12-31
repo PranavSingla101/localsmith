@@ -6331,5 +6331,26 @@
   "old": "m.load_ms = db.load_ms(&m.model)?;",
   "new": "m.load_ms = None;",
   "what": "the usual load time is never shown"
+ },
+ {
+  "stage": "7.25",
+  "file": "app/Sources/Localsmith/LoadState.swift",
+  "old": "if m.loaded { return .loaded }",
+  "new": "",
+  "what": "a loaded model says it will load"
+ },
+ {
+  "stage": "7.25",
+  "file": "app/Sources/Localsmith/LoadState.swift",
+  "old": ">= 5 { checkRoom() }",
+  "new": ">= 0 { checkRoom() }",
+  "what": "memory is asked about with every reading"
+ },
+ {
+  "stage": "7.25",
+  "file": "app/Sources/Localsmith/LoadState.swift",
+  "old": "if f.fits, let last, !last.fit.fits, !last.easing {",
+  "new": "if false, let last, !last.easing {",
+  "what": "the memory warning flickers"
  }
 ]

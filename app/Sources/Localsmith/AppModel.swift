@@ -119,6 +119,9 @@ final class AppModel {
     var newAnyway = false
     /// A model you picked that won't fit now, waiting for Load Anyway or Cancel.
     var notFitting: (model: String, fit: ModelFit)?
+    /// Whether the model in use fits now, and when that was last asked (LoadState.swift).
+    var room: Room?
+    var roomAsked = Date.distantPast
     /// The latest memory reading, and each chat's latest context use.
     private(set) var memory: MemoryEvent?
     /// Whether the core was last told to read memory; it starts on. Whether the window can be
@@ -196,6 +199,7 @@ final class AppModel {
             guard case .chats(let list, let projects) = r else { return }
             self?.chats = list.sorted { $0.updated > $1.updated }
             self?.projects = projects
+            if self?.room?.model != self?.current.model { self?.checkRoom() }
         }
     }
 
@@ -205,6 +209,7 @@ final class AppModel {
         (self.screen, notFitting) = (screen, nil)  // a memory warning belongs to the screen it was asked on
         wantsBox = !fromSidebar
         if screen == .mission { loadMission() }  // read again each time it's opened
+        checkRoom()
         guard case .chat(let chat) = screen else { return }
         withdraw(chat)  // you're looking at it now
         newProject = chats.first { $0.chat == chat }?.project  // New starts in the project you were in
@@ -378,6 +383,7 @@ final class AppModel {
             loadModels()  // so the menu says which is loaded
         case .memory(let m):
             memory = m
+            memoryChanged()
         case .context(let c):
             context[c.chat] = c
         case .ask(let a):

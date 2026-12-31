@@ -100,6 +100,7 @@ extension AppModel {
         screen = .new
         newProject = project
         newMode = .manual
+        checkRoom()
     }
 
     /// A problem you fix in Settings gets a button there: no llama-server chosen yet (a new
