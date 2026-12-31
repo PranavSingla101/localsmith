@@ -106,3 +106,31 @@ private let item = Markdown.Block.bullet(indent: 0, text: "")
     #expect(two.width < 200, "as wide as its words need")
     #expect(three.height > two.height + 15)
 }
+
+/// 31 Dec: replies and code had no Copy.
+@MainActor @Test func copyPutsTheVeryTextOnThePasteboard() {
+    let board = NSPasteboard(name: .init("localsmith-test-\(UUID().uuidString)"))
+    defer { board.releaseGlobally() }
+    CopyButton.copy("old", to: board)
+    CopyButton.copy("Fixed `a.py`:\n\n```\nx = 1\n```", to: board)
+    #expect(board.string(forType: .string) == "Fixed `a.py`:\n\n```\nx = 1\n```")
+}
+
+@MainActor @Test func copyShowsOnlyUnderThePointerAndKeepsItsRoom() throws {
+    func size(_ showing: Bool) -> CGSize {
+        let view = CopyButton(text: "a", name: "Copy reply", showing: showing)
+        return NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: 200, height: 200))
+    }
+    #expect(size(true) == size(false) && size(true).width >= 20)
+    func inked(_ showing: Bool) throws -> Bool {
+        let host = NSHostingView(rootView: CopyButton(text: "a", name: "Copy reply", showing: showing))
+        host.frame = NSRect(x: 0, y: 0, width: 20, height: 16)
+        host.layoutSubtreeIfNeeded()
+        let map = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: map)
+        return (0..<map.pixelsHigh).contains { y in
+            (0..<map.pixelsWide).contains { (map.colorAt(x: $0, y: y)?.alphaComponent ?? 0) > 0.3 }
+        }
+    }
+    #expect(try inked(true) && !inked(false))
+}

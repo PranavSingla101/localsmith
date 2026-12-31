@@ -173,6 +173,7 @@ Fixed the discount calculation.
 - Thinking is folded as "Thought for 6 s".
 - Diffs longer than 40 lines start folded.
 - New text follows the bottom, unless you've scrolled up. It still does when the approval card opens. A scroll that stops within 40 points of the end goes back to it, so the last line always shows.
+- **Copy** shows at the right of a reply, and of a code block, while the pointer is over it, then a tick for a moment. It copies the reply as Markdown, or just the code *(31 Dec)*.
 - **Your check command** has its own row, with a tick when it passed. The words "Check passed" are only in the evidence line. Any other result is said in both *(31 Dec)*.
 - **An edit's approval card** shows lines taken out in red and lines put in in green, with their `-` and `+`. A card is as tall as what's on it, and a long one scrolls *(31 Dec)*.
 - The evidence line at the end comes from the app. It's grey, with only what went wrong in red.

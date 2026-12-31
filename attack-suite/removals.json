@@ -6275,5 +6275,12 @@
   "old": "s.tool == \"check\" ? passed(text) : text",
   "new": "passed(text)",
   "what": "a command's own words are cut"
+ },
+ {
+  "stage": "7.23",
+  "file": "app/Sources/Localsmith/Copying.swift",
+  "old": ".opacity(showing || done ? 1 : 0)",
+  "new": "",
+  "what": "Copy shows on every reply all the time"
  }
 ]
