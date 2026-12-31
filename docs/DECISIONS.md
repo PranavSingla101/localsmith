@@ -1023,3 +1023,9 @@ GUARDRAILS section 15 said "The engine ends thinking at 2,048 tokens". Only llam
 - **On this Mac** (32 GB) all three untested models left at 8k now get 32k: AtomicChat Muse-Glimmer-1.5-30B-Uncensored IQ3_S (llama.cpp), and Unsloth Muse-Glimmer-30B UD-Q3_K_XL and Unsloth Muse-Glimmer-30B UD-IQ2_XXS (Ollama). None has been loaded at 32k yet.
 - **A wrong line put right:** Backend 3 said unknown models get no tools until tested. The code has always given every model the same tools, and the Guard checks each action whichever model asks. Only the words changed.
 - 6 removals added to `removals.json`, all caught. Limit: `task.rs` 2370 lines.
+
+## 31 Dec 2026: Tidier screens (your request)
+
+These are the screens people will take pictures of, and the README's own pictures show the faults. They still show the old look, so they need taking again. No guardrail changed.
+
+- **The approval card fits its text:** two lines left most of it empty. It's now as tall as its text, up to the same 180 points. Under GUARDRAILS section 11, a long one must still be scrolled to its end before Allow works. 2 removals added, both caught.

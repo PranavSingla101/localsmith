@@ -6233,5 +6233,19 @@
   "old": "needs(&(row.0, row.1, row.2, row.3, saved.to_string()), db.memory_of(key)?)?",
   "new": "needs(&(row.0, row.1, row.2, row.3, saved.to_string()), None)?",
   "what": "what a model really used is ignored when 32k is given"
+ },
+ {
+  "stage": "7.23",
+  "file": "app/Sources/Localsmith/ApprovalPanel.swift",
+  "old": "return subviews.first?.sizeThatFits(room) ?? .zero",
+  "new": "return CGSize(width: room.width ?? 0, height: height)",
+  "what": "a short card is mostly empty"
+ },
+ {
+  "stage": "7.23",
+  "file": "app/Sources/Localsmith/ApprovalPanel.swift",
+  "old": "height: min(proposal.height ?? height, height))",
+  "new": "height: proposal.height)",
+  "what": "a card grows past its greatest height"
  }
 ]
