@@ -177,7 +177,7 @@ struct Sidebar: View {
         HStack {
             Text(c.title).lineLimit(1)
             Spacer()
-            Mark(state: c.state)
+            Mark(state: model.mark(c))
         }
         .zfont(.body, zoom: model.zoom)
         .picks(.chat(c.chat), model)

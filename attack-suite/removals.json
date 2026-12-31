@@ -6289,5 +6289,12 @@
   "old": "f.running.filter { !asking.contains($0.message) }",
   "new": "f.running",
   "what": "a task waiting for you is listed twice"
+ },
+ {
+  "stage": "7.24",
+  "file": "app/Sources/Localsmith/MainView.swift",
+  "old": "Mark(state: model.mark(c))",
+  "new": "Mark(state: c.state)",
+  "what": "a chat waiting for you is marked as running"
  }
 ]

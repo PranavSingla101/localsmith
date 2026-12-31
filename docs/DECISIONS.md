@@ -1033,3 +1033,7 @@ These are the screens people will take pictures of, and the README's own picture
 - **"Check passed" once:** a pass was said three times. The check's own row keeps its tick, and the evidence line keeps the words. A failed check, or a pass with changed tests, is still said in both. 2 removals added, both caught.
 - **Copy** on a reply (as Markdown) and on a code block (the code), shown under the pointer. There was none. 1 removal added, caught.
 - **Mission Control lists a waiting task once:** it was under both Needs you and Running. Its Stop button is in its chat, which Review opens. 1 removal added, caught.
+
+## 31 Dec 2026: A chat waiting for you is marked amber at once (Stage 7, a gap you asked to fix)
+
+UI.md section 3 says a chat that needs your approval has an amber mark. It stayed blue, as running, for the first minute, since its task counts as working until it lets another go first. The sidebar now looks for a waiting approval too, and goes back to blue once you answer. 1 removal added to `removals.json`, caught.
