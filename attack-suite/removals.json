@@ -4654,8 +4654,8 @@
  {
   "stage": "7",
   "file": "app/Sources/Localsmith/Projects.swift",
-  "old": "        if tooBig != nil, problem?.hasPrefix(\"it doesn't fit\") == true { return \"Load Anyway\" }",
-  "new": "        if tooBig != nil { return \"Load Anyway\" }",
+  "old": "        if problemChat != nil, problem?.hasPrefix(\"it doesn't fit\") == true { return \"Load Anyway\" }",
+  "new": "        if problemChat != nil { return \"Load Anyway\" }",
   "what": "Load Anyway is offered only when a model doesn't fit"
  },
  {
@@ -6296,5 +6296,103 @@
   "old": "Mark(state: model.mark(c))",
   "new": "Mark(state: c.state)",
   "what": "a chat waiting for you is marked as running"
+ },
+ {
+  "stage": "7.25",
+  "file": "core/src/db.rs",
+  "old": "a.key NOT IN (SELECT key FROM now) AND b.key",
+  "new": "b.key",
+  "what": "a chat is moved off a model still listed under its name"
+ },
+ {
+  "stage": "7.25",
+  "file": "core/src/db.rs",
+  "old": "                \"UPDATE messages SET model = ?2 WHERE model = ?1\",\n",
+  "new": "",
+  "what": "a renamed model shows as a switch of model"
+ },
+ {
+  "stage": "7.25",
+  "file": "core/src/db.rs",
+  "old": "WHERE o.key = ?1) WHERE key = ?2 AND tested IS NULL",
+  "new": "WHERE o.key = ?1) WHERE key = ?2",
+  "what": "a renamed model's own measures are overwritten"
+ },
+ {
+  "stage": "7.25",
+  "file": "core/src/task.rs",
+  "old": "db.follow_renamed(&list.iter().map(|m| &*m.model).collect::<Vec<_>>())?;",
+  "new": "",
+  "what": "a chat keeps a model's old name"
+ },
+ {
+  "stage": "7.25",
+  "file": "core/src/task.rs",
+  "old": "m.load_ms = db.load_ms(&m.model)?;",
+  "new": "m.load_ms = None;",
+  "what": "the usual load time is never shown"
+ },
+ {
+  "stage": "7.25",
+  "file": "app/Sources/Localsmith/LoadState.swift",
+  "old": "if m.loaded { return .loaded }",
+  "new": "",
+  "what": "a loaded model says it will load"
+ },
+ {
+  "stage": "7.25",
+  "file": "app/Sources/Localsmith/LoadState.swift",
+  "old": ">= 5 { checkRoom() }",
+  "new": ">= 0 { checkRoom() }",
+  "what": "memory is asked about with every reading"
+ },
+ {
+  "stage": "7.25",
+  "file": "app/Sources/Localsmith/LoadState.swift",
+  "old": "if f.fits, let last, !last.fit.fits, !last.easing {",
+  "new": "if false, let last, !last.easing {",
+  "what": "the memory warning flickers"
+ },
+ {
+  "stage": "7.25",
+  "file": "app/Sources/Localsmith/LoadState.swift",
+  "old": "$0.usable && $0.model != id",
+  "new": "$0.model != id",
+  "what": "an untested model is offered in place of one with no room"
+ },
+ {
+  "stage": "7.25",
+  "file": "app/Sources/Localsmith/LoadState.swift",
+  "old": "return failedForRoom && r.instead == nil ? nil : r",
+  "new": "return r",
+  "what": "a failure is said under the message and above the box"
+ },
+ {
+  "stage": "7.25",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "        anywayChats.remove(chat)\n",
+  "new": "",
+  "what": "Load Anyway is shown past the next message"
+ },
+ {
+  "stage": "7.25",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "[.failed, .stopped].contains(t.state), screen != .chat(t.chat) {",
+  "new": "[.failed, .stopped].contains(t.state) {",
+  "what": "a failure is said in the bar and under the message"
+ },
+ {
+  "stage": "7.25",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "if problemChat == chat { clearProblem() }",
+  "new": "",
+  "what": "the bar stays once you open the chat that failed"
+ },
+ {
+  "stage": "7.25",
+  "file": "app/Sources/Localsmith/ChatRows.swift",
+  "old": "i == lastTask && m.state == .failed ? fix(m.why, fitsNow: fitsNow) : nil",
+  "new": "fix(m.why, fitsNow: fitsNow)",
+  "what": "an old failure offers Load Anyway"
  }
 ]

@@ -18,6 +18,8 @@ struct ChatList: NSViewRepresentable {
     var undo: ((UInt64) -> Void)?
     /// Open in Browser on a step that made a web page.
     var openPage: (String) -> Void = { _ in }
+    /// The button beside why a task failed, by its words.
+    var fix: (String) -> Void = { _ in }
 
     func makeCoordinator() -> Lister { Lister() }
 
@@ -50,6 +52,7 @@ struct ChatList: NSViewRepresentable {
         context.coordinator.resume = resume
         context.coordinator.undo = undo
         context.coordinator.openPage = openPage
+        context.coordinator.fix = fix
         context.coordinator.editSteer = editSteer
         context.coordinator.deleteSteer = deleteSteer
         guard let table = scroll.documentView as? NSTableView else { return }
@@ -183,6 +186,7 @@ final class ListTable: NSTableView {
     var chat: UInt64?
     var resume: () -> Void = {}
     var openPage: (String) -> Void = { _ in }
+    var fix: (String) -> Void = { _ in }
     var undo: ((UInt64) -> Void)?
     var editSteer: (UInt64) -> Void = { _ in }
     var deleteSteer: (UInt64) -> Void = { _ in }
@@ -320,7 +324,8 @@ final class ListTable: NSTableView {
             row: r, gap: gap(row), thinkingOpen: open.contains(r.id), resume: { [weak self] in self?.resume() },
             undo: undo, editSteer: { [weak self] in self?.editSteer($0) },
             deleteSteer: { [weak self] in self?.deleteSteer($0) },
-            openPage: { [weak self] in self?.openPage($0) }, toggle: { [weak self] in self?.toggle(r.id) })
+            openPage: { [weak self] in self?.openPage($0) }, fix: { [weak self] in self?.fix($0) },
+            toggle: { [weak self] in self?.toggle(r.id) })
     }
 }
 
@@ -336,6 +341,7 @@ struct RowView: View {
     var editSteer: (UInt64) -> Void = { _ in }
     var deleteSteer: (UInt64) -> Void = { _ in }
     var openPage: (String) -> Void = { _ in }
+    var fix: (String) -> Void = { _ in }
     /// Opens or closes the row's thinking or evidence.
     var toggle: () -> Void = {}
     /// The pointer is over your message or a reply: Undo and Copy show only then, like Claude's
@@ -400,8 +406,11 @@ struct RowView: View {
                 }
                 line
             }
-        case .state(_, let text, let problem):
-            wrapping(text).zfont(.callout).foregroundStyle(Color(problem ? Look.red : Look.quiet))
+        case .state(_, let text, let problem, let button):
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                wrapping(text).zfont(.callout).foregroundStyle(Color(problem ? Look.red : Look.quiet))
+                if let button { Button(button) { fix(button) } }
+            }
         case .step(_, let text, let problem, let tool, let state, let page):
             HStack(alignment: .top, spacing: 10) {
                 StepLine(text: text, problem: problem, tool: tool, state: state, open: thinkingOpen, toggle: toggle)

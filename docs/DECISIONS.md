@@ -1037,3 +1037,12 @@ These are the screens people will take pictures of, and the README's own picture
 ## 31 Dec 2026: A chat waiting for you is marked amber at once (Stage 7, a gap you asked to fix)
 
 UI.md section 3 says a chat that needs your approval has an amber mark. It stayed blue, as running, for the first minute, since its task counts as working until it lets another go first. The sidebar now looks for a waiting approval too, and goes back to blue once you answer. 1 removal added to `removals.json`, caught.
+
+## 31 Dec 2026: The model's line says what sending will do (Stage 7, your request)
+
+- **Why:** the line under the box named the chat's model whether or not it was loaded. In your screenshot it read `unsloth-qwen4-35b-a3b`, and that the model didn't fit came only after sending, twice.
+- **Load times:** `model.list` now gives how long each model took to load last time (`load_ms`). 1 removal added to `removals.json`, caught. Limits: `db.rs` 1700, `task.rs` 2380 lines.
+- **The raw name was a fault:** a model's key gets its account in front only while another model has its name. When the other was deleted, four of your six chats kept the old key, so they showed it raw, had no effort setting, and loaded without the model's helper. Now a chat, its messages and your default follow the model's file to its new key, and what was measured comes along (`follow_renamed` in `db.rs`). An Ollama model isn't a file, so nothing moves while Ollama is off. 4 removals added, all caught. Limit: `db.rs` 1730 lines.
+- **The line** now says loaded, loading, loads when you send, or no room ([UI.md](UI.md) section 7). 3 removals added, all caught.
+- **Before you send:** with no room, a note gives the numbers and Load Anyway, and offers the best tested model that fits. No guardrail changed (GUARDRAILS section 15): it's the same check, asked earlier. It's asked again as the model loads, and Load Anyway is still for the chat's next task only. 2 removals added, both caught.
+- **A failure is said once,** under your message, with its button beside it. The bar at the top is for chats you're not in. 4 removals added, all caught.

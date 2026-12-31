@@ -37,6 +37,22 @@ func aModelNoticeNeverMakesTheContentTallerThanTheWindow(_ fit: String) {
 }
 
 @MainActor @Test(arguments: [false, true])
+func theMemoryWarningNeverMakesTheContentTallerThanTheWindow(panel: Bool) {
+    let fit = ModelFit(fit: "too_big", why: "needs about 16.2 GB, 7.6 GB can be freed")
+    var shown = false
+    let over = overflow {
+        $0.models = [info("q4", "Qwen 4 35B")]
+        $0.settings = ["default_model": "q4"]
+        if panel { $0.toggleTasks(in: 1) }
+        $0.newModel = "q4"
+        $0.screen = panel ? .chat(1) : .new
+        $0.room = Room(model: "q4", fit: fit, instead: "ink")
+        shown = $0.roomNote != nil
+    }
+    #expect(shown && over == 0)
+}
+
+@MainActor @Test(arguments: [false, true])
 func aLongApprovalNeverMakesTheContentTallerThanTheWindow(panel: Bool) {
     let command = "Run " + String(repeating: "python3 -m unittest shop.tests ", count: 8)
     let shows = Shows(what: command, detail: nil, risk: "deletes files", always: false)

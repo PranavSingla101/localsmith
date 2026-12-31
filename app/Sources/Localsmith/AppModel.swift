@@ -79,8 +79,8 @@ final class AppModel {
     var found: [Found] = []
     var choosing: Found?
     var problem: String?
-    /// The chat whose model didn't fit, while its "it doesn't fit" problem shows: Load Anyway.
-    var tooBig: UInt64?
+    /// The chat whose task failed, while its problem shows in the bar.
+    var problemChat: UInt64?
     /// Update… was pressed on the engine notice; asks before the new version is trusted.
     var confirmingEngine = false
     /// Mission Control's facts, once asked for; each project's Run tests while it waits or runs;
@@ -119,6 +119,11 @@ final class AppModel {
     var newAnyway = false
     /// A model you picked that won't fit now, waiting for Load Anyway or Cancel.
     var notFitting: (model: String, fit: ModelFit)?
+    /// Whether the model in use fits now, when that was last asked, and the chats whose next
+    /// message loads theirs anyway (LoadState.swift).
+    var room: Room?
+    var roomAsked = Date.distantPast
+    var anywayChats: Set<UInt64> = []
     /// The latest memory reading, and each chat's latest context use.
     private(set) var memory: MemoryEvent?
     /// Whether the core was last told to read memory; it starts on. Whether the window can be
@@ -196,6 +201,7 @@ final class AppModel {
             guard case .chats(let list, let projects) = r else { return }
             self?.chats = list.sorted { $0.updated > $1.updated }
             self?.projects = projects
+            if self?.room?.model != self?.current.model { self?.checkRoom() }
         }
     }
 
@@ -205,7 +211,9 @@ final class AppModel {
         (self.screen, notFitting) = (screen, nil)  // a memory warning belongs to the screen it was asked on
         wantsBox = !fromSidebar
         if screen == .mission { loadMission() }  // read again each time it's opened
+        checkRoom()
         guard case .chat(let chat) = screen else { return }
+        if problemChat == chat { clearProblem() }  // it's under the message there
         withdraw(chat)  // you're looking at it now
         newProject = chats.first { $0.chat == chat }?.project  // New starts in the project you were in
         if let p = newProject, !openProjects.contains(p) { setOpen(p, true) }  // so its row shows picked
@@ -256,9 +264,7 @@ final class AppModel {
         case .chat(let chat):
             approvals[chat] = nil  // the core denies it: a message never counts as approval
             ask(.chatSend(chat: chat, text: text, files: files), failed: back) { [weak self] r in
-                guard case .sent = r else { return }
-                self?.refresh()
-                self?.open(.chat(chat))
+                if case .sent = r { self?.sent(in: chat) }
             }
         }
     }
@@ -299,10 +305,15 @@ final class AppModel {
     /// Anyway, so the model loads though it doesn't fit.
     func resume(_ chat: UInt64, anyway: Bool = false) {
         ask(.chatSend(chat: chat, text: "Continue", anyway: anyway)) { [weak self] r in
-            guard case .sent = r else { return }
-            self?.refresh()
-            self?.open(.chat(chat))
+            if case .sent = r { self?.sent(in: chat) }
         }
+    }
+
+    /// The core has your message. Load Anyway was for this one only.
+    private func sent(in chat: UInt64) {
+        anywayChats.remove(chat)
+        refresh()
+        open(.chat(chat))
     }
 
     /// Typing while the task works steers it: "Will be read after this step" (UI.md section 7).
@@ -357,11 +368,9 @@ final class AppModel {
         case .task(let t):
             setState(t.message, in: t.chat, t.state, why: t.why)
             if [.done, .stopped, .failed, .interrupted].contains(t.state) {
-                // An open chat says why under your message; the bar is for others, or to offer a fix.
-                let fixes = t.why.map { $0.hasPrefix("it doesn't fit") || $0.contains("llama-server") } ?? false
-                if let why = t.why, [.failed, .stopped].contains(t.state), fixes || screen != .chat(t.chat) {
-                    problem = why  // a limit says why
-                    tooBig = why.hasPrefix("it doesn't fit") ? t.chat : nil
+                // An open chat says why under your message, with its fix; the bar is for the others.
+                if let why = t.why, [.failed, .stopped].contains(t.state), screen != .chat(t.chat) {
+                    (problem, problemChat) = (why, t.chat)  // a limit says why
                 }
                 announce(ending(t))
                 alert(.failure(t, project: projectName(of: t.chat)))
@@ -378,6 +387,7 @@ final class AppModel {
             loadModels()  // so the menu says which is loaded
         case .memory(let m):
             memory = m
+            memoryChanged()
         case .context(let c):
             context[c.chat] = c
         case .ask(let a):
@@ -446,7 +456,7 @@ final class AppModel {
     }
 
     func clearProblem() {
-        (problem, tooBig) = (nil, nil)
+        (problem, problemChat) = (nil, nil)
     }
 
     // MARK: Helpers

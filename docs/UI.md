@@ -204,6 +204,17 @@ Fixed the discount calculation.
 - The row under it has plain text and thin icons with no borders. Each menu opens beside its button.
 - Send is grey until you type, then white.
 - It says "Reply" in a chat and "Describe a task or ask a question" in a new one.
+- **The model's line** *(31 Dec)*, at the right under the box, says what sending will do. Beside an open panel only the mark and name show; the rest is under the pointer.
+
+| Mark | Says | When |
+|---|---|---|
+| ● green | Just the name and effort | Loaded |
+| ● blue | "loading, about 20 s" | Loading now; the time is how long it took last time |
+| ○ grey | "loads when you send, about 20 s" | Not loaded, and it fits |
+| ▲ amber | "not enough memory", "too big for this Mac" or "not available now" | It can't load as things are |
+
+- **With no room**, a note says so before you send, with the numbers and **Load Anyway**, and offers the best tested model that does fit, if there's one. Memory is looked at again every 5 seconds, and the note goes once the model fits twice in a row.
+- **A task that failed** says why once, under your message, with its button beside it: Load Anyway, Try Again once there's room, or Choose llama-server…. The bar at the top is only for a chat you're not in.
 - Each screen keeps its own unsent text.
 - Return sends; Shift-Return adds a line.
 - While the agent works, the button is **■ Stop**. Typing and sending **steers**: "Will be read after this step", with edit and delete.

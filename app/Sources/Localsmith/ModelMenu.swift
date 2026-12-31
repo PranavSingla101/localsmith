@@ -7,53 +7,69 @@ struct ModelMenu: View {
     @Bindable var model: AppModel
 
     var body: some View {
-        let current = model.current.model
-        let effort = model.shownEffort()
-        let (ready, more) = model.groups()
         HStack {
             Spacer()
-            Menu {
-                if !ready.isEmpty { Section("Ready") { rows(ready, current: current, numbered: true) } }
-                if !more.isEmpty {
-                    Menu("More models") { rows(more, current: current, numbered: false) }
-                }
-                if let g = (ready + more).first(where: { g in g.builds.contains { $0.model == current } }),
-                    g.builds.count > 1
-                {
-                    Menu("Build of \(g.name)") {
-                        ForEach(g.builds, id: \.model) { b in
-                            Button {
-                                model.choose(model: b.model)
-                            } label: {
-                                Text((b.model == current ? "✓ " : "") + (b.build.isEmpty ? b.model : b.build))
-                                Text(ModelMenu.detail(b))
-                            }
-                        }
-                    }
-                }
-                if model.busyElsewhere {
-                    Text("Loads when you send")
-                }
-                let has = model.efforts(current)
-                if !has.isEmpty {
-                    Divider()
-                    Picker("Effort", selection: effortBinding(effort)) {
-                        ForEach(has, id: \.self) { Text(ModelMenu.word($0)).tag($0) }
-                    }
-                    .pickerStyle(.menu)
-                }
-            } label: {
-                Text(label(current, effort)).foregroundStyle(Color(Look.quiet))
+            ViewThatFits(in: .horizontal) {  // beside an open panel there's room only for the name
+                menu(words: true)
+                menu(words: false)
             }
-            .menuStyle(.button).buttonStyle(.plain).fixedSize()
             .popover(isPresented: $model.pickingModel, arrowEdge: .top) { Picking(model: model) }
-            .help("Model and effort (⌥⌘M)").accessibilityLabel("Model: \(label(current, effort))")
             if case .chat(let id) = model.screen, let c = model.context[id] {
                 ContextRing(facts: RingFacts(c), summarise: { model.summarise(id) })
             }
         }
         .zfont(.callout)
         .onAppear { if model.models.isEmpty { model.loadModels() } }
+    }
+
+    private func menu(words: Bool) -> some View {
+        let current = model.current.model
+        let effort = model.shownEffort()
+        let (ready, more) = model.groups()
+        let state = model.loadState()
+        return Menu {
+            if !ready.isEmpty { Section("Ready") { rows(ready, current: current, numbered: true) } }
+            if !more.isEmpty {
+                Menu("More models") { rows(more, current: current, numbered: false) }
+            }
+            if let g = (ready + more).first(where: { g in g.builds.contains { $0.model == current } }),
+                g.builds.count > 1
+            {
+                Menu("Build of \(g.name)") {
+                    ForEach(g.builds, id: \.model) { b in
+                        Button {
+                            model.choose(model: b.model)
+                        } label: {
+                            Text((b.model == current ? "✓ " : "") + (b.build.isEmpty ? b.model : b.build))
+                            Text(ModelMenu.detail(b))
+                        }
+                    }
+                }
+            }
+            if model.busyElsewhere {
+                Text("Loads when you send")
+            }
+            let has = model.efforts(current)
+            if !has.isEmpty {
+                Divider()
+                Picker("Effort", selection: effortBinding(effort)) {
+                    ForEach(has, id: \.self) { Text(ModelMenu.word($0)).tag($0) }
+                }
+                .pickerStyle(.menu)
+            }
+        } label: {
+            HStack(spacing: 5) {
+                if let mark = state.mark {
+                    Image(systemName: mark.symbol).zfont(size: 8, weight: .bold).foregroundStyle(Color(mark.colour))
+                }
+                Text([label(current, effort), words ? state.words : nil].compactMap { $0 }.joined(separator: " · "))
+            }
+            .foregroundStyle(Color(Look.quiet))
+        }
+        .menuStyle(.button).buttonStyle(.plain).fixedSize()
+        .help(["Model and effort (⌥⌘M)", state.words].compactMap { $0 }.joined(separator: ": "))
+        .accessibilityLabel(
+            ["Model: \(label(current, effort))", state.words].compactMap { $0 }.joined(separator: ", "))
     }
 
     /// The warning's words: the numbers, and what Load Anyway costs.

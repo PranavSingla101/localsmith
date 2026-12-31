@@ -66,9 +66,9 @@ localsmith-core (Rust)
 | `main.rs` | 190 | Start, check, quit |
 | `pipe.rs` | 470 | Messages with the app |
 | `proto.rs` | 890 | The message types |
-| `db.rs` | 1690 | All database reads and writes |
+| `db.rs` | 1730 | All database reads and writes |
 | `queue.rs` | 260 | Whose turn; one writer per project, Run tests included; Allow and Deny for changed tests; the 60-second rule |
-| `task.rs` | 2370 | The loop and `act()` |
+| `task.rs` | 2380 | The loop and `act()` |
 | `prompt.rs` | 480 | Build, count, summarise, fake markers |
 | `engine.rs` | 160 | The `Engine` interface and reply events |
 | `llama.rs` | 430 | llama.cpp |
@@ -179,6 +179,7 @@ Versions and licences were checked on crates.io on 24 Nov 2026, and again with e
 - Remove an always-allowed command is `project.set`, with `forget`.
 - A file you attach in Recents goes with `chat.send`, from the Mac's file window.
 - Picking a model asks `model.fit` first. If it doesn't fit, you're asked; Load Anyway is `chat.set` (or `chat.create`, on New) with `anyway: true`.
+- The model in use is asked about with `model.fit` too, while it isn't loaded: as a chat opens and every 5 seconds. Nothing is loaded by it.
 - Load Anyway on a "doesn't fit" problem is `chat.send` with "Continue" and `anyway: true`. Either way, only that chat's next task loads its model though it doesn't fit.
 
 **Done by the app alone:** opening and closing panels, resizing, tabs, themes, Open in editor, Show in Finder, Copy path, menus.

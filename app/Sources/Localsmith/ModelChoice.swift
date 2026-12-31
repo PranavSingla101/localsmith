@@ -6,6 +6,7 @@ extension AppModel {
         ask(.modelList) { [weak self] r in
             guard case .models(let list) = r else { return }
             self?.models = list
+            self?.checkRoom()
         }
         ask(.settingsGet) { [weak self] r in
             guard case .settings(let s) = r else { return }
@@ -102,7 +103,9 @@ extension AppModel {
         switch screen {
         case .new:
             (newModel, newEffort, newAnyway) = (model, effort, anyway)
+            checkRoom()
         case .chat(let id):
+            if anyway { anywayChats.insert(id) } else { anywayChats.remove(id) }
             ask(.chatSet(chat: id, model: model, effort: effort, anyway: anyway)) { [weak self] _ in self?.refresh() }
         case .mission: break
         }
