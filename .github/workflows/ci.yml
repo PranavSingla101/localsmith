@@ -1,4 +1,4 @@
-# Runs everything that needs no real model: `make ci` (lint, test, attack suite, licences and
+# Runs everything that needs no real model: `make ci` (`make check`, licences and
 # known problems, secrets across the whole history, and an unsigned build).
 # Pinned: the runner image (macOS 26, arm64), Xcode 26.6, Rust 1.99.1 through
 # rust-toolchain.toml, and the checkout action by its commit. This Mac has Xcode 27.2; the

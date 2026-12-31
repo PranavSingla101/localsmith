@@ -415,7 +415,14 @@ With a warning, a second line. With something to see, it's below:
 | `⌘\` | Sidebar |
 | `Esc` | Stop this task |
 | `⌘.` | Stop everything |
+| `⌘W` | Close the window |
+| `⌘Q` | Quit |
 | `⌘,` | Settings |
+
+**Closing and quitting** *(31 Dec)*
+- Closing the window leaves Localsmith running, so a task goes on. The Dock icon, `⌘N`, `⇧⌘M`, a chat's number or a notification brings the window back, on the screen it was on.
+- What ends meanwhile counts as seen only once the window is back. Approvals and failures still notify.
+- Quitting asks first if a task or Run tests is running: "A task is still running", with Cancel and Quit. Cancel is the default. Quitting stops the task, and its chat offers Continue.
 
 ## 17. Accessibility
 

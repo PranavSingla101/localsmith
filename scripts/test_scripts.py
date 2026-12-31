@@ -1,5 +1,6 @@
 """Tests for the check scripts: each check must notice the problem it exists for.
 Fake secrets are built from pieces at run time, so this file holds none."""
+import re
 import shutil
 import subprocess
 import sys
@@ -8,6 +9,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check  # noqa: E402
 import deps  # noqa: E402
 import secrets as scan  # noqa: E402  (our scripts/secrets.py, not Python's)
 import shape  # noqa: E402
@@ -187,26 +189,43 @@ class Secrets(unittest.TestCase):
 
 
 class AttackSuite(unittest.TestCase):
-    def group(self, script):
-        tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, tmp)
-        (tmp / 'A').mkdir()
-        (tmp / 'A/run').write_text('#!/bin/sh\n' + script)
-        (tmp / 'A/run').chmod(0o755)
-        return attacks.run_group('A', tmp)
+    CORE = 'test paths::tests::attack_a_one ... ok\ntest run::tests::attack_a_two ... ok <0.1s>\n'
+    APP = '✔ Test attackAThree(_:) with 2 test cases passed after 0.1 seconds.\n'
 
-    def test_counts_passes(self):
-        self.assertEqual(self.group('echo pass one; echo pass two\n'), (2, 0, True))
+    def judged(self, core, app, want=3):
+        groups, attacks.GROUPS = attacks.GROUPS, {'A': ('Paths', want)}
+        try:
+            return attacks.report(attacks.results(core, app))
+        finally:
+            attacks.GROUPS = groups
 
-    def test_a_failed_line_fails(self):
-        self.assertEqual(self.group('echo pass one; echo fail two\n'), (1, 1, False))
+    def test_every_test_there_and_passed(self):
+        self.assertTrue(self.judged(self.CORE, self.APP))
 
-    def test_a_crashed_runner_fails(self):
-        self.assertEqual(self.group('echo pass one; exit 3\n'), (1, 0, False))
+    def test_one_failure_fails(self):
+        self.assertFalse(self.judged(self.CORE.replace('attack_a_two ... ok', 'attack_a_two ... FAILED'), self.APP))
+        self.assertFalse(self.judged(self.CORE, self.APP.replace('✔', '✘').replace('passed', 'failed')))
 
-    def test_plan_matches_guardrails(self):
-        self.assertEqual(sum(n for _, n in attacks.PLANNED.values()), 180)
-        self.assertIn('Total: **180 planned tests.**', (ROOT / 'GUARDRAILS.md').read_text())
+    def test_a_lost_new_or_unknown_test_fails(self):
+        self.assertFalse(self.judged(self.CORE, ''), 'one is gone')
+        self.assertFalse(self.judged(self.CORE, self.APP, want=2), 'one more than the group says')
+        self.assertFalse(self.judged(self.CORE + 'test x::attack_z_new ... ok\n', self.APP), 'a letter with no group')
+
+    def test_each_group_has_at_least_what_guardrails_plans(self):
+        text = (ROOT / 'GUARDRAILS.md').read_text().split('## 21.', 1)[1].split('\n## ', 1)[0]
+        planned = {m[1]: int(m[2]) for m in re.finditer(r'^\| ([A-M])\. .* \| (\d+) \|$', text, re.M)}
+        self.assertEqual(planned.keys(), attacks.GROUPS.keys())
+        for letter, n in planned.items():
+            self.assertGreaterEqual(attacks.GROUPS[letter][1], n, letter)
+
+
+class Check(unittest.TestCase):
+    def test_a_failed_test_is_named_with_the_command_to_run_it_again(self):
+        said = check.explain('core tests', 'test a::tests::one ... ok\ntest a::tests::two ... FAILED\n')
+        self.assertIn('-- two', said)
+        self.assertNotIn('one', said)
+        self.assertIn('--filter "three"', check.explain('app tests', '✘ Test three() failed after 0.1 seconds'))
+        self.assertIn('it broke', check.explain('clippy', 'it broke'), 'no test failed: the end of the output')
 
 
 class Removals(unittest.TestCase):
@@ -219,6 +238,17 @@ class Removals(unittest.TestCase):
             with self.subTest(file=e['file'], old=e['old'][:60]):
                 self.assertEqual((ROOT / e['file']).read_text().count(e['old']), 1)
                 self.assertNotEqual(e['old'], e['new'])
+
+    def test_new_ones_and_the_test_that_notices_each(self):
+        sys.path.insert(0, str(ROOT / 'attack-suite'))
+        import removals
+        a, b, c = ({'stage': '1', 'file': 'f', 'old': o, 'new': ''} for o in 'abc')
+        self.assertEqual(removals.new_ones([a, b], [{**a, 'by': 'x'}]), [b], 'a name noted since is no new rule')
+        self.assertEqual(removals.new_ones([{**a, 'new': 'z'}], [a]), [{**a, 'new': 'z'}], 'another text is')
+        c['layer'] = 'why'
+        self.assertEqual(removals.learn([a, b, c], [(a, 'one, two'), (b, 'by the 300 s time-out'), (c, 'x')]), 1)
+        self.assertEqual((a.get('by'), b.get('by'), c.get('by')), ('one', None, None))
+        self.assertEqual(removals.learn([a], [(a, 'one')]), 0, 'nothing new to note')
 
     def test_a_time_out_ends_everything_the_tests_started(self):
         sys.path.insert(0, str(ROOT / 'attack-suite'))

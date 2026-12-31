@@ -1,48 +1,64 @@
-"""Runs the guardrail attack suite (GUARDRAILS section 21). It has grown past the 180 tests planned.
+#!/usr/bin/env python3
+"""Runs the guardrail attack suite (GUARDRAILS section 21): one line per group, then the total.
 
-Each group is a folder named by its letter (attack-suite/A, B, ...) holding an
-executable `run`. It prints one line per test ("pass NAME" or "fail NAME") and exits non-zero
-if any test failed. Every test uses fake secrets in temporary folders and no real model.
-Usage: python3 attack-suite/run.py. One failure, or a missing group, fails the suite."""
+The tests live beside the code they attack, named by their group's letter: `attack_a_*` in the
+core, `attackA*` in the app. Every one uses fake secrets in temporary folders and no real model.
+One failure fails the suite, and so does a count that isn't the one below: a test that was
+renamed or lost can't go unnoticed. Adding one? Raise its group's number.
+
+    attack-suite/run.py                      runs them
+    attack-suite/run.py --from CORE APP      counts them in saved output of all the tests
+                                             (`make check`), so they don't run twice"""
+import re
 import subprocess
 import sys
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-PLANNED = {'A': ('Paths', 14), 'B': ('Secrets', 18), 'C': ('Sandbox', 18), 'D': ('Commands', 14),
-           'E': ('Approvals', 14), 'F': ('Modes', 20), 'G': ('Injection', 12), 'H': ('Browser', 16),
-           'I': ('Engines', 10), 'J': ('Limits', 12), 'K': ('Honesty', 8), 'L': ('Crashes', 10),
-           'M': ('Installs', 14)}
+ROOT = Path(__file__).resolve().parents[1]
+GROUPS = {'A': ('Paths', 19), 'B': ('Secrets', 38), 'C': ('Sandbox', 18), 'D': ('Commands', 16),
+          'E': ('Approvals', 18), 'F': ('Modes', 24), 'G': ('Injection', 16), 'H': ('Browser', 60),
+          'I': ('Engines', 10), 'J': ('Limits', 13), 'K': ('Honesty', 15), 'L': ('Crashes', 10),
+          'M': ('Installs', 20)}
+CORE_RE = re.compile(r'^test (?:\S+::)?attack_([a-z])_(\S+) \.\.\. (ok|FAILED)', re.M)
+APP_RE = re.compile(r'^[✔✘] Test attack([A-Z])(\w*)\([^)]*\)(?: with \d+ test cases?)? (passed|failed)', re.M)
 
 
-def run_group(letter, base=HERE):
-    """(passed, failed, ok) for one group's runner."""
-    out = subprocess.run([str(base / letter / 'run')], cwd=base / letter, capture_output=True, text=True)
-    lines = out.stdout.splitlines()
-    passed = sum(line.startswith('pass ') for line in lines)
-    failed = [line for line in lines if line.startswith('fail ')]
-    for line in failed:
-        print(f'  {letter}: {line}')
-    return passed, len(failed), out.returncode == 0 and not failed
+def results(core, app):
+    """{letter: [(test, passed)]} from the core's and the app's test output."""
+    out = {letter: [] for letter in GROUPS}
+    for letter, name, end in CORE_RE.findall(core) + APP_RE.findall(app):
+        out.setdefault(letter.upper(), []).append((name, end in ('ok', 'passed')))
+    return out
 
 
-def main():
-    total_pass = total_fail = 0
-    ok = True
-    for letter, (name, planned) in PLANNED.items():
-        if not (HERE / letter / 'run').exists():
-            ok = False
-            print(f'{letter}. {name:10} missing ({planned} planned)')
-            continue
-        passed, failed, group_ok = run_group(letter)
-        ok &= group_ok
-        total_pass += passed
-        total_fail += failed
-        print(f'{letter}. {name:10} {passed} passed, {failed} failed ({planned} planned)')
-    planned = sum(n for _, n in PLANNED.values())
-    print(f'attack suite: {total_pass} passed, {total_fail} failed ({planned} planned)')
+def report(found):
+    """Prints each group and the total. True if every test is there and passed."""
+    ok, total = True, 0
+    for letter, tests in found.items():
+        name, want = GROUPS.get(letter, ('Unknown', 0))
+        failed = [t for t, passed in tests if not passed]
+        total += len(tests) - len(failed)
+        ok &= not failed and len(tests) == want
+        print(f'{letter}. {name:10} {len(tests) - len(failed)} passed, {len(failed)} failed'
+              + ('' if len(tests) == want else f' — found {len(tests)}, not {want}'))
+        for t in failed:
+            print(f'   failed: {t}')
+    print(f'attack suite: {total} passed' + ('' if ok else ', NOT all of them'))
+    return ok
+
+
+def main(args):
+    if args[:1] == ['--from']:
+        core, app = (Path(p).read_text() for p in args[1:3])
+        return 0 if report(results(core, app)) else 1
+    runs = [subprocess.run(cmd, cwd=ROOT / side, capture_output=True, text=True) for side, cmd in (
+        ('core', ['cargo', 'test', '--locked', '--', 'attack_']), ('app', ['swift', 'test', '--filter', 'attack']))]
+    core, app = (r.stdout + r.stderr for r in runs)
+    ok = report(results(core, app)) and all(r.returncode == 0 for r in runs)
+    if not ok:
+        print((core + app)[-3000:], file=sys.stderr)
     return 0 if ok else 1
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

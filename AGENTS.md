@@ -11,13 +11,15 @@ A Mac app that runs a coding agent on local models. Swift app (`app/`) and one R
 | Command | Does |
 |---|---|
 | `make build` | Core, app, and `build/Localsmith.app`, signed with your Apple Development certificate |
+| `make check` | **Before every commit:** lint, all tests and the attack suite side by side, each once (just over a minute). Whole output in `build/check/` |
 | `make test` | Rust, Swift and script tests |
 | `make lint` | rustfmt, Clippy, swift-format, and `scripts/shape.py` |
 | `make attack` | The guardrail attack suite |
-| `make removals` | Turns each guardrail off once and checks a test notices (about an hour) |
+| `make removals-new` | Turns off each rule `main` doesn't have yet, once, and checks a test notices |
+| `make removals` | The same for every rule (about an hour) |
 | `make deps` | Licences and known problems of the Rust libraries (asks osv.dev) |
 | `make secrets` | Secret check of tracked files (`make secrets-history` for every commit) |
-| `make ci` | What CI runs. Needs no real model. GitHub CI runs only when started by hand, as it costs minutes |
+| `make ci` | What CI runs: `check`, `deps`, `secrets-history` and an unsigned build. Needs no real model. GitHub CI runs only when started by hand, as it costs minutes |
 
 ## Rules
 
@@ -44,7 +46,7 @@ A Mac app that runs a coding agent on local models. Swift app (`app/`) and one R
 | `core/` | `localsmith-core`, Rust |
 | `app/` | The Swift app, a Swift package; `scripts/bundle.sh` makes the `.app` |
 | `samples/` | Example messages, tested by both sides |
-| `attack-suite/` | Guardrail tests, one folder per group |
+| `attack-suite/` | Runs and counts the guardrail tests, which sit beside the code they attack; and the rules to turn off |
 | `evals/` | Model tests on real tasks |
 | `scripts/` | Build and check scripts, with their tests |
 | `stage0/` | Stage 0's throwaway tests and write-ups; raw results stay out of git |

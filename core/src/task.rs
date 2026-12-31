@@ -3151,56 +3151,6 @@ mod tests {
         hold(&sh.slot).unload(&mut |_| {}).unwrap();
     }
 
-    /// A chat switched Gemma 4 12B → Inkling → Gemma keeps its conversation (FEATURES F3). Inkling
-    /// is loaded first with your yes, as `load --anyway` does. Needs your go-ahead; by hand only:
-    /// `cargo build && cargo test --release -- --ignored real_switch --nocapture --test-threads 1`.
-    #[test]
-    #[ignore]
-    fn real_switch_between_two_models_and_back() {
-        let t = Tmp::new();
-        let (db, _) = Db::open(&t.0).unwrap();
-        let program = std::env::var("HOME").unwrap() + "/.unsloth/llama.cpp/build/bin/llama-server";
-        db.set_setting("engine_program", &program).unwrap();
-        db.trust_engine(&crate::llama::fingerprint(Path::new(&program).parent().unwrap()).unwrap(), "").unwrap();
-        model_list(&db, None).unwrap();
-        let sh = Arc::new(Shared::default());
-        let out = Arc::new(Mutex::new(Vec::<u8>::new()));
-        let mut words = HashMap::new();
-        let (gemma, inkling) = ("gemma4:12b", "inkling-2-mini");
-        let (chat, _) =
-            db.create_chat("Remember the word PELICAN. Reply with just OK.", Some(gemma), Some(Effort::Off)).unwrap();
-        let steps = [
-            (None, gemma, ""),
-            (Some(inkling), inkling, "Which word did I ask you to remember? Reply with just the word."),
-            (Some(gemma), gemma, "Say that word once more, in lowercase."),
-        ];
-        for (switch_to, model, text) in steps {
-            if let Some(m) = switch_to {
-                if m == inkling {
-                    let t0 = Instant::now();
-                    load(&db, &mut hold(&sh.slot), m, true, &mut |_| {}).unwrap();
-                    println!("Inkling loaded with your yes in {:.1} s", t0.elapsed().as_secs_f64());
-                }
-                let effort = if m == inkling { Effort::Low } else { Effort::Off };
-                db.set_chat(chat, None, Some(m), Some(effort)).unwrap();
-                db.send(chat, text).unwrap();
-            }
-            out.lock().unwrap().clear();
-            let t0 = Instant::now();
-            let o: Out = out.clone();
-            run(&db, &sh, &mut words, db.next_task().unwrap().unwrap(), &o);
-            let all = String::from_utf8_lossy(&out.lock().unwrap()).into_owned();
-            let last = all.lines().rev().find(|l| l.contains("\"event\":\"task\"")).unwrap_or("").to_string();
-            let reply =
-                db.rows(chat, i64::MAX as Id).unwrap().into_iter().rev().find(|r| r.role == "agent").map(|r| r.text);
-            println!("{model}: {:.1} s; {last}; reply {reply:?}", t0.elapsed().as_secs_f64());
-        }
-        let rows: Vec<String> =
-            db.rows(chat, i64::MAX as Id).unwrap().into_iter().map(|r| format!("{}: {:.60}", r.role, r.text)).collect();
-        println!("{}", rows.join("\n"));
-        hold(&sh.slot).unload(&mut |_| {}).unwrap();
-    }
-
     /// F4 is measured after a real reply, once the model has used its weights.
     fn warm_and_hold(db: &Db, sh: &Shared, words: &mut HashMap<String, Words>, model: &str, effort: Option<Effort>) {
         let stamp = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
@@ -5311,17 +5261,30 @@ mod tests {
     /// F13's check: 1,000 rounds of random creates, edits and deletes over 1 to 3 messages, then
     /// your own edit half the time, then undo to a random message. Every file is back to its
     /// exact bytes from before that message, except the one you edited, which is never touched;
-    /// and undoing the undo brings back exactly what was there before it.
-    #[test]
-    fn random_changes_then_undo_restore_exact_bytes_and_never_your_edits() {
-        let mut seed: u64 = 0x0dd5_eed5;
+    /// and undoing the undo brings back exactly what was there before it. In eight parts, which
+    /// run side by side: as one test it took 69 of the whole run's 84 seconds (31 Dec).
+    macro_rules! random_changes_then_undo_restore_exact_bytes_and_never_your_edits {
+        ($($name:ident: $part:literal),*) => { $(
+            #[test]
+            fn $name() {
+                random_undo($part * 125..($part + 1) * 125);
+            }
+        )* };
+    }
+    random_changes_then_undo_restore_exact_bytes_and_never_your_edits!(
+        random_undo_1: 0, random_undo_2: 1, random_undo_3: 2, random_undo_4: 3,
+        random_undo_5: 4, random_undo_6: 5, random_undo_7: 6, random_undo_8: 7
+    );
+
+    fn random_undo(rounds: std::ops::Range<u64>) {
+        let mut seed: u64 = 0x0dd5_eed5 + rounds.start * 0x9e37_79b9; // each part its own changes
         let mut next = |n: u64| {
             seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
             (seed >> 33) % n
         };
         let names = ["a.txt", "b.txt", "d/c.txt"];
         let state = |root: &std::path::Path| names.map(|n| read(root, n));
-        for round in 0..1000 {
+        for round in rounds {
             let start: Vec<Option<String>> =
                 names.iter().map(|_| (next(3) > 0).then(|| format!("start {}\n", next(1000)))).collect();
             let files: Vec<(&str, &str)> =

@@ -21,12 +21,13 @@ enum AppInfo {
 /// Starts the core and shows the main window. Keys: ⌘N for New (UI.md section 16).
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var window: NSWindow?
+    var window: NSWindow?
     private var link: CoreLink?
-    private let model = AppModel(link: nil)
+    let model = AppModel(link: nil)
     private var alerts: Alerts?
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
+    /// The main window, kept once closed so it can come back (Closing.swift).
+    func makeWindow() -> NSWindow {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -36,11 +37,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.title = AppInfo.name
         window.contentMinSize = NSSize(width: 900, height: 600)
         window.contentViewController = NSHostingController(rootView: MainView(model: model))
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        self.window = window
+        return window
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let window = makeWindow()
         model.showSettings = { [weak self] in self?.openSettings() }
         window.setFrameAutosaveName("Main")
         window.center()
         window.makeKeyAndOrderFront(nil)
-        self.window = window
         NotificationCenter.default.addObserver(
             forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
         ) { [weak self] _ in
@@ -68,11 +76,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.badge = { n in NSApp.dockTile.badgeLabel = n > 0 ? "\(n)" : nil }
         guard Bundle.main.bundleIdentifier != nil else { return }
         let alerts = Alerts { [weak self] chat in
-            NSApp.activate()
-            self?.window?.makeKeyAndOrderFront(nil)
             self?.model.alertClicked(chat)
+            self?.showMain()
         }
-        model.inFront = { NSApp.isActive }
+        // With its window closed you'd miss an approval, even with Localsmith in front.
+        model.inFront = { [weak self] in NSApp.isActive && self?.window?.isVisible == true }
         model.alertsOn = { UserDefaults.standard.object(forKey: "notifications") as? Bool ?? true }
         model.notify = { alerts.post($0) }
         model.withdraw = { alerts.withdraw($0) }
@@ -89,17 +97,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func newChat() {
         model.open(.new)
+        showMain()
     }
 
     @objc func openMission() {
         model.open(.mission)
+        showMain()
     }
 
     @objc func openNumbered(_ sender: NSMenuItem) {
         model.openChat(number: sender.tag)
+        showMain()
     }
 
     @objc func pickModel() {
+        showMain()
         model.pickingModel = true
     }
 
@@ -138,6 +150,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             withTitle: "Quit \(AppInfo.name)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let file = NSMenu(title: "File")
         file.addItem(withTitle: "New Chat", action: #selector(newChat), keyEquivalent: "n").target = self
+        file.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         let chat = NSMenu(title: "Chat")
         for n in 1...9 {
             let item = chat.addItem(
@@ -212,9 +225,5 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             model.loadModels()
             model.loadMission()  // so the Dock badge is right after the core restarts too
         }
-    }
-
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        true
     }
 }

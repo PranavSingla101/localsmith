@@ -35,7 +35,7 @@ You need an Apple Silicon Mac with macOS 26 or later, Xcode 26 or later, and Rus
 ```bash
 git clone https://github.com/PranavSingla101/localsmith.git
 cd localsmith
-make test
+make check
 ```
 
 **You don't need a model or a certificate** to change code and test it. To open the app you built, you need an Apple Development certificate, which is free: the [README](README.md#what-you-need) says how.
@@ -84,12 +84,12 @@ Read [the backend map](docs/backend/0-MAP.md) before you change the core. It's o
 
 The maintainer has to agree to a change here before you build it. Then it needs:
 
-1. **An attack test**, beside the code it attacks and named for its group, such as `attack_b_…` for secrets. Raise the number expected (`WANT`) in that group's `run` file.
-2. **A removal** in `attack-suite/removals.json`: the exact line that makes the rule work, and what it becomes with the rule off. Copy the last entry's shape and give it the next free number.
-3. **Proof that a test notices.** This runs only the removals whose number starts with yours:
+1. **An attack test**, beside the code it attacks and named for its group, such as `attack_b_…` for secrets. Raise that group's number in `attack-suite/run.py`.
+2. **A removal** in `attack-suite/removals.json`: the exact line that makes the rule work, and what it becomes with the rule off. Copy the last entry's shape and give it the next free number. `by` can wait.
+3. **Proof that a test notices.** This tries only the removals `main` doesn't have yet, and notes in `by` which test noticed each, so the next run is quicker:
 
    ```bash
-   python3 attack-suite/removals.py 7.22
+   python3 attack-suite/removals.py --new --learn
    ```
 
 4. **The new wording** in [GUARDRAILS.md](GUARDRAILS.md), and a dated line in [docs/DECISIONS.md](docs/DECISIONS.md).
@@ -98,19 +98,25 @@ The maintainer has to agree to a change here before you build it. Then it needs:
 
 ## Check it
 
+While you work, `make check` runs lint, every test and the attack suite side by side, in just over a minute on an M5. If a test fails, it prints the command to run that one again.
+
+Before you send it:
+
 ```bash
 make ci
 ```
 
-This runs everything below except `make removals`, and builds the app unsigned. The first run took about 5 minutes on an M5. It needs no model, and goes online only to fetch the Rust libraries and to ask [osv.dev](https://osv.dev) about them.
+This runs everything below except the removals, and builds the app unsigned. The first run took about 5 minutes on an M5. It needs no model, and goes online only to fetch the Rust libraries and to ask [osv.dev](https://osv.dev) about them.
 
 | Command | Checks |
 |---|---|
+| `make check` | The next three at once |
 | `make lint` | Formatting and code rules |
 | `make test` | Rust, Swift and script tests |
 | `make attack` | The attack suite. One failure blocks the change |
 | `make deps` | The Rust libraries' licences and known problems |
 | `make secrets-history` | Every commit, for anything that looks like a secret |
+| `make removals-new` | Each safety rule you added or changed, turned off once |
 | `make removals` | Every safety rule, turned off once. Takes about an hour, so only for changes to safety rules |
 
 **GitHub doesn't run these on pull requests yet**, so run them yourself and say how they went. Commit first: the secret check reads what's in git, not unsaved work.

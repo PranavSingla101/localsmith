@@ -1046,3 +1046,22 @@ UI.md section 3 says a chat that needs your approval has an amber mark. It staye
 - **The line** now says loaded, loading, loads when you send, or no room ([UI.md](UI.md) section 7). 3 removals added, all caught.
 - **Before you send:** with no room, a note gives the numbers and Load Anyway, and offers the best tested model that fits. No guardrail changed (GUARDRAILS section 15): it's the same check, asked earlier. It's asked again as the model loads, and Load Anyway is still for the chat's next task only. 2 removals added, both caught.
 - **A failure is said once,** under your message, with its button beside it. The bar at the top is for chats you're not in. 4 removals added, all caught.
+
+## 31 Dec 2026: Closing leaves the app running, and quitting asks (Stage 7, your request)
+
+- **Why:** REQUIREMENTS D19 and D20 say so, but neither was built: since Stage 1 closing the window quit the app and stopped its task without a word. The 15 Dec entry on notifications noted that closing quits, and no one decided it.
+- **No guardrail changed:** quitting still closes the pipe, and the core still stops every command and unloads what it loaded.
+- **Closing** (`Closing.swift`): tasks go on, the Dock's number stays, and approvals and failures notify even with Localsmith in front, as there's no window to show them. A chat that ends meanwhile isn't read, so Mission Control doesn't count it as seen. Mission Control reads git only while its window is open. 5 removals added to `removals.json`, all caught.
+- `⌘W` closes the window. It had no key.
+- **Quitting** asks only if a task or Run tests would stop. Cancel is the default, so Return doesn't stop one. 2 removals added, both caught.
+
+## 31 Dec 2026: Tests made simpler to run (Stage 7, your request)
+
+- **Why:** a full check was four commands run one after another. `make attack` ran 276 tests that `make test` had just run, and one test took 69 of the core tests' 84 seconds.
+- **Removed, as they checked nothing:** `real_switch_between_two_models_and_back` (run by hand; it only printed, and its Gemma 4 12B is no longer on this Mac; switching is covered by tests with a pretend model) and `real_which_files_get_a_helper` (run by hand; it only printed a list).
+- **Looked at and kept:** the tests that look most alike each check something different.
+- **The slow test** (1,000 random rounds of changes and undo) is now eight parts that run together. Still 1,000 rounds: the core tests take about 53 seconds. Turning off disk flushing in tests saved only 2 more, so it wasn't kept, as tests should run as the app does.
+- **One attack runner instead of 13** nearly the same (`attack-suite/run.py`). No attack test was removed. It found one the old group F runner never ran or counted, `attackFAPlanLeavesPlanModeOnlyByItsOwnApproveButtonsOnceReady`, so the count is 277. It had been running in `make test`.
+- **`make removals-new`** tries only the rules `main` doesn't have yet.
+- **A rule can name the test that notices it** (`by`), which is run first: ten rules took 76 seconds instead of 126.
+- **`make check`** runs lint, all tests and the attack suite side by side, each test once, with one line each. A failed test is named with the command to run it again. `make ci` uses it.

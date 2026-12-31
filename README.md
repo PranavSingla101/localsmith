@@ -82,6 +82,7 @@ The app is Swift (`app/`) and the core is one Rust program (`core/`). They talk 
 | Command | Does |
 |---|---|
 | `make build` | Builds and signs the app |
+| `make check` | Everything below, side by side, in about a minute |
 | `make test` | Rust, Swift and script tests |
 | `make lint` | Formatting and code rules |
 | `make attack` | The attack suite |
