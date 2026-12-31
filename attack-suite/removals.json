@@ -6573,5 +6573,101 @@
   "new": "if false {\n        return Err(format!(\"{rel} changed, so it was left as it was\"));",
   "what": "taking back a create throws away your edit",
   "by": "attack_l_a_copy_goes_back_by_moving_it_even_on_a_full_disk"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/secrets.rs",
+  "old": "name == \".env\" || (name.starts_with(\".env.\") && !SAMPLES.iter().any(|s| name.ends_with(s)))",
+  "new": "name == \".env\"",
+  "what": ".env.local and the like aren't secret",
+  "by": "attack_b_env_files_are_secret"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/secrets.rs",
+  "old": "name == \".env\" || (name.starts_with(\".env.\") && !SAMPLES.iter().any(|s| name.ends_with(s)))",
+  "new": "name == \".env\" || name.starts_with(\".env.\")",
+  "what": ".env.example counts as secret",
+  "by": "attack_b_samples_are_not_secret"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/secrets.rs",
+  "old": "(!sample && any(SECRET_NAMES, name))",
+  "new": "any(SECRET_NAMES, name)",
+  "what": "credentials.example counts as secret",
+  "by": "attack_b_samples_are_not_secret"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/secrets.rs",
+  "old": "let name = fold(name);\n    name == \".env\"",
+  "new": "let name = name.to_string();\n    name == \".env\"",
+  "what": ".ENV isn't known as an env file",
+  "by": "attack_b_env_files_are_secret"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/secrets.rs",
+  "old": "filter(|p| !p.is_empty() && *p != \".\").map(fold).collect();",
+  "new": "filter(|p| !p.is_empty() && *p != \".\").map(String::from).collect();",
+  "what": "names are compared with their capitals, which macOS ignores",
+  "by": "attack_a_case_tricks_on_git_are_refused"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/secrets.rs",
+  "old": ".map(|c| if c == '\u017f' { 's' } else { c })",
+  "new": "",
+  "what": "a long s hides a secret's name",
+  "by": "attack_b_look_alike_letters_that_macos_folds"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/secrets.rs",
+  "old": "name.chars().flat_map(char::to_lowercase)",
+  "new": "name.chars().map(|c| c.to_ascii_lowercase())",
+  "what": "a Kelvin sign hides a secret's name",
+  "by": "attack_b_look_alike_letters_that_macos_folds"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/secrets.rs",
+  "old": "if n >= *min {",
+  "new": "if false && n >= *min {",
+  "what": "keys in text aren't hidden",
+  "by": "attack_b_keys_in_text_are_hidden"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/secrets.rs",
+  "old": "if !rest[at..head_end].contains(\"PRIVATE KEY\") {",
+  "new": "if true {",
+  "what": "private key blocks aren't hidden",
+  "by": "attack_b_keys_in_text_are_hidden"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/secrets.rs",
+  "old": ".map(|n| e + 9 + n + 5)).unwrap_or(rest.len());",
+  "new": ".map(|n| e + 9 + n + 5)).unwrap_or(head_end);",
+  "what": "a private key cut off before its end shows",
+  "by": "attack_b_keys_in_text_are_hidden"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/secrets.rs",
+  "old": "let text = values.iter().fold(text.to_string(), |t, v| t.replace(v.as_str(), \"[secret hidden]\"));",
+  "new": "let text = [text, \"\"][values.len().min(0)].to_string();",
+  "what": ".env values show in a command's output",
+  "by": "attack_b_env_values_are_hidden_from_output"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/secrets.rs",
+  "old": "found.sort_by_key(|v| std::cmp::Reverse(v.len()));",
+  "new": "",
+  "what": "a value holding another is hidden only half way",
+  "by": "env_values_are_read_whole"
  }
 ]
