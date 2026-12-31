@@ -6818,6 +6818,142 @@
  },
  {
   "stage": "7.27",
+  "file": "core/src/llama.rs",
+  "old": "                Err(e) if e.contains(\"redirect\") => return Err(e),\n",
+  "new": "",
+  "what": "a redirect from the engine is tried again for 3 minutes",
+  "by": "attack_i_a_redirect_from_the_engine_is_refused"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/ollama.rs",
+  "old": "    remote(entry) || remote(details)",
+  "new": "    remote(details)",
+  "what": "a model listed with a remote host counts as local",
+  "by": "attack_i_cloud_entries_are_never_listed"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/ollama.rs",
+  "old": "remote(entry) || remote(details) || ",
+  "new": "remote(entry) || ",
+  "what": "a model whose details name a remote host counts as local",
+  "by": "attack_i_cloud_entries_are_never_listed"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/ollama.rs",
+  "old": "[\"remote_host\", \"remote_model\"]",
+  "new": "[\"remote_host\"]",
+  "what": "a model that only names a remote model counts as local",
+  "by": "attack_i_cloud_entries_are_never_listed"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/ollama.rs",
+  "old": "[\"remote_host\", \"remote_model\"]",
+  "new": "[\"remote_model\"]",
+  "what": "a model that only names a remote host counts as local",
+  "by": "attack_i_cloud_entries_are_never_listed"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/ollama.rs",
+  "old": "entry[\"size\"].as_u64().unwrap_or(0) < 1_000_000 || ",
+  "new": "",
+  "what": "a model too small to be here counts as local",
+  "by": "attack_i_cloud_entries_are_never_listed"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/ollama.rs",
+  "old": " || tag.contains(\"cloud\")",
+  "new": "",
+  "what": "a -cloud model counts as local",
+  "by": "attack_i_cloud_entries_are_never_listed"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/ollama.rs",
+  "old": "if !list(&self.addr)?.iter().any(|l| l.name == self.model) {",
+  "new": "if false {",
+  "what": "a model that turned cloud since it was listed is loaded",
+  "by": "attack_i_a_model_that_turned_cloud_is_refused_at_load"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/ollama.rs",
+  "old": "Some(m) if m.1 != expiry => {",
+  "new": "Some(m) if false && m.1 != expiry => {",
+  "what": "a model another program used since is unloaded",
+  "by": "attack_i_a_model_another_program_used_since_is_left_loaded"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/ollama.rs",
+  "old": "let Some(expiry) = self.ours.clone() else {",
+  "new": "let Some(expiry) = self.ours.clone().or(self.mine()?.map(|m| m.1)) else {",
+  "what": "models Localsmith didn't load are unloaded",
+  "by": "attack_i_unloading_leaves_models_localsmith_did_not_load"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/ollama.rs",
+  "old": "let Some(expiry) = self.ours.clone() else {",
+  "new": "let Some(expiry) = self.ours.clone().or(self.mine()?.map(|m| m.1).filter(|_| self.model.starts_with(\"theirs\"))) else {",
+  "what": "quitting unloads someone else's model",
+  "by": "attack_i_quitting_unloads_only_the_model_localsmith_loaded"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/http.rs",
+  "old": "if (300..400).contains(&status) {",
+  "new": "if false {",
+  "what": "a redirect isn't told apart from other answers",
+  "by": "attack_i_a_redirect_from_ollama_is_refused"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/http.rs",
+  "old": "if status != 200 && status != 202 {",
+  "new": "if false {",
+  "what": "a refusal is read as an answer",
+  "by": "other_statuses_and_broken_answers_are_errors"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/llama.rs",
+  "old": "if now != self.trusted {",
+  "new": "if false {",
+  "what": "an engine changed since you trusted it is started",
+  "by": "attack_i_a_changed_engine_library_is_refused_before_starting"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/llama.rs",
+  "old": "all.update(Sha256::digest(&data));",
+  "new": "",
+  "what": "a changed library beside the engine isn't noticed",
+  "by": "attack_i_a_changed_engine_library_is_refused_before_starting"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/llama.rs",
+  "old": "let program = found(&self.program)?;",
+  "new": "let program = self.program.clone();",
+  "what": "an engine swapped for a link elsewhere is started",
+  "by": "attack_i_an_engine_swapped_for_a_link_elsewhere_is_refused"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/llama.rs",
+  "old": "        .flatten()\n        .filter(|e| fs::metadata(e.path()).is_ok_and(|m| m.is_file()))\n        .map(|e| e.file_name())",
+  "new": "        .flatten()\n        .filter(|e| fs::metadata(e.path()).is_ok_and(|m| m.is_file()) && !e.file_name().to_string_lossy().contains(\"extra\"))\n        .map(|e| e.file_name())",
+  "what": "a new file beside the engine isn't noticed",
+  "by": "attack_i_a_new_file_beside_the_engine_is_refused"
+ },
+ {
+  "stage": "7.27",
   "file": "core/src/secrets.rs",
   "old": "name == \".env\" || (name.starts_with(\".env.\") && !SAMPLES.iter().any(|s| name.ends_with(s)))",
   "new": "name == \".env\"",
