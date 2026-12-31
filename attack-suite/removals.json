@@ -6746,6 +6746,78 @@
  },
  {
   "stage": "7.27",
+  "file": "core/src/prompt.rs",
+  "old": "getrandom::fill(&mut r).map_err(|e| e.to_string())?;",
+  "new": "",
+  "what": "every data label ends with the same letters",
+  "by": "attack_g_a_label_ends_with_letters_the_text_does_not_hold"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/prompt.rs",
+  "old": "if !text.contains(&n) {",
+  "new": "if true {",
+  "what": "a label's letters may be in the text already",
+  "layer": "the letters are new and random each time, so text holding them is 1 in 4 billion"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/prompt.rs",
+  "old": "Found::Marker(m) => form(word(m), 0),",
+  "new": "Found::Marker(m) => m.to_string(),",
+  "what": "a file's markers reach the model as they are",
+  "by": "attack_g_markers_become_plain_words_and_none_is_left"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/prompt.rs",
+  "old": "Found::Form { more, word } => form(word, more + 1),",
+  "new": "Found::Form { more, word } => form(word, more),",
+  "what": "a plain form in a file comes back as a real marker",
+  "by": "attack_g_a_plain_form_already_in_the_text_comes_back_exactly"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/prompt.rs",
+  "old": "Found::Form { more, word } => form(word, more - 1),",
+  "new": "Found::Form { more, word } => form(word, more),",
+  "what": "text that held plain forms doesn't come back as it was",
+  "by": "attack_g_any_mix_hides_and_comes_back_exactly"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/prompt.rs",
+  "old": "let text = w.hide(&r.text);",
+  "new": "let text = r.text.clone();",
+  "what": "your message's markers reach the model as they are",
+  "by": "attack_g_the_model_sees_markers_hidden_and_its_words_come_back_as_they_are"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/task.rs",
+  "old": "let shown = self.w.show(settled(&self.parts[i].0, all));",
+  "new": "let shown = settled(&self.parts[i].0, all).to_string();",
+  "what": "a reply shows the plain forms, not what the model wrote",
+  "by": "attack_g_the_model_sees_markers_hidden_and_its_words_come_back_as_they_are"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/task.rs",
+  "old": "let shown = self.w.show(settled(&self.parts[i].0, all));",
+  "new": "let shown = self.w.show(&self.parts[i].0);",
+  "what": "a marker that comes in two pieces is shown half way",
+  "by": "attack_g_the_model_sees_markers_hidden_and_its_words_come_back_as_they_are"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/task.rs",
+  "old": "Words::new(&markers(db, model)?)?",
+  "new": "Words::new(&markers(db, model).unwrap_or(vec![\"<|im_start|>\".into()]))?",
+  "what": "a model whose markers can't be read is used anyway",
+  "by": "attack_g_a_model_whose_markers_cannot_be_read_is_never_sent_anything"
+ },
+ {
+  "stage": "7.27",
   "file": "core/src/secrets.rs",
   "old": "name == \".env\" || (name.starts_with(\".env.\") && !SAMPLES.iter().any(|s| name.ends_with(s)))",
   "new": "name == \".env\"",
