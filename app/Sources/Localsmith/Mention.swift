@@ -1,3 +1,4 @@
+import CoreTransferable
 import Foundation
 
 /// `@file` in the message box (F15): what you're typing after `@`, the lines you chose with
@@ -49,6 +50,23 @@ enum Mention {
         guard path.hasPrefix(base + "/") else { return nil }
         return String(path.dropFirst(base.count + 1))
     }
+
+    /// An ordinary folder, not a file that macOS keeps as one, such as an app or a Pages document.
+    static func isFolder(_ url: URL) -> Bool {
+        let v = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+        return v?.isDirectory == true && v?.isPackage != true
+    }
+}
+
+/// What the sidebar takes: a folder from Finder, or a Recents chat's id as text.
+enum SidebarDrop: Transferable, Equatable {
+    case url(URL)
+    case text(String)
+
+    static var transferRepresentation: some TransferRepresentation {
+        ProxyRepresentation(importing: { (url: URL) in SidebarDrop.url(url) })  // Finder adds the name as text too
+        ProxyRepresentation(importing: { (text: String) in SidebarDrop.text(text) })
+    }
 }
 
 extension AppModel {
@@ -99,8 +117,18 @@ extension AppModel {
 
     /// Files dropped on the box: those inside this chat's project are attached; false if none were.
     /// In Recents, each file's text is read and sent with the message, as from the file window.
-    func drop(_ urls: [URL]) -> Bool {
-        guard let p = hereProject else { return attachText(urls) }
+    /// A folder from elsewhere is added as a project on New; a chat only says where to drop it.
+    func drop(_ dropped: [URL]) -> Bool {
+        let here = hereProject
+        let folders = dropped.filter { url in
+            Mention.isFolder(url) && here.flatMap { Mention.inside(url, root: $0.path) } == nil
+        }
+        if screen == .new, !folders.isEmpty { return dropFolder(folders) }
+        if let f = folders.first {
+            problem = "\(f.lastPathComponent) is a folder. Drop it on a new chat to add it as a project."
+        }
+        let urls = dropped.filter { !folders.contains($0) }
+        guard let p = here else { return attachText(urls) }
         let inside = urls.compactMap { Mention.inside($0, root: p.path) }
         for path in inside { attach(Attach(path: path)) }
         return !inside.isEmpty
@@ -125,6 +153,15 @@ extension AppModel {
             took = true
         }
         return took
+    }
+
+    /// A folder is taken anywhere on the sidebar; a chat only on a project, `p`.
+    @discardableResult
+    func drop(_ items: [SidebarDrop], on p: ProjectInfo?) -> Bool {
+        let files = items.compactMap { if case .url(let url) = $0, url.isFileURL { url } else { nil } }
+        if !files.isEmpty { return dropFolder(files) }
+        guard let p else { return false }
+        return dropChats(items.compactMap { if case .text(let text) = $0 { text } else { nil } }, into: p)
     }
 
     /// What a Recents chat carries when dragged: its id, as text.

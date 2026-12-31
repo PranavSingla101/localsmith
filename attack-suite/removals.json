@@ -7143,5 +7143,69 @@
   "new": "?2",
   "what": "a task you stopped is marked done",
   "by": "attack_j_stop_ends_a_reply_within_a_second_and_keeps_what_was_written"
+ },
+ {
+  "stage": "7.28",
+  "file": "app/Sources/Localsmith/Mention.swift",
+  "old": "if screen == .new, !folders.isEmpty { return dropFolder(folders) }",
+  "new": "",
+  "what": "a folder dropped on New is read as a text file",
+  "by": "aFolderDroppedOnNewIsLookedAtAndNothingIsSaved"
+ },
+ {
+  "stage": "7.28",
+  "file": "app/Sources/Localsmith/Mention.swift",
+  "old": "if screen == .new, !folders.isEmpty {",
+  "new": "if !folders.isEmpty {",
+  "what": "a folder dropped in a chat takes you away from it",
+  "by": "inAChatADroppedFolderOnlySaysWhereToDropIt"
+ },
+ {
+  "stage": "7.28",
+  "file": "app/Sources/Localsmith/Mention.swift",
+  "old": "Mention.isFolder(url) && here.flatMap { Mention.inside(url, root: $0.path) } == nil",
+  "new": "Mention.isFolder(url)",
+  "what": "a folder inside the chosen project is offered as a new one",
+  "by": "aFolderInsideTheChosenProjectIsStillAttached"
+ },
+ {
+  "stage": "7.28",
+  "file": "app/Sources/Localsmith/Mention.swift",
+  "old": "v?.isDirectory == true && v?.isPackage != true",
+  "new": "v?.isDirectory == true",
+  "what": "an app dropped is offered as a project",
+  "by": "twoFoldersFilesAndAppsAreNotAddedAsAProject"
+ },
+ {
+  "stage": "7.28",
+  "file": "app/Sources/Localsmith/Projects.swift",
+  "old": "guard folders.count == 1 else {",
+  "new": "guard folders.count >= 1 else {",
+  "what": "of two folders dropped, one is ignored without a word",
+  "by": "twoFoldersFilesAndAppsAreNotAddedAsAProject"
+ },
+ {
+  "stage": "7.28",
+  "file": "app/Sources/Localsmith/Projects.swift",
+  "old": "let path = (try? folder.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath) ?? folder.path",
+  "new": "let path = folder.path",
+  "what": "a link to a project isn't known as that project",
+  "by": "aProjectsOwnFolderDroppedOpensNewInIt"
+ },
+ {
+  "stage": "7.28",
+  "file": "app/Sources/Localsmith/Projects.swift",
+  "old": "$0.path == path && !$0.missing",
+  "new": "$0.path == path",
+  "what": "New opens in a project whose folder is missing",
+  "by": "aProjectsOwnFolderDroppedOpensNewInIt"
+ },
+ {
+  "stage": "7.28",
+  "file": "app/Sources/Localsmith/Mention.swift",
+  "old": "if !files.isEmpty { return dropFolder(files) }",
+  "new": "",
+  "what": "the sidebar ignores a dropped folder",
+  "by": "theSidebarTakesAFolderAnywhereAndAChatOnAProject"
  }
 ]

@@ -76,6 +76,10 @@ struct Sidebar: View {
     @State private var checking: ProjectInfo?
     @State private var newCheck = ""
     @State private var newName = ""
+    /// Where each project's row and the list's own corner are in the window, to know which project a
+    /// chat is dropped on: a drop is measured from the corner, below the title bar.
+    @State private var places: [UInt64: CGRect] = [:]
+    @State private var corner = CGPoint.zero
 
     var body: some View {
         List(selection: selected) {
@@ -119,6 +123,17 @@ struct Sidebar: View {
         .onKeyPress(phases: .down) { press in
             guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
             return model.typeIntoBox(press.characters) ? .handled : .ignored
+        }
+        // The list takes every drop: a row with a drop of its own keeps folders from the list, or
+        // the list from its empty space (tried with Finder, 31 Dec).
+        .dropDestination(for: SidebarDrop.self) { items, at in
+            let at = CGPoint(x: at.x + corner.x, y: at.y + corner.y)
+            return model.drop(items, on: model.projects.first { places[$0.project]?.contains(at) == true })
+        }
+        .onGeometryChange(for: CGPoint.self) {
+            $0.frame(in: .global).origin
+        } action: {
+            corner = $0
         }
         .scrollContentBackground(.hidden)
         .background(Color(Look.sidebar))
@@ -264,7 +279,12 @@ struct Sidebar: View {
         .accessibilityLabel("\(p.name), \(open ? "open" : "closed")\(p.env ? ", commands may read .env files" : "")")
         .accessibilityHint(open ? "Hides its chats" : "Shows its chats")
         .contextMenu { projectMenu(p) }
-        .dropDestination(for: String.self) { items, _ in model.dropChats(items, into: p) }
+        .onGeometryChange(for: CGRect.self) {
+            $0.frame(in: .global)
+        } action: {
+            places[p.project] = $0
+        }
+        .onDisappear { places[p.project] = nil }  // scrolled away
     }
 
     private var selected: Binding<AppModel.Screen?> {
