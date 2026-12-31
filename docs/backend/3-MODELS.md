@@ -72,6 +72,7 @@ Unknown models get safe settings: 8,192 context, no tools until a short test sho
 **The model for new chats** *(31 Dec)*: your default, or Inkling 2 Mini if you never chose one. If it isn't on this Mac or can't run, new chats use the best model that can, by score, then context, then size. A model can run if it's under the graphics chip's limit and its engine is there: Ollama is on, or a `llama-server` is chosen.
 - It's worked out each time the models are listed, and shown on New before you send. Your choice in Settings isn't changed.
 - While Ollama is off, a default of its own is kept: it isn't gone.
+- With no model at all, the message isn't sent. It stays in the box, and the app says what to do. Sending again looks for models again.
 
 ## 4. Will it fit?
 

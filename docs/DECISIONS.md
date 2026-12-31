@@ -1012,4 +1012,5 @@ GUARDRAILS section 15 said "The engine ends thinking at 2,048 tokens". Only llam
 - **Why:** the default was always Inkling 2 Mini, so on a Mac without it the first message failed: "inkling-2-mini wasn't found on this Mac".
 - **The rule (D31):** your default, or Inkling 2 Mini, is kept if it's here and can run. If not, new chats use the best model that can ([Backend 3](backend/3-MODELS.md) section 3). Nothing changes on a Mac that has its default.
 - 6 removals added to `removals.json`, all caught. Limits: `pipe.rs` 470, `db.rs` 1690, `task.rs` 2340 lines.
+- **With no model at all**, the chat isn't made: your message stays in the box and the app says how to get one. Sending again looks again first. 1 removal added, caught.
 - **Not built:** the welcome screens and model downloads (F24).

@@ -1804,8 +1804,8 @@
  {
   "stage": "3.1",
   "file": "core/src/pipe.rs",
-  "old": "    let how = (a.model.as_deref(), a.effort, a.mode.map(mode_of));",
-  "new": "    let how = (a.model.as_deref(), a.effort, None);",
+  "old": "    let how = (Some(&*model), a.effort, a.mode.map(mode_of));",
+  "new": "    let how = (Some(&*model), a.effort, None);",
   "what": "chat.create ignores the mode you chose"
  },
  {
@@ -6170,6 +6170,13 @@
   "old": "(runs(m), m.model == yours, score(m), m.context, m.size)",
   "new": "(runs(m), score(m), m.context, m.size)",
   "what": "the default you chose is ignored"
+ },
+ {
+  "stage": "7.22",
+  "file": "core/src/task.rs",
+  "old": "filter(|m| !m.is_empty()).ok_or_else(|| NO_MODEL.into())",
+  "new": "ok_or_else(|| NO_MODEL.into())",
+  "what": "a chat is made with no model to answer it"
  },
  {
   "stage": "7.22",

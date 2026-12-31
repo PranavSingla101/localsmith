@@ -1183,7 +1183,8 @@ fn recommend(list: &mut [ModelInfo]) {
 
 /// Saves the model for new chats: your default if it can run here, else the best that can: by
 /// score, then context, then size. A model can run if it's under the graphics chip's limit and
-/// its engine is there. An Ollama default is kept while Ollama is off, as it isn't gone.
+/// its engine is there. An Ollama default is kept while Ollama is off, as it isn't gone. "" means
+/// this Mac has no model.
 fn pick_default(db: &Db, list: &[ModelInfo], ollama_on: bool) -> Result<(), String> {
     let yours = db.setting("default_model")?;
     if !ollama_on && db.model(&yours)?.is_some_and(|m| m.0 == "ollama") {
@@ -1192,8 +1193,19 @@ fn pick_default(db: &Db, list: &[ModelInfo], ollama_on: bool) -> Result<(), Stri
     let llama_on = !db.setting("engine_program")?.is_empty();
     let runs = |m: &ModelInfo| m.fits && (m.engine == EngineKind::Ollama || llama_on);
     let best = list.iter().max_by_key(|m| (runs(m), m.model == yours, score(m), m.context, m.size));
-    best.map_or(Ok(()), |m| db.set_default_pick(&m.model))
+    db.set_default_pick(best.map_or("", |m| &m.model))
 }
+
+/// The model for a new chat that names none. If this Mac had none, `look` looks again first, as
+/// you may have added one since. With still none, the chat isn't made and your message stays.
+pub fn default_model(db: &Db, look: impl FnOnce() -> Result<(), String>) -> Result<String, String> {
+    if db.default_model()?.is_empty() {
+        look()?;
+    }
+    Some(db.default_model()?).filter(|m| !m.is_empty()).ok_or_else(|| NO_MODEL.into())
+}
+const NO_MODEL: &str = "No model was found on this Mac. If you use Ollama, start it. If not, download a model with \
+    Ollama, or a GGUF file from Hugging Face. Then send again.";
 
 /// A GGUF file's name without ".gguf" and a split file's "-00001-of-00002".
 fn file_stem(file: &Path) -> String {
@@ -3442,10 +3454,22 @@ mod tests {
         assert_eq!(pick(&all, true), "inkling-2-mini", "the default is kept if it's here");
         db.set_setting("default_model", "odd").unwrap();
         assert_eq!(pick(&all, true), "odd", "your choice, whatever its score");
+        assert_eq!(pick(&[], true), "", "none on this Mac");
         let saved = record("llama", None).to_string();
         db.found("odd", "ollama", "odd", 1, "{}", &saved).unwrap();
         assert_eq!(pick(&all[..1], false), "odd", "Ollama is off, so your choice isn't gone");
         assert_eq!(pick(&all[..1], true), "best", "Ollama is on and no longer has it");
+    }
+
+    #[test]
+    fn a_new_chat_waits_for_a_model_to_be_on_this_mac() {
+        let t = Tmp::new();
+        let (db, _) = Db::open(&t.0).unwrap();
+        db.set_default_pick("").unwrap();
+        let none = default_model(&db, || Ok(())).unwrap_err();
+        assert!(none.starts_with("No model was found on this Mac. If you use Ollama, start it."), "{none}");
+        assert_eq!(default_model(&db, || db.set_default_pick("new")).unwrap(), "new", "it looks again first");
+        assert_eq!(default_model(&db, || panic!("no need to look")).unwrap(), "new");
     }
 
     #[test]

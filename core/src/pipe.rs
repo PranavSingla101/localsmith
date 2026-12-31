@@ -273,7 +273,9 @@ fn set_chat(db: &Db, a: proto::ChatSet, sh: &Shared) -> Result<Reply, String> {
 fn create_chat(db: &Db, a: proto::ChatCreate, sh: &Shared) -> Result<Reply, String> {
     project::usable(db, a.project)?;
     let files = attached(a.files.as_deref(), a.project.is_some())?;
-    let how = (a.model.as_deref(), a.effort, a.mode.map(mode_of));
+    let look = || task::model_list(db, None).map(drop);
+    let model = a.model.map_or_else(|| task::default_model(db, look), Ok)?;
+    let how = (Some(&*model), a.effort, a.mode.map(mode_of));
     let (chat, message) = db.create_chat_with(a.project, (&a.text, files.as_deref()), how)?;
     if a.anyway == Some(true) {
         sh.allow_anyway(chat);

@@ -1020,7 +1020,7 @@ impl Db {
     }
 
     /// The model new chats use: what the last look at this Mac's models picked for your
-    /// `default_model`. Before a look, your `default_model` itself.
+    /// `default_model`, "" if it found none. Before a look, your `default_model` itself.
     pub fn default_model(&self) -> Result<String> {
         let sql = "SELECT value FROM settings WHERE key = 'default_pick'";
         let pick = self.conn.query_row(sql, [], |r| r.get(0)).optional().map_err(err)?;
