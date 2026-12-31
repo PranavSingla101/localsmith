@@ -15,11 +15,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'build/check'
 CORE = ['--locked', '--manifest-path', 'core/Cargo.toml']
+sys.path.insert(0, str(ROOT / 'attack-suite'))
+import run as attacks  # noqa: E402
 FAILED_RE = re.compile(r'^test (\S+) \.\.\. FAILED|^✘ Test (\w+)\(.*failed after', re.M)
 
 
-def step(name, cmd):
-    """Runs one command and prints how it went. True if it passed."""
+def step(name, cmd, saved=None):
+    """Runs one command and prints how it went. True if it passed. `saved`: the app's results."""
     start = time.monotonic()
     r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
     out = r.stdout + r.stderr
@@ -28,13 +30,15 @@ def step(name, cmd):
     said = f', {sum(counts)} tests' if counts else ''
     print(f'{"ok    " if r.returncode == 0 else "FAILED"} {name}{said}, {time.monotonic() - start:.0f} s', flush=True)
     if r.returncode:
-        print(explain(name, out), flush=True)
+        failed = [t for t, passed in attacks.app_tests(saved) if not passed] if saved else []
+        print(explain(name, out, failed), flush=True)
     return r.returncode == 0
 
 
-def explain(name, out):
-    """The tests that failed and how to run them again, or the end of the output."""
-    failed = list(dict.fromkeys(a.split('::')[-1] or b for a, b in FAILED_RE.findall(out)))
+def explain(name, out, saved=()):
+    """The tests that failed and how to run them again, or the end of the output. `saved`: those
+    the app's results name, as a printed line can be lost."""
+    failed = list(dict.fromkeys([*(a.split('::')[-1] or b for a, b in FAILED_RE.findall(out)), *saved]))
     if not failed:
         return '\n'.join('    ' + line for line in out.strip().splitlines()[-25:])
     again = f'swift test --package-path app --filter "{"|".join(failed)}"' if name == 'app tests' else \
@@ -58,13 +62,14 @@ def lint():
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     start = time.monotonic()
+    save, saved = attacks.app_results(OUT)
     with ThreadPoolExecutor(3) as pool:
         lanes = [pool.submit(core), pool.submit(lint),
-                 pool.submit(step, 'app tests', ['swift', 'test', '--package-path', 'app'])]
+                 pool.submit(step, 'app tests', ['swift', 'test', '--package-path', 'app', *save], saved)]
         ok = all([lane.result() for lane in lanes])
-    saved = [OUT / 'core-tests.txt', OUT / 'app-tests.txt']
-    ok &= all(p.exists() for p in saved) and step(
-        'attack tests', [sys.executable, 'attack-suite/run.py', '--from', *map(str, saved)])
+    core_said = OUT / 'core-tests.txt'
+    ok &= core_said.exists() and step(
+        'attack tests', [sys.executable, 'attack-suite/run.py', '--from', str(core_said), str(saved)])
     print(f'{"All passed" if ok else "NOT all passed"} in {time.monotonic() - start:.0f} s')
     return 0 if ok else 1
 
