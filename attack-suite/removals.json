@@ -6352,5 +6352,19 @@
   "old": "if f.fits, let last, !last.fit.fits, !last.easing {",
   "new": "if false, let last, !last.easing {",
   "what": "the memory warning flickers"
+ },
+ {
+  "stage": "7.25",
+  "file": "app/Sources/Localsmith/LoadState.swift",
+  "old": "$0.usable && $0.model != id",
+  "new": "$0.model != id",
+  "what": "an untested model is offered in place of one with no room"
+ },
+ {
+  "stage": "7.25",
+  "file": "app/Sources/Localsmith/AppModel.swift",
+  "old": "        anywayChats.remove(chat)\n",
+  "new": "",
+  "what": "Load Anyway is shown past the next message"
  }
 ]

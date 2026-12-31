@@ -119,9 +119,11 @@ final class AppModel {
     var newAnyway = false
     /// A model you picked that won't fit now, waiting for Load Anyway or Cancel.
     var notFitting: (model: String, fit: ModelFit)?
-    /// Whether the model in use fits now, and when that was last asked (LoadState.swift).
+    /// Whether the model in use fits now, when that was last asked, and the chats whose next
+    /// message loads theirs anyway (LoadState.swift).
     var room: Room?
     var roomAsked = Date.distantPast
+    var anywayChats: Set<UInt64> = []
     /// The latest memory reading, and each chat's latest context use.
     private(set) var memory: MemoryEvent?
     /// Whether the core was last told to read memory; it starts on. Whether the window can be
@@ -261,9 +263,7 @@ final class AppModel {
         case .chat(let chat):
             approvals[chat] = nil  // the core denies it: a message never counts as approval
             ask(.chatSend(chat: chat, text: text, files: files), failed: back) { [weak self] r in
-                guard case .sent = r else { return }
-                self?.refresh()
-                self?.open(.chat(chat))
+                if case .sent = r { self?.sent(in: chat) }
             }
         }
     }
@@ -304,10 +304,15 @@ final class AppModel {
     /// Anyway, so the model loads though it doesn't fit.
     func resume(_ chat: UInt64, anyway: Bool = false) {
         ask(.chatSend(chat: chat, text: "Continue", anyway: anyway)) { [weak self] r in
-            guard case .sent = r else { return }
-            self?.refresh()
-            self?.open(.chat(chat))
+            if case .sent = r { self?.sent(in: chat) }
         }
+    }
+
+    /// The core has your message. Load Anyway was for this one only.
+    private func sent(in chat: UInt64) {
+        anywayChats.remove(chat)
+        refresh()
+        open(.chat(chat))
     }
 
     /// Typing while the task works steers it: "Will be read after this step" (UI.md section 7).

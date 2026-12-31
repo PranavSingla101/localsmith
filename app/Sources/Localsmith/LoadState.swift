@@ -13,6 +13,8 @@ enum LoadState: Equatable {
     case loaded
     case loading(UInt64?)
     case willLoad(UInt64?)
+    /// You chose Load Anyway for the next message.
+    case anyway
     case noRoom(ModelFit)
 
     /// What follows the model's name; nothing when it's ready.
@@ -22,6 +24,7 @@ enum LoadState: Equatable {
         case .missing: "not available now"
         case .loading(let ms): "loading" + LoadState.about(ms)
         case .willLoad(let ms): "loads when you send" + LoadState.about(ms)
+        case .anyway: "loads anyway when you send"
         case .noRoom(let f): f.fit == "over_gpu" ? "too big for this Mac" : "not enough memory"
         }
     }
@@ -32,7 +35,7 @@ enum LoadState: Equatable {
         case .unknown: nil
         case .loaded: ("circle.fill", Look.green)
         case .loading: ("circle.fill", Look.blue)
-        case .willLoad: ("circle", Look.quiet)
+        case .willLoad, .anyway: ("circle", Look.quiet)
         case .missing, .noRoom: ("triangle.fill", Look.amber)
         }
     }
@@ -49,7 +52,9 @@ enum LoadState: Equatable {
 struct Room: Equatable {
     let model: String
     let fit: ModelFit
-    /// It fitted once since it didn't. The mark goes at the second, so it doesn't flicker.
+    /// A tested model that does fit, best first.
+    var instead: String?
+    /// It fitted once since it didn't. The warning goes at the second, so it doesn't flicker.
     var easing = false
 }
 
@@ -62,6 +67,7 @@ extension AppModel {
         if case .chat(let c) = screen, chats.first(where: { $0.chat == c })?.state == .loading {
             return .loading(m.loadMs)
         }
+        if screen == .new ? newAnyway : anywayChats.contains(where: { screen == .chat($0) }) { return .anyway }
         if let r = room, r.model == id, !r.fit.fits { return .noRoom(r.fit) }
         return .willLoad(m.loadMs)
     }
@@ -82,7 +88,8 @@ extension AppModel {
                 room?.easing = true
                 return
             }
-            room = Room(model: id, fit: f)
+            room = Room(model: id, fit: f, instead: f.fits ? nil : last?.instead)
+            if !f.fits { findInstead(of: id) }
         }
         ask(.modelFit(model: id), failed: { _ in }, then: answered)  // loading checks again anyway
     }
@@ -90,5 +97,86 @@ extension AppModel {
     /// Memory changes all the time, so it's asked again every 5 seconds while the window shows.
     func memoryChanged() {
         if now().timeIntervalSince(roomAsked) >= 5 { checkRoom() }
+    }
+
+    /// The best tested model that fits now, if there's one, to offer in its place.
+    private func findInstead(of id: String) {
+        let ready = models.filter { $0.usable && $0.model != id }.sorted { $0.score > $1.score }.map(\.model)
+        func next(_ rest: ArraySlice<String>) {
+            guard let m = rest.first else {
+                if room?.model == id { room?.instead = nil }
+                return
+            }
+            let answered: @MainActor (Reply) -> Void = { [weak self] r in
+                guard let self, room?.model == id else { return }
+                if case .fit(let f) = r, f.fits { room?.instead = m } else { next(rest.dropFirst()) }
+            }
+            ask(.modelFit(model: m), failed: { _ in }, then: answered)
+        }
+        next(ready[...])
+    }
+
+    /// The warning above the box, before you send. Not while a task runs or you're choosing a model.
+    var roomNote: Room? {
+        guard case .noRoom = loadState(), notFitting == nil, let r = room else { return nil }
+        if case .chat(let c) = screen, activeTask(in: c) != nil { return nil }
+        return r
+    }
+}
+
+/// "Qwen 4 35B won't fit in memory now", with what you can do about it before you send.
+struct RoomNote: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        if let r = model.roomNote {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    says(r).frame(minWidth: 280, idealWidth: 280, maxWidth: .infinity, alignment: .leading)
+                    buttons(r)
+                }
+                VStack(alignment: .leading, spacing: 8) {  // beside an open panel
+                    says(r).frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 10) { buttons(r) }
+                }
+            }
+            .padding(10).background(RoundedRectangle(cornerRadius: 8).fill(Color(Look.card)))
+            .accessibilityElement(children: .contain)
+        }
+    }
+
+    private func says(_ r: Room) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: "memorychip").foregroundStyle(Color(Look.amber))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(RoomNote.title(r.fit, model.name(r.model))).zfont(.callout, weight: .semibold)
+                Text(RoomNote.words(r.fit)).zfont(.callout).foregroundStyle(Color(Look.quiet))
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder private func buttons(_ r: Room) -> some View {
+        if let other = r.instead {
+            Button("Use \(model.name(other))") { model.choose(model: other) }.fixedSize()
+                .help("The best tested model that fits now")
+        }
+        if r.fit.fit == "too_big" {
+            Button("Load Anyway") { model.take(r.model, anyway: true) }.fixedSize()
+        }
+    }
+
+    static func title(_ f: ModelFit, _ name: String) -> String {
+        f.fit == "over_gpu" ? "\(name) is too big for this Mac" : "\(name) won't fit in memory now"
+    }
+
+    static func words(_ f: ModelFit) -> String {
+        switch f.fit {
+        case "too_big":
+            "It \(f.why ?? "needs more memory than macOS can free now"). Close some apps first. Loading it anyway "
+                + "may slow the Mac while macOS squeezes your other apps."
+        case "red": "Memory pressure is red. Close some apps first."
+        default: "It \(f.why ?? "needs more memory than this Mac has")."
+        }
     }
 }

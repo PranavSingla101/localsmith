@@ -105,6 +105,7 @@ extension AppModel {
             (newModel, newEffort, newAnyway) = (model, effort, anyway)
             checkRoom()
         case .chat(let id):
+            if anyway { anywayChats.insert(id) } else { anywayChats.remove(id) }
             ask(.chatSet(chat: id, model: model, effort: effort, anyway: anyway)) { [weak self] _ in self?.refresh() }
         case .mission: break
         }

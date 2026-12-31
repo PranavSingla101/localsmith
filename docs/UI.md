@@ -213,6 +213,7 @@ Fixed the discount calculation.
 | ○ grey | "loads when you send, about 20 s" | Not loaded, and it fits |
 | ▲ amber | "not enough memory", "too big for this Mac" or "not available now" | It can't load as things are |
 
+- **With no room**, a note says so before you send, with the numbers and **Load Anyway**, and offers the best tested model that does fit, if there's one. Memory is looked at again every 5 seconds, and the note goes once the model fits twice in a row.
 - Each screen keeps its own unsent text.
 - Return sends; Shift-Return adds a line.
 - While the agent works, the button is **■ Stop**. Typing and sending **steers**: "Will be read after this step", with edit and delete.

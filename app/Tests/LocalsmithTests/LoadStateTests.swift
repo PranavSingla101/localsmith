@@ -36,13 +36,14 @@ private func timed(_ m: ModelInfo, _ ms: UInt64?) -> ModelInfo {
     return m
 }
 
-/// In chat 1, on Qwen 4, with a clock you move.
+/// In chat 1, on Qwen 4, with Inkling and an untested model beside it, and a clock you move.
 @MainActor private func opened(
     loaded: Bool = false, fits: [String: ModelFit] = [:]
 ) -> (AppModel, Core, (TimeInterval) -> Void) {
     let core = Core()
     core.models = [
-        timed(info("q4", "Qwen 4 35B", efforts: [.low], loaded: loaded, checked: (26, 30)), 19_960)
+        timed(info("q4", "Qwen 4 35B", efforts: [.low], loaded: loaded, checked: (26, 30)), 19_960),
+        info("ink", "Inkling 2 Mini", checked: (25, 30)), info("odd", "Odd"),
     ]
     core.fits = fits
     let m = AppModel(link: core)
@@ -74,21 +75,41 @@ private func timed(_ m: ModelInfo, _ ms: UInt64?) -> ModelInfo {
         ])
 }
 
-@MainActor @Test func aModelWithNoRoomSaysSoBeforeYouSend() {
-    let (m, core, wait) = opened(fits: ["q4": tooBig])
+@MainActor @Test func aModelWithNoRoomIsWarnedAboutBeforeYouSend() {
+    let (m, core, wait) = opened(fits: ["q4": tooBig, "ink": tooBig])
     #expect(m.loadState().words == "not enough memory")
+    #expect(m.roomNote?.model == "q4" && m.roomNote?.instead == nil, "Inkling doesn't fit either; Odd isn't tested")
+    #expect(RoomNote.words(tooBig).contains("needs about 16.2 GB, 7.6 GB can be freed"))
     #expect(!core.asked.contains { if case .chatSend = $0 { true } else { false } }, "nothing was sent")
-    core.fits["q4"] = nil  // you closed some apps
-    let asks = core.fitAsks
+    core.fits["ink"] = ModelFit(fit: "low", why: nil)
     wait(4)
     m.apply(memory)
-    #expect(core.fitAsks == asks, "asked at most every 5 seconds")
+    #expect(m.roomNote?.instead == nil, "asked at most every 5 seconds")
     wait(1)
     m.apply(memory)
-    #expect(m.loadState().words == "not enough memory", "once could be a flicker")
+    #expect(m.roomNote?.instead == "ink", "a tested model that fits is offered")
+    core.fits["q4"] = nil  // you closed some apps
     wait(5)
     m.apply(memory)
-    #expect(m.loadState().words == "loads when you send, about 20 s")
+    #expect(m.roomNote != nil, "once could be a flicker")
+    wait(5)
+    m.apply(memory)
+    #expect(m.roomNote == nil && m.loadState().words == "loads when you send, about 20 s")
+}
+
+@MainActor @Test func loadAnywayIsForTheNextMessageOnly() {
+    let (m, core, _) = opened(fits: ["q4": tooBig])
+    m.take("q4", anyway: true)
+    #expect(core.asked.contains(.chatSet(chat: 1, model: "q4", effort: .low, anyway: true)))
+    #expect(m.loadState() == .anyway && m.roomNote == nil, "you've answered")
+    m.drafts[.chat(1)] = "hey"
+    m.send()
+    #expect(m.anywayChats.isEmpty)
+    m.take("q4", anyway: true)
+    m.resume(1)
+    #expect(m.anywayChats.isEmpty, "Continue is a message too")
+    m.open(.new)
+    #expect(m.loadState() != .anyway, "nor for another chat")
 }
 
 @MainActor @Test(arguments: [380.0, 900.0]) func theModelLineFitsBesideAPanelWhateverItSays(_ width: Double) {
