@@ -1060,3 +1060,4 @@ UI.md section 3 says a chat that needs your approval has an amber mark. It staye
 - **Why:** a full check was four commands run one after another. `make attack` ran 276 tests that `make test` had just run, and one test took 69 of the core tests' 84 seconds.
 - **Removed, as they checked nothing:** `real_switch_between_two_models_and_back` (run by hand; it only printed, and its Gemma 4 12B is no longer on this Mac; switching is covered by tests with a pretend model) and `real_which_files_get_a_helper` (run by hand; it only printed a list).
 - **Looked at and kept:** the tests that look most alike each check something different.
+- **The slow test** (1,000 random rounds of changes and undo) is now eight parts that run together. Still 1,000 rounds: the core tests take about 53 seconds. Turning off disk flushing in tests saved only 2 more, so it wasn't kept, as tests should run as the app does.

@@ -5261,17 +5261,30 @@ mod tests {
     /// F13's check: 1,000 rounds of random creates, edits and deletes over 1 to 3 messages, then
     /// your own edit half the time, then undo to a random message. Every file is back to its
     /// exact bytes from before that message, except the one you edited, which is never touched;
-    /// and undoing the undo brings back exactly what was there before it.
-    #[test]
-    fn random_changes_then_undo_restore_exact_bytes_and_never_your_edits() {
-        let mut seed: u64 = 0x0dd5_eed5;
+    /// and undoing the undo brings back exactly what was there before it. In eight parts, which
+    /// run side by side: as one test it took 69 of the whole run's 84 seconds (31 Dec).
+    macro_rules! random_changes_then_undo_restore_exact_bytes_and_never_your_edits {
+        ($($name:ident: $part:literal),*) => { $(
+            #[test]
+            fn $name() {
+                random_undo($part * 125..($part + 1) * 125);
+            }
+        )* };
+    }
+    random_changes_then_undo_restore_exact_bytes_and_never_your_edits!(
+        random_undo_1: 0, random_undo_2: 1, random_undo_3: 2, random_undo_4: 3,
+        random_undo_5: 4, random_undo_6: 5, random_undo_7: 6, random_undo_8: 7
+    );
+
+    fn random_undo(rounds: std::ops::Range<u64>) {
+        let mut seed: u64 = 0x0dd5_eed5 + rounds.start * 0x9e37_79b9; // each part its own changes
         let mut next = |n: u64| {
             seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
             (seed >> 33) % n
         };
         let names = ["a.txt", "b.txt", "d/c.txt"];
         let state = |root: &std::path::Path| names.map(|n| read(root, n));
-        for round in 0..1000 {
+        for round in rounds {
             let start: Vec<Option<String>> =
                 names.iter().map(|_| (next(3) > 0).then(|| format!("start {}\n", next(1000)))).collect();
             let files: Vec<(&str, &str)> =
