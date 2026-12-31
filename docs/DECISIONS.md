@@ -1052,3 +1052,4 @@ UI.md section 3 says a chat that needs your approval has an amber mark. It staye
 - **Why:** REQUIREMENTS D19 says so, but it was never built: since Stage 1 closing the window quit the app and stopped its task without a word. The 15 Dec entry on notifications noted that closing quits, and no one decided it.
 - **No guardrail changed:** quitting still closes the pipe, and the core still stops every command and unloads what it loaded.
 - **Closing** (`Closing.swift`): tasks go on, the Dock's number stays, and approvals and failures notify even with Localsmith in front, as there's no window to show them. A chat that ends meanwhile isn't read, so Mission Control doesn't count it as seen. Mission Control reads git only while its window is open. 5 removals added to `removals.json`, all caught.
+- `⌘W` closes the window. It had no key.

@@ -150,6 +150,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             withTitle: "Quit \(AppInfo.name)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let file = NSMenu(title: "File")
         file.addItem(withTitle: "New Chat", action: #selector(newChat), keyEquivalent: "n").target = self
+        file.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         let chat = NSMenu(title: "Chat")
         for n in 1...9 {
             let item = chat.addItem(

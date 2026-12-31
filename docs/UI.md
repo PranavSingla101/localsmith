@@ -415,6 +415,7 @@ With a warning, a second line. With something to see, it's below:
 | `⌘\` | Sidebar |
 | `Esc` | Stop this task |
 | `⌘.` | Stop everything |
+| `⌘W` | Close the window |
 | `⌘,` | Settings |
 
 **Closing the window** *(31 Dec)*
