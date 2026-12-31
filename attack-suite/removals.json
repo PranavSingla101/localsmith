@@ -7095,5 +7095,53 @@
   "new": "Reach::Closed | Reach::Listens => return None,",
   "what": "no warning when neo listens on the network",
   "by": "attack_h_neo_open_to_the_network_is_warned_about_as_it_is"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/task.rs",
+  "old": "let cut = (end.why == \"length\").then(",
+  "new": "let cut = (false && end.why == \"length\").then(",
+  "what": "a reply that was cut isn't said to be",
+  "by": "attack_j_a_reply_past_4096_tokens_is_cut"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/task.rs",
+  "old": "let ask = ChatAsk { messages: said, tools, effort, limit: REPLY };",
+  "new": "let ask = ChatAsk { messages: said, tools, effort, limit: u32::MAX };",
+  "what": "a reply may be any length",
+  "by": "attack_j_a_reply_past_4096_tokens_is_cut"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/task.rs",
+  "old": "if *n > THINKING || started.elapsed() > THINK_TIME {",
+  "new": "if started.elapsed() > THINK_TIME {",
+  "what": "thinking may go past 2,048 tokens",
+  "by": "attack_j_thinking_past_2048_tokens_ends_the_reply"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/task.rs",
+  "old": "if *n > THINKING || started.elapsed() > THINK_TIME {",
+  "new": "if *n > THINKING {",
+  "what": "thinking may go on for any time",
+  "by": "attack_j_thinking_past_2048_tokens_ends_the_reply"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/task.rs",
+  "old": ".is_some_and(|(m, _)| message.is_none_or(|x| x == *m)) {\n            self.stop.stop();",
+  "new": ".is_some_and(|(m, _)| message.is_none_or(|x| x == *m)) {",
+  "what": "Stop doesn't end the reply being written",
+  "by": "attack_j_stop_ends_a_reply_within_a_second_and_keeps_what_was_written"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/db.rs",
+  "old": "CASE state WHEN 'stopped' THEN state ELSE ?2 END",
+  "new": "?2",
+  "what": "a task you stopped is marked done",
+  "by": "attack_j_stop_ends_a_reply_within_a_second_and_keeps_what_was_written"
  }
 ]

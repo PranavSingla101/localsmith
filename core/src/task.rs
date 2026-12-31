@@ -3002,6 +3002,16 @@ mod tests {
     #[test]
     fn attack_j_thinking_past_2048_tokens_ends_the_reply() {
         reply_ends(vec![Piece::Thinking("hm ".into()); THINKING as usize + 10], "thinking passed 2048 tokens");
+        // Slow thinking ends by the clock instead: as if it had begun two minutes ago.
+        let (s, stop) = (setup(vec![text("ok")], 0, 8192), Stop::default());
+        let words = Words::new(&["<|im_start|>".into()]).unwrap();
+        let out: Out = s.out.clone();
+        let mut reply = Stream::new(&s.db, 1, s.send("go"), "fake", &words, &out, &stop);
+        reply.piece(Piece::Thinking("hm ".into()));
+        assert!(reply.why.is_none() && !stop.stopped());
+        reply.thinking.1 = Instant::now().checked_sub(THINK_TIME);
+        reply.piece(Piece::Thinking("hm ".into()));
+        assert!(reply.why.is_some_and(|w| w.ends_with("or 120 s")) && stop.stopped());
     }
 
     #[test]

@@ -1072,3 +1072,12 @@ UI.md section 3 says a chat that needs your approval has an amber mark. It staye
 - **Five removed, with your OK:** `version_line_names_the_core` (`prints_its_version` checks the same text from the built program), `aFailedTaskSaysWhy` (covered by `aFailureIsSaidOnceWithItsFixBesideIt`), `textStylesHaveMacOSSizes` (repeated four numbers from the code), `reads_the_real_inkling_header_if_this_mac_has_it` (checked nothing on a Mac without Inkling; made-up headers are tested) and `a_real_test_can_try_an_effort_and_a_context_the_app_doesnt_have` (tested the settings of real-model runs, not the app).
 - **Not proof the rest are needed:** a random fault may simply have missed what a test covers.
 - **Found on the way:** 50 of the core's attack tests noticed no rule turned off, and one of the app's. The list began at Stage 2.2, so most of the rules they guard were never on it. See the next entry.
+
+## 31 Dec 2026: The older safety rules, turned off too (Stage 7, your request)
+
+- **86 added to `removals.json`,** marked 7.27, for a list of 1,072: paths, links and `.git`; hiding keys and `.env` values; secret names; cloud models and the engine you trusted; hiding markers; the modes table; installs and registries; Stop and the reply limits. No rule in the app changed.
+- **85 are noticed by a test.** The other is a known second layer: a data label's letters are checked against the text, but they're random, so a clash is 1 in 4 billion.
+- **3 of the 85 weren't noticed at first,** though the rules themselves worked. Each now has a check, in the attack test beside it: an edit following a link swapped in at the last moment, when the file it leads to holds the very same text; `find-links` in a uv project; and thinking that passes 2 minutes.
+- **47 of the 51 attack tests now have a rule that makes them fail.** Three have nothing to turn off, as they check that something is never done: a tool call written in a result, a model claiming its check passed, and random text. The last, Always on an install, is stopped by three rules, each on the list already.
+- **Checked by hand, not listed:** without the flag that keeps a pipe from blocking, the pipes test hangs. Listed, it would add 5 minutes to every run.
+- **Two of the rules were on the list already** (installs as commands, `.npmrc`). The hunt had tried them in groups that ran out of time, so their tests weren't credited.
