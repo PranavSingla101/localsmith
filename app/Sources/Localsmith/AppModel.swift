@@ -130,6 +130,8 @@ final class AppModel {
     /// seen, and whether the core is running to be told.
     var memoryWatched = true
     var windowVisible = true
+    /// The main window is closed while the app runs on (Closing.swift).
+    var closed = false
     var coreRunning = false
     /// Whether the core has run since the app opened, and the asks waiting for its first start.
     var coreRan = false
@@ -208,6 +210,7 @@ final class AppModel {
     /// Shows a screen. Picked in the sidebar, the keyboard stays there; otherwise the message box
     /// takes it.
     func open(_ screen: Screen, fromSidebar: Bool = false) {
+        closed = false
         (self.screen, notFitting) = (screen, nil)  // a memory warning belongs to the screen it was asked on
         wantsBox = !fromSidebar
         if screen == .mission { loadMission() }  // read again each time it's opened
@@ -474,7 +477,7 @@ final class AppModel {
     /// A chat not in front is forgotten instead, and read when next opened: reading it counts
     /// as seeing it in Mission Control.
     func reload(_ chat: UInt64, clearing message: UInt64) {
-        guard messages[chat] != nil, screen == .chat(chat) else {
+        guard messages[chat] != nil, screen == .chat(chat), !closed else {
             (messages[chat], more[chat], live[message]) = (nil, nil, nil)
             return
         }

@@ -417,6 +417,10 @@ With a warning, a second line. With something to see, it's below:
 | `⌘.` | Stop everything |
 | `⌘,` | Settings |
 
+**Closing the window** *(31 Dec)*
+- Closing the window leaves Localsmith running, so a task goes on. The Dock icon, `⌘N`, `⇧⌘M`, a chat's number or a notification brings the window back, on the screen it was on.
+- What ends meanwhile counts as seen only once the window is back. Approvals and failures still notify.
+
 ## 17. Accessibility
 
 - Everything works by keyboard, with visible focus.

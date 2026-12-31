@@ -16,7 +16,7 @@ extension AppModel {
             self?.problem = p.text
             self?.missionAnswered(nil)
         }
-        let saved = screen != .mission
+        let saved = screen != .mission || closed
         if !saved { missionRead = now() }
         ask(.missionGet(saved: saved), failed: failed) { [weak self] r in
             guard case .mission(let f) = r else { return self?.missionAnswered(nil) ?? () }
@@ -28,7 +28,7 @@ extension AppModel {
     /// You came back to the app with the page open: it's read again, or the morning would show last
     /// night's facts. Once a minute at most, as each read goes through every project's files.
     func cameToFront() {
-        guard coreRunning, screen == .mission, now().timeIntervalSince(missionRead) >= 60 else { return }
+        guard coreRunning, screen == .mission, !closed, now().timeIntervalSince(missionRead) >= 60 else { return }
         loadMission()
     }
 

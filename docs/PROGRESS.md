@@ -34,6 +34,7 @@ Where the work stands. The plan and its ticks are in [PLAN.md](PLAN.md); decisio
 | A first run that works on another Mac | Built, 31 Dec | The test scores come with the app, and new chats use a model that's on the Mac. With none, the message isn't lost and the app says what to do. Untested models get 32k when the Mac has the memory. Not tried on someone else's Mac yet |
 | Tidier screens | Built, 31 Dec | Red and green edits on an approval card that fits its text; "Check passed" said once; Copy on replies and code; a waiting task listed once in Mission Control. Drawn to pictures and looked at; not yet tried by hand in the app |
 | The model's line says what sending will do | Built, 31 Dec | Loaded, loading, loads when you send, or no room, with a warning before you send and the failure said once. Chats follow a model whose name changed. Drawn to pictures and looked at; not yet tried by hand |
+| Closing the window | Built, 31 Dec | It leaves tasks running (D19). Tried by hand in a separate copy with a pretend model: a task went on with the window closed, and the window came back |
 | Two weeks of daily use | Not started | Yours |
 
 ## Stage 6
