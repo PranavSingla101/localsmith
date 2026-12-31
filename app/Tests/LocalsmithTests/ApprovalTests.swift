@@ -209,12 +209,25 @@ private func planCard(_ plan: String = "1. Fix the rounding\n2. Run the tests") 
     #expect(both.detail?.hasSuffix("a/\n\n+ x") == true, "its diff follows")
 }
 
+/// 31 Dec: an edit's lines were all grey.
+@MainActor @Test func anEditsLinesAreRedAndGreenAndNothingElsesAre() {
+    #expect(Detail.colour("- old", diff: true) == Look.red && Detail.colour("+ new", diff: true) == Look.green)
+    #expect(Detail.colour("- old", diff: false) == nil)
+    func card(_ kind: String) -> Approval {
+        let shows = Shows(what: "Edit a.py", detail: "- a\n+ b\n", risk: nil, always: false)
+        return Approval(
+            AskEvent(chat: 1, message: 1, approval: "a", kind: kind, fingerprint: "f", shows: shows), shown: start)
+    }
+    #expect(card("edit").isDiff)
+    for other in ["plan", "create", "command", "delete"] { #expect(!card(other).isDiff, "\(other) isn't a diff") }
+}
+
 /// 31 Dec: an edit of two lines left most of the card empty.
 @MainActor @Test func aShortDetailIsAsTallAsItsLinesAndALongOneScrolls() {
     var ended = 0
     func height(_ lines: Int, zoom: Double = 1) -> CGFloat {
         let text = Array(repeating: "+ x = 1", count: lines).joined(separator: "\n")
-        let view = Detail(text: text) { ended += 1 }.environment(\.zoom, zoom)
+        let view = Detail(text: text, diff: true) { ended += 1 }.environment(\.zoom, zoom)
         let host = NSHostingView(rootView: view.frame(width: 600))
         host.layoutSubtreeIfNeeded()
         return NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: 600, height: 1000)).height

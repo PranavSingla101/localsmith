@@ -6236,6 +6236,20 @@
  },
  {
   "stage": "7.23",
+  "file": "app/Sources/Localsmith/Approval.swift",
+  "old": "var isDiff: Bool { ask.kind == \"edit\" }",
+  "new": "var isDiff: Bool { true }",
+  "what": "a plan's list is coloured as lines taken out"
+ },
+ {
+  "stage": "7.23",
+  "file": "app/Sources/Localsmith/ApprovalPanel.swift",
+  "old": "line.hasPrefix(\"+\") ? Look.green : line.hasPrefix(\"-\") ? Look.red : nil",
+  "new": "nil",
+  "what": "an edit's lines aren't coloured"
+ },
+ {
+  "stage": "7.23",
   "file": "app/Sources/Localsmith/ApprovalPanel.swift",
   "old": "return subviews.first?.sizeThatFits(room) ?? .zero",
   "new": "return CGSize(width: room.width ?? 0, height: height)",

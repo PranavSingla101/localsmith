@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The approval panel (GUARDRAILS section 11, UI.md): docked above the message box, outside the
@@ -63,7 +64,7 @@ struct ApprovalPanel: View {
                 Text(risk).zfont(.callout).foregroundStyle(.red).accessibilityLabel("Risk: \(risk)")
             }
             if let detail = card.detail {
-                Detail(text: detail) { model.readToEnd(in: chat) }
+                Detail(text: detail, diff: card.isDiff) { model.readToEnd(in: chat) }
                 if !card.readToEnd {
                     Text("Scroll to the end to allow").zfont(.caption).foregroundStyle(Color(Look.quiet))
                 }
@@ -103,6 +104,8 @@ struct ApprovalPanel: View {
 /// only when you scroll to it.
 struct Detail: View {
     let text: String
+    /// Its lines are marked `-` and `+`, so they're red and green.
+    var diff = false
     let reachedEnd: () -> Void
     static let tallest: CGFloat = 180
 
@@ -131,8 +134,11 @@ struct Detail: View {
 
     private func drawn(_ lines: [(Int, String)]) -> some View {
         ForEach(lines, id: \.0) { _, line in
+            let colour = Detail.colour(line, diff: diff)
             Text(line.isEmpty ? " " : line).zfont(.caption, design: .monospaced)
+                .foregroundStyle(colour.map { Color($0) } ?? .primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .background(colour.map { Color($0).opacity(0.1) } ?? .clear)
         }
     }
 
@@ -140,6 +146,13 @@ struct Detail: View {
     static func lines(_ text: String) -> [(Int, String)] {
         let all = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         return Array((all.count > 1 && all.last == "" ? all.dropLast() : all[...]).enumerated())
+    }
+
+    /// Red for a line taken out and green for one put in; the mark itself stays, so colour is
+    /// never the only sign.
+    static func colour(_ line: String, diff: Bool) -> NSColor? {
+        guard diff else { return nil }
+        return line.hasPrefix("+") ? Look.green : line.hasPrefix("-") ? Look.red : nil
     }
 }
 
