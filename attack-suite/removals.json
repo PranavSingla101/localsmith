@@ -6746,6 +6746,14 @@
  },
  {
   "stage": "7.27",
+  "file": "core/src/mission.rs",
+  "old": "(last > 0 && last + QUIET <= now)",
+  "new": "(last > 0 && now - last >= QUIET)",
+  "what": "a commit dated in the future crashes Mission Control",
+  "by": "attack_g_a_commit_from_the_far_future_breaks_nothing"
+ },
+ {
+  "stage": "7.27",
   "file": "core/src/prompt.rs",
   "old": "getrandom::fill(&mut r).map_err(|e| e.to_string())?;",
   "new": "",
@@ -7047,5 +7055,45 @@
   "new": "",
   "what": "a value holding another is hidden only half way",
   "by": "env_values_are_read_whole"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/browser.rs",
+  "old": "(e.name, rest) = quoted(rest)?;",
+  "new": "let (name, after) = rest[1..].split_once('\"')?;\n        (e.name, rest) = (name.into(), after);",
+  "what": "a button's name can end early and give another's number",
+  "by": "attack_h_a_name_cant_pretend_to_be_another_button"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/browser.rs",
+  "old": "(Some(e), None) => Ok((from, e)),",
+  "new": "(Some(e), _) => Ok((from, e)),",
+  "what": "one of two buttons with the same number is clicked",
+  "by": "attack_h_a_name_cant_pretend_to_be_another_button"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/browser.rs",
+  "old": "short.replace('\"', \"'\")",
+  "new": "short",
+  "what": "a name can close its own quotes on the card",
+  "by": "attack_h_a_name_cant_pretend_to_be_another_button"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/browser.rs",
+  "old": "Reach::Closed => return None,",
+  "new": "Reach::Closed | Reach::Answers => return None,",
+  "what": "no warning when other devices can reach neo",
+  "by": "attack_h_neo_open_to_the_network_is_warned_about_as_it_is"
+ },
+ {
+  "stage": "7.27",
+  "file": "core/src/browser.rs",
+  "old": "Reach::Closed => return None,",
+  "new": "Reach::Closed | Reach::Listens => return None,",
+  "what": "no warning when neo listens on the network",
+  "by": "attack_h_neo_open_to_the_network_is_warned_about_as_it_is"
  }
 ]
