@@ -13,7 +13,7 @@ The step is kept only if it mends at least MEND of group a and spoils none of gr
 import concurrent.futures, json, pathlib, shutil, sys
 
 HERE = pathlib.Path(__file__).resolve().parent
-TASKS = HERE.parent / 'stage0' / 'tasks'
+TASKS = HERE / 'basic'
 RIGHT, MEND = 20, 4
 # General on purpose: it must not hint at the mistakes the saved work is known to have.
 ASK = """The work asked for below has been done in this project. Check it before it's handed over.

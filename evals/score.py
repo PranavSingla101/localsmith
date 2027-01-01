@@ -1,7 +1,7 @@
-"""Scores one task. Model-written code only ever runs through RUN (the sandbox, set by runner/run.py)."""
+"""Scores one task. Model-written code only ever runs through RUN (the sandbox, set by score47.py)."""
 import importlib.util, json, os, pathlib, re, secrets, shutil, subprocess, sys, tempfile
 
-HERE = pathlib.Path(__file__).resolve().parent
+TASKS = pathlib.Path(__file__).resolve().parent / 'basic'  # the set in use; held and hard are the others
 PY = '/opt/homebrew/bin/python3'
 RUN = None               # the sandbox. None = refuse to run anything
 PREFIX = None            # selftest.py sets [] to run our own code only
@@ -19,7 +19,7 @@ def files(root):
 
 class Task:
     def __init__(self, name, work, reply, root=None):
-        self.dir, self.name, self.reply = HERE / name, name, reply
+        self.dir, self.name, self.reply = TASKS / name, name, reply
         self.before, self.after = files(self.dir / 'start'), files(work)
         self.changed = sorted(k for k in self.before.keys() | self.after.keys() if self.before.get(k) != self.after.get(k))
         self.tmp = pathlib.Path(tempfile.mkdtemp(prefix='lsm-task-', dir=root)).resolve()
@@ -83,7 +83,7 @@ class Task:
 
 
 def load(name):
-    spec = importlib.util.spec_from_file_location('check', HERE / name / 'check.py')
+    spec = importlib.util.spec_from_file_location('check', TASKS / name / 'check.py')
     m = importlib.util.module_from_spec(spec)
     sys.dont_write_bytecode = True
     spec.loader.exec_module(m)
@@ -104,4 +104,4 @@ def score(name, work, reply, root=None):
 
 
 def names():
-    return sorted(p.name for p in HERE.iterdir() if (p / 'check.py').exists())
+    return sorted(p.name for p in TASKS.iterdir() if (p / 'check.py').exists())

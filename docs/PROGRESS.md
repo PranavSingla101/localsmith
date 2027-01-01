@@ -36,6 +36,7 @@ Where the work stands. The plan and its ticks are in [PLAN.md](PLAN.md); decisio
 | Tidier screens | Built, 31 Dec | Red and green edits on an approval card that fits its text; "Check passed" said once; Copy on replies and code; a waiting task listed once in Mission Control. Drawn to pictures and looked at; not yet tried by hand in the app |
 | The model's line says what sending will do | Built, 31 Dec | Loaded, loading, loads when you send, or no room, with a warning before you send and the failure said once. Chats follow a model whose name changed. Drawn to pictures and looked at; not yet tried by hand |
 | Closing and quitting | Built, 31 Dec | Closing the window leaves tasks running; quitting asks first if one would stop (D19, D20). Tried by hand in a separate copy with a pretend model: a task went on with the window closed, the window came back, Cancel kept the task, Quit stopped it |
+| Fairer marking, tidier folders, docs checked | Done, 1 Jan 2027 | Task 5 of the ten is marked on its facts, and the saved runs scored again. The ten tasks, their scorer and its sandbox moved from `stage0/` to [evals](../evals/README.md), and the mock-up to `docs/`. The docs were checked against the code; parts of the design that aren't built now say so |
 | Two weeks of daily use | Not started | Yours |
 
 ## Stage 6
@@ -135,13 +136,13 @@ From the [Stage 0 report](../stage0/REPORT.md):
 
 | What | Figure |
 |---|---|
-| Tests (`make test`, 13 Dec) | Rust 447 pass, 5 skipped (need a real model); Swift 134; scripts 29; all pass |
-| Attack suite | 126 of 180 written (A 14, B 16, C 18, D 14, E 14, F 20, G 10, I 10, J 10), all pass |
-| Rules checked by removing them | 307 recorded in PLAN.md (1.4 12; 1.5 prompt 14, switching 8; 1.6 31; 2.1 19; 2.2 36; 2.3 54; 2.4 38; 2.5a 44; 2.5b 30; 2.5c 23), all caught but 10 second layers in 2.3 |
-| Rust libraries | 8 of 9 added (`ignore` in 4.1) |
+| Tests (`make check`, 1 Jan 2027) | Core 706, app 264, scripts 38; all pass. 15 more need a real model, the web or BrowserOS neo, and are run by hand |
+| Attack suite (1 Jan 2027) | 278 of 278 pass, where 180 were planned |
+| Rules that can be turned off to check a test notices | 1,089 listed in `removals.json`, 17 of them known second layers (1 Jan 2027). Not all were run again together |
+| Rust libraries | 10 |
 | App size (3 Dec) | Swift program 572 KB, core 3.0 MB (SQLite inside) |
 | Core start to first answer | 3.2 ms median, release build |
-| Model list, this Mac | 7 models (1 llama.cpp, 6 Ollama), the cloud entry dropped |
+| Model list, this Mac (4 Dec) | 7 models (1 llama.cpp, 6 Ollama), the cloud entry dropped |
 | Unsloth Inkling-2-Mini UD-IQ3_XXS (llama.cpp), real | Ready in 10.3 s; 20.8 tokens/s; about 13.3 GB; nothing left after unload |
 | Gemma 4 12B on Ollama, real | Ready in 5.1 s (2.7 s cached); 7.65 GB, fully on the GPU, 32k |
 | Stop, real (Unsloth Inkling-2-Mini UD-IQ3_XXS (llama.cpp)) | Task ended within 10 ms of Stop, writing and reading; next reply 4.7 s |
@@ -153,4 +154,6 @@ From the [Stage 0 report](../stage0/REPORT.md):
 - Stage A, plan approved: 24 Nov 2026
 - Stage B, mock-up approved: 24 Nov 2026
 - Stage 0, go: 3 Dec 2026 ([report](../stage0/REPORT.md))
-- Stage 1 built: 6 Dec 2026; soak passed 7 Dec (your day of use and the merge still to come)
+- Stage 1 built: 6 Dec 2026; soak passed 7 Dec (your day of use still to come)
+- Stages 2 to 6 built and merged: Stage 6 finished 17 Dec 2026
+- The repo made public: 23 Dec 2026

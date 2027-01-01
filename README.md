@@ -71,7 +71,7 @@ Localsmith doesn't download models for you yet.
 
 ## Good to know
 
-- **Local models make mistakes.** On our 10 small coding tasks, three runs each, Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp, 32k, low effort) got 9, 9 and 8 right with today's settings, Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama) got 4, 8 and 8, and Qwen3-Coder-30B Q4_K_M (Ollama, 32k) got 2, 1 and 2. They sometimes say a job is done when it isn't, so check their work. On 20 harder tasks we never tune on, the first got 14 right, and wrongly said "done" on 5 ([all results](evals/README.md)).
+- **Local models make mistakes.** On our 10 small coding tasks, three runs each, Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp, 32k, low effort) got 8, 8 and 10 right with today's settings, Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama) got 4, 8 and 8, and Qwen3-Coder-30B Q4_K_M (Ollama, 32k) got 2, 1 and 2. They sometimes say a job is done when it isn't, so check their work. On 20 harder tasks we never tune on, the first got 14 right, and wrongly said "done" on 5 ([all results](evals/README.md)).
 - Commands have no network, so tests that open a local server fail. Swift and Xcode builds may fail too.
 - The browser part can go online, and so can package installs: the app asks the package registries and [osv.dev](https://osv.dev) about a package. Both wait for your click.
 

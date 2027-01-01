@@ -1,18 +1,18 @@
-"""Scores Stage 4.7's runs with the tasks' hidden checks, in Stage 0's sandbox.
+"""Scores saved runs with the tasks' hidden checks, in the sandbox of evals/sandbox.
 
     python3 -B evals/score47.py <LOCALSMITH_OUT folder> [TASKS folder]
 
-TASKS is stage0/tasks unless given; evals/held for the held-out ones.
+TASKS is evals/basic unless given; evals/held for the held-out ones, evals/hard for the harder ones.
 
 Each <task>/project and <task>/reply.txt there, written by the core's
-real_stage0_tasks_through_the_agent test, is scored as Stage 0 scored its runner's.
+real_stage0_tasks_through_the_agent test, is scored by score.py.
 Writes <task>/result.json and prints one line a task, with the app's last count of the prompt
 beside the engine's own, to check the context ring.
 """
 import json, pathlib, shutil, sys, tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE.parent / 'stage0' / 'tasks'), str(HERE.parent / 'stage0' / 'runner')]
+sys.path[:0] = [str(HERE), str(HERE / 'sandbox')]
 import score as scorer  # noqa: E402
 from box import Box  # noqa: E402
 
@@ -41,8 +41,8 @@ def scored(name, project, reply):
 
 def main(out, tasks=None):
     if tasks:
-        scorer.HERE = tasks
-        sys.path.insert(0, str(tasks))  # for held.py
+        scorer.TASKS = tasks
+        sys.path.insert(0, str(tasks))  # for held.py and hard.py
     passed = loose = 0
     for d in sorted(p for p in out.iterdir() if (p / 'project').is_dir()):
         r = scored(d.name, d / 'project', (d / 'reply.txt').read_text())

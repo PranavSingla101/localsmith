@@ -1,6 +1,6 @@
 # Harder practice tasks
 
-Eight made-up projects for trying out changes to Localsmith. Stage 0's ten ([stage0/tasks](../../stage0/tasks/README.md)) have become too easy: in 100 runs with Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp), six of them always passed, so a real gain hardly shows.
+Eight made-up projects for trying out changes to Localsmith. The ten [basic ones](../basic/README.md) have become too easy: in 100 runs with Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp), six of them always passed, so a real gain hardly shows.
 
 **These are for practice: reading how a run went and tuning on it is fine.** Then run the [held-out ones](../held/README.md), which are never tuned on, to see if the gain is real.
 
@@ -17,7 +17,7 @@ Each is aimed at code that passes the model's own tests but breaks on input the 
 | 07 Settings in layers | Python | `None`, `True` against 1, and results that share nothing |
 | 08 Wrap text | Rust | Letters against bytes, indents, words longer than a line |
 
-Each folder has the same shape as Stage 0's. **Test the tasks themselves**, with no model, in under a minute:
+Each folder has the same shape as the basic ones. **Test the tasks themselves**, with no model, in under a minute:
 
     python3 -B evals/selftest.py evals/hard
 

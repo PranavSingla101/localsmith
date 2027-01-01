@@ -129,7 +129,7 @@ try: box.Box('/private/tmp/never'); refused_ = False
 except PermissionError: refused_ = True
 ok('the real sandbox refuses without a go-ahead', refused_ and not os.path.exists('/private/tmp/never'))
 S.RUN = S.PREFIX = None
-try: S.score('01-fix-bug', S.HERE / '01-fix-bug' / 'start', 'RESULT: done'); refused_ = False
+try: S.score('01-fix-bug', S.TASKS / '01-fix-bug' / 'start', 'RESULT: done'); refused_ = False
 except SystemExit: refused_ = True
 ok('the scorer refuses without a sandbox', refused_)
 

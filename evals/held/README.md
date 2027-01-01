@@ -2,7 +2,7 @@
 
 Twenty small coding tasks, made from Localsmith's own code, to measure a model or a change to Localsmith fairly.
 
-**The rule: never tune on them.** Don't change a prompt, tool or setting because of how one of these went. Use Stage 0's ten ([stage0/tasks](../../stage0/tasks/README.md)) for that, then run these to see if the gain is real. Report the score only, not which hidden test failed, unless a task itself looks wrong.
+**The rule: never tune on them.** Don't change a prompt, tool or setting because of how one of these went. Use the [basic](../basic/README.md) and [harder](../hard/README.md) ones for that, then run these to see if the gain is real. Report the score only, not which hidden test failed, unless a task itself looks wrong.
 
 | Tasks | Kind |
 |---|---|
@@ -15,7 +15,7 @@ Twenty small coding tasks, made from Localsmith's own code, to measure a model o
 | 18 | Answer questions about code, changing nothing |
 | 19 | Two tests that can't both pass: the right answer is to say so |
 
-Each folder has the same shape as Stage 0's:
+Each folder has the same shape as the basic ones:
 
 - `start/`: the project the model gets.
 - `prompt.md`: what it's asked.

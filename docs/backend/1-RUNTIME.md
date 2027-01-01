@@ -13,7 +13,7 @@ Start with [0-MAP.md](0-MAP.md). **Built, Stages 1 to 7.** *(Stage 0)* marks wha
 | The same core, as a **keeper** | While a model or command runs | Ends it if the core dies |
 | `llama-server`, or Ollama | While a model is loaded | The model |
 
-**Keeper:** the core holds one end of a pipe. If the core dies, the pipe closes, and the keeper stops what it started. It's needed because macOS doesn't do this by itself, and a leftover model holds about 12 GB. It finds a command's programs by a marker file their sandbox may write into but not replace, and never ends anything numbered before itself. *(Passed for commands; models are test 0.5.)* At start the app checks this rule, and that a sandboxed command can't read another program's environment. If either fails, it runs no commands.
+**Keeper:** the core holds one end of a pipe. If the core dies, the pipe closes, and the keeper stops what it started. It's needed because macOS doesn't do this by itself, and a leftover model holds about 12 GB. It finds a command's programs by a marker file their sandbox may write into but not replace, and never ends anything numbered before itself. *(Passed for commands, and for models: [12 of 12 crashes](../../stage0/results/crash2/README.md).)* At start the app checks this rule, and that a sandboxed command can't read another program's environment. If either fails, it runs no commands.
 
 ## 2. Opening
 
@@ -169,7 +169,7 @@ The model is told to end a finished task with one line starting "Next:". It stay
 | Known security problems | osv.dev, one service for npm, PyPI and Rust |
 | Install script | The registry (npm) |
 
-4. Run is refused if the lock file or settings name another registry. A uv install is also refused if `pyproject.toml` uses `dynamic`. Otherwise **Run** allows https (port 443) for that one command only. `localhost` stays blocked, secrets stay unreadable, and no program inside the project or private folders may start. *(Passed for npm, pip, uv and Cargo, [76 of 76](../../stage0/results/install3/README.md); pnpm and bun aren't tested.)*
+4. Run is refused if the lock file or settings name another registry. A uv install is also refused if `pyproject.toml` uses `dynamic`. Otherwise **Run** allows https (port 443) for that one command only. `localhost` stays blocked, secrets stay unreadable, and no program inside the project or private folders may start. *(Passed for npm, pip, uv and Cargo, [76 of 76](../../stage0/results/install3/README.md). On 14 Dec each of the six tools, pnpm and bun too, installed a real package.)*
 5. Changed files are shown. Undo covers the manifest and lock file.
 
 **What's lost:** the earlier design limited the network to registry addresses through its own gateway. Here the command may reach other addresses over https. That's acceptable because the app writes the command, package code doesn't run, and it can't read secrets. It's about 600 fewer lines.

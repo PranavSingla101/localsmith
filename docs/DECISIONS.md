@@ -1113,3 +1113,11 @@ UI.md section 3 says a chat that needs your approval has an amber mark. It staye
 - **Scored again, with no model,** all with Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp, 32k, low effort): temperature 1.0 has 27 of 30 (was 24), temperature 0.6 has 27 (was 26), and 0.6 with `dflash-Qwen4-35B-A3B-Q8_0` has 26 (was 24). So these settings are level. Nothing that was decided on them changes: 0.6 and the helper were kept for speed.
 - **Not changed:** the scores that come with the app (`SCORES`), the README's, and Stage 0's write-ups. Held-out task 18 is marked the same strict way, but its answers aren't kept, so changing it would only make old and new scores hard to compare.
 - **Checked:** the tasks' self-test has 8 more checks, and each new marking rule, broken on purpose, is noticed. Nine other saved tasks scored again came out the same.
+
+## 1 Jan 2027: The ten tasks and their scorer live in `evals/` (your request)
+
+- **Why:** `stage0/` is called throwaway, but the evals ran its tasks, scorer and sandbox. Clearing it out would have broken them.
+- **Moved:** `stage0/tasks` is now `evals/basic`. `score.py` and `ending.md`, which every set uses, are in `evals/`. The two self-tests are one, `evals/selftest.py`. The mock-up is in `docs/mockup/`.
+- **Copied:** the scorer's sandbox (`box.py`, `keeper.rs`, `profile.sb`) is in `evals/sandbox/`. Stage 0 keeps its own, as its tests and results refer to them.
+- **Nothing outside `stage0/` runs anything in it now.** Its runner reads the tasks from `evals/`. Older entries here still say `stage0/tasks`.
+- **Also:** the ten tasks' README said both not to tune on them and that no model had tried them. They're for practice, as the held-out README says.

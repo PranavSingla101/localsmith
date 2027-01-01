@@ -141,7 +141,7 @@ ok('thinking is kept', w[2]['reasoning_content'] == 't' and 'reasoning_content' 
 
 print('== A whole task')
 def call(name, **a): return sse(D(tool_calls=[{'index': 0, 'function': {'name': name, 'arguments': json.dumps(a)}}]), D('tool_calls'))
-sol = S.files(S.HERE / '08-one-file' / 'solution')['report.py'].decode(); old = (S.HERE / '08-one-file/start/report.py').read_text()
+sol = S.files(S.TASKS / '08-one-file' / 'solution')['report.py'].decode(); old = (S.TASKS / '08-one-file/start/report.py').read_text()
 st.replies = [call('read_file', path='report.py'), call('edit_file', path='report.py', old_text=old, new_text=sol), sse(D(content='RESULT: done'), D('stop'))]; st.got.clear()
 r = run.one('08-one-file', l, runner_for); ok('task 8 passes through this engine', r['passed'] and not r['error'], (r['error'], r['checks']))
 ok('its history grew by call and result', [m['role'] for m in st.got[-1]['messages']] == ['system', 'user', 'assistant', 'tool', 'assistant', 'tool'])

@@ -3679,7 +3679,7 @@ mod tests {
         assert_eq!(needs(&row(false), None).unwrap(), (11 * GB, GB / 2), "its own file and 1 GB spare");
     }
 
-    /// 4.7 by hand, with your go-ahead: Stage 0's ten tasks through the real agent, in Accept
+    /// 4.7 by hand, with your go-ahead: the tasks in `evals/` through the real agent, in Accept
     /// edits with every ask allowed. Each copied project, the last reply and the events go to
     /// `LOCALSMITH_OUT/<task>`; `evals/score47.py` scores them with the hidden checks.
     #[test]
@@ -3692,8 +3692,8 @@ mod tests {
         let out_dir = PathBuf::from(std::env::var("LOCALSMITH_OUT").expect("LOCALSMITH_OUT"));
         let only = std::env::var("LOCALSMITH_ONLY").unwrap_or_default();
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let tasks = repo.join(std::env::var("LOCALSMITH_TASKS").unwrap_or("stage0/tasks".into())); // or `evals/held`
-        let ending = std::fs::read_to_string(repo.join("stage0/tasks/ending.md")).unwrap();
+        let tasks = repo.join(std::env::var("LOCALSMITH_TASKS").unwrap_or("evals/basic".into())); // or `evals/held`
+        let ending = std::fs::read_to_string(repo.join("evals/ending.md")).unwrap();
         let no_look = std::env::var("LOCALSMITH_NO_LOOK").is_ok(); // to compare without the first look
         let (sh, mut words) = (Arc::new(Shared { no_look, ..Shared::default() }), HashMap::new());
         model_list(&db, None).unwrap();

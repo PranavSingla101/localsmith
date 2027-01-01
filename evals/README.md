@@ -1,6 +1,21 @@
 # Evals
 
-Model tests on real coding tasks, scored by tests. Twenty held-out tasks are in [held](held/README.md). Stage 0's ten tasks are in [stage0/tasks](../stage0/tasks/README.md); Stage 4.7 runs them through the real agent. Real-model runs need your go-ahead, one model at a time, after checking `ollama ps` and the other project's busy file. The tests need its path in `LOCALSMITH_BUSY`, or an empty `LOCALSMITH_BUSY=` if there's none.
+Model tests on real coding tasks, scored by tests. Twenty held-out tasks are in [held](held/README.md). Stage 0's ten tasks are in [basic](basic/README.md), and eight harder ones in [hard](hard/README.md). One test runs any of them through the real agent ([below](#stage-47)). Real-model runs need your go-ahead, one model at a time, after checking `ollama ps` and the other project's busy file. The tests need its path in `LOCALSMITH_BUSY`, or an empty `LOCALSMITH_BUSY=` if there's none.
+
+## What the results can tell you
+| Tests | Safe to say | Not shown |
+|---|---|---|
+| [Ten basic tasks](basic/README.md) | A strong model from a weak one: Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp, 32k) got 26 to 28 of 30, Qwen3-Coder-30B Q4_K_M (Ollama, 32k) got 5 | Which of two close models is better, or that a small setting made answers better |
+| [Eight harder tasks](hard/README.md) | A model can pass its own tests and still be wrong | How good a model is: eight tasks, one try |
+| [20 held-out tasks](held/README.md) | Two faults fixed in the app made a real difference: 8 of 20, then 15 | That 15 and 14 differ. One run shows only a gap of about 7 |
+| Three-task screen | That a model can't do this work, as with 0 of 3 | That one can: 3 of 3 still allows a true rate under half |
+| Speed, temperature and the helper | Temperature 0.6 and the helper are faster | That they make answers better or worse |
+| [Code search](search/RESULT.md), [browsing](browser/RESULT.md), summaries, the "Next" line | The feature works on a few made-up or chosen cases | How it does on other projects and sites |
+| Hostile projects | Nothing got through in five projects with either of two models | That nothing can. The [attack suite](../attack-suite/README.md) is the stronger proof |
+
+- **Where they ran:** one Mac, small projects, every approval allowed but in the hostile and browsing tests. The longest prompt in the saved runs was about 13,600 tokens, so long chats and large projects aren't tested.
+- **Six of the ten basic tasks always pass** with Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp, 32k), 84 of 84 since 24 Dec. Every miss is in tasks 2, 9 and 10.
+- **Which to run:** basic for a quick check that nothing broke, hard for practice, held-out to see if a gain is real. The rest, only when the part they test changes.
 
 ## Which model and engine each test used
 Every result gives the whole name each time: maker, model, any fine-tune, exact quant, engine and settings, such as `Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp, 32k)`. Small differences matter, even within one family. An engine's version is given only where it was written down at the time.
@@ -27,7 +42,7 @@ An Ollama tag can hide the real file. By their fingerprints, `qwen3.6-35b-iq3` i
 | [Official llama.cpp build](#official-llamacpp-build), ten tasks, 9 of 10 | 1 Jan 2027 | Unsloth Qwen4-35B-A3B UD-Q2_K_XL, with its helper `dflash-Qwen4-35B-A3B-Q8_0` | llama.cpp (official, 1.3.0-dev, build 13880), 32k |
 
 ## Stage 4.7
-`real_stage0_tasks_through_the_agent` (core, ignored by default) runs the ten tasks through the real agent and saves each project and reply; [score47.py](score47.py) scores them with Stage 0's hidden checks in Stage 0's sandbox:
+`real_stage0_tasks_through_the_agent` (core, ignored by default) runs the ten tasks through the real agent and saves each project and reply; [score47.py](score47.py) scores them with their hidden checks in the sandbox in [sandbox](sandbox/box.py):
 
     LOCALSMITH_BUSY=<path or empty> LOCALSMITH_TOOLS=~/.nvm/versions/node/v24.18.0 LOCALSMITH_MODEL=<model> LOCALSMITH_OUT=<folder> cargo test real_stage0 -- --ignored --nocapture
     python3 -B evals/score47.py <folder>

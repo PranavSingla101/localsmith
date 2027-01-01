@@ -2,7 +2,8 @@
 import json, pathlib, re, shutil, sys, tempfile, time
 
 HERE = pathlib.Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / 'tasks'))
+EVALS = HERE.parent.parent / 'evals'  # the ten tasks and their scorer moved there on 1 Jan 2027
+sys.path.insert(0, str(EVALS))
 import score as scorer
 from tools import SPECS, ToolError, Tools
 
@@ -72,10 +73,10 @@ def one(task, engine, make_runner, out=None, clock=time.monotonic):
     lines = []
     try:
         project = root / 'project'
-        shutil.copytree(scorer.HERE / task / 'start', project)
+        shutil.copytree(scorer.TASKS / task / 'start', project)
         runner = make_runner(root)
         tools = Tools(project, root / 'trash', runner)
-        prompt = (scorer.HERE / task / 'prompt.md').read_text() + '\n' + (scorer.HERE / 'ending.md').read_text()
+        prompt = (scorer.TASKS / task / 'prompt.md').read_text() + '\n' + (EVALS / 'ending.md').read_text()
         error = None
         try:
             reply, facts = agent(engine, tools, prompt, clock, lambda **k: lines.append(k))

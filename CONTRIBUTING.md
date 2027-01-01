@@ -55,7 +55,9 @@ open -n --env LOCALSMITH_HOME="$HOME/localsmith-try" build/Localsmith.app
 | `samples/` | Example messages between the two, tested by both |
 | `attack-suite/` | Tests that try to break the safety rules |
 | `evals/` | Model tests on real tasks |
+| `scripts/` | Build and check scripts |
 | `docs/` | The design, what was decided, and the plan |
+| `stage0/` | The first experiments. Kept as a record; nothing else runs them |
 
 Read [the backend map](docs/backend/0-MAP.md) before you change the core. It's one page.
 
@@ -106,7 +108,7 @@ Before you send it:
 make ci
 ```
 
-This runs everything below except the removals, and builds the app unsigned. The first run took about 5 minutes on an M5. It needs no model, and goes online only to fetch the Rust libraries and to ask [osv.dev](https://osv.dev) about them.
+This runs everything below except the removals, and builds the app unsigned. The first run took about 5 minutes on an M5. It needs no model, and goes online only to fetch the Rust libraries and llama.cpp, and to ask [osv.dev](https://osv.dev) about the libraries.
 
 | Command | Checks |
 |---|---|
@@ -127,7 +129,7 @@ Most changes don't need a model run. If you say a change helps a model, show it:
 
 - **Give numbers from before and after**, on the same tasks, with failures included. One run each proves little, as a task or two is often luck.
 - **Give the whole name every time:** maker, model, any fine-tune, exact quant, engine and settings.
-- **Practise on** [stage0/tasks](stage0/tasks/README.md) and [evals/hard](evals/hard/README.md).
+- **Practise on** [evals/basic](evals/basic/README.md) and [evals/hard](evals/hard/README.md).
 - **Never tune on [evals/held](evals/held/README.md).** Report its score only, and don't read how a run went.
 
 [evals/README.md](evals/README.md) has the commands and every result so far.

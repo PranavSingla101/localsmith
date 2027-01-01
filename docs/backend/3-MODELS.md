@@ -6,7 +6,7 @@ Start with [0-MAP.md](0-MAP.md).
 
 ---
 
-## 1. What's on this Mac (checked)
+## 1. What was on this Mac (checked 24 Nov 2026)
 
 | Model | Engine | Size on disk | Built-in context | Effort |
 |---|---|---|---|---|
@@ -58,7 +58,7 @@ Each model has one saved record:
 |---|---|---|
 | Context | 32,768 | 32,768 |
 | Reply limit | 4,096 | 4,096 |
-| Temperature and sampling | From its file: 1.0, no cuts | From its file |
+| Temperature and sampling | From its file: 1.0, no cuts. Only Unsloth Qwen4-35B-A3B UD-Q2_K_XL gets its own, 0.6, which was faster *(25 Dec)* | From its file |
 | Effort | The words `low`, `medium`, `high` (Inkling's template makes them 0.2, 0.7, 0.9). Only those the template names are offered: Qwen 4's has no `medium` | `think` off or on |
 | Thinking limit | 2,048 tokens | Counted by Localsmith |
 | Draft | DSpark, when it fits. If the model won't load with it, it's tried without | — |
@@ -74,7 +74,7 @@ What other apps use at the moment doesn't count, so the context doesn't change f
 
 **Scores that come with the app** *(31 Dec)*: `models.rs` holds the test-task scores in [evals](../../evals/README.md), so a new Mac shows them and sets context by them. Each is for one exact build on one engine: a GGUF file by its Hugging Face account and file name, an Ollama tag by its name and size. Any other build says "Not checked yet". A score saved on this Mac with `localsmith-core checked` wins.
 
-**The model for new chats** *(31 Dec)*: your default, or Inkling 2 Mini if you never chose one. If it isn't on this Mac or can't run, new chats use the best model that can, by score, then a family we've tried, then size. A model can run if it's under the graphics chip's limit and its engine is there: Ollama is on, or a `llama-server` is chosen.
+**The model for new chats** *(31 Dec)*: your default, or Inkling 2 Mini if you never chose one. If it isn't on this Mac or can't run, new chats use the best model that can, by score, then a family we've tried, then size. A model can run if it's under the graphics chip's limit and its engine is there: Ollama is on, or for llama.cpp the built-in engine or one you chose.
 - It's worked out each time the models are listed, and shown on New before you send. Your choice in Settings isn't changed.
 - While Ollama is off, a default of its own is kept: it isn't gone.
 - With no model at all, the message isn't sent. It stays in the box, and the app says what to do. Sending again looks for models again.
@@ -102,7 +102,7 @@ need = file size + context memory + checkpoints + helper + 1 GB
 
 **Prompt cache off**: it would keep other chats ready in memory, up to 1 GB. Without it, coming back to another chat rereads it, about 50 s at 10k tokens for Inkling. The chat you're in stays fast.
 
-**Context memory is stored in 8 bits.** In Stage 0 it saved 0.74 GB, with every answer the same word for word and no change in speed ([memory1](../../stage0/results/memory1/README.md)). Long coding tasks haven't been tried with it yet. A 1 GB prompt cache and 32 checkpoints were also tried: both cost memory for no gain.
+**Context memory is stored in 8 bits.** In Stage 0 it saved 0.74 GB, with every answer the same word for word and no change in speed ([memory1](../../stage0/results/memory1/README.md)). The coding tasks in [evals](../../evals/README.md) have all run with it since; none was long. A 1 GB prompt cache and 32 checkpoints were also tried: both cost memory for no gain.
 
 Inkling runs some layers more than once. If those passes keep separate memory, the estimate is too low. My earlier test measured about 12 GB, before its memory filled. After the first real load, the **measured** number replaces the estimate.
 
@@ -153,6 +153,8 @@ llama-server
   --offline --no-ui --no-slots --sse-ping-interval 10
   --log-verbosity 1
 ```
+
+The two helper options are Inkling's. Any other helper gets `--spec-type draft-dflash --spec-draft-n-max 7` *(25 Dec)*.
 
 4. Ask `/health` every 0.2 seconds until it's ready.
 5. Remove the key file.
@@ -262,7 +264,7 @@ tools → app instructions → effort → project notes → summary → messages
 
 | When | Details |
 |---|---|
-| 10 minutes idle | Adjustable |
+| 10 minutes idle | Can't be changed in Settings yet |
 | Switching | Before the next one loads |
 | You press Unload | If busy, it asks |
 | Memory turns red | Offers; never forces during a reply |
