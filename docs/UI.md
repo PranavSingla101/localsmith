@@ -395,13 +395,7 @@ With a warning, a second line. With something to see, it's below:
 
 ## 15. First opening
 
-*Not built yet (Stage 8.3).* For now the app opens on Mission Control, picks a model that's on the Mac, and says what to do if there's none.
-
-1. Welcome: what Localsmith does and doesn't do.
-2. Finds engines and models, and says what's missing.
-3. Choose a default model.
-4. Add a project, or skip.
-5. A one-page summary of the three modes.
+The app opens on Mission Control, picks a model that's on the Mac, and says what to do if there's none. There are no welcome or setup screens *(1 Jan 2027, your choice)*: the README covers setup.
 
 ## 16. Menus and keys
 

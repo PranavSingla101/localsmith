@@ -203,8 +203,8 @@ For each feature: **what it is**, **what it does**, **how it works** and **done 
 - **Limits:** npm, pnpm, bun, uv, pip and cargo. Homebrew and `git push` get Copy and Open in Terminal.
 - **Done when:** attack group M passes, and each of the six tools installs, fails and undoes its manifest correctly in a test project.
 
-## F24. Model downloads and setup for others · Stage 8
+## F24. Setup for others · Stage 8
 - **What it is:** what other people need.
-- **What it does:** guides them to a model. An engine comes with the app since 1 Jan 2027.
-- **How it works:** shows source, size, licence and memory; asks before downloading; checks the file.
-- **Done when:** a Mac with no models reaches a first reply by following the app alone.
+- **How it works:** an engine comes with the app. The [README](../README.md#build-and-open-it) says which model to download and how, and with none on the Mac the app says so.
+- **Left out** *(1 Jan 2027, your choice)*: setup screens and a model downloader in the app.
+- **Done when:** a Mac with no models reaches a first reply by following the README.

@@ -68,7 +68,7 @@ Status: 1 Jan 2027. Features and the plan were **approved** on 24 Nov, with defa
 | Menu bar icon, global shortcut, opening at login | Suggested; you haven't objected |
 | Pin in Mission Control (hiding a note until tomorrow is in, approved 24 Nov) | Suggested; you haven't objected |
 | Images and PDFs as attachments | Suggested; you haven't objected |
-| Downloading models (added before the public release) | Suggested; you haven't objected |
+| Downloading models | Left out, 1 Jan 2027, your choice: the README says which to get |
 | MLX models, such as the ones in `~/Models` | New: a third engine adds a lot of work |
 
 ## 3. Suggestions used unless you change them

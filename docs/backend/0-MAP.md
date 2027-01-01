@@ -213,7 +213,7 @@ Versions and licences were checked on crates.io on 24 Nov 2026, and again with e
 | F21 Notifications | App | — | Can't approve |
 | F22 Browser | browser, http | actions | Sites, addresses, clicks |
 | F23 Data | db, files | all | Deleted means gone |
-| F24 Setup for others | models | — | Asks before downloading |
+| F24 Setup for others | models | — | The README; nothing is downloaded |
 | F25 Installs | install, run | actions | Fixed command, no scripts |
 
 ## 9. Memory

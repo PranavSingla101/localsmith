@@ -63,11 +63,15 @@ open build/Localsmith.app
 
 Then:
 
-1. **Ollama:** start it, and your models appear in the model menu. **GGUF models** in your Hugging Face cache appear by themselves. To use your own `llama-server`, choose it in Settings, Models.
-2. Click New and pick a project folder. A model on your Mac is already chosen, a tested one if you have it. You can change it in the menu under the message box.
-3. Say what you want done.
+1. **Download a model** from [Hugging Face](https://huggingface.co/models?library=gguf) (a GGUF file) or [Ollama](https://ollama.com/library), unless you have one. The one we've tested most is [Unsloth Qwen4-35B-A3B UD-Q2_K_XL](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF). It's a 28 GB download and uses about 17 GB of memory, so it needs a Mac with 32 GB:
 
-Localsmith doesn't download models for you yet.
+   ```bash
+   brew install hf
+   hf download unsloth/Qwen4-35B-A3B-GGUF --include "UD-Q2_K_XL/*"
+   ```
+
+2. Click New, pick a project folder, and **choose the model** in the menu under the message box. Hugging Face models run on the engine that comes with the app, and Ollama's run while Ollama is open. To use your own `llama-server`, choose it in Settings, Models.
+3. Say what you want done.
 
 ## Good to know
 

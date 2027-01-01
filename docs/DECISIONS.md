@@ -1121,3 +1121,8 @@ UI.md section 3 says a chat that needs your approval has an amber mark. It staye
 - **Copied:** the scorer's sandbox (`box.py`, `keeper.rs`, `profile.sb`) is in `evals/sandbox/`. Stage 0 keeps its own, as its tests and results refer to them.
 - **Nothing outside `stage0/` runs anything in it now.** Its runner reads the tasks from `evals/`. Older entries here still say `stage0/tasks`.
 - **Also:** the ten tasks' README said both not to tune on them and that no model had tried them. They're for practice, as the held-out README says.
+
+## 1 Jan 2027: No model downloader (Stage 8.3, your choice)
+
+- **Why:** people download a model once or twice, and Hugging Face's and Ollama's own tools do it. Screens for it would be more to look after than they're worth.
+- **Instead:** the README names one tested model, its size, the memory it needs and the command. The app still says so when a Mac has no model.

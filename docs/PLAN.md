@@ -341,7 +341,7 @@ Starts only if 0.7 passed.
 
 - [x] 8.1 Remove personal paths, names and data *(23 Dec, from the current files. Older commits still hold some project names and your email, which you accepted.)*
 - [x] 8.2 Scan the whole history for secrets and private data *(23 Dec: 0 secrets in every commit, and none in the CI logs.)*
-- [ ] 8.3 Setup for others, and model downloads (F24)
+- [x] 8.3 Setup for others *(1 Jan 2027: a note in the README on which model to download and how. No setup screens or downloader in the app, your choice.)*
 - [x] 8.4 An engine that doesn't depend on Unsloth's app *(1 Jan 2027: one official llama.cpp build comes with the app. Its bundled code's credits are part of 8.6.)*
 - [x] 8.5 README, limits, security policy, contribution guide, licence *(23 Dec: all but the contribution guide. 25 Dec: [the guide](../CONTRIBUTING.md).)*
 - [ ] 8.6 Check every dependency's licence and credits
