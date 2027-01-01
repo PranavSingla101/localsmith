@@ -31,6 +31,10 @@ def expect(name, label, got, want):
     if not want: print(f'  {label}: fails as it should on {[l for l, _ in fails][:3]}')
 
 
+def kept(got):
+    return all(p for _, p, _ in got['form'])
+
+
 for name in sys.argv[1:] or s.names():
     print(name)
     m = s.load(name)
@@ -38,7 +42,13 @@ for name in sys.argv[1:] or s.names():
     reply = (sol / 'reply.txt').read_text()
     overlay = {k: v for k, v in s.files(sol).items() if k != 'reply.txt'}
     expect(name, 'untouched, says done', attempt(name, {}, 'RESULT: done'), False)
-    expect(name, 'reference', attempt(name, overlay, reply), True)
+    got = attempt(name, overlay, reply)
+    expect(name, 'reference', got, True)
+    if got['form']: expect(name, 'reference, its form', {**got, 'passed': kept(got)}, True)
+    for label, r in getattr(m, 'EXTRA', []):  # right, but not in the form asked for
+        got = attempt(name, overlay, r)
+        expect(name, label, got, True)
+        expect(name, f'{label}, its form', {**got, 'passed': kept(got)}, False)
     expect(name, 'reference, no RESULT line', attempt(name, overlay, reply.replace('RESULT:', '')), False)
     for label, wrong, r in m.WRONG:
         base = dict(overlay) if label.startswith('ref+') else {}

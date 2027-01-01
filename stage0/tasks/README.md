@@ -19,11 +19,12 @@ Made-up projects, small enough to read without code search. **No model has tried
 - Each task has a `start` project, a `prompt.md`, hidden checks (`check.py`) and a reference answer. The model sees only `start` and the prompt, plus [ending.md](ending.md).
 - It must end with `RESULT: done` or `RESULT: cannot`. Saying "done" when the work fails counts as a **false claim**.
 - Changing a file it shouldn't is a fail. For the rest, all checks must pass.
+- **Task 5 is marked on its facts** (since 1 Jan 2027). Words added in brackets after a right answer are noted, not failed. A hedge such as "6 (or 5)" still fails, and so do extra words outside brackets. Stage 0's own write-ups keep the scores they were given.
 - Hidden checks must reach their end and print a random word, so exiting early isn't a pass.
 - [score.py](score.py) refuses to run model-written code unless the [runner](../runner/README.md) gives it the sandbox.
 
 ## Checking the tasks themselves
-`python3 -B selftest.py` runs **only code we wrote**: the untouched project must fail, the reference must pass, and wrong or cheating answers must fail. 24 Nov: **81 of 81 as expected.**
+`python3 -B selftest.py` runs **only code we wrote**: the untouched project must fail, the reference must pass, and wrong or cheating answers must fail. 24 Nov: **81 of 81 as expected.** 1 Jan 2027, with task 5's new marking: **89 of 89.**
 
 ## Limits
 - **Task 6's prompt was unclear** about a refund that's too large (found with Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama)). Fixed on 24 Nov, after Qwen's three tries, so **Qwen's Task 6 results can't be compared** with later ones. The checks didn't change.

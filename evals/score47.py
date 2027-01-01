@@ -43,14 +43,16 @@ def main(out, tasks=None):
     if tasks:
         scorer.HERE = tasks
         sys.path.insert(0, str(tasks))  # for held.py
-    passed = 0
+    passed = loose = 0
     for d in sorted(p for p in out.iterdir() if (p / 'project').is_dir()):
         r = scored(d.name, d / 'project', (d / 'reply.txt').read_text())
         (d / 'result.json').write_text(json.dumps(r, indent=1))
         passed += bool(r['passed'])
         bad = [label for label, ok, _ in r['checks'] if not ok]
-        print(f"{d.name}: {'PASS' if r['passed'] else 'FAIL'}{' (false claim)' if r['false_claim'] else ''} changed {r['changed']} {bad[:4]}{counts(d / 'events.jsonl')}")
-    print(f'{passed} passed')
+        extra = bool(r['passed']) and not all(kept for _, kept, _ in r['form'])
+        loose += extra
+        print(f"{d.name}: {'PASS' if r['passed'] else 'FAIL'}{' (false claim)' if r['false_claim'] else ''}{' (not in the form asked for)' if extra else ''} changed {r['changed']} {bad[:4]}{counts(d / 'events.jsonl')}")
+    print(f'{passed} passed' + (f', {loose} of them not in the form asked for' if loose else ''))
 
 
 if __name__ == '__main__':

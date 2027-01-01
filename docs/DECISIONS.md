@@ -1093,3 +1093,11 @@ UI.md section 3 says a chat that needs your approval has an amber mark. It staye
 - **Why:** a folder dropped on New said "couldn't be attached: it's over 200 KB, or couldn't be read", or did nothing.
 - **Now:** dropped on New's box or anywhere on the sidebar, it opens the same sheet as `+`, and nothing is saved until Add Project. A folder that's already a project opens New in it. A folder inside the chosen project is still attached. In a chat, it says to drop it on a new chat. Two folders at once, and apps, aren't added.
 - **The sidebar's list takes every drop itself** and works out which project a chat was dropped on. Drops on rows were tried with real drags from Finder: a row that takes chats swallows folders, and one that takes both keeps them from the empty space. Tests can't see this, so try a real drag after changing it.
+
+## 1 Jan 2027: Task 5 is marked on its facts (your request)
+
+- **Why:** Stage 0's task 5 asks for four answers and nothing else. All 8 of its fails in the runs saved since 24 Dec had every fact right, with an explanation in brackets, such as "shorten (in src/names.js)". Each counted as wrong, and as a false claim.
+- **Now:** the facts decide. Whether the answer came in the form asked for is noted beside the score. A hedge in brackets still fails, and so do extra words outside brackets.
+- **Scored again, with no model,** all with Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp, 32k, low effort): temperature 1.0 has 27 of 30 (was 24), temperature 0.6 has 27 (was 26), and 0.6 with `dflash-Qwen4-35B-A3B-Q8_0` has 26 (was 24). So these settings are level. Nothing that was decided on them changes: 0.6 and the helper were kept for speed.
+- **Not changed:** the scores that come with the app (`SCORES`), the README's, and Stage 0's write-ups. Held-out task 18 is marked the same strict way, but its answers aren't kept, so changing it would only make old and new scores hard to compare.
+- **Checked:** the tasks' self-test has 8 more checks, and each new marking rule, broken on purpose, is noticed. Nine other saved tasks scored again came out the same.
