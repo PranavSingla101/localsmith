@@ -3,7 +3,8 @@
 Downloads it from llama.cpp's GitHub releases once, into build/engine/, and refuses it unless its
 SHA-256 is the one below (GUARDRAILS section 14). Copies out only the files the server needs, unchanged,
 and checks them against the fingerprint the core will run (BUILT_IN in core/src/llama.rs).
-A new version means new values here and there, its tests, and an entry in docs/DECISIONS.md.
+A new version means new values here and there, its tests, a look at what CREDITS.md says is
+inside it, and an entry in docs/DECISIONS.md.
 
 Usage: python3 scripts/engine.py FOLDER. `make build` runs it. Sends nothing but the request."""
 import hashlib

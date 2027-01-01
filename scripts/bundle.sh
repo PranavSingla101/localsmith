@@ -17,6 +17,7 @@ cp core/target/release/localsmith-core "$APP/Contents/MacOS/localsmith-core"
 cp app/Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # The model engine that comes with the app, downloaded once and checked; signed over, not re-signed.
 python3 scripts/engine.py "$APP/Contents/Resources/engine"
+cp CREDITS.md "$APP/Contents/Resources/CREDITS.md"
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' core/Cargo.toml | head -1)
 cat > "$APP/Contents/Info.plist" <<PL
 <?xml version="1.0" encoding="UTF-8"?>

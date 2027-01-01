@@ -1126,3 +1126,10 @@ UI.md section 3 says a chat that needs your approval has an amber mark. It staye
 
 - **Why:** people download a model once or twice, and Hugging Face's and Ollama's own tools do it. Screens for it would be more to look after than they're worth.
 - **Instead:** the README names one tested model, its size, the memory it needs and the command. The app still says so when a Mac has no model.
+
+## 1 Jan 2027: Credits (Stage 8.6, your request)
+
+- **What:** [CREDITS.md](../CREDITS.md) names the 50 Rust libraries, llama.cpp and the code inside it, SQLite and Rust's own library, with their licences. `make build` puts a copy in the app. All of them allow use in an MIT app.
+- **How the engine was checked:** the licence files of build b13880, and the notices in 660 of its source files, those of its Mac build.
+- **Kept current:** `scripts/credits.py` writes the Rust part. A test fails if a library or the engine's version changes and the file doesn't.
+- **Left:** llama.cpp's own web page is inside the engine, with JavaScript libraries that can't be told from the build. Localsmith starts the engine with `--no-ui`. Nobody gets the engine from us today, as `make build` fetches it from llama.cpp. Before a ready-made download, either list them or build the engine without the page.
