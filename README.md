@@ -107,4 +107,4 @@ Please report them privately: see [SECURITY.md](SECURITY.md).
 
 ## Licence
 
-[MIT](LICENSE)
+[MIT](LICENSE). Other people's work in it is listed in [CREDITS.md](CREDITS.md).

@@ -12,6 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check  # noqa: E402
+import credits  # noqa: E402
 import deps  # noqa: E402
 import engine  # noqa: E402
 import secrets as scan  # noqa: E402  (our scripts/secrets.py, not Python's)
@@ -68,6 +69,31 @@ class Engine(unittest.TestCase):
     def test_the_core_names_the_version_this_downloads(self):
         _, build = engine.in_core((ROOT / 'core/src/llama.rs').read_text())
         self.assertEqual(f'b{build}', engine.BUILD)
+
+
+class Credits(unittest.TestCase):
+    def test_every_library_and_the_engine_in_the_app_are_credited(self):
+        text = credits.CREDITS.read_text()
+        used = [(p['name'], p['version'], p['license']) for p in deps.libraries()]
+        self.assertEqual(credits.ROW.findall(text.split(credits.MARKER)[1]), used,
+                         'run `python3 scripts/credits.py`')
+        self.assertIn(f'official build {engine.BUILD}', text, 'a new engine: look at what is inside it again')
+
+    def test_the_same_licence_is_printed_once_and_every_notice_is_kept(self):
+        with tempfile.TemporaryDirectory() as d:
+            where = {}
+            for name, who in (('a', 'Copyright (c) 2014 Ann'), ('b', 'Copyright (c) The B Developers'), ('c', '')):
+                folder = where[name, '1'] = Path(d) / name
+                folder.mkdir()
+                (folder / 'LICENSE-MIT').write_text(f'MIT License\n\n{who}\n\nPermission is\nhereby granted')
+            (where['c', '1'] / 'LICENSE-UNICODE').write_text('UNICODE LICENSE V3')
+            out = credits.rust_part([{'name': n, 'version': '1', 'license': 'MIT'} for n in 'abc'], where)
+            self.assertEqual(out.count('hereby granted'), 1)
+            for kept in ('- a: Copyright (c) 2014 Ann', '- b: Copyright (c) The B Developers', 'UNICODE LICENSE V3'):
+                self.assertIn(kept, out)
+            (where['a', '1'] / 'LICENSE-MIT').unlink()
+            with self.assertRaises(SystemExit):
+                credits.texts(where['a', '1'])
 
 
 class Review(unittest.TestCase):

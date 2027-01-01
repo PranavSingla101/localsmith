@@ -344,8 +344,8 @@ Starts only if 0.7 passed.
 - [x] 8.3 Setup for others *(1 Jan 2027: a note in the README on which model to download and how. No setup screens or downloader in the app, your choice.)*
 - [x] 8.4 An engine that doesn't depend on Unsloth's app *(1 Jan 2027: one official llama.cpp build comes with the app. Its bundled code's credits are part of 8.6.)*
 - [x] 8.5 README, limits, security policy, contribution guide, licence *(23 Dec: all but the contribution guide. 25 Dec: [the guide](../CONTRIBUTING.md).)*
-- [ ] 8.6 Check every dependency's licence and credits
-- [ ] 8.7 Check the name: trademarks, domains, App Store
+- [x] 8.6 Check every dependency's licence and credits *(1 Jan 2027: [CREDITS.md](../CREDITS.md), also inside the app. Left out: the JavaScript in llama.cpp's own web page, which Localsmith never turns on; settle that before a ready-made download.)*
+- [x] 8.7 Check the name: trademarks, domains, App Store *(1 Jan 2027: skipped, your choice. The name stays; no search was done.)*
 - [ ] 8.8 Try it on a Mac that isn't yours
 - [ ] 8.9 Ask someone independent to review the Guard
 - [x] 8.10 You approve making it public *(Public since 23 Dec, ahead of the steps still open above.)*
