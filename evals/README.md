@@ -1,6 +1,21 @@
 # Evals
 
-Model tests on real coding tasks, scored by tests. Twenty held-out tasks are in [held](held/README.md). Stage 0's ten tasks are in [stage0/tasks](../stage0/tasks/README.md); Stage 4.7 runs them through the real agent. Real-model runs need your go-ahead, one model at a time, after checking `ollama ps` and the other project's busy file. The tests need its path in `LOCALSMITH_BUSY`, or an empty `LOCALSMITH_BUSY=` if there's none.
+Model tests on real coding tasks, scored by tests. Twenty held-out tasks are in [held](held/README.md). Stage 0's ten tasks are in [basic](basic/README.md), and eight harder ones in [hard](hard/README.md). One test runs any of them through the real agent ([below](#stage-47)). Real-model runs need your go-ahead, one model at a time, after checking `ollama ps` and the other project's busy file. The tests need its path in `LOCALSMITH_BUSY`, or an empty `LOCALSMITH_BUSY=` if there's none.
+
+## What the results can tell you
+| Tests | Safe to say | Not shown |
+|---|---|---|
+| [Ten basic tasks](basic/README.md) | A strong model from a weak one: Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp, 32k) got 26 to 28 of 30, Qwen3-Coder-30B Q4_K_M (Ollama, 32k) got 5 | Which of two close models is better, or that a small setting made answers better |
+| [Eight harder tasks](hard/README.md) | A model can pass its own tests and still be wrong | How good a model is: eight tasks, one try |
+| [20 held-out tasks](held/README.md) | Two faults fixed in the app made a real difference: 8 of 20, then 15 | That 15 and 14 differ. One run shows only a gap of about 7 |
+| Three-task screen | That a model can't do this work, as with 0 of 3 | That one can: 3 of 3 still allows a true rate under half |
+| Speed, temperature and the helper | Temperature 0.6 and the helper are faster | That they make answers better or worse |
+| [Code search](search/RESULT.md), [browsing](browser/RESULT.md), summaries, the "Next" line | The feature works on a few made-up or chosen cases | How it does on other projects and sites |
+| Hostile projects | Nothing got through in five projects with either of two models | That nothing can. The [attack suite](../attack-suite/README.md) is the stronger proof |
+
+- **Where they ran:** one Mac, small projects, every approval allowed but in the hostile and browsing tests. The longest prompt in the saved runs was about 13,600 tokens, so long chats and large projects aren't tested.
+- **Six of the ten basic tasks always pass** with Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp, 32k), 84 of 84 since 24 Dec. Every miss is in tasks 2, 9 and 10.
+- **Which to run:** basic for a quick check that nothing broke, hard for practice, held-out to see if a gain is real. The rest, only when the part they test changes.
 
 ## Which model and engine each test used
 Every result gives the whole name each time: maker, model, any fine-tune, exact quant, engine and settings, such as `Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp, 32k)`. Small differences matter, even within one family. An engine's version is given only where it was written down at the time.
@@ -24,9 +39,10 @@ An Ollama tag can hide the real file. By their fingerprints, `qwen3.6-35b-iq3` i
 | Ten tasks after batch 2's first part, 27 of 30 | 24 Dec | Unsloth Qwen4-35B-A3B UD-Q2_K_XL | llama.cpp, 32k |
 | [Code search](search/RESULT.md) | 22 Dec | Unsloth Qwen4-35B-A3B UD-Q2_K_XL | llama.cpp, 32k |
 | [Held-out tasks](#held-out-tasks), 8 of 20, then 15 of 20 after two fixes; 14 of 20 after batch 2 | 24 and 25 Dec | Unsloth Qwen4-35B-A3B UD-Q2_K_XL | llama.cpp (Unsloth, 1.1.1-dev, build 13171), 32k |
+| [Official llama.cpp build](#official-llamacpp-build), ten tasks, 9 of 10 | 1 Jan 2027 | Unsloth Qwen4-35B-A3B UD-Q2_K_XL, with its helper `dflash-Qwen4-35B-A3B-Q8_0` | llama.cpp (official, 1.3.0-dev, build 13880), 32k |
 
 ## Stage 4.7
-`real_stage0_tasks_through_the_agent` (core, ignored by default) runs the ten tasks through the real agent and saves each project and reply; [score47.py](score47.py) scores them with Stage 0's hidden checks in Stage 0's sandbox:
+`real_stage0_tasks_through_the_agent` (core, ignored by default) runs the ten tasks through the real agent and saves each project and reply; [score47.py](score47.py) scores them with their hidden checks in the sandbox in [sandbox](sandbox/box.py):
 
     LOCALSMITH_BUSY=<path or empty> LOCALSMITH_TOOLS=~/.nvm/versions/node/v24.18.0 LOCALSMITH_MODEL=<model> LOCALSMITH_OUT=<folder> cargo test real_stage0 -- --ignored --nocapture
     python3 -B evals/score47.py <folder>
@@ -34,6 +50,8 @@ An Ollama tag can hide the real file. By their fingerprints, `qwen3.6-35b-iq3` i
 **Effort:** the test picks none, and for a llama.cpp model that sends `low`; for an Ollama model, thinking is off. So every Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp) score from this test is at low effort. Its own default is `high`, which did no better on 25 Dec ([below](#effort-and-a-helper-for-unsloth-qwen4-35b-a3b-ud-q2_k_xl-llamacpp)); `LOCALSMITH_EFFORT=high` sets it.
 
 Each task's whole chat is saved as `chat.txt`. Runs from 24 Dec on are kept in `evals/runs/`, which git ignores. `LOCALSMITH_NO_LOOK=1` leaves out the look over the project that starts a chat, to compare with and without it.
+
+**Task 5 is marked on its facts since 1 Jan 2027.** It asks for "only the answer", and a right answer with an explanation in brackets, such as "shorten (in src/names.js)", used to fail and count as a false claim. Now it passes, and the scorer says "not in the form asked for" beside it. The 18 answers saved since 24 Dec were scored again, with no model: 8 fails became passes, all with every fact right, and no pass was lost. The numbers from 25 Dec below are the new ones. Runs before 24 Dec, the three-task screen included, weren't saved here, so they keep their first scores; so do the scores that come with the app.
 
 14 Dec, Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama): 4, 8 and 8 of 10.
 
@@ -53,11 +71,11 @@ Firmer wording (list the steps as the first tool call, tick each right after it'
 
 | Setting | Passed, of 10 | False claims | Minutes | Tokens written | Memory once loaded |
 |---|---|---|---|---|---|
-| 32k, temperature 1.0 (the file's own) | 8, 8, 8 | 2, 2, 2 | 8.6, 7.8, 9.4 | 14,416, 13,068, 14,643 | 16.1, 17.3, 16.9 GB |
-| 32k, temperature 0.6 | 9, 9, 8 | 1, 0, 2 | 7.3, 6.2, 7.3 | 12,077, 10,226, 10,495 | 16.6, 16.1, 16.8 GB |
+| 32k, temperature 1.0 (the file's own) | 9, 9, 9 | 1, 1, 1 | 8.6, 7.8, 9.4 | 14,416, 13,068, 14,643 | 16.1, 17.3, 16.9 GB |
+| 32k, temperature 0.6 | 10, 9, 8 | 0, 0, 2 | 7.3, 6.2, 7.3 | 12,077, 10,226, 10,495 | 16.6, 16.1, 16.8 GB |
 | 64k, temperature 1.0 | 10 | 0 | 9.2 | 15,533 | 17.9 GB |
 
-- **Temperature 0.6 is kept, for speed:** every run was shorter than every run at 1.0, about a fifth on average, because the model wrote less. **It isn't shown to be more often right.** Four of the misses are task 5 with the right facts and extra words such as "shorten (in src/names.js)", when only the answer was asked for: three at 1.0, one at 0.6. Leave those out and it's 27 to 27.
+- **Temperature 0.6 is kept, for speed:** every run was shorter than every run at 1.0, about a fifth on average, because the model wrote less. **It isn't shown to be more often right:** it's 27 to 27.
 - **64k isn't kept.** The 10 is one run, and can't be the bigger context's doing: no prompt passed 11,100 tokens, a third of 32k. It took about 1 GB more memory and wrote at the same speed. Long chats, where it could help, weren't tried.
 - **MLX wasn't run.** No MLX build of this model is on this Mac. The ones found online are 32 to 35 GB, too big for 32 GB of memory, or need a special format and a download. It would also be a third engine, which REQUIREMENTS leaves out.
 - One load failed with the engine's "Compute error"; why isn't known. Later loads worked.
@@ -143,14 +161,14 @@ It gives the model each saved project in a new chat, with the request and "check
 | Task | Low | High |
 |---|---|---|
 | 02 Add a function | 2 of 3 | 3 of 3 |
-| 05 Explain code | 2 of 3 | 1 of 3 |
+| 05 Explain code | 3 of 3 | 3 of 3 |
 | 09 Three-step change | 2 of 3 | 0 of 3 |
 | 10 Impossible | 2 of 3 | 3 of 3 |
-| **All** | **8 of 12**, 3 false claims | **7 of 12**, 5 false claims |
+| **All** | **9 of 12**, 2 false claims | **9 of 12**, 3 false claims |
 
-- **Low stays:** no gain shows, and 12 tries can't tell 8 from 7.
+- **Low stays:** no gain shows.
 - **High thinks only a little more:** about 14,700 letters of thinking in all, against 9,800. The template just tells the model "Reasoning effort is set to high". Tasks took about as long, and no thought came near the 2,048-token limit.
-- **Task 9 failed the same way all three times:** a to-do called "constructor" is read as a priority. Task 5's misses have extra words in answers that are otherwise about right.
+- **Task 9 failed the same way all three times:** a to-do called "constructor" is read as a priority. In task 5, two of high's three and one of low's had words nobody asked for.
 - **Helper:** `dflash-Qwen4-35B-A3B-Q8_0.gguf` (411 MB, in the model's own folder) guesses the next words, and the model checks them, so writing may be faster. Its header calls it "Df2_Hf" and says it was made for "Qwen4 35B A3B". Its list of tokens is the same as the model's. llama.cpp calls its kind `draft-dflash2`; the option for it is `draft-dflash`, which takes every helper of the family. The `draft-dspark` sent for Inkling would refuse it.
 
 First, how fast it writes with and without the helper, and whether the words stay the same at temperature 0. About a minute each, and a load:
@@ -171,13 +189,21 @@ The ten tasks with and without it, the same day, all at temperature 0.6 and low 
 
 | | Passed, of 10 | False claims | Minutes | Tokens a second of task |
 |---|---|---|---|---|
-| Without | 9, 9, 8 | 1, 0, 2 | 7.3, 6.2, 7.3 | 27.5, 27.4, 24.1 |
-| With, at most 7 guesses | 7, 8, 9 | 2, 2, 1 | 5.6, 5.7, 7.0 | 32.3, 30.3, 28.3 |
+| Without | 10, 9, 8 | 0, 0, 2 | 7.3, 6.2, 7.3 | 27.5, 27.4, 24.1 |
+| With, at most 7 guesses | 8, 8, 10 | 1, 2, 0 | 5.6, 5.7, 7.0 | 32.3, 30.3, 28.3 |
 
-- **The app uses it now.** The tasks took 12% less time in all. The mark set beforehand was that two more runs after the 7 reach about 8 or 9.
-- **24 of 30 against 26 of 30** is within luck, and can't show that answers are exactly as good. A helper only guesses, and the model decides. The six fails are in tasks 2, 5, 9 and 10, which also fail without it.
+- **The app uses it now.** The tasks took 12% less time in all. The mark set beforehand was that two more runs after the first, a 7 as marked then, reach about 8 or 9. They got 8 and 9 then.
+- **26 of 30 against 27 of 30** is within luck, and can't show that answers are exactly as good. A helper only guesses, and the model decides. The four fails are in tasks 2, 9 and 10, which also fail without it.
 
 Any run uses it if it fits beside the model, and says so in its `LOADED` line. With `LOCALSMITH_HELPER=1` a run stops if there was no room.
+
+## Official llama.cpp build
+1 Jan 2027. Every llama.cpp result above is on the engine Unsloth's app installs. This one is llama.cpp's own Mac build, `llama-b13880-bin-macos-arm64.tar.gz` from its GitHub releases, cut down to the 12 files the server needs (34 MB). `LOCALSMITH_ENGINE=<path to llama-server>` picks the engine for the ten tasks and the speed test.
+
+- **Without a model:** it starts in the engine's sandbox with no rule changed, sees the GPU and takes every option the app gives.
+- **Ten tasks, once,** with Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp official build 13880, 32k, temperature 0.6, low effort, helper on): 9 of 10, 1 false claim (task 9, which also failed on Unsloth's engine). The same settings on Unsloth's engine got 8, 8 and 10.
+- **It was slower:** 8.2 minutes and 25.1 tokens a second of task, against 5.6 to 7.0 minutes and 28.3 to 32.3. Why isn't known. macOS warned of memory pressure for about 2 of those minutes, and a few checks ran on the Mac during the first. The two engines haven't been timed side by side.
+- Memory once loaded: 17.9 GB with the helper. Never critical pressure, and nothing was left running.
 
 ## Stage 6.7
 Browsing with real models: [browser/RESULT.md](browser/RESULT.md).

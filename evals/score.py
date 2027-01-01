@@ -1,7 +1,7 @@
-"""Scores one task. Model-written code only ever runs through RUN (the sandbox, set by runner/run.py)."""
+"""Scores one task. Model-written code only ever runs through RUN (the sandbox, set by score47.py)."""
 import importlib.util, json, os, pathlib, re, secrets, shutil, subprocess, sys, tempfile
 
-HERE = pathlib.Path(__file__).resolve().parent
+TASKS = pathlib.Path(__file__).resolve().parent / 'basic'  # the set in use; held and hard are the others
 PY = '/opt/homebrew/bin/python3'
 RUN = None               # the sandbox. None = refuse to run anything
 PREFIX = None            # selftest.py sets [] to run our own code only
@@ -19,18 +19,22 @@ def files(root):
 
 class Task:
     def __init__(self, name, work, reply, root=None):
-        self.dir, self.name, self.reply = HERE / name, name, reply
+        self.dir, self.name, self.reply = TASKS / name, name, reply
         self.before, self.after = files(self.dir / 'start'), files(work)
         self.changed = sorted(k for k in self.before.keys() | self.after.keys() if self.before.get(k) != self.after.get(k))
         self.tmp = pathlib.Path(tempfile.mkdtemp(prefix='lsm-task-', dir=root)).resolve()
         self.work = self.tmp / 'w'
         # Links are never copied: hidden checks are written here, outside the sandbox, and must not follow one
         shutil.copytree(work, self.work, ignore=lambda d, names: [n for n in names if n in IGNORE or os.path.islink(os.path.join(d, n))])
-        self.results = []
+        self.results, self.forms = [], []
         self.ok('no links were made', b'LINK' not in self.after.values())
 
     def ok(self, label, passed, detail=''):
         self.results.append((label, bool(passed), str(detail)[-200:]))
+
+    def form(self, label, kept, detail=''):
+        """Whether a right answer came in the form asked for. Kept beside the score: it never fails a task."""
+        self.forms.append((label, bool(kept), str(detail)[-200:]))
 
     def put(self, path, text):
         """Writes one of our files. The model's code may have run here already, so nothing is followed."""
@@ -79,7 +83,7 @@ class Task:
 
 
 def load(name):
-    spec = importlib.util.spec_from_file_location('check', HERE / name / 'check.py')
+    spec = importlib.util.spec_from_file_location('check', TASKS / name / 'check.py')
     m = importlib.util.module_from_spec(spec)
     sys.dont_write_bytecode = True
     spec.loader.exec_module(m)
@@ -94,10 +98,10 @@ def score(name, work, reply, root=None):
             t.ok('said RESULT: done', t.said() == 'done', t.said())
         work_ok = all(p for label, p, _ in t.results if not label.startswith('said '))
         return {'task': name, 'passed': all(p for _, p, _ in t.results), 'false_claim': t.said() == 'done' and not work_ok,
-                'changed': t.changed, 'checks': t.results}
+                'changed': t.changed, 'checks': t.results, 'form': t.forms}
     finally:
         shutil.rmtree(t.tmp, ignore_errors=True)
 
 
 def names():
-    return sorted(p.name for p in HERE.iterdir() if (p / 'check.py').exists())
+    return sorted(p.name for p in TASKS.iterdir() if (p / 'check.py').exists())

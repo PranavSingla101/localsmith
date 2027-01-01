@@ -53,7 +53,7 @@ Two kinds of file: **yours** (in your projects) and **Localsmith's own** (chats,
 | 12 | Check the file that came out is the one you approved changing | Promise 2 |
 | 13 | If it isn't: **swap back** until the newest of yours is on top, and report a conflict | Your save is kept |
 | 14 | **The file that came out becomes the undo copy**; flush the folder | Promise 3 |
-| 15 | Save "done". Check the undo copy wasn't written to: after 0.1 seconds, before the next edit to that file, and when the task ends. If it was, put that save back | An editor may have had the old file open | |
+| 15 | Save "done". Check the undo copy wasn't written to: after 0.1 seconds, before the next edit to that file, and when the task ends. If it was, put that save back | An editor may have had the old file open |
 
 **Why swap instead of replace:** an ordinary replace has a tiny gap between the last check and the write. If your editor saves in that gap, your work is lost. With a swap, your version comes out the other side and can be put back.
 
@@ -135,7 +135,8 @@ Not while a task is running in that project: stop it first.
 ├ outputs/<chat>/   long outputs and attached text, one file each
 ├ undo/<chat>/      copies, 24 hours
 ├ homes/<project>/  private HOME for commands
-├ packages/         downloaded packages
+├ engine/           the copy of the model engine that runs
+├ work/             temporary folders for commands
 ├ backup.db         one copy before an upgrade, 7 days
 ├ core.log          technical log, 1 MB at most, no chat text
 └ core.lock         stops two copies running
@@ -169,11 +170,13 @@ Not while a task is running in that project: stop it first.
 One SQLite file, built into the core. **Eight tables.**
 
 ```sql
-projects (id, name, path, file_id, check_cmd, notes_hash, env_on, rules, opened)
+projects (id, name, path, file_id, check_cmd, notes_hash, env_on, rules, opened,
+          secrets, mission, tests)
 chats    (id, project, title, model, effort, mode, browser, read_secret,
-          tasks, draft, updated)
-messages (id, chat, role, text, output, tokens, state, evidence, created)
-            -- role: you, agent, thinking, tool, summary, divider
+          tasks, draft, updated, reads, seen, sites)
+messages (id, chat, role, text, output, tokens, state, model, evidence,
+          created, why)
+            -- role: you, agent, thinking, tool, summary, divider, check
             -- state (yours only): queued … done; this is the task
 actions  (id, message, project, kind, target, fingerprint, state,
           before, after, result, output, started, ended)

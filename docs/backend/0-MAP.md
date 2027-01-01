@@ -40,7 +40,7 @@ localsmith-core (Rust)
 2. **No async.** Three plain threads (section 3). Easier to read, test and stop.
 3. **One way in:** every change goes through one function, `act()`.
 4. **One place for state:** the database. A task can stop at any point and continue from what's saved.
-5. **No file over 500 lines, no function over 60.**
+5. **No file over its limit in section 4, no function over 60 lines.** A file starts at 500 at most; more needs a reason, in DECISIONS.
 6. **An interface only when two things use it.** There's one: `Engine`, for llama.cpp and Ollama.
 7. **Use what macOS has** before adding a library: `trash`, `curl`, `sandbox-exec`, `git`.
 8. **Ten Rust libraries, no Swift ones.** A new one needs a written reason.
@@ -64,14 +64,14 @@ localsmith-core (Rust)
 | File | Lines, at most | Job |
 |---|---|---|
 | `main.rs` | 190 | Start, check, quit |
-| `pipe.rs` | 470 | Messages with the app |
+| `pipe.rs` | 480 | Messages with the app |
 | `proto.rs` | 890 | The message types |
-| `db.rs` | 1730 | All database reads and writes |
+| `db.rs` | 1735 | All database reads and writes |
 | `queue.rs` | 260 | Whose turn; one writer per project, Run tests included; Allow and Deny for changed tests; the 60-second rule |
-| `task.rs` | 2380 | The loop and `act()` |
+| `task.rs` | 2390 | The loop and `act()` |
 | `prompt.rs` | 480 | Build, count, summarise, fake markers |
 | `engine.rs` | 160 | The `Engine` interface and reply events |
-| `llama.rs` | 430 | llama.cpp |
+| `llama.rs` | 450 | llama.cpp, the built-in one included |
 | `ollama.rs` | 330 | Ollama |
 | `models.rs` | 490 | Find, read headers, will it fit |
 | `http.rs` | 440 | Small local HTTP reader, also used for neo; which addresses are public |
@@ -87,9 +87,9 @@ localsmith-core (Rust)
 | `install.rs` | 445 | Install cards and Check |
 | `browser.rs` | 1250 | neo: its tools, addresses, tabs, redirects; the model's web tools; names that always ask or are refused; quote checking |
 | `mac.rs` | 345 | The only file with unsafe code: memory, process and folder calls |
-| **Total** | **about 8,500** | |
+| **Total now** | **about 15,600** | Counted 1 Jan 2027, without tests |
 
-The Swift app should be about 5,000 lines.
+The design guessed about 8,500. The Swift app is about 8,400 lines; the guess was 5,000.
 
 ## 5. Libraries
 
@@ -118,7 +118,7 @@ Versions and licences were checked on crates.io on 24 Nov 2026, and again with e
 | 2 Swift libraries | 0 | Lower memory |
 | Async with many parts messaging each other | 3 threads, direct calls | Simpler to read and stop |
 | 21 database tables | 8 | Most were one column |
-| 40 message types | 30 | Several did the same thing |
+| 40 message types | 36 | Several did the same thing |
 | Generated Swift types | Written by hand, one shared sample file tested by both | No generator to maintain |
 | Numbered events and replay | Reload the chat | A pipe doesn't lose messages |
 | Approval id **and** one-time code | One random id that works once | Same protection |
@@ -126,7 +126,7 @@ Versions and licences were checked on crates.io on 24 Nov 2026, and again with e
 | File watcher | Check when you look | No constant background work |
 | Blobs with use counts | One file per long output | Deleting is simple |
 | Weekly database check and read-only repair mode | Quick check; a damaged file is kept aside | Rare; the rest wasn't worth it |
-| MCP library for neo | About 200 lines | Five tools only |
+| MCP library for neo | Our own code | Five tools only |
 | 1 GB prompt cache, 4 checkpoints | Off, 2 | Saves up to 1.4 GB |
 | Install gateway and 8-fact audit | Network for one fixed command; 4 facts | Biggest single piece of code |
 | Chained activity log | Plain list | Only caught accidents |
@@ -184,7 +184,7 @@ Versions and licences were checked on crates.io on 24 Nov 2026, and again with e
 
 **Done by the app alone:** opening and closing panels, resizing, tabs, themes, Open in editor, Show in Finder, Copy path, menus.
 
-**What the core tells the app:** `text`, `step`, `ask` (approval), `task`, `model`, `memory`, `context`, `files`, `mission`, `error`.
+**What the core tells the app:** `text`, `step`, `ask` (approval), `ended` (an approval is over), `task`, `tasks` (the model's list), `steer`, `testing` (Run tests), `model`, `memory`, `context`, `mission`, `error`.
 
 ## 8. Every feature, mapped
 
@@ -213,7 +213,7 @@ Versions and licences were checked on crates.io on 24 Nov 2026, and again with e
 | F21 Notifications | App | — | Can't approve |
 | F22 Browser | browser, http | actions | Sites, addresses, clicks |
 | F23 Data | db, files | all | Deleted means gone |
-| F24 Setup for others | models | — | Asks before downloading |
+| F24 Setup for others | models | — | The README; nothing is downloaded |
 | F25 Installs | install, run | actions | Fixed command, no scripts |
 
 ## 9. Memory
@@ -236,7 +236,7 @@ Versions and licences were checked on crates.io on 24 Nov 2026, and again with e
 
 **With Inkling: about 14.2 GB at most**, down from about 15 GB by storing context memory in 8 bits, and 13.7 GB without its helper. Stage 0 measured 13.5 GB at most with 16-bit context. Details are in [3-MODELS.md](3-MODELS.md), section 4.
 - One model at a time, unloaded after 10 idle minutes.
-- The helper loads only with 3 GB to spare.
+- The helper loads only if it fits beside the model *(25 Dec)*.
 
 **Checked by:** a test that opens, chats, switches and closes for 8 hours. Memory must end within 10 MB of where it began.
 

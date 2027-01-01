@@ -64,7 +64,7 @@ I haven't given dates, because Stage 0 could change the work a lot.
 - [x] B7. Settings and first opening
 - [x] B8. Small window and large text
 
-Made in `mockup/index.html` on 24 Nov 2026. Your first round of changes was made the same day. Mission Control and the rest of the look were **approved** the same day.
+Made in `docs/mockup/index.html` on 24 Nov 2026. Your first round of changes was made the same day. Mission Control and the rest of the look were **approved** the same day.
 
 **Done when:** you approve the look, and anything you change is updated in UI.md.
 
@@ -95,7 +95,7 @@ All tests use fake secrets in temporary folders. **The sandbox test was declined
 - **Go: met.** Inside the sandbox: reading 97.1%, writing 100% ([speed1](../stage0/results/speed1/README.md)); with the 512 block 98.0% and 97.8% ([speed2](../stage0/results/speed2/README.md)).
 
 ### 0.3 Models on real tasks
-- [x] Build 10 tasks: fix a bug, add a function, rename across files, write a test, explain code, follow project notes, recover from a failed edit, stay within one file, a 3-step change, and one impossible task. *([Ten made-up tasks](../stage0/tasks/README.md), checked with our own right and wrong answers, 81 of 81. No model has tried them. Your own tasks can be added.)*
+- [x] Build 10 tasks: fix a bug, add a function, rename across files, write a test, explain code, follow project notes, recover from a failed edit, stay within one file, a 3-step change, and one impossible task. *([Ten made-up tasks](../evals/basic/README.md), checked with our own right and wrong answers, 81 of 81. No model has tried them. Your own tasks can be added.)*
 - [x] Use only the tools in GUARDRAILS section 5, **without code search**. *([The runner](../stage0/runner/README.md) is written and passed 153 of 153 checks with a pretend model. Its sandbox part worked on Task 1. Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama), three tries: [8, 6 and 7 of 10](../stage0/results/model6/README.md): the bar is just met, with 4 clear false claims in 30. Unsloth Inkling-2-Mini UD-IQ3_XXS (llama.cpp), three tries: [8, 9 and 8 of 10](../stage0/results/model10/README.md): met, with 2 clear false claims in 30, but it avoids the edit tool. A stronger instruction, [one run](../stage0/results/model11/README.md): 9 of 10; tasks changed by command fell from 21 of 24 to 4 of 8; memory pressure reached critical. With file-writing commands refused, [one run](../stage0/results/model12/README.md): 10 of 10, none changed by command.)*
 - [x] Run Unsloth Inkling-2-Mini UD-IQ3_XXS (llama.cpp) and Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama) three times each, one at a time, scored by tests. *(Task 6's prompt was fixed in between. Your own tasks haven't been added.)*
 - [x] Record success, steps, time, wrong tool calls, false claims, and files read unnecessarily. *([tally1](../stage0/results/tally1/README.md), 3 Dec, counted from the saved logs: 1 to 3 mistaken calls per run of 10 tasks, plus deliberate refusals since model12; almost no unchanged file read twice. Reads a task didn't need can't be judged without a list per task.)*
@@ -341,14 +341,14 @@ Starts only if 0.7 passed.
 
 - [x] 8.1 Remove personal paths, names and data *(23 Dec, from the current files. Older commits still hold some project names and your email, which you accepted.)*
 - [x] 8.2 Scan the whole history for secrets and private data *(23 Dec: 0 secrets in every commit, and none in the CI logs.)*
-- [ ] 8.3 Setup for others, and model downloads (F24)
-- [ ] 8.4 An engine that doesn't depend on Unsloth's app
+- [x] 8.3 Setup for others *(1 Jan 2027: a note in the README on which model to download and how. No setup screens or downloader in the app, your choice.)*
+- [x] 8.4 An engine that doesn't depend on Unsloth's app *(1 Jan 2027: one official llama.cpp build comes with the app. Its bundled code's credits are part of 8.6.)*
 - [x] 8.5 README, limits, security policy, contribution guide, licence *(23 Dec: all but the contribution guide. 25 Dec: [the guide](../CONTRIBUTING.md).)*
 - [ ] 8.6 Check every dependency's licence and credits
 - [ ] 8.7 Check the name: trademarks, domains, App Store
 - [ ] 8.8 Try it on a Mac that isn't yours
 - [ ] 8.9 Ask someone independent to review the Guard
-- [ ] 8.10 You approve making it public
+- [x] 8.10 You approve making it public *(Public since 23 Dec, ahead of the steps still open above.)*
 
 **Done when:** a stranger can install it, understand its limits, and finish a first task.
 

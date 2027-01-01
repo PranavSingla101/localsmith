@@ -47,7 +47,7 @@ A Mac app that runs a coding agent on local models. Swift app (`app/`) and one R
 | `app/` | The Swift app, a Swift package; `scripts/bundle.sh` makes the `.app` |
 | `samples/` | Example messages, tested by both sides |
 | `attack-suite/` | Runs and counts the guardrail tests, which sit beside the code they attack; and the rules to turn off |
-| `evals/` | Model tests on real tasks |
+| `evals/` | Model tests: `basic`, `hard` and `held` tasks, the scorer and its sandbox, and every result |
 | `scripts/` | Build and check scripts, with their tests |
-| `stage0/` | Stage 0's throwaway tests and write-ups; raw results stay out of git |
-| `docs/` | Decisions, progress, backend design |
+| `stage0/` | Stage 0's throwaway tests and write-ups, which nothing else runs; raw results stay out of git |
+| `docs/` | Decisions, progress, backend design, the first mock-up |

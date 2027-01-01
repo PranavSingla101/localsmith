@@ -17,7 +17,7 @@ class Pretend:
 
 def reference(task):
     """The reference answer, done through the tools."""
-    d, calls = S.HERE / task, []
+    d, calls = S.TASKS / task, []
     for path, new in S.files(d / 'solution').items():
         if path == 'reply.txt': continue
         new = new.decode(); old = d / 'start' / path

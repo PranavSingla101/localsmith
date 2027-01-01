@@ -1,6 +1,6 @@
 # Localsmith: screens
 
-Sketches show layout, and their contents are examples. They began with the [clickable mock-up](../mockup/index.html) and are updated as the app changes.
+Sketches show layout, and their contents are examples. They began with the [clickable mock-up](mockup/index.html) and are updated as the app changes. Parts marked *not built yet* are still plans.
 
 ---
 
@@ -243,7 +243,7 @@ Fixed the discount calculation.
 - Click or press a number to choose. While another chat is working, it says "Loads when you send".
 - **Effort** changes with the model, and is hidden when the model has none. In a long chat it says "Rereads the chat · about 50 s" first. Browser and Plan mode say the same.
 - **On a new Mac** the scores that come with the app show from the start, and New has a model that's on that Mac ([Backend 3](backend/3-MODELS.md) section 3).
-- **More models** lists the rest, with Set as default, Context size, Unload and About.
+- **More models** lists the rest, with Context size, Unload and About. The default is set in Settings.
 - **Low memory** explains itself: "Needs about 17 GB; about 14 GB can be used now."
 
 ## 9. Context ring
@@ -372,7 +372,7 @@ With a warning, a second line. With something to see, it's below:
 - **Buttons:** full width, close, source or formatted (Markdown), collapse all folders (beside the filter, while one is open), hide the tree, and `⋯`: Add to chat `A`, Copy path `C`, Open in Browser (web pages), Open in editor `O`, Show in Finder `F`, Wrap lines, Close other tabs `T`.
 - **Open in Browser** shows for `.html` and `.htm` files, here and on the last step in the chat that made or edited the page. Only your click opens it, in the app your Mac uses for web addresses.
 - **Resize:** drag the panel's edge or the tree's edge, use arrow keys on either, or double-click to reset.
-- **Tree:** coloured file symbols, `M` edited, `A` new, ignored folders in grey, full name and folder on hover, arrow keys to move. Right-click a file for its menu, including Undo changes. A click acts as the mouse goes down, and rows light up under the pointer.
+- **Tree:** coloured file symbols, `M` edited, `A` new, ignored folders in grey, full name and folder on hover, arrow keys to move. Right-click a file for its menu. A click acts as the mouse goes down, and rows light up under the pointer.
 - **Text:** numbered lines, with comments, text, numbers, common words, tags and property names in colour (up to 300,000 letters). A wrapped line goes on under its own start. You can select across lines, and the numbers aren't copied.
 - **Narrow:** Open in Browser becomes a symbol before the file's path is cut short.
 - **Filter** matches names only. It doesn't search inside files.
@@ -385,22 +385,17 @@ With a warning, a second line. With something to see, it's below:
 
 | Tab | Contains |
 |---|---|
-| General | Theme, editor, notifications, sleep |
-| Models | Default, context sizes, idle unload, engines, model folders, busy files |
-| Safety | Saved "always allow" rules, secret names, tool folders, limits |
-| Projects | Check command, notes approval, `.env` switch |
-| Browser | neo address, blocked sites |
-| Data | Storage used, export, activity log, delete everything |
+| General | Theme, notifications |
+| Models | Default model and effort, engine (**Built in**, or yours with **Use Built In** to go back), busy files |
+| Safety | For each project, secret names and saved "always allow" rules; tool folders |
+| Data | Storage used, activity log and its export, delete everything |
 
-- Limits can be made stricter freely. Loosening one shows a warning, and none can be turned off.
+- A project's check command, notes and `.env` switch are in its `⋯` menu (section 3). A chat is exported from its own.
+- *Not built yet:* editor, sleep, idle unload, model folders, limits, and a Browser tab with neo's address and blocked sites. Limits could be made stricter freely; loosening one would show a warning, and none could be turned off.
 
 ## 15. First opening
 
-1. Welcome: what Localsmith does and doesn't do.
-2. Finds engines and models, and says what's missing.
-3. Choose a default model.
-4. Add a project, or skip.
-5. A one-page summary of the three modes.
+The app opens on Mission Control, picks a model that's on the Mac, and says what to do if there's none. There are no welcome or setup screens *(1 Jan 2027, your choice)*: the README covers setup.
 
 ## 16. Menus and keys
 
@@ -411,14 +406,14 @@ With a warning, a second line. With something to see, it's below:
 | `⌘+` / `⌘−` / `⌘0` | Zoom in / out / actual size (80% to 200%, kept) |
 | `⌘1`–`⌘9` | Switch to a chat in the sidebar |
 | `⌥⌘M` | Model menu |
-| `⇧⇥` | Next permission mode |
-| `⌥⌘T` / `⌥⌘F` | Tasks / Files |
 | `⌘\` | Sidebar |
 | `Esc` | Stop this task |
 | `⌘.` | Stop everything |
 | `⌘W` | Close the window |
 | `⌘Q` | Quit |
 | `⌘,` | Settings |
+
+*Not built yet:* `⇧⇥` for the next permission mode, `⌥⌘T` and `⌥⌘F` for Tasks and Files.
 
 **Closing and quitting** *(31 Dec)*
 - Closing the window leaves Localsmith running, so a task goes on. The Dock icon, `⌘N`, `⇧⌘M`, a chat's number or a notification brings the window back, on the screen it was on.

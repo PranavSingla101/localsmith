@@ -1,6 +1,6 @@
 # Keeper test, six times (26 Nov 2026): 32 of 32 every time
 
-Taking turns with draft 7 and draft 6, after the other project's eval had ended. The only change to the test since [keeper8](../keeper8/README.md) is one line that prints, **straight after** the check, which program was seen. The check and its pass rule are unchanged.
+Taking turns with draft 7 and draft 6, after the other project's eval had ended. The only change to the test since keeper8 (no write-up) is one line that prints, **straight after** the check, which program was seen. The check and its pass rule are unchanged.
 
 | Run | Rules | Result | Seen just after the check: n12, n13, n14 |
 |---|---|---|---|

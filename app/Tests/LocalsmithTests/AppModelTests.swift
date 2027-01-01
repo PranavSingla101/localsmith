@@ -285,6 +285,20 @@ private func model(_ core: FakeCore) -> AppModel {
     #expect(m.problem == nil, "nothing newer, no notice")
 }
 
+@MainActor @Test func theBuiltInEngineIsNamedAndYoursIsUsedUntilYouGoBack() {
+    let core = FakeCore()
+    let m = model(core)
+    m.settings = ["engine_program": "", "engine_built_in": ""]
+    #expect(m.engineText == "Not chosen" && !m.canUseBuiltIn, "a build without one")
+    m.settings["engine_built_in"] = "llama.cpp 13880"
+    #expect(m.engineText == "Built in (llama.cpp 13880)" && !m.canUseBuiltIn, "already in use")
+    m.settings["engine_program"] = "/u/bin/llama-server"
+    #expect(m.engineText == "/u/bin/llama-server" && m.canUseBuiltIn)
+    #expect(core.asked.isEmpty, "nothing is swapped by itself")
+    m.useBuiltIn()
+    #expect(core.asked.first == .settingsSet(key: "engine_program", value: ""))
+}
+
 @MainActor @Test func aMemoryWarningGoesWhenYouSwitchScreens() {
     let core = FakeCore()
     core.answer = { a in

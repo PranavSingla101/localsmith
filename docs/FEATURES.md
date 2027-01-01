@@ -70,7 +70,7 @@ For each feature: **what it is**, **what it does**, **how it works** and **done 
 
 ## F8. Reading and editing files · Stage 2
 - **What it is:** the agent's file tools.
-- **What it does:** lists, reads, creates, edits and trashes files in the project.
+- **What it does:** lists, searches, reads, creates, edits and trashes files in the project.
 - **How it works:** every path goes through the Guard; edits need one exact match; diffs show in the chat.
 - **Done when:** path and secret attack tests pass, a crash mid-edit never leaves a half-written file, and 10,000 saves by another program during edits lose nothing.
 
@@ -83,7 +83,7 @@ For each feature: **what it is**, **what it does**, **how it works** and **done 
 ## F10. Permission modes · Stage 2
 - **What it is:** Manual, Plan, Accept edits.
 - **What it does:** sets what needs your approval.
-- **How it works:** the core holds the mode; you change it by the message box or `⇧⇥`.
+- **How it works:** the core holds the mode; you change it by the message box. (`⇧⇥` isn't built yet.)
 - **Done when:** every cell of the table in GUARDRAILS section 6 has a passing test.
 
 ## F11. Plan mode · Stage 2
@@ -203,8 +203,8 @@ For each feature: **what it is**, **what it does**, **how it works** and **done 
 - **Limits:** npm, pnpm, bun, uv, pip and cargo. Homebrew and `git push` get Copy and Open in Terminal.
 - **Done when:** attack group M passes, and each of the six tools installs, fails and undoes its manifest correctly in a test project.
 
-## F24. Model downloads and setup for others · Stage 8
+## F24. Setup for others · Stage 8
 - **What it is:** what other people need.
-- **What it does:** guides them to an engine and a model.
-- **How it works:** shows source, size, licence and memory; asks before downloading; checks the file.
-- **Done when:** a Mac with no models reaches a first reply by following the app alone.
+- **How it works:** an engine comes with the app. The [README](../README.md#build-and-open-it) says which model to download and how, and with none on the Mac the app says so.
+- **Left out** *(1 Jan 2027, your choice)*: setup screens and a model downloader in the app.
+- **Done when:** a Mac with no models reaches a first reply by following the README.

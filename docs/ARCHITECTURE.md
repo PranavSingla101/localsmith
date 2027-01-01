@@ -41,9 +41,9 @@ Safety rules are in [GUARDRAILS.md](../GUARDRAILS.md). This document is the over
 
 | Part | Choice | Why |
 |---|---|---|
-| Core | Rust (1.99.1 installed) | Memory-safe; types can require approval before action |
-| App | Swift 6.4, SwiftUI + AppKit (Xcode 27.2 installed) | Native, no web engine |
-| Models | llama.cpp `llama-server`, Ollama 0.40.17 | Both already run your models |
+| Core | Rust 1.99.1 | Memory-safe; types can require approval before action |
+| App | Swift 6.4, SwiftUI + AppKit (Xcode 26 or later) | Native, no web engine |
+| Models | llama.cpp `llama-server`, which comes with the app, and Ollama | Both already run your models |
 | Isolation | macOS Seatbelt | Enforced by macOS; **marked deprecated by Apple** |
 | Storage | SQLite | One local file, reliable |
 | From macOS | `trash`, `curl`, `sandbox-exec`, `git` (Xcode) | Nothing to add |
@@ -61,6 +61,8 @@ localsmith/
 ├ samples/         example messages, tested by both sides
 ├ attack-suite/    guardrail tests
 ├ evals/           model tests on real tasks
+├ scripts/         build and check scripts
+├ stage0/          the first experiments, kept as a record
 └ docs/
 ```
 
@@ -69,7 +71,7 @@ localsmith/
 
 ## 4. Messages
 
-31 asks from the app and 10 kinds of event from the core, one JSON line each, at most 1 MB. All are listed in the [map](backend/0-MAP.md), section 7. Both sides are tested against the same sample file.
+36 asks from the app and 13 kinds of event from the core, one JSON line each, at most 1 MB. All are listed in the [map](backend/0-MAP.md), section 7. Both sides are tested against the same sample file.
 
 ## 5. A task
 
@@ -129,7 +131,7 @@ The steps are in [Backend 1](backend/1-RUNTIME.md), sections 4–6.
 | GGUF files | Hugging Face cache, and folders you add |
 | Draft and vision files | Recognised and attached to their model, not listed alone |
 
-**What's on your Mac now**
+**What was on your Mac on 24 Nov 2026**, when this was designed
 
 | Model | Engine | Reported abilities | Effort menu |
 |---|---|---|---|
@@ -141,7 +143,7 @@ The steps are in [Backend 1](backend/1-RUNTIME.md), sections 4–6.
 | Unsloth Muse-Glimmer-30B UD-Q3_K_XL, UD-IQ2_XXS | Ollama | Tools | Hidden |
 | `gpt-oss:20b-cloud` | — | Remote | **Never shown** |
 
-"Reported" means the engine says so. Only Inkling has been tested with this kind of tool loop; an earlier browser project tested Qwen 3.6 for browsing.
+"Reported" means the engine says so. Models have come and gone since. Which ones were tested, and how each did, is in [evals](../evals/README.md).
 
 **Loading, step by step**
 1. Check nothing is generating, and no busy file exists.
@@ -159,8 +161,8 @@ If loading fails, the app shows the reason in plain words and offers the previou
 - Private socket, random key in a file, offline, one chat at a time, 32k context set by Localsmith. The model's own default is a million.
 - Context checkpoints limited to 2 (default 32), about 170 MB each by estimate.
 - Prompt cache off. **This build's default is 8 GB**, which may be part of why swap grew in my tests.
-- Inkling's draft model is used automatically when it fits too *(25 Dec; it said "3 GB to spare", which the code never checked)*: about 0.5 GB more, and 32–37 s against 38–50 s in a small test. There's no switch. Stage 0 checks that answers don't get worse.
-- It ships with Unsloth's app today. Before release, the app needs its own way to find or install one.
+- Inkling's draft model is used automatically when it fits too *(25 Dec; it said "3 GB to spare", which the code never checked)*: about 0.5 GB more, and 32–37 s against 38–50 s in a small test. There's no switch. In Stage 0 its answers were as good ([variants1](../stage0/results/variants1/README.md)). Unsloth Qwen4-35B-A3B UD-Q2_K_XL has one too, used the same way *(25 Dec)*.
+- One official build comes with the app, fetched and checked by `make build` *(1 Jan 2027)*. You can choose another, such as Unsloth's.
 
 **Ollama settings**
 - The same context size is sent on every request. Qwen 3.6's own setting is 65k, and a different size makes Ollama reload.
@@ -174,16 +176,18 @@ If loading fails, the app shows the reason in plain words and offers the previou
 |---|---|---|
 | `list_files` | Folder | 500 names in it, then what the folders inside hold, 3 deep, 3,000 letters |
 | `search_files` | Words, or a pattern if nothing has them, and a folder or file, and which files (`*.rs`), if wanted | 100 lines, 20 file names |
-| `read_file` | Path, start line, count | 400 lines, 6,000 characters |
+| `read_file` | Path, start line, count | 2,000 lines, 30,000 letters |
 | `create_file` | Path, text | — |
 | `edit_file` | Path, exact old text, new text | — |
 | `delete_file` | Path | — |
-| `run_command` | Command, reason, time limit | 6,000 characters |
-| `update_tasks` | Whole list | 12 items |
+| `run_command` | Command | 6,000 characters |
+| `update_tasks` | Whole list | 30 items |
 | `propose_install` | Tool, packages, exact versions, reason | — |
+| `submit_plan` | The plan, in Plan mode only | — |
+| Eight `web_*` tools | While Browser is on (section 12) | 6,000 letters of a page |
 
 - Descriptions say when to use each one, since Inkling tried `bash` first in all 6 of my test runs. For example: "Use `read_file`, not `cat`."
-- **Code search:** exact words, not patterns, read from the files each time. No index is kept. You left it out at first and asked for it on 22 Dec.
+- **Code search:** exact words first, then a pattern if nothing has them *(25 Dec)*, read from the files each time. No index is kept. You left it out at first and asked for it on 22 Dec.
 
 ## 9. Auto-check
 
@@ -204,7 +208,7 @@ If loading fails, the app shows the reason in plain words and offers the previou
 - Undo previews, checks for your own edits, saves the current state, then restores.
 - If restoring fails halfway, everything already restored is put back.
 - A cleaner removes copies after 24 hours.
-- **An experiment in Stage 3:** copying the whole project this way before a command, so commands could be undone too. It's included only if it's quick and reliable.
+- **Commands can't be undone.** An experiment in Stage 3 copied the whole project before each command. It was quick enough for a limited form, which isn't built: it changes a guardrail, so it needs your OK ([write-up](../stage0/command-undo/README.md)).
 
 ## 11. Mission Control
 
@@ -228,11 +232,11 @@ If loading fails, the app shows the reason in plain words and offers the previou
 ## 12. Browser
 
 - The core connects to neo only when a chat turns browsing on. The port is a setting (9010 at first), because neo's docs say 9200 and your project uses 9010. It is always on this Mac.
-- About 200 lines of our own, no library. It connects five tools and checks their names and arguments against what was reviewed. neo updates itself and rewords descriptions, so those aren't checked. If a name or argument changed, the switch shows the change and asks once.
+- Our own code, no library. It connects five tools and checks their names and arguments against what was reviewed. neo updates itself and rewords descriptions, so those aren't checked. If a name or argument changed, the switch shows the change and asks once.
 - Each call is checked, sent, and its result cleaned and shortened. Checking includes the page id (only tabs the core opened) and the tab's current site (GUARDRAILS section 13). Cleaning removes neo's tips and notes.
 - It ends when the chat turns browsing off, the task stops, or neo closes.
 - It reuses what an earlier browser project learned: search the page first, read one section, quote facts, limit steps.
-- Suggested model: Qwen 3.6, which reads much faster. Inkling is untested for browsing.
+- Tried with two models on three read-only tasks, three times each: Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama) had every fact right in 7 of 9 and was faster, Unsloth Inkling-2-Mini UD-IQ3_XXS (llama.cpp) in 8 of 9 ([result](../evals/browser/RESULT.md)).
 
 ## 13. Storage
 
@@ -288,18 +292,18 @@ These are targets to test, not measurements.
 |---|---|
 | Unit | Each Rust and Swift part |
 | Fake model | Whole tasks, with scripted replies; no real model |
-| Attack suite | 180 guardrail tests |
+| Attack suite | 278 guardrail tests (1 Jan 2027) |
 | Crash tests | The core is stopped by force at every step of a save and a tool call |
 | Real engines | Load, stream, tools, stop, unload; run on your Mac only |
 | Model evals | Real coding tasks, scored by tests |
 | Screens | Main flows, VoiceOver, keyboard |
 | Soak | 8 hours of scripted use; memory and leftovers |
 
-- CI runs everything that needs no real model.
+- CI runs everything that needs no real model, and only when started by hand.
 - Real-model runs wait for other evals to finish, and use one model at a time.
 
 ## 18. Packaging
 
-- The app contains the Swift program and the core. Models and engines aren't included.
+- The app contains the Swift program, the core and one official llama.cpp build *(1 Jan 2027)*. Models aren't included.
 - **Not for the Mac App Store:** its sandbox doesn't suit an app that runs your commands.
 - For you: built on your Mac. For others: build from source first, then a signed and notarised download, which needs a paid Apple Developer account.

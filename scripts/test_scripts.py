@@ -1,9 +1,11 @@
 """Tests for the check scripts: each check must notice the problem it exists for.
 Fake secrets are built from pieces at run time, so this file holds none."""
+import io
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,6 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check  # noqa: E402
 import deps  # noqa: E402
+import engine  # noqa: E402
 import secrets as scan  # noqa: E402  (our scripts/secrets.py, not Python's)
 import shape  # noqa: E402
 
@@ -21,6 +24,50 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'evals'))
 import review  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+class Engine(unittest.TestCase):
+    def packed(self):
+        """A small archive laid out as llama.cpp's is, with a link and a file we don't take."""
+        out = io.BytesIO()
+        with tarfile.open(fileobj=out, mode='w:gz') as t:
+            def add(name, data=b'', link=None):
+                i = tarfile.TarInfo(f'llama-{engine.BUILD}/{name}')
+                i.size = len(data)
+                if link:
+                    i.type, i.linkname = tarfile.SYMTYPE, link
+                t.addfile(i, io.BytesIO(data))
+            add('libggml.1.4.0.dylib', b'library')
+            add('libggml.1.dylib', link='libggml.1.4.0.dylib')
+            add('llama-server', b'server')
+            add('llama-connect', b'not needed')
+        return out.getvalue()
+
+    def test_a_download_that_is_not_the_expected_file_is_never_used_or_kept(self):
+        with tempfile.TemporaryDirectory() as d:
+            good, cache = self.packed(), Path(d) / 'cache'
+            want = engine.sha256(good)
+            with self.assertRaises(SystemExit):
+                engine.archive(cache, want, get=lambda: good + b'x')
+            self.assertFalse((cache / engine.NAME).exists())
+            self.assertEqual(engine.archive(cache, want, get=lambda: good), good)
+            self.assertEqual(engine.archive(cache, want, get=lambda: self.fail('kept, so not downloaded')), good)
+            (cache / engine.NAME).write_bytes(b'changed')
+            self.assertEqual(engine.archive(cache, want, get=lambda: good), good, 'a changed one is fetched again')
+
+    def test_only_the_named_files_are_written_and_links_become_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d) / 'engine'
+            folder.mkdir()
+            (folder / 'left.dylib').write_bytes(b'from an older build')
+            engine.unpack(self.packed(), folder, ('llama-server', 'libggml.1.dylib'))
+            self.assertEqual(sorted(p.name for p in folder.iterdir()), ['libggml.1.dylib', 'llama-server'])
+            self.assertFalse((folder / 'libggml.1.dylib').is_symlink())
+            self.assertEqual((folder / 'libggml.1.dylib').read_bytes(), b'library')
+
+    def test_the_core_names_the_version_this_downloads(self):
+        _, build = engine.in_core((ROOT / 'core/src/llama.rs').read_text())
+        self.assertEqual(f'b{build}', engine.BUILD)
 
 
 class Review(unittest.TestCase):

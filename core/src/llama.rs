@@ -43,6 +43,31 @@ pub fn fingerprint(folder: &Path) -> Result<String, String> {
     Ok(hex(&all.finalize()))
 }
 
+/// The llama.cpp that comes with the app (GUARDRAILS section 14), its folder's fingerprint and name:
+/// its official build, put there by scripts/engine.py. Used only while you haven't chosen your own.
+pub const BUILT_IN: &str = "9e0a12d04b95e536bca7c61986b03d03316a4f1c217288b1a7c7985eef675c68";
+pub const BUILT_IN_NAME: &str = "llama.cpp 13880";
+
+/// Where it is, if this is the app's own core: Contents/Resources/engine, beside Contents/MacOS.
+pub fn built_in() -> Option<PathBuf> {
+    built_in_beside(&std::env::current_exe().ok()?)
+}
+
+fn built_in_beside(core: &Path) -> Option<PathBuf> {
+    Some(core.parent()?.parent()?.join("Resources/engine/llama-server")).filter(|p| p.is_file())
+}
+
+/// The copy of the built-in engine that runs. If any of its files isn't the one expected, nothing is
+/// copied or run.
+pub fn keep_built_in(program: &Path, expected: &str, data: &Path) -> Result<PathBuf, String> {
+    if fingerprint(program.parent().ok_or("no folder")?)? != expected {
+        return Err("the model engine that comes with Localsmith was changed, so it isn't run. Install Localsmith \
+                    again, or choose your own llama-server in Settings → Models"
+            .into());
+    }
+    Ok(keep_copy(program, data)?.0)
+}
+
 /// Localsmith's own copy of the engine you trusted, in the data folder: an update of the folder
 /// you chose (Unsloth's app updates its own) then can't stop it (18 Dec). Copies the folder's
 /// files, checks the copy's fingerprint, and removes older copies. Gives the copy's program and
@@ -525,6 +550,17 @@ mod tests {
     }
 
     #[test]
+    fn the_built_in_engine_is_looked_for_only_inside_the_app() {
+        let t = std::env::temp_dir().join(format!("lsm-llama-app-{}", std::process::id()));
+        let (core, engine) = (t.join("Contents/MacOS/localsmith-core"), t.join("Contents/Resources/engine"));
+        fs::create_dir_all(&engine).unwrap();
+        assert_eq!(built_in_beside(&core), None, "an app built without one");
+        fs::write(engine.join("llama-server"), b"x").unwrap();
+        assert_eq!(built_in_beside(&core), Some(engine.join("llama-server")));
+        fs::remove_dir_all(&t).unwrap();
+    }
+
+    #[test]
     fn a_split_model_in_the_hugging_face_cache_loads_and_only_its_parts_are_read() {
         let peek = std::env::temp_dir().join(format!("lsm-llama-split-{}/blobs/other", std::process::id()));
         let mut s = Setup::new("split", json!({"peek": peek}));
@@ -569,7 +605,8 @@ mod tests {
     }
 
     /// By hand, with your go-ahead: how fast a model writes alone and with a helper, and whether
-    /// its words stay the same. `LOCALSMITH_FILE` and `LOCALSMITH_DRAFT` are the two files. At the
+    /// its words stay the same. `LOCALSMITH_FILE` and `LOCALSMITH_DRAFT` are the two files, and
+    /// `LOCALSMITH_ENGINE` a llama-server other than Unsloth's. At the
     /// temperature the app uses for speed, then at 0, where the words should match. About a minute
     /// for each way, and a load.
     #[test]
@@ -578,7 +615,8 @@ mod tests {
         let var = |n: &str| std::env::var(n).unwrap_or_else(|_| panic!("{n} isn't set"));
         let (file, draft, busy) =
             (PathBuf::from(var("LOCALSMITH_FILE")), PathBuf::from(var("LOCALSMITH_DRAFT")), var("LOCALSMITH_BUSY"));
-        let program = PathBuf::from(var("HOME") + "/.unsloth/llama.cpp/build/bin/llama-server");
+        let unsloth = || var("HOME") + "/.unsloth/llama.cpp/build/bin/llama-server";
+        let program = PathBuf::from(std::env::var("LOCALSMITH_ENGINE").unwrap_or_else(|_| unsloth()));
         let trusted = fingerprint(program.parent().unwrap()).unwrap();
         let found = crate::models::find(&[file.parent().unwrap().into()], &|_, _, _| None);
         let m = found.iter().find(|m| m.file == file).expect("LOCALSMITH_FILE is a model");

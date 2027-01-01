@@ -167,7 +167,7 @@ fn check(db: &db::Db, key: &str, anyway: bool, out: &pipe::Out) -> ExitCode {
 /// What may be in the data folder. Anything else means it isn't ours, so nothing is deleted.
 const OURS: &[&str] = &[
     "localsmith.db", "localsmith.db-wal", "localsmith.db-shm", "backup.db", "core.lock", "core.log", "outputs", "undo",
-    "homes", "packages", "work",
+    "homes", "packages", "work", "engine",
 ];
 
 fn delete_everything(dir: &Path) -> Result<(), String> {
@@ -192,6 +192,7 @@ mod tests {
             std::fs::create_dir_all(dir.join(name)).unwrap();
         }
         std::fs::create_dir_all(dir.join("work/abc")).unwrap();
+        std::fs::create_dir_all(dir.join("engine/abc")).unwrap(); // every Mac has one once a model has loaded
         delete_everything(&dir).unwrap();
         assert!(!dir.exists());
         std::fs::create_dir_all(dir.join("undo")).unwrap();

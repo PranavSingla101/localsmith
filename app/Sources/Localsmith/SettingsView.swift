@@ -75,8 +75,9 @@ private struct Models: View {
             }
             LabeledContent("llama.cpp") {
                 HStack {
-                    Text(model.settings["engine_program"].flatMap { $0.isEmpty ? nil : $0 } ?? "Not chosen")
+                    Text(model.engineText)
                         .lineLimit(1).truncationMode(.middle).foregroundStyle(Color(Look.quiet))
+                    if model.canUseBuiltIn { Button("Use Built In") { model.useBuiltIn() } }
                     Button("Choose…") { chooseEngine() }
                 }
             }

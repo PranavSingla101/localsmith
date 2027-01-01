@@ -869,13 +869,14 @@ impl Db {
 
     /// The data folder by part, as Settings shows it: space on disk, links not followed.
     pub fn storage(&self) -> Vec<Stored> {
-        let parts: [(&str, &[&str]); 6] = [
+        let parts: [(&str, &[&str]); 7] = [
             ("Chats, settings and log", &["localsmith.db", "localsmith.db-wal", "localsmith.db-shm"]),
             ("Upgrade backup", &[BACKUP]),
             ("Undo copies", &["undo"]),
             ("Command output", &["outputs"]),
             ("Projects' private home folders", &["homes"]),
             ("Commands' scratch space", &["work", "packages"]),
+            ("The model engine's copy", &["engine"]),
         ];
         let size = |names: &[&str]| names.iter().map(|n| on_disk(&self.dir.join(n))).sum();
         parts.iter().map(|(part, names)| Stored { part: (*part).into(), bytes: size(names) }).collect()
@@ -1020,7 +1021,8 @@ impl Db {
                 [fingerprint, copy],
             )
             .map_err(err)?;
-        self.log("engine", &format!("engine chosen; fingerprint {fingerprint:.12}"))
+        let what = fingerprint.get(..12).map_or("the built-in one".into(), |f| format!("fingerprint {f}"));
+        self.log("engine", &format!("engine chosen; {what}"))
     }
 
     // ---- Settings ----
@@ -1045,7 +1047,7 @@ impl Db {
         let fits = match key {
             "default_effort" => word::<Effort>(value).is_some(),
             "busy_files" | "tool_folders" => value.len() <= 4000,
-            "engine_program" => value.starts_with('/') && value.len() <= 1000,
+            "engine_program" => value.is_empty() || value.starts_with('/') && value.len() <= 1000,
             "engine_trusted" | "engine_copy" => return Err("the engine is trusted by choosing it".into()),
             "engine_skipped" => value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()),
             "neo_accepted" => return Err("neo's changed tools are accepted by turning Browser on".into()),
@@ -1641,7 +1643,7 @@ type Measures = (String, Option<u64>, Option<u64>, Option<u64>);
 
 /// Settings and their defaults: Inkling 2 Mini at low effort (REQUIREMENTS D31); if it can't run
 /// here, `default_model()` is what new chats use. No engine is
-/// chosen at first; `engine_trusted` is its folder's fingerprint and `engine_copy` the copy that
+/// chosen at first, so the one that comes with the app is used; `engine_trusted` is its folder's fingerprint and `engine_copy` the copy that
 /// runs, saved only when it's chosen; `engine_skipped` a newer version you said Not now to.
 const SETTINGS: &[(&str, &str)] = &[
     ("default_model", "inkling-2-mini"),
@@ -2076,11 +2078,14 @@ pub mod tests {
         let (t, db) = fresh();
         std::fs::create_dir_all(t.0.join("undo/3")).unwrap();
         std::fs::write(t.0.join("undo/3/a"), vec![1u8; 100_000]).unwrap();
+        std::fs::create_dir_all(t.0.join("engine/9e0a")).unwrap();
+        std::fs::write(t.0.join("engine/9e0a/llama-server"), vec![1u8; 50_000]).unwrap();
         std::fs::create_dir_all(t.0.join("work")).unwrap();
         std::fs::write(t.0.join("big"), vec![1u8; 1_000_000]).unwrap();
         std::os::unix::fs::symlink(t.0.join("big"), t.0.join("work/link")).unwrap();
         let got: BTreeMap<String, u64> = db.storage().into_iter().map(|s| (s.part, s.bytes)).collect();
-        assert_eq!(got.len(), 6);
+        assert_eq!(got.len(), 7);
+        assert!(got["The model engine's copy"] >= 50_000, "{got:?}");
         assert!(got["Undo copies"] >= 100_000 && got["Undo copies"] < 200_000, "{got:?}");
         assert!(got["Chats, settings and log"] > 0);
         assert!(got["Commands' scratch space"] < 100_000, "a link isn't followed: {got:?}");

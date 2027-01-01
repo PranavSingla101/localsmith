@@ -8,7 +8,7 @@ Where the work stands. The plan and its ticks are in [PLAN.md](PLAN.md); decisio
 
 **Stage 7, daily use**, started 17 Dec. The table below has what's been built. Left: your two weeks of use on real projects in git.
 
-**Stage 8, open source**, has begun early, at your request. Done on 23 Dec: README with screenshots, MIT licence, security policy, a secret check of every commit, other projects' names taken out of the files, and a build from a fresh copy on this Mac. On 25 Dec: the [contribution guide](../CONTRIBUTING.md). Left before Stage 8 is done: setup and model downloads for others, a try on someone else's Mac, and an outside review of the Guard. The repo has been public since 23 Dec.
+**Stage 8, open source**, has begun early, at your request. Done on 23 Dec: README with screenshots, MIT licence, security policy, a secret check of every commit, other projects' names taken out of the files, and a build from a fresh copy on this Mac. On 25 Dec: the [contribution guide](../CONTRIBUTING.md). On 1 Jan 2027: an engine that comes with the app. Left before Stage 8 is done: credits for the code inside the engine, a try on someone else's Mac, and an outside review of the Guard. The repo has been public since 23 Dec.
 
 **Checks by hand still open from earlier stages**
 
@@ -31,10 +31,12 @@ Where the work stands. The plan and its ticks are in [PLAN.md](PLAN.md); decisio
 | Batch 1: gaps against the rules, and held-out tasks | Built, 24 Dec | The `.env` switch, the list of always-allowed commands, Allow and Deny for changed tests, summarising before a smaller model, tool descriptions in the context ring, and 20 new tasks in [evals/held](../evals/held/README.md). Core 660 tests, app 241, attack suite 269 of 269. Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp, 32k) got 8 of 20 on them in one try, and 15 of 20 after two fixes it led to: `cargo test` can link in the sandbox, and the ring uses the engine's own count. Removals of the 28 new or moved rules: 27 caught; the miss (answering an older task's tests) got a test and is now caught. The 5 rules from the two fixes: 5 of 5 caught. The other 880 weren't rerun. The ring's count equalled the engine's on all 20. Tried by hand in the app with a scripted stand-in for the model: all five screens work, and three display faults were found and fixed. Not yet: Inkling 2 Mini on the new tasks, or these screens with a real model |
 | Fairer result line, reasons for blocks | Built, 23 Dec | Tests the model ran show as passed or not, from their own exit code even when piped; a failed or blocked step says why |
 | Clearer, quicker panels | Built, 23 Dec | Lines meet, replies no longer lose their last lines, coloured code, and files open as the button goes down. Opening Files beside 60 messages: 89 ms to about 40 |
+| An engine that comes with the app (8.4) | Built, 1 Jan 2027 | One official llama.cpp build, checked against a fingerprint in the core and used only while you haven't chosen your own. Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp official build 13880, 32k) got 9 of 10 tasks on it in one run, slower than on Unsloth's engine; not timed side by side. Not tried on another Mac |
 | A first run that works on another Mac | Built, 31 Dec | The test scores come with the app, and new chats use a model that's on the Mac. With none, the message isn't lost and the app says what to do. Untested models get 32k when the Mac has the memory. Not tried on someone else's Mac yet |
 | Tidier screens | Built, 31 Dec | Red and green edits on an approval card that fits its text; "Check passed" said once; Copy on replies and code; a waiting task listed once in Mission Control. Drawn to pictures and looked at; not yet tried by hand in the app |
 | The model's line says what sending will do | Built, 31 Dec | Loaded, loading, loads when you send, or no room, with a warning before you send and the failure said once. Chats follow a model whose name changed. Drawn to pictures and looked at; not yet tried by hand |
 | Closing and quitting | Built, 31 Dec | Closing the window leaves tasks running; quitting asks first if one would stop (D19, D20). Tried by hand in a separate copy with a pretend model: a task went on with the window closed, the window came back, Cancel kept the task, Quit stopped it |
+| Fairer marking, tidier folders, docs checked | Done, 1 Jan 2027 | Task 5 of the ten is marked on its facts, and the saved runs scored again. The ten tasks, their scorer and its sandbox moved from `stage0/` to [evals](../evals/README.md), and the mock-up to `docs/`. The docs were checked against the code; parts of the design that aren't built now say so |
 | Two weeks of daily use | Not started | Yours |
 
 ## Stage 6
@@ -134,13 +136,13 @@ From the [Stage 0 report](../stage0/REPORT.md):
 
 | What | Figure |
 |---|---|
-| Tests (`make test`, 13 Dec) | Rust 447 pass, 5 skipped (need a real model); Swift 134; scripts 29; all pass |
-| Attack suite | 126 of 180 written (A 14, B 16, C 18, D 14, E 14, F 20, G 10, I 10, J 10), all pass |
-| Rules checked by removing them | 307 recorded in PLAN.md (1.4 12; 1.5 prompt 14, switching 8; 1.6 31; 2.1 19; 2.2 36; 2.3 54; 2.4 38; 2.5a 44; 2.5b 30; 2.5c 23), all caught but 10 second layers in 2.3 |
-| Rust libraries | 8 of 9 added (`ignore` in 4.1) |
+| Tests (`make check`, 1 Jan 2027) | Core 706, app 264, scripts 38; all pass. 15 more need a real model, the web or BrowserOS neo, and are run by hand |
+| Attack suite (1 Jan 2027) | 278 of 278 pass, where 180 were planned |
+| Rules that can be turned off to check a test notices | 1,089 listed in `removals.json`, 17 of them known second layers (1 Jan 2027). Not all were run again together |
+| Rust libraries | 10 |
 | App size (3 Dec) | Swift program 572 KB, core 3.0 MB (SQLite inside) |
 | Core start to first answer | 3.2 ms median, release build |
-| Model list, this Mac | 7 models (1 llama.cpp, 6 Ollama), the cloud entry dropped |
+| Model list, this Mac (4 Dec) | 7 models (1 llama.cpp, 6 Ollama), the cloud entry dropped |
 | Unsloth Inkling-2-Mini UD-IQ3_XXS (llama.cpp), real | Ready in 10.3 s; 20.8 tokens/s; about 13.3 GB; nothing left after unload |
 | Gemma 4 12B on Ollama, real | Ready in 5.1 s (2.7 s cached); 7.65 GB, fully on the GPU, 32k |
 | Stop, real (Unsloth Inkling-2-Mini UD-IQ3_XXS (llama.cpp)) | Task ended within 10 ms of Stop, writing and reading; next reply 4.7 s |
@@ -152,4 +154,6 @@ From the [Stage 0 report](../stage0/REPORT.md):
 - Stage A, plan approved: 24 Nov 2026
 - Stage B, mock-up approved: 24 Nov 2026
 - Stage 0, go: 3 Dec 2026 ([report](../stage0/REPORT.md))
-- Stage 1 built: 6 Dec 2026; soak passed 7 Dec (your day of use and the merge still to come)
+- Stage 1 built: 6 Dec 2026; soak passed 7 Dec (your day of use still to come)
+- Stages 2 to 6 built and merged: Stage 6 finished 17 Dec 2026
+- The repo made public: 23 Dec 2026

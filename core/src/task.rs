@@ -12,7 +12,7 @@ use crate::files::{self, Form, Saved, Undo};
 use crate::guard::{self, Answered, Approvals, Ask, Authorized, Class, Decision, Kind, Mode, Rule, rule_for};
 use crate::http::Addr;
 use crate::install;
-use crate::llama::Llama;
+use crate::llama::{self, Llama};
 use crate::mac::Fit;
 use crate::models::{self, Facts, Slot};
 use crate::ollama::{self, Ollama};
@@ -998,7 +998,7 @@ fn load_as(
     let ((engine, file, ..), context) = (row, context_of(row)?);
     let e: Box<dyn Engine> = if engine == "llama" {
         let at: Value = serde_json::from_str(file).map_err(|e| e.to_string())?;
-        let (program, trusted) = engine_to_run(db)?;
+        let (program, trusted) = engine_to_run(db, (llama::built_in(), llama::BUILT_IN))?;
         let path = |k: &str| at[k].as_str().map(PathBuf::from);
         let (model, helper) = (path("file").ok_or("no file")?, path("draft").filter(|_| helped));
         Box::new(Llama::new(Path::new(&program), &trusted, &model, helper.as_deref(), context))
@@ -1041,14 +1041,17 @@ fn with_helper(alone: u64, helper: u64, m: Option<&crate::mac::Memory>, ours: u6
     if helper > 0 && m.is_none_or(fits) { (both, true) } else { (alone, false) }
 }
 
-/// The engine program to run, and its trusted fingerprint: Localsmith's copy of the one you chose.
+/// The engine program to run, and its trusted fingerprint: Localsmith's copy of the one you chose, or
+/// of the `built_in` one (with the fingerprint it must have) while you haven't chosen any.
 /// One chosen before copies (18 Dec) is copied now if it's still what you trusted; else it's run
 /// as it is, and its start says it changed.
-fn engine_to_run(db: &Db) -> Result<(String, String), String> {
+fn engine_to_run(db: &Db, built_in: (Option<PathBuf>, &str)) -> Result<(String, String), String> {
     let (chosen, trusted, copy) =
         (db.setting("engine_program")?, db.setting("engine_trusted")?, db.setting("engine_copy")?);
     if chosen.is_empty() {
-        return Err("choose llama.cpp's llama-server first".into());
+        let (ours, expected) = (built_in.0.ok_or("choose llama.cpp's llama-server first")?, built_in.1);
+        let copy = llama::keep_built_in(&ours, expected, db.dir())?;
+        return Ok((copy.to_string_lossy().into_owned(), expected.into()));
     }
     if !copy.is_empty() {
         return Ok((copy, trusted));
@@ -1201,7 +1204,7 @@ pub fn model_list(db: &Db, loaded: Option<&str>) -> Result<Vec<ModelInfo>, Strin
         m.load_ms = db.load_ms(&m.model)?;
     }
     recommend(&mut list);
-    pick_default(db, &list, ollama_on)?;
+    pick_default(db, &list, ollama_on, llama::built_in().is_some())?;
     Ok(list)
 }
 
@@ -1232,12 +1235,12 @@ fn recommend(list: &mut [ModelInfo]) {
 /// score, then a family we've tried, then size. A model can run if it's under the graphics chip's
 /// limit and its engine is there. An Ollama default is kept while Ollama is off, as it isn't gone.
 /// "" means this Mac has no model.
-fn pick_default(db: &Db, list: &[ModelInfo], ollama_on: bool) -> Result<(), String> {
+fn pick_default(db: &Db, list: &[ModelInfo], ollama_on: bool, built_in: bool) -> Result<(), String> {
     let yours = db.setting("default_model")?;
     if !ollama_on && db.model(&yours)?.is_some_and(|m| m.0 == "ollama") {
         return db.set_default_pick(&yours);
     }
-    let llama_on = !db.setting("engine_program")?.is_empty();
+    let llama_on = built_in || !db.setting("engine_program")?.is_empty();
     let runs = |m: &ModelInfo| m.fits && (m.engine == EngineKind::Ollama || llama_on);
     let mut ranked = vec![];
     for m in list {
@@ -3064,14 +3067,58 @@ mod tests {
         db.set_setting("engine_program", &program).unwrap();
         db.trust_engine(&crate::llama::fingerprint(&theirs).unwrap(), "").unwrap();
         std::fs::write(theirs.join("llama-server"), b"changed").unwrap();
-        assert_eq!(engine_to_run(&db).unwrap().0, program, "changed: run as it is, and refused at start");
+        assert_eq!(engine_to_run(&db, (None, "")).unwrap().0, program, "changed: run as it is, and refused at start");
         assert_eq!(db.setting("engine_copy").unwrap(), "");
         db.trust_engine(&crate::llama::fingerprint(&theirs).unwrap(), "").unwrap();
-        let (copy, _) = engine_to_run(&db).unwrap();
+        let (copy, _) = engine_to_run(&db, (None, "")).unwrap();
         assert!(copy.starts_with(&*t.0.join("engine").to_string_lossy()) && Path::new(&copy).exists());
         assert_eq!(db.setting("engine_copy").unwrap(), copy, "kept, so it isn't copied again");
         std::fs::write(theirs.join("llama-server"), b"updated by Unsloth").unwrap();
-        assert_eq!(engine_to_run(&db).unwrap().0, copy, "the copy still runs after the chosen folder changes");
+        assert_eq!(
+            engine_to_run(&db, (None, "")).unwrap().0,
+            copy,
+            "the copy still runs after the chosen folder changes"
+        );
+    }
+
+    /// GUARDRAILS section 14: the engine that comes with the app runs only while you've chosen none,
+    /// only from a copy, and only if every file is the one expected.
+    #[test]
+    fn attack_i_the_built_in_engine_runs_only_unchanged_and_never_instead_of_yours() {
+        let t = Tmp::new();
+        let (db, _) = Db::open(&t.0).unwrap();
+        let (ours, yours) = (t.0.join("app"), t.0.join("yours"));
+        for (dir, text) in [(&ours, "ours"), (&yours, "yours")] {
+            std::fs::create_dir(dir).unwrap();
+            std::fs::write(dir.join("llama-server"), text).unwrap();
+            std::fs::write(dir.join("libggml.1.dylib"), b"library").unwrap();
+        }
+        let print = crate::llama::fingerprint(&ours).unwrap();
+        let built_in = || (Some(ours.join("llama-server")), print.as_str());
+        let run = || engine_to_run(&db, built_in());
+
+        assert!(engine_to_run(&db, (None, &print)).unwrap_err().contains("choose"), "a core with none asks for one");
+        let (copy, trusted) = run().unwrap();
+        assert!(copy.starts_with(&*t.0.join("engine").to_string_lossy()), "a copy runs: {copy}");
+        assert_eq!((std::fs::read_to_string(&copy).unwrap().as_str(), &trusted), ("ours", &print));
+        assert_eq!(db.setting("engine_trusted").unwrap(), "", "it isn't saved as your choice");
+
+        std::fs::write(ours.join("libggml.1.dylib"), b"changed").unwrap();
+        let e = run().unwrap_err();
+        assert!(e.contains("was changed, so it isn't run") && e.contains("llama-server"), "{e}");
+        assert_eq!(std::fs::read(Path::new(&copy).with_file_name("libggml.1.dylib")).unwrap(), b"library");
+        std::fs::write(ours.join("libggml.1.dylib"), b"library").unwrap();
+        std::fs::write(ours.join("extra.dylib"), b"added").unwrap();
+        assert!(run().is_err(), "a file added beside it is a change too");
+
+        db.set_setting("engine_program", &yours.join("llama-server").to_string_lossy()).unwrap();
+        db.trust_engine(&crate::llama::fingerprint(&yours).unwrap(), "").unwrap();
+        std::fs::remove_file(ours.join("extra.dylib")).unwrap();
+        assert_eq!(std::fs::read_to_string(run().unwrap().0).unwrap(), "yours", "yours is used once chosen");
+        db.trust_engine(&"0".repeat(64), "").unwrap(); // yours changed since
+        let (program, trusted) = run().unwrap();
+        assert_eq!(std::fs::read_to_string(program).unwrap(), "yours", "and never swapped for the built-in one");
+        assert_eq!(trusted, "0".repeat(64), "so its start refuses it");
     }
 
     #[test]
@@ -3327,12 +3374,14 @@ mod tests {
         std::env::var("LOCALSMITH_BUSY").expect("LOCALSMITH_BUSY: another project's busy file, or empty for none")
     }
 
-    /// A fresh database with your llama-server, `LOCALSMITH_BUSY` and `LOCALSMITH_MODEL`.
+    /// A fresh database with your llama-server (Unsloth's, or the one `LOCALSMITH_ENGINE` names),
+    /// `LOCALSMITH_BUSY` and `LOCALSMITH_MODEL`.
     fn real_setup() -> (Tmp, Db, String) {
         let t = Tmp::new();
         std::fs::create_dir_all(t.0.join("data")).unwrap();
         let (db, _) = Db::open(&t.0.join("data")).unwrap();
-        let program = std::env::var("HOME").unwrap() + "/.unsloth/llama.cpp/build/bin/llama-server";
+        let unsloth = || std::env::var("HOME").unwrap() + "/.unsloth/llama.cpp/build/bin/llama-server";
+        let program = std::env::var("LOCALSMITH_ENGINE").unwrap_or_else(|_| unsloth());
         db.set_setting("engine_program", &program).unwrap();
         db.trust_engine(&crate::llama::fingerprint(Path::new(&program).parent().unwrap()).unwrap(), "").unwrap();
         db.set_setting("busy_files", &busy_files()).unwrap();
@@ -3448,7 +3497,7 @@ mod tests {
         let (db, _) = Db::open(&t.0).unwrap();
         let (llama, ollama) = (EngineKind::Llama, EngineKind::Ollama);
         let pick = |list: &[ModelInfo], ollama_on| {
-            pick_default(&db, list, ollama_on).unwrap();
+            pick_default(&db, list, ollama_on, false).unwrap();
             db.default_model().unwrap()
         };
         let tried = json!({"context": 32768, "tools": true}).to_string();
@@ -3463,6 +3512,8 @@ mod tests {
         assert_eq!(pick(&all, true), "family", "no llama-server is chosen, so only Ollama's can run");
         let weak = [listed("weak", ollama, Some((5, 30)), true, 32768), listed("odd", ollama, None, true, 32768)];
         assert_eq!(pick(&weak, true), "odd", "one that failed its tasks comes last");
+        pick_default(&db, &all, true, true).unwrap();
+        assert_eq!(db.default_model().unwrap(), "best", "the engine that comes with the app runs them too");
         db.set_setting("engine_program", "/llama-server").unwrap();
         assert_eq!(pick(&all, true), "best", "a score comes first; one too big for the graphics chip can't run");
         all.push(listed("inkling-2-mini", llama, Some((25, 30)), true, 32768));
@@ -3628,7 +3679,7 @@ mod tests {
         assert_eq!(needs(&row(false), None).unwrap(), (11 * GB, GB / 2), "its own file and 1 GB spare");
     }
 
-    /// 4.7 by hand, with your go-ahead: Stage 0's ten tasks through the real agent, in Accept
+    /// 4.7 by hand, with your go-ahead: the tasks in `evals/` through the real agent, in Accept
     /// edits with every ask allowed. Each copied project, the last reply and the events go to
     /// `LOCALSMITH_OUT/<task>`; `evals/score47.py` scores them with the hidden checks.
     #[test]
@@ -3641,8 +3692,8 @@ mod tests {
         let out_dir = PathBuf::from(std::env::var("LOCALSMITH_OUT").expect("LOCALSMITH_OUT"));
         let only = std::env::var("LOCALSMITH_ONLY").unwrap_or_default();
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let tasks = repo.join(std::env::var("LOCALSMITH_TASKS").unwrap_or("stage0/tasks".into())); // or `evals/held`
-        let ending = std::fs::read_to_string(repo.join("stage0/tasks/ending.md")).unwrap();
+        let tasks = repo.join(std::env::var("LOCALSMITH_TASKS").unwrap_or("evals/basic".into())); // or `evals/held`
+        let ending = std::fs::read_to_string(repo.join("evals/ending.md")).unwrap();
         let no_look = std::env::var("LOCALSMITH_NO_LOOK").is_ok(); // to compare without the first look
         let (sh, mut words) = (Arc::new(Shared { no_look, ..Shared::default() }), HashMap::new());
         model_list(&db, None).unwrap();

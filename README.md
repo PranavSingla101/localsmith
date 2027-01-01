@@ -37,7 +37,7 @@ The model never touches your files, commands or the internet directly. It asks, 
 - Text in files, web pages and command output can never give permission.
 - If a safety check can't run, the action doesn't happen.
 
-An attack suite of 276 tests tries to break these rules. A second check removes the rules one at a time, to see whether a test notices.
+An attack suite of 278 tests tries to break these rules. A second check removes the rules one at a time, to see whether a test notices.
 
 **What it can't protect you from:** code the agent wrote that you later run yourself, an action you approved, or malware already on your Mac. Read the diff before you run anything. The full list of rules and limits is in [GUARDRAILS.md](GUARDRAILS.md).
 
@@ -46,11 +46,11 @@ An attack suite of 276 tests tries to break these rules. A second check removes 
 - A Mac with Apple Silicon and **macOS 26 or later**. It's only been tested on one Mac, an M5 with 32 GB of memory.
 - At least one local model that can use tools, through either:
   - [Ollama](https://ollama.com), or
-  - [llama.cpp](https://github.com/ggml-org/llama.cpp), with GGUF models in your Hugging Face cache.
+  - [llama.cpp](https://github.com/ggml-org/llama.cpp), which comes with the app, with GGUF models in your Hugging Face cache.
 - To build it: Xcode 26 or later, and Rust 1.99.1.
 - An **Apple Development certificate**. A free Apple account is enough: in Xcode's settings, add your account, then choose Manage Certificates and add one.
 
-There's no ready-made download yet, so you build it yourself.
+There's no ready-made download yet, so you build it yourself. The first build downloads llama.cpp (18 MB) from its GitHub releases and checks it.
 
 ## Build and open it
 
@@ -63,15 +63,19 @@ open build/Localsmith.app
 
 Then:
 
-1. **Ollama:** start it, and your models appear in the model menu. **llama.cpp:** open Settings, Models, and choose your `llama-server` program.
-2. Click New and pick a project folder. A model on your Mac is already chosen, a tested one if you have it. You can change it in the menu under the message box.
-3. Say what you want done.
+1. **Download a model** from [Hugging Face](https://huggingface.co/models?library=gguf) (a GGUF file) or [Ollama](https://ollama.com/library), unless you have one. The one we've tested most is [Unsloth Qwen4-35B-A3B UD-Q2_K_XL](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF). It's a 28 GB download and uses about 17 GB of memory, so it needs a Mac with 32 GB:
 
-Localsmith doesn't download models for you yet.
+   ```bash
+   brew install hf
+   hf download unsloth/Qwen4-35B-A3B-GGUF --include "UD-Q2_K_XL/*"
+   ```
+
+2. Click New, pick a project folder, and **choose the model** in the menu under the message box. Hugging Face models run on the engine that comes with the app, and Ollama's run while Ollama is open. To use your own `llama-server`, choose it in Settings, Models.
+3. Say what you want done.
 
 ## Good to know
 
-- **Local models make mistakes.** On our 10 small coding tasks, three runs each, Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp, 32k, low effort) got 9, 9 and 8 right with today's settings, Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama) got 4, 8 and 8, and Qwen3-Coder-30B Q4_K_M (Ollama, 32k) got 2, 1 and 2. They sometimes say a job is done when it isn't, so check their work. On 20 harder tasks we never tune on, the first got 14 right, and wrongly said "done" on 5 ([all results](evals/README.md)).
+- **Local models make mistakes.** On our 10 small coding tasks, three runs each, Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp, 32k, low effort) got 8, 8 and 10 right with today's settings, Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama) got 4, 8 and 8, and Qwen3-Coder-30B Q4_K_M (Ollama, 32k) got 2, 1 and 2. They sometimes say a job is done when it isn't, so check their work. On 20 harder tasks we never tune on, the first got 14 right, and wrongly said "done" on 5 ([all results](evals/README.md)).
 - Commands have no network, so tests that open a local server fail. Swift and Xcode builds may fail too.
 - The browser part can go online, and so can package installs: the app asks the package registries and [osv.dev](https://osv.dev) about a package. Both wait for your click.
 

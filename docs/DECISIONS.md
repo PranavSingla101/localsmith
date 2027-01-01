@@ -1093,3 +1093,36 @@ UI.md section 3 says a chat that needs your approval has an amber mark. It staye
 - **Why:** a folder dropped on New said "couldn't be attached: it's over 200 KB, or couldn't be read", or did nothing.
 - **Now:** dropped on New's box or anywhere on the sidebar, it opens the same sheet as `+`, and nothing is saved until Add Project. A folder that's already a project opens New in it. A folder inside the chosen project is still attached. In a chat, it says to drop it on a new chat. Two folders at once, and apps, aren't added.
 - **The sidebar's list takes every drop itself** and works out which project a chat was dropped on. Drops on rows were tried with real drags from Finder: a row that takes chats swallows folders, and one that takes both keeps them from the empty space. Tests can't see this, so try a real drag after changing it.
+
+## 1 Jan 2027: One llama.cpp version comes with the app (Stage 8.4, guardrail, your OK)
+
+- **Why:** the only engine tried was Unsloth's copy, which most people don't have, and a new user had to find `llama-server` themselves. Homebrew's was looked at and dropped: its files are in several folders and one part loads from a fixed path, so the engine's sandbox would have to be loosened.
+- **What changed** ([GUARDRAILS](../GUARDRAILS.md) section 14): while you've chosen no engine, Localsmith runs llama.cpp's official Mac build 13880. The core holds its fingerprint and runs it only if every file matches, from its own copy, in the same sandbox as before. An engine you chose is always used instead, and never swapped.
+- **Where it comes from:** `scripts/engine.py`, run by `make build`, downloads it once from llama.cpp's GitHub releases into `build/engine/`, refuses any file with another SHA-256, and puts the 12 files the server needs (34 MB) in the app, unchanged.
+- **Settings** shows "Built in (llama.cpp 13880)", and **Use Built In** to go back from yours.
+- **Tried** with Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp official build 13880, 32k): 9 of 10 tasks, in line with Unsloth's engine, but slower in that one run ([evals](../evals/README.md#official-llamacpp-build)). You chose to skip timing the two side by side.
+- **What it costs:** updates, security fixes included, reach people only with a new version of Localsmith. To change the version: new values in `engine.py` and `llama.rs`, the tests and the ten tasks again, and an entry here.
+- **Left:** the licences of the code built into llama.cpp (8.6), needed before a ready-made download.
+- **Found on the way:** Delete everything refused a data folder holding `engine`, the engine's copy, so since 18 Dec it failed for anyone who had chosen one. With a built-in engine that would be everyone. It's now deleted with the rest, and Settings, Data counts it.
+- 9 removals added to `removals.json`. Limits: `llama.rs` 450, `task.rs` 2390, `pipe.rs` 480, `db.rs` 1735 lines.
+
+## 1 Jan 2027: Task 5 is marked on its facts (your request)
+
+- **Why:** Stage 0's task 5 asks for four answers and nothing else. All 8 of its fails in the runs saved since 24 Dec had every fact right, with an explanation in brackets, such as "shorten (in src/names.js)". Each counted as wrong, and as a false claim.
+- **Now:** the facts decide. Whether the answer came in the form asked for is noted beside the score. A hedge in brackets still fails, and so do extra words outside brackets.
+- **Scored again, with no model,** all with Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp, 32k, low effort): temperature 1.0 has 27 of 30 (was 24), temperature 0.6 has 27 (was 26), and 0.6 with `dflash-Qwen4-35B-A3B-Q8_0` has 26 (was 24). So these settings are level. Nothing that was decided on them changes: 0.6 and the helper were kept for speed.
+- **Not changed:** the scores that come with the app (`SCORES`), the README's, and Stage 0's write-ups. Held-out task 18 is marked the same strict way, but its answers aren't kept, so changing it would only make old and new scores hard to compare.
+- **Checked:** the tasks' self-test has 8 more checks, and each new marking rule, broken on purpose, is noticed. Nine other saved tasks scored again came out the same.
+
+## 1 Jan 2027: The ten tasks and their scorer live in `evals/` (your request)
+
+- **Why:** `stage0/` is called throwaway, but the evals ran its tasks, scorer and sandbox. Clearing it out would have broken them.
+- **Moved:** `stage0/tasks` is now `evals/basic`. `score.py` and `ending.md`, which every set uses, are in `evals/`. The two self-tests are one, `evals/selftest.py`. The mock-up is in `docs/mockup/`.
+- **Copied:** the scorer's sandbox (`box.py`, `keeper.rs`, `profile.sb`) is in `evals/sandbox/`. Stage 0 keeps its own, as its tests and results refer to them.
+- **Nothing outside `stage0/` runs anything in it now.** Its runner reads the tasks from `evals/`. Older entries here still say `stage0/tasks`.
+- **Also:** the ten tasks' README said both not to tune on them and that no model had tried them. They're for practice, as the held-out README says.
+
+## 1 Jan 2027: No model downloader (Stage 8.3, your choice)
+
+- **Why:** people download a model once or twice, and Hugging Face's and Ollama's own tools do it. Screens for it would be more to look after than they're worth.
+- **Instead:** the README names one tested model, its size, the memory it needs and the command. The app still says so when a Mac has no model.

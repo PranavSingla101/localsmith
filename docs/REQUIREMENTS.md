@@ -2,7 +2,7 @@
 
 **Localsmith is a Mac app that runs a coding agent on your own local models.** It works much like Claude Code, but nothing is sent to a cloud model.
 
-Status: 23 Dec 2026. Features and the plan were **approved** on 24 Nov, with defaults D1–D32 and rules N1–N9. Stages 0 to 6 are built, and Stage 7, daily use, is under way ([PROGRESS.md](PROGRESS.md)).
+Status: 1 Jan 2027. Features and the plan were **approved** on 24 Nov, with defaults D1–D32 and rules N1–N9. Stages 0 to 6 are built. Stage 7, daily use, is under way, and Stage 8, open source, has begun ([PROGRESS.md](PROGRESS.md)).
 
 | Document | What it covers |
 |---|---|
@@ -68,7 +68,7 @@ Status: 23 Dec 2026. Features and the plan were **approved** on 24 Nov, with def
 | Menu bar icon, global shortcut, opening at login | Suggested; you haven't objected |
 | Pin in Mission Control (hiding a note until tomorrow is in, approved 24 Nov) | Suggested; you haven't objected |
 | Images and PDFs as attachments | Suggested; you haven't objected |
-| Downloading models (added before the public release) | Suggested; you haven't objected |
+| Downloading models | Left out, 1 Jan 2027, your choice: the README says which to get |
 | MLX models, such as the ones in `~/Models` | New: a third engine adds a lot of work |
 
 ## 3. Suggestions used unless you change them
@@ -104,9 +104,9 @@ Answer with a number, such as "D5 no".
 | D25 | Draft model | Used automatically when memory allows; no fast mode switch (24 Nov) |
 | D26 | Usage tracking | None |
 | D27 | Licence | MIT (added 23 Dec) |
-| D28 | Supported Macs | Apple Silicon, macOS 26 or later; only 27.2 can be tested here |
+| D28 | Supported Macs | Apple Silicon, macOS 26 or later; only the version on this Mac can be tested here |
 | D29 | Public install | Build from source first; signed download later |
-| D30 | Repo | Private until the privacy check passes (passed 23 Dec; making it public waits for your OK) |
+| D30 | Repo | Private until the privacy check passed; public since 23 Dec |
 | D31 | Default model | Inkling 2 Mini, low effort. If it isn't on the Mac or can't run, the best model that can *(31 Dec)* |
 | D32 | Default context size | 32k tokens |
 

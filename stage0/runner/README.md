@@ -1,6 +1,6 @@
 # The runner for the model test (Stage 0.3)
 
-A throwaway program that lets a model work on [the ten tasks](../tasks/README.md) and records what happened. **Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama), three tries: [8, 6 and 7 of 10](../results/model6/README.md)** (24 Nov).
+A throwaway program that lets a model work on [the ten tasks](../../evals/basic/README.md) and records what happened. **Unsloth Qwen3.6-35B-A3B UD-IQ3_S (Ollama), three tries: [8, 6 and 7 of 10](../results/model6/README.md)** (24 Nov).
 
 | File | Job |
 |---|---|
