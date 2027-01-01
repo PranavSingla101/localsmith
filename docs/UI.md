@@ -386,7 +386,7 @@ With a warning, a second line. With something to see, it's below:
 | Tab | Contains |
 |---|---|
 | General | Theme, editor, notifications, sleep |
-| Models | Default, context sizes, idle unload, engines, model folders, busy files |
+| Models | Default, context sizes, idle unload, engines (**Built in**, or yours with **Use Built In** to go back), model folders, busy files |
 | Safety | Saved "always allow" rules, secret names, tool folders, limits |
 | Projects | Check command, notes approval, `.env` switch |
 | Browser | neo address, blocked sites |

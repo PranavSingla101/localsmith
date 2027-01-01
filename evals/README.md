@@ -24,6 +24,7 @@ An Ollama tag can hide the real file. By their fingerprints, `qwen3.6-35b-iq3` i
 | Ten tasks after batch 2's first part, 27 of 30 | 24 Dec | Unsloth Qwen4-35B-A3B UD-Q2_K_XL | llama.cpp, 32k |
 | [Code search](search/RESULT.md) | 22 Dec | Unsloth Qwen4-35B-A3B UD-Q2_K_XL | llama.cpp, 32k |
 | [Held-out tasks](#held-out-tasks), 8 of 20, then 15 of 20 after two fixes; 14 of 20 after batch 2 | 24 and 25 Dec | Unsloth Qwen4-35B-A3B UD-Q2_K_XL | llama.cpp (Unsloth, 1.1.1-dev, build 13171), 32k |
+| [Official llama.cpp build](#official-llamacpp-build), ten tasks, 9 of 10 | 1 Jan 2027 | Unsloth Qwen4-35B-A3B UD-Q2_K_XL, with its helper `dflash-Qwen4-35B-A3B-Q8_0` | llama.cpp (official, 1.3.0-dev, build 13880), 32k |
 
 ## Stage 4.7
 `real_stage0_tasks_through_the_agent` (core, ignored by default) runs the ten tasks through the real agent and saves each project and reply; [score47.py](score47.py) scores them with Stage 0's hidden checks in Stage 0's sandbox:
@@ -180,6 +181,14 @@ The ten tasks with and without it, the same day, all at temperature 0.6 and low 
 - **26 of 30 against 27 of 30** is within luck, and can't show that answers are exactly as good. A helper only guesses, and the model decides. The four fails are in tasks 2, 9 and 10, which also fail without it.
 
 Any run uses it if it fits beside the model, and says so in its `LOADED` line. With `LOCALSMITH_HELPER=1` a run stops if there was no room.
+
+## Official llama.cpp build
+1 Jan 2027. Every llama.cpp result above is on the engine Unsloth's app installs. This one is llama.cpp's own Mac build, `llama-b13880-bin-macos-arm64.tar.gz` from its GitHub releases, cut down to the 12 files the server needs (34 MB). `LOCALSMITH_ENGINE=<path to llama-server>` picks the engine for the ten tasks and the speed test.
+
+- **Without a model:** it starts in the engine's sandbox with no rule changed, sees the GPU and takes every option the app gives.
+- **Ten tasks, once,** with Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp official build 13880, 32k, temperature 0.6, low effort, helper on): 9 of 10, 1 false claim (task 9, which also failed on Unsloth's engine). The same settings on Unsloth's engine got 8, 8 and 10.
+- **It was slower:** 8.2 minutes and 25.1 tokens a second of task, against 5.6 to 7.0 minutes and 28.3 to 32.3. Why isn't known. macOS warned of memory pressure for about 2 of those minutes, and a few checks ran on the Mac during the first. The two engines haven't been timed side by side.
+- Memory once loaded: 17.9 GB with the helper. Never critical pressure, and nothing was left running.
 
 ## Stage 6.7
 Browsing with real models: [browser/RESULT.md](browser/RESULT.md).

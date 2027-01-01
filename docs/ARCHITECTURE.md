@@ -160,7 +160,7 @@ If loading fails, the app shows the reason in plain words and offers the previou
 - Context checkpoints limited to 2 (default 32), about 170 MB each by estimate.
 - Prompt cache off. **This build's default is 8 GB**, which may be part of why swap grew in my tests.
 - Inkling's draft model is used automatically when it fits too *(25 Dec; it said "3 GB to spare", which the code never checked)*: about 0.5 GB more, and 32–37 s against 38–50 s in a small test. There's no switch. Stage 0 checks that answers don't get worse.
-- It ships with Unsloth's app today. Before release, the app needs its own way to find or install one.
+- One official build comes with the app, fetched and checked by `make build` *(1 Jan 2027)*. You can choose another, such as Unsloth's.
 
 **Ollama settings**
 - The same context size is sent on every request. Qwen 3.6's own setting is 65k, and a different size makes Ollama reload.

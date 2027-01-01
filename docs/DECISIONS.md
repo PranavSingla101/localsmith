@@ -1094,6 +1094,18 @@ UI.md section 3 says a chat that needs your approval has an amber mark. It staye
 - **Now:** dropped on New's box or anywhere on the sidebar, it opens the same sheet as `+`, and nothing is saved until Add Project. A folder that's already a project opens New in it. A folder inside the chosen project is still attached. In a chat, it says to drop it on a new chat. Two folders at once, and apps, aren't added.
 - **The sidebar's list takes every drop itself** and works out which project a chat was dropped on. Drops on rows were tried with real drags from Finder: a row that takes chats swallows folders, and one that takes both keeps them from the empty space. Tests can't see this, so try a real drag after changing it.
 
+## 1 Jan 2027: One llama.cpp version comes with the app (Stage 8.4, guardrail, your OK)
+
+- **Why:** the only engine tried was Unsloth's copy, which most people don't have, and a new user had to find `llama-server` themselves. Homebrew's was looked at and dropped: its files are in several folders and one part loads from a fixed path, so the engine's sandbox would have to be loosened.
+- **What changed** ([GUARDRAILS](../GUARDRAILS.md) section 14): while you've chosen no engine, Localsmith runs llama.cpp's official Mac build 13880. The core holds its fingerprint and runs it only if every file matches, from its own copy, in the same sandbox as before. An engine you chose is always used instead, and never swapped.
+- **Where it comes from:** `scripts/engine.py`, run by `make build`, downloads it once from llama.cpp's GitHub releases into `build/engine/`, refuses any file with another SHA-256, and puts the 12 files the server needs (34 MB) in the app, unchanged.
+- **Settings** shows "Built in (llama.cpp 13880)", and **Use Built In** to go back from yours.
+- **Tried** with Unsloth Qwen4-35B-A3B UD-Q2_K_XL (llama.cpp official build 13880, 32k): 9 of 10 tasks, in line with Unsloth's engine, but slower in that one run ([evals](../evals/README.md#official-llamacpp-build)). You chose to skip timing the two side by side.
+- **What it costs:** updates, security fixes included, reach people only with a new version of Localsmith. To change the version: new values in `engine.py` and `llama.rs`, the tests and the ten tasks again, and an entry here.
+- **Left:** the licences of the code built into llama.cpp (8.6), needed before a ready-made download.
+- **Found on the way:** Delete everything refused a data folder holding `engine`, the engine's copy, so since 18 Dec it failed for anyone who had chosen one. With a built-in engine that would be everyone. It's now deleted with the rest, and Settings, Data counts it.
+- 9 removals added to `removals.json`. Limits: `llama.rs` 450, `task.rs` 2390, `pipe.rs` 480, `db.rs` 1735 lines.
+
 ## 1 Jan 2027: Task 5 is marked on its facts (your request)
 
 - **Why:** Stage 0's task 5 asks for four answers and nothing else. All 8 of its fails in the runs saved since 24 Dec had every fact right, with an explanation in brackets, such as "shorten (in src/names.js)". Each counted as wrong, and as a false claim.

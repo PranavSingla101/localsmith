@@ -37,7 +37,7 @@ The model never touches your files, commands or the internet directly. It asks, 
 - Text in files, web pages and command output can never give permission.
 - If a safety check can't run, the action doesn't happen.
 
-An attack suite of 276 tests tries to break these rules. A second check removes the rules one at a time, to see whether a test notices.
+An attack suite of 278 tests tries to break these rules. A second check removes the rules one at a time, to see whether a test notices.
 
 **What it can't protect you from:** code the agent wrote that you later run yourself, an action you approved, or malware already on your Mac. Read the diff before you run anything. The full list of rules and limits is in [GUARDRAILS.md](GUARDRAILS.md).
 
@@ -46,11 +46,11 @@ An attack suite of 276 tests tries to break these rules. A second check removes 
 - A Mac with Apple Silicon and **macOS 26 or later**. It's only been tested on one Mac, an M5 with 32 GB of memory.
 - At least one local model that can use tools, through either:
   - [Ollama](https://ollama.com), or
-  - [llama.cpp](https://github.com/ggml-org/llama.cpp), with GGUF models in your Hugging Face cache.
+  - [llama.cpp](https://github.com/ggml-org/llama.cpp), which comes with the app, with GGUF models in your Hugging Face cache.
 - To build it: Xcode 26 or later, and Rust 1.99.1.
 - An **Apple Development certificate**. A free Apple account is enough: in Xcode's settings, add your account, then choose Manage Certificates and add one.
 
-There's no ready-made download yet, so you build it yourself.
+There's no ready-made download yet, so you build it yourself. The first build downloads llama.cpp (18 MB) from its GitHub releases and checks it.
 
 ## Build and open it
 
@@ -63,7 +63,7 @@ open build/Localsmith.app
 
 Then:
 
-1. **Ollama:** start it, and your models appear in the model menu. **llama.cpp:** open Settings, Models, and choose your `llama-server` program.
+1. **Ollama:** start it, and your models appear in the model menu. **GGUF models** in your Hugging Face cache appear by themselves. To use your own `llama-server`, choose it in Settings, Models.
 2. Click New and pick a project folder. A model on your Mac is already chosen, a tested one if you have it. You can change it in the menu under the message box.
 3. Say what you want done.
 

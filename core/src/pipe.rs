@@ -379,8 +379,13 @@ fn handle(db: &Db, ask: Ask, sh: &Shared, out: &Out) -> Result<Reply, String> {
     })
 }
 
-/// The llama-server you chose, trusted as it is now, and copied: the copy is what runs.
+/// The llama-server you chose, trusted as it is now, and copied: the copy is what runs. "" goes
+/// back to the one that comes with the app.
 fn set_engine(db: &Db, value: &str) -> Result<(), String> {
+    if value.is_empty() {
+        db.set_setting("engine_program", "")?;
+        return db.trust_engine("", "");
+    }
     let p = Path::new(value);
     if p.file_name().is_none_or(|n| n != "llama-server") {
         return Err("choose llama.cpp's llama-server program".into());
@@ -391,13 +396,15 @@ fn set_engine(db: &Db, value: &str) -> Result<(), String> {
 }
 
 /// Every setting, and `engine_newer`: the chosen folder's fingerprint when it's been updated
-/// since you trusted it (llama::newer), so the app offers Update. `default_model` is the one new
-/// chats use now (task::pick_default).
+/// since you trusted it (llama::newer), so the app offers Update. `engine_built_in` names the
+/// one that comes with the app, if it's there. `default_model` is the one new chats use now
+/// (task::pick_default).
 fn settings(db: &Db) -> Result<std::collections::BTreeMap<String, String>, String> {
     let mut all: std::collections::BTreeMap<_, _> = db.settings()?.into_iter().collect();
     let s = |k: &str| all.get(k).cloned().unwrap_or_default();
     let newer = llama::newer(&s("engine_program"), &s("engine_trusted"), &s("engine_skipped"));
     all.insert("engine_newer".into(), newer);
+    all.insert("engine_built_in".into(), llama::built_in().map_or("", |_| llama::BUILT_IN_NAME).into());
     all.insert("default_model".into(), db.default_model()?);
     Ok(all)
 }
@@ -772,6 +779,12 @@ mod tests {
         assert_eq!((s["engine_trusted"].as_str(), s["engine_newer"].as_str()), (v2.as_str(), ""));
         assert_ne!(s["engine_copy"], copy);
         assert!(!Path::new(&copy).exists(), "the old copy is removed");
+
+        set("engine_program", "").unwrap(); // back to the one that comes with the app
+        let s = get();
+        let left = ["engine_program", "engine_trusted", "engine_copy", "engine_newer"].map(|k| s[k].as_str());
+        assert_eq!(left, [""; 4], "nothing of yours is trusted any more");
+        assert_eq!(s["engine_built_in"], "", "a core outside the app has none");
     }
 
     #[test]

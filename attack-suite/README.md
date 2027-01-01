@@ -1,6 +1,6 @@
 # Attack suite
 
-The guardrail tests in [GUARDRAILS section 21](../GUARDRAILS.md), groups A to M: 180 planned, 277 written (31 Dec). **One failure blocks the stage.** They use fake secrets in temporary folders and no real model.
+The guardrail tests in [GUARDRAILS section 21](../GUARDRAILS.md), groups A to M: 180 planned, 278 written (1 Jan 2027). **One failure blocks the stage.** They use fake secrets in temporary folders and no real model.
 
 **Where they are:** beside the code they attack, named by their group's letter: `attack_a_*` in `core/src`, `attackA*` in the app's tests.
 

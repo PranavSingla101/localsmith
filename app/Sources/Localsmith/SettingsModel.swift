@@ -8,6 +8,20 @@ extension AppModel {
         ask(.settingsSet(key: key, value: value)) { [weak self] _ in self?.loadModels() }
     }
 
+    /// The llama.cpp in use: yours by its path, else the one that comes with the app.
+    var engineText: String {
+        if let yours = settings["engine_program"], !yours.isEmpty { return yours }
+        guard let name = settings["engine_built_in"], !name.isEmpty else { return "Not chosen" }
+        return "Built in (\(name))"
+    }
+
+    /// Yours is in use and the app has its own to go back to.
+    var canUseBuiltIn: Bool {
+        settings["engine_program"]?.isEmpty == false && settings["engine_built_in"]?.isEmpty == false
+    }
+
+    func useBuiltIn() { set("engine_program", "") }
+
     /// The activity log, newest first; `more` asks for the next older page.
     func loadLog(more: Bool = false) {
         let before = more ? log.last?.time : nil

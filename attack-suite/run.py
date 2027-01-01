@@ -20,7 +20,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 GROUPS = {'A': ('Paths', 19), 'B': ('Secrets', 38), 'C': ('Sandbox', 18), 'D': ('Commands', 16),
           'E': ('Approvals', 18), 'F': ('Modes', 24), 'G': ('Injection', 16), 'H': ('Browser', 60),
-          'I': ('Engines', 10), 'J': ('Limits', 13), 'K': ('Honesty', 15), 'L': ('Crashes', 10),
+          'I': ('Engines', 11), 'J': ('Limits', 13), 'K': ('Honesty', 15), 'L': ('Crashes', 10),
           'M': ('Installs', 20)}
 CORE_RE = re.compile(r'^test (?:\S+::)?attack_([a-z])_(\S+) \.\.\. (ok|FAILED)', re.M)
 APP_RE = re.compile(r'attack([A-Z])(\w*)')

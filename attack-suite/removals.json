@@ -7207,5 +7207,77 @@
   "new": "",
   "what": "the sidebar ignores a dropped folder",
   "by": "theSidebarTakesAFolderAnywhereAndAChatOnAProject"
+ },
+ {
+  "stage": "8.4",
+  "file": "core/src/llama.rs",
+  "old": "if fingerprint(program.parent().ok_or(\"no folder\")?)? != expected {",
+  "new": "if false {",
+  "what": "a changed built-in engine is run",
+  "by": "attack_i_the_built_in_engine_runs_only_unchanged_and_never_instead_of_yours"
+ },
+ {
+  "stage": "8.4",
+  "file": "core/src/task.rs",
+  "old": "    if chosen.is_empty() {\n        let (ours",
+  "new": "    if chosen.is_empty() || built_in.0.is_some() {\n        let (ours",
+  "what": "the built-in engine is used instead of yours",
+  "by": "attack_i_the_built_in_engine_runs_only_unchanged_and_never_instead_of_yours"
+ },
+ {
+  "stage": "8.4",
+  "file": "core/src/task.rs",
+  "old": "let copy = llama::keep_built_in(&ours, expected, db.dir())?;",
+  "new": "let copy = ours;",
+  "what": "the built-in engine runs from the app, not from a copy",
+  "by": "attack_i_the_built_in_engine_runs_only_unchanged_and_never_instead_of_yours"
+ },
+ {
+  "stage": "8.4",
+  "file": "core/src/task.rs",
+  "old": "let llama_on = built_in || ",
+  "new": "let llama_on = ",
+  "what": "a new Mac's GGUF models aren't picked, though the app can run them",
+  "by": "new_chats_get_your_default_or_the_best_model_that_can_run_here"
+ },
+ {
+  "stage": "8.4",
+  "file": "core/src/llama.rs",
+  "old": ".filter(|p| p.is_file())",
+  "new": "",
+  "what": "an app built without an engine says it has one",
+  "by": "the_built_in_engine_is_looked_for_only_inside_the_app"
+ },
+ {
+  "stage": "8.4",
+  "file": "core/src/pipe.rs",
+  "old": "        return db.trust_engine(\"\", \"\");\n",
+  "new": "        return Ok(());\n",
+  "what": "going back to the built-in engine leaves yours trusted",
+  "by": "the_trusted_engine_is_copied_and_an_update_is_offered_not_taken"
+ },
+ {
+  "stage": "8.4",
+  "file": "app/Sources/Localsmith/SettingsModel.swift",
+  "old": "if let yours = settings[\"engine_program\"], !yours.isEmpty { return yours }",
+  "new": "",
+  "what": "Settings says Built in while yours is used",
+  "by": "theBuiltInEngineIsNamedAndYoursIsUsedUntilYouGoBack"
+ },
+ {
+  "stage": "8.4",
+  "file": "app/Sources/Localsmith/SettingsModel.swift",
+  "old": "func useBuiltIn() { set(\"engine_program\", \"\") }",
+  "new": "func useBuiltIn() {}",
+  "what": "Use Built In does nothing",
+  "by": "theBuiltInEngineIsNamedAndYoursIsUsedUntilYouGoBack"
+ },
+ {
+  "stage": "8.4b",
+  "file": "core/src/main.rs",
+  "old": "\"homes\", \"packages\", \"work\", \"engine\",",
+  "new": "\"homes\", \"packages\", \"work\",",
+  "what": "Delete everything refuses once an engine has been copied",
+  "by": "delete_everything_takes_only_a_folder_of_localsmiths_own"
  }
 ]
